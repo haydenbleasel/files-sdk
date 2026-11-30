@@ -128,22 +128,29 @@ export const transfer = async (
   // Walk the source up front. Only keys are buffered (cheap); bodies stream
   // one at a time during the transfer phase below.
   const listOpts: ListOptions = { ...signalOpt };
+
   if (opts?.prefix !== undefined) {
     listOpts.prefix = opts.prefix;
   }
+
   if (opts?.limit !== undefined) {
     listOpts.limit = opts.limit;
   }
+
   const keys: string[] = [];
+
   for await (const file of source.listAll(listOpts)) {
     keys.push(file.key);
   }
+
   const total = keys.length;
 
   let done = 0;
   const skipped = new Set<string>();
+
   const report = (key: string, status: TransferProgress["status"]): void => {
     done += 1;
+
     try {
       onProgress?.({ done, key, status, total });
     } catch {
@@ -151,6 +158,7 @@ export const transfer = async (
       // that already landed.
     }
   };
+
   // A destination that can't store user metadata would reject every
   // metadata-bearing key; drop it instead (see the JSDoc above).
   const keepMetadata = dest.capabilities.metadata;
@@ -160,11 +168,14 @@ export const transfer = async (
     key: string
   ): Promise<"transferred" | "skipped"> => {
     const destKey = transformKey(key);
+
     if (!overwrite && (await dest.exists(destKey, signalOpt))) {
       return "skipped";
     }
+
     const file = await source.download(key, { as: "stream", ...signalOpt });
     const body = file.stream();
+
     try {
       await dest.upload(destKey, body, {
         contentType: file.contentType,
@@ -184,8 +195,10 @@ export const transfer = async (
           // Best-effort cleanup — the per-key error is what matters.
         }
       }
+
       throw error;
     }
+
     return "transferred";
   };
 
@@ -199,10 +212,13 @@ export const transfer = async (
     async (key) => {
       try {
         const status = await transferKey(key);
+
         if (status === "skipped") {
           skipped.add(key);
         }
+
         report(key, status);
+
         return key;
       } catch (error) {
         // Count the failure too, so `done` still reaches `total`; the error
@@ -216,16 +232,20 @@ export const transfer = async (
 
   const transferred: string[] = [];
   const skippedKeys: string[] = [];
+
   for (const key of results) {
     (skipped.has(key) ? skippedKeys : transferred).push(key);
   }
 
   const result: TransferResult = { transferred };
+
   if (skippedKeys.length > 0) {
     result.skipped = skippedKeys;
   }
+
   if (errors.length > 0) {
     result.errors = errors;
   }
+
   return result;
 };

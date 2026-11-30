@@ -69,38 +69,48 @@ export const useFiles = <TData = unknown>(
   // an abort, so every closure reads it live through `root()` rather than
   // capturing one instance.
   const rootRef = useRef<AbortController | null>(null);
+
   const root = (): AbortController => {
     if (rootRef.current === null) {
       rootRef.current = new AbortController();
     }
+
     return rootRef.current;
   };
 
   const storeRef = useRef<ReturnType<typeof createStore> | null>(null);
+
   if (storeRef.current === null) {
     storeRef.current = createStore();
   }
+
   const store = storeRef.current;
   const ledgerRef = useRef<ReturnType<typeof createUploadLedger> | null>(null);
+
   if (ledgerRef.current === null) {
     ledgerRef.current = createUploadLedger();
   }
+
   const ledger = ledgerRef.current;
 
   // Reads the root controller and the live options through refs, so every
   // closure that captured it still merges the current signals.
   const mergedSignals = (extra?: AbortSignal): AbortSignal => {
     const signals = [root().signal];
+
     if (optsRef.current.signal) {
       signals.push(optsRef.current.signal);
     }
+
     if (extra) {
       signals.push(extra);
     }
+
     // SAFETY: `mergeSignals` omits `signal` only for an empty list, and
     // `signals` always starts with the root controller's.
     return mergeSignals(signals).signal as AbortSignal;
   };
+
   const state = useSyncExternalStore(
     store.subscribe,
     store.getState,
@@ -116,16 +126,19 @@ export const useFiles = <TData = unknown>(
 
   const client = useMemo<FilesClient>(() => {
     const baseFetch = baseFetchImpl ?? fetch;
+
     return createFilesClient({
       concurrency,
       endpoint,
       fetchImpl: signalledFetch(baseFetch, mergedSignals),
       headers: async () => {
         const { headers } = optsRef.current;
+
         return isFunction(headers) ? await headers() : (headers ?? {});
       },
       transport: (req) => {
         const base = baseTransport ?? defaultTransport(baseFetch);
+
         return base({ ...req, signal: mergedSignals(req.signal) });
       },
     });
@@ -149,6 +162,7 @@ export const useFiles = <TData = unknown>(
     const recordError = (cause: unknown): void => {
       store.patch({ error: FilesError.wrap(cause) });
     };
+
     const remember = <T>(run: () => Promise<T>): Promise<T> =>
       rememberCall(run, recordError);
 
@@ -178,18 +192,23 @@ export const useFiles = <TData = unknown>(
         error: undefined,
         inFlight: store.getState().inFlight + 1,
       });
+
       try {
         if (Array.isArray(a)) {
           // SAFETY: the bulk overload pairs an item array with `UploadManyCallOptions`.
           const bulkOpts = b as UploadManyCallOptions | undefined;
+
           return await client.upload(a, trackProgress(bulkOpts));
         }
+
         if (isString(a)) {
           // SAFETY: the keyed overload pairs a key with its `UploadBody`.
           return await client.upload(a, b as UploadBody, trackProgress(c));
         }
+
         // SAFETY: the keyless overload pairs a file with `UploadCallOptions`.
         const callOpts = b as UploadCallOptions | undefined;
+
         return await client.upload(a, trackProgress(callOpts));
       } catch (error) {
         const wrapped = FilesError.wrap(error);
@@ -231,6 +250,7 @@ export const useFiles = <TData = unknown>(
         if (root().signal.aborted) {
           rootRef.current = new AbortController();
         }
+
         // Keeps `inFlight` (and the entries of uploads still running): their
         // own settlement decrements it and reports their terminal status.
         store.patch({
@@ -252,6 +272,7 @@ export const useFiles = <TData = unknown>(
       versions: (k, o) => remember(() => client.versions(k, o)),
     };
   }, [client, store, ledger, state]);
+
   // SAFETY: `TData` only types the `data` each upload relays from the gateway's
   // `onUploadComplete` (see `createFilesClient`); the hook passes that value
   // through untouched, so the result built against `unknown` holds for `TData`.

@@ -146,26 +146,32 @@ export type AzureAdapter = Adapter<BlobServiceClient> & {
 };
 
 const COPY_SOURCE_SAS_SECONDS = 300;
+
 // Copy Blob From URL (`syncCopyFromURL`) only takes a source up to 256 MiB;
 // above that the service answers 409 CannotVerifyCopySource and `copy()`
 // falls back to the asynchronous Copy Blob (`beginCopyFromURL`).
 const SYNC_COPY_MAX_BYTES = 256 * 1024 * 1024;
+
 // Polling cadence for a pending asynchronous copy: start quick (a same-account
 // copy usually finishes fast), back off to a ceiling for long copies.
 const ASYNC_COPY_POLL_START_MS = 250;
 const ASYNC_COPY_POLL_MAX_MS = 5000;
+
 // Azure's Blob Batch API caps a single batch at 256 sub-requests.
 const AZURE_BATCH_DELETE_MAX = 256;
 const USER_DELEGATION_KEY_SLACK_MS = 5 * 60 * 1000;
+
 // How long a freshly minted key stays reusable beyond the SAS it was first
 // requested for, so back-to-back url()/signedUploadUrl() calls share one key
 // instead of fetching one per URL.
 const USER_DELEGATION_KEY_TTL_MS = 60 * 60 * 1000;
+
 // Azure rejects user delegation keys whose lifetime exceeds 7 days, and a
 // User Delegation SAS stops working once its key expires — so 7 days is also
 // the longest `expiresIn` a user-delegation `url()` can honor.
 const USER_DELEGATION_SAS_MAX_SECONDS = 7 * 24 * 60 * 60;
 const USER_DELEGATION_KEY_MAX_MS = USER_DELEGATION_SAS_MAX_SECONDS * 1000;
+
 // OAuth scope for Azure Storage data-plane tokens (the SDK's default audience).
 const STORAGE_OAUTH_SCOPE = "https://storage.azure.com/.default";
 
@@ -174,6 +180,7 @@ const AZURE_NOT_FOUND_CODES: ReadonlySet<string> = new Set([
   "ContainerNotFound",
   "ResourceNotFound",
 ]);
+
 const AZURE_UNAUTH_CODES: ReadonlySet<string> = new Set([
   "AuthenticationFailed",
   "AuthorizationFailure",
@@ -181,6 +188,7 @@ const AZURE_UNAUTH_CODES: ReadonlySet<string> = new Set([
   "InvalidAuthenticationInfo",
   "InsufficientAccountPermissions",
 ]);
+
 const AZURE_CONFLICT_CODES: ReadonlySet<string> = new Set([
   "BlobAlreadyExists",
   "ContainerAlreadyExists",
@@ -208,12 +216,14 @@ const azureErrorFields = (cause: unknown): AzureErrorFields => {
   // SAFETY: every field is read optionally; a thrown value that is not an
   // Azure RestError (or not even an object) just yields no code/status/message.
   const e = cause as RestErrorFields | null | undefined;
+
   // Azure RestError carries the storage error code on `details.errorCode`
   // (the value from the response body) and the HTTP status on `statusCode`.
   // The top-level `code` is sometimes the same string and sometimes an SDK
   // class name, so prefer `details.errorCode` when present.
   const code =
     e?.details?.errorCode ?? (isString(e?.code) ? e.code : undefined);
+
   return {
     ...(code && { code }),
     ...(e?.message && { message: e.message }),
@@ -235,6 +245,7 @@ const stripEtag = (etag: string | undefined): string | undefined => {
   if (!etag) {
     return;
   }
+
   return etag.replaceAll(/^"+|"+$/gu, "");
 };
 
@@ -257,10 +268,12 @@ const submitDeleteBatch = async (
   signal: AbortSignal | undefined
 ): Promise<BlobBatchSubmitBatchResponse> => {
   const batch = new BlobBatch();
+
   for (const blobClient of blobClients) {
     // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- sub-requests go in one at a time, in order: the batch response's sub-responses come back in request order
     await batch.deleteBlob(blobClient);
   }
+
   return batchClient.submitBatch(batch, abortOpts(signal));
 };
 
@@ -285,22 +298,26 @@ const runAzureUpload = async (
 ): Promise<{ etag?: string; lastModified?: number }> => {
   if (data instanceof ReadableStream) {
     const node = toNodeReadable(data);
+
     const streamed = await blockBlob.uploadStream(
       node,
       blockSize,
       concurrency,
       writeOpts
     );
+
     return {
       etag: stripEtag(streamed.etag),
       lastModified: streamed.lastModified?.getTime(),
     };
   }
+
   const uploaded = await blockBlob.uploadData(uint8ToBuffer(data), {
     ...writeOpts,
     ...(blockSize !== undefined && { blockSize }),
     ...(concurrency !== undefined && { concurrency }),
   });
+
   return {
     etag: stripEtag(uploaded.etag),
     lastModified: uploaded.lastModified?.getTime(),
@@ -308,23 +325,30 @@ const runAzureUpload = async (
 };
 
 const AZURE_DEFAULT_BLOCK_SIZE = 8 * 1024 * 1024;
+
 // Block IDs must be equal-length, base64-encoded strings. Encode a fixed-width
 // index behind a prefix so every block ID is the same length and so we can tell
 // our staged blocks apart from any left by another writer on resume.
 const BLOCK_ID_PREFIX = "fls-";
+
 const azureBlockId = (partNumber: number): string =>
   Buffer.from(
     `${BLOCK_ID_PREFIX}${String(partNumber).padStart(8, "0")}`
   ).toString("base64");
+
 const decodeBlockNumber = (blockId: string | undefined): number | undefined => {
   if (!blockId) {
     return;
   }
+
   const raw = Buffer.from(blockId, "base64").toString();
+
   if (!raw.startsWith(BLOCK_ID_PREFIX)) {
     return;
   }
+
   const partNumber = Number(raw.slice(BLOCK_ID_PREFIX.length));
+
   return Number.isInteger(partNumber) && partNumber > 0
     ? partNumber
     : undefined;
@@ -347,7 +371,9 @@ const createAzureResumableDriver = (
     isObject(opts.multipart) && opts.multipart.partSize
       ? opts.multipart.partSize
       : AZURE_DEFAULT_BLOCK_SIZE;
+
   let contentType = DEFAULT_CONTENT_TYPE;
+
   return {
     adopt(session: ResumableUploadSession) {
       if (session.provider !== "azure") {
@@ -356,17 +382,20 @@ const createAzureResumableDriver = (
           `Cannot resume a ${session.provider} session on an Azure adapter.`
         );
       }
+
       if (session.container !== container || session.blob !== key) {
         throw new FilesError(
           "Invalid",
           "Resume token does not match this upload's container/blob."
         );
       }
+
       ({ blockSize } = session);
       ({ contentType } = session);
     },
     begin(meta): Promise<ResumableUploadSession> {
       ({ contentType } = meta);
+
       return Promise.resolve({
         blob: key,
         blockSize,
@@ -387,6 +416,7 @@ const createAzureResumableDriver = (
             ...(opts.metadata && { metadata: opts.metadata }),
           }
         );
+
         return {
           contentType,
           ...(committed.etag && { etag: stripEtag(committed.etag) }),
@@ -419,21 +449,26 @@ const createAzureResumableDriver = (
         // a stale resume fails loudly and a retry re-probes correctly.
         const list = await blockBlob.getBlockList("uncommitted");
         const committedParts: PartMeta[] = [];
+
         for (const block of list.uncommittedBlocks ?? []) {
           const partNumber = decodeBlockNumber(block.name);
+
           if (partNumber !== undefined) {
             committedParts.push({ partNumber, size: block.size ?? 0 });
           }
         }
+
         return { committedParts };
       } catch (error) {
         const mapped = wrapErr(error);
+
         // Before the first block lands there is no blob at all (committed or
         // uncommitted), and Azure answers GetBlockList with 404 — that's an
         // empty session, not a missing upload.
         if (mapped.code === "NotFound") {
           return { committedParts: [] };
         }
+
         throw mapped;
       }
     },
@@ -445,6 +480,7 @@ const createAzureResumableDriver = (
           data.byteLength,
           signal ? { abortSignal: signal } : undefined
         );
+
         return { partNumber, size: data.byteLength };
       } catch (error) {
         throw wrapErr(error);
@@ -465,17 +501,22 @@ const trimSas = (sas: string): string =>
 
 const parseConnectionString = (cs: string): ConnectionStringParts => {
   const parts: Record<string, string> = {};
+
   for (const segment of cs.split(";")) {
     const idx = segment.indexOf("=");
+
     if (idx === -1) {
       continue;
     }
+
     const key = segment.slice(0, idx).trim();
     const value = segment.slice(idx + 1).trim();
+
     if (key) {
       parts[key] = value;
     }
   }
+
   return {
     ...(parts.AccountName && { accountName: parts.AccountName }),
     ...(parts.AccountKey && { accountKey: parts.AccountKey }),
@@ -522,6 +563,7 @@ const clientForExplicitEndpoint = (
   if (sharedKey) {
     return new BlobServiceClient(endpoint, sharedKey);
   }
+
   if (sasToken) {
     return new BlobServiceClient(`${endpoint}?${sasToken}`);
   }
@@ -534,18 +576,22 @@ const buildFromConnectionString = (
   const parsed = parseConnectionString(connectionString);
   const accountName = opts.accountName ?? parsed.accountName;
   const accountKey = opts.accountKey ?? parsed.accountKey;
+
   const sharedKey =
     accountName && accountKey
       ? new StorageSharedKeyCredential(accountName, accountKey)
       : undefined;
+
   const client =
     (opts.endpoint &&
       clientForExplicitEndpoint(opts.endpoint, sharedKey, parsed.sasToken)) ||
     BlobServiceClient.fromConnectionString(connectionString);
+
   const endpoint =
     opts.endpoint ??
     parsed.endpoint ??
     (accountName ? defaultEndpoint(accountName) : client.url);
+
   return {
     client,
     endpoint,
@@ -582,11 +628,14 @@ const readAuthEnv = (
     opts.credential,
     opts.sasToken,
   ].some((value) => value !== undefined);
+
   if (explicitAuth) {
     return;
   }
+
   for (const key of keys) {
     const value = readEnv(key);
+
     if (value !== undefined) {
       return value;
     }
@@ -620,12 +669,14 @@ const readEnvConnectionString = (
   opts: AzureAdapterOptions
 ): string | undefined => {
   const connectionString = readAuthEnv(opts, "AZURE_STORAGE_CONNECTION_STRING");
+
   if (
     connectionString === undefined ||
     isForOtherAccount(opts, parseConnectionString(connectionString).accountName)
   ) {
     return;
   }
+
   return connectionString;
 };
 
@@ -635,11 +686,13 @@ const MISSING_CREDENTIALS_MESSAGE =
 const buildClient = (opts: AzureAdapterOptions): AzureClientBundle => {
   const connectionString =
     opts.connectionString ?? readEnvConnectionString(opts);
+
   if (connectionString) {
     return buildFromConnectionString(connectionString, opts);
   }
 
   const accountName = resolveAccountName(opts);
+
   if (!accountName) {
     throw new FilesError("Invalid", MISSING_CREDENTIALS_MESSAGE);
   }
@@ -650,14 +703,18 @@ const buildClient = (opts: AzureAdapterOptions): AzureClientBundle => {
     opts,
     readEnv("AZURE_STORAGE_ACCOUNT_NAME") ?? readEnv("AZURE_STORAGE_ACCOUNT")
   );
+
   const endpoint = opts.endpoint ?? defaultEndpoint(accountName);
+
   const accountKey =
     opts.accountKey ??
     (envSecretsApply
       ? readAuthEnv(opts, "AZURE_STORAGE_ACCOUNT_KEY", "AZURE_STORAGE_KEY")
       : undefined);
+
   if (accountKey) {
     const sharedKey = new StorageSharedKeyCredential(accountName, accountKey);
+
     return {
       accountName,
       client: new BlobServiceClient(endpoint, sharedKey),
@@ -669,6 +726,7 @@ const buildClient = (opts: AzureAdapterOptions): AzureClientBundle => {
 
   if (opts.credential) {
     const client = new BlobServiceClient(endpoint, opts.credential);
+
     return {
       accountName,
       client,
@@ -685,8 +743,10 @@ const buildClient = (opts: AzureAdapterOptions): AzureClientBundle => {
     (envSecretsApply
       ? readAuthEnv(opts, "AZURE_STORAGE_SAS_TOKEN")
       : undefined);
+
   if (sasToken) {
     const trimmed = trimSas(sasToken);
+
     return {
       accountName,
       client: new BlobServiceClient(`${endpoint}?${trimmed}`),
@@ -711,6 +771,7 @@ const requireSigner = (signer: AzureSasSigner | undefined): AzureSasSigner => {
       "azure: cannot sign URLs without a shared key or User Delegation SAS credential. Construct the adapter with `accountKey` + `accountName`, a `connectionString` that contains an account key, or `credential` + `accountName`; or set `publicBaseUrl` for a public container."
     );
   }
+
   return signer;
 };
 
@@ -722,12 +783,14 @@ const getUserDelegationKey = async (
   // Azure's 7-day cap on the key, measured from `startsOn` (already a minute
   // in the past), so clock skew can't push a request over the limit.
   const maxKeyExpiresOn = startsOn.getTime() + USER_DELEGATION_KEY_MAX_MS;
+
   // The cached key must outlive every SAS it signs, with slack for clock skew
   // — up to that cap, past which the caller clamps the SAS to the key instead.
   const requiredUntil = Math.min(
     sasExpiresOn.getTime() + USER_DELEGATION_KEY_SLACK_MS,
     maxKeyExpiresOn
   );
+
   if (
     !signer.cachedKey ||
     signer.cachedKey.expiresOn.getTime() < requiredUntil
@@ -739,11 +802,13 @@ const getUserDelegationKey = async (
     const keyExpiresOn = new Date(
       Math.min(requiredUntil + USER_DELEGATION_KEY_TTL_MS, maxKeyExpiresOn)
     );
+
     signer.cachedKey = {
       expiresOn: keyExpiresOn,
       key: await signer.client.getUserDelegationKey(startsOn, keyExpiresOn),
     };
   }
+
   return signer.cachedKey;
 };
 
@@ -763,6 +828,7 @@ const clampRangeCount = (
 
 export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
   const { container, publicBaseUrl } = opts;
+
   if (!container) {
     throw new FilesError(
       "Invalid",
@@ -772,6 +838,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
 
   const { client, sasToken, signer, tokenCredential } = buildClient(opts);
   const containerClient = client.getContainerClient(container);
+
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
 
@@ -792,6 +859,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     const blobClient = containerClient.getBlobClient(key);
     const startsOn = new Date(Date.now() - 60_000);
     const expiresOn = new Date(Date.now() + expiresIn * 1000);
+
     const sasOptions = {
       ...(contentDisposition && { contentDisposition }),
       ...(contentType && { contentType }),
@@ -810,6 +878,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         },
         resolvedSigner.credential
       );
+
       return `${blobClient.url}?${sas.toString()}`;
     }
 
@@ -819,11 +888,13 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         `azure: \`expiresIn\` of ${expiresIn}s exceeds the ${USER_DELEGATION_SAS_MAX_SECONDS}s (7-day) maximum for a User Delegation SAS, which cannot outlive the delegation key that signs it. Request a shorter expiry, or sign with an account key (\`accountKey\` or a connection string) for longer-lived URLs.`
       );
     }
+
     const delegation = await getUserDelegationKey(
       resolvedSigner,
       startsOn,
       expiresOn
     );
+
     return blobClient.generateUserDelegationSasUrl(
       {
         ...sasOptions,
@@ -842,6 +913,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     signal: AbortSignal | undefined
   ): Promise<{ url: string; sourceAuthorization?: HttpAuthorization }> => {
     const baseUrl = containerClient.getBlobClient(fromKey).url;
+
     if (signer) {
       return {
         url: await buildSasUrl({
@@ -851,6 +923,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         }),
       };
     }
+
     if (tokenCredential) {
       // `useUserDelegationSas: false` leaves no SAS signer, and Copy Blob From
       // URL does not authorize a private source with the destination request's
@@ -860,17 +933,20 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         STORAGE_OAUTH_SCOPE,
         abortOpts(signal)
       );
+
       if (!token) {
         throw new FilesError(
           "Unauthorized",
           "azure: `credential` returned no access token to authorize the copy source."
         );
       }
+
       return {
         sourceAuthorization: { scheme: "Bearer", value: token.token },
         url: baseUrl,
       };
     }
+
     if (sasToken) {
       // The service client was built with the SAS in its URL, and the SDK
       // carries that query through to every blob URL — appending it again
@@ -879,6 +955,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         url: baseUrl.includes("?") ? baseUrl : `${baseUrl}?${sasToken}`,
       };
     }
+
     // Anonymous mode — only succeeds against public containers. Let Azure
     // return the natural error if it doesn't.
     return { url: baseUrl };
@@ -899,10 +976,12 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     if (status !== 409 || code !== "CannotVerifyCopySource") {
       return false;
     }
+
     try {
       const props = await containerClient
         .getBlobClient(fromKey)
         .getProperties(abortOpts(signal));
+
       return (props.contentLength ?? 0) > SYNC_COPY_MAX_BYTES;
     } catch {
       return false;
@@ -924,22 +1003,27 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     signal: AbortSignal | undefined
   ): Promise<void> => {
     const target = containerClient.getBlobClient(toKey);
+
     const poller = await target.beginCopyFromURL(
       containerClient.getBlobClient(fromKey).url,
       abortOpts(signal)
     );
+
     // `beginCopyFromURL` already started the copy; it is done when the service
     // finished it synchronously. Otherwise poll the destination's copy status
     // ourselves: the SDK's poller never settles on an `aborted` copy.
     if (poller.isDone()) {
       return;
     }
+
     let delayMs = ASYNC_COPY_POLL_START_MS;
+
     while (true) {
       // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- polling one pending copy; each check waits for the previous
       await sleep(delayMs, signal);
       // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- see above
       const props = await target.getProperties(abortOpts(signal));
+
       if (props.copyStatus !== "pending") {
         if (props.copyStatus === "failed" || props.copyStatus === "aborted") {
           throw new FilesError(
@@ -947,8 +1031,10 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
             `azure: copy of "${fromKey}" to "${toKey}" ${props.copyStatus}${props.copyStatusDescription ? `: ${props.copyStatusDescription}` : ""}`
           );
         }
+
         return;
       }
+
       delayMs = Math.min(delayMs * 2, ASYNC_COPY_POLL_MAX_MS);
     }
   };
@@ -1001,6 +1087,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
       try {
         const signal = operationOpts?.signal;
         const source = await buildCopySource(from, signal);
+
         try {
           await containerClient.getBlobClient(to).syncCopyFromURL(source.url, {
             ...abortOpts(signal),
@@ -1014,6 +1101,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
           ) {
             throw error;
           }
+
           await copyAsync(from, to, signal);
         }
       } catch (error) {
@@ -1040,6 +1128,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
       if (keys.length === 0) {
         return { results: [] };
       }
+
       // `stopOnError` wants to stop at the first failure, but a batch attempts
       // every key in the chunk regardless — so honor that mode through the
       // sequential fallback (matching supabase's stance).
@@ -1053,20 +1142,25 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
           mapAzureError
         );
       }
+
       const batchClient = client.getBlobBatchClient();
       const deleted: string[] = [];
       const errors: BulkError[] = [];
       const signal = deleteOpts?.signal;
+
       for (let i = 0; i < keys.length; i += AZURE_BATCH_DELETE_MAX) {
         // Once the signal aborts the core has already reported these keys,
         // so send no further batch behind its result (and cancel the one in
         // flight, below).
         throwIfAborted(signal);
         const chunk = keys.slice(i, i + AZURE_BATCH_DELETE_MAX);
+
         const blobClients = chunk.map((key) =>
           containerClient.getBlobClient(key)
         );
+
         let response: BlobBatchSubmitBatchResponse;
+
         try {
           // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- chunked batch deletes merged into shared result accumulators in request order
           response = await submitDeleteBatch(batchClient, blobClients, signal);
@@ -1074,21 +1168,26 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
           // A batch-level failure (auth, transport, malformed batch) fails
           // every key in this chunk.
           const mapped = mapAzureError(error);
+
           for (const key of chunk) {
             errors.push({ error: mapped, key });
           }
+
           continue;
         }
+
         // Sub-responses come back in request order. 2xx = deleted now; 404 =
         // already gone, which stays idempotent like `delete()`; anything else
         // (or a missing sub-response) is a real per-key failure.
         for (const [idx, key] of chunk.entries()) {
           const sub = response.subResponses[idx];
           const status = sub?.status;
+
           if (status === 404 || (status !== undefined && status < 300)) {
             deleted.push(key);
             continue;
           }
+
           errors.push({
             error: mapAzureError({
               ...(sub?.errorCode && { details: { errorCode: sub.errorCode } }),
@@ -1101,6 +1200,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
           });
         }
       }
+
       return errors.length === 0
         ? { results: deleted }
         : { errors, results: deleted };
@@ -1114,8 +1214,10 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         // partial response reports the slice length in contentLength, so the
         // size handling below needs no special casing.
         const offset = range?.start ?? 0;
+
         const count =
           range?.end === undefined ? undefined : range.end - range.start + 1;
+
         const toMeta = (props: {
           contentType?: string;
           etag?: string;
@@ -1123,6 +1225,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
           metadata?: Record<string, string>;
         }) => {
           const etag = stripEtag(props.etag);
+
           return {
             contentType: props.contentType ?? DEFAULT_CONTENT_TYPE,
             ...(etag && { etag }),
@@ -1133,15 +1236,18 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
             ...(props.metadata && { metadata: props.metadata }),
           };
         };
+
         if (downloadOpts?.as === "stream") {
           const result = await blobClient.download(
             offset,
             count,
             abortOpts(downloadOpts.signal)
           );
+
           const baseMeta = toMeta(result);
           const size = Number(result.contentLength ?? 0);
           const node = result.readableStreamBody;
+
           return createStoredFile(
             { ...baseMeta, size },
             {
@@ -1153,17 +1259,20 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
                     },
                   });
                 }
+
                 // SAFETY: under Node the SDK's body is a `stream.Readable`
                 // (a RetriableReadableStream); its types only describe it
                 // through the legacy `NodeJS.ReadableStream` interface, which
                 // `Readable.toWeb` does not accept.
                 const nodeReadable = node as Readable;
+
                 return toWebStream(nodeReadable);
               },
               kind: "stream",
             }
           );
         }
+
         // Buffer path: fetch the metadata with a HEAD and the bytes via
         // downloadToBuffer (parallel range requests for large blobs). Opening
         // `download()` just for the headers would leave an unread GET body
@@ -1172,6 +1281,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         const propsPromise = blobClient.getProperties(
           abortOpts(downloadOpts?.signal)
         );
+
         const readBytes = async (): Promise<Buffer> => {
           if (count === undefined) {
             return await blobClient.downloadToBuffer(
@@ -1180,15 +1290,19 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
               abortOpts(downloadOpts?.signal)
             );
           }
+
           const head = await propsPromise;
+
           return await blobClient.downloadToBuffer(
             offset,
             clampRangeCount(offset, count, head.contentLength),
             abortOpts(downloadOpts?.signal)
           );
         };
+
         const [props, buf] = await Promise.all([propsPromise, readBytes()]);
         const bytes = bufferToUint8(buf);
+
         return createStoredFile(
           { ...toMeta(props), size: bytes.byteLength },
           { data: bytes, kind: "buffer" }
@@ -1204,19 +1318,24 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
           .exists(abortOpts(operationOpts?.signal));
       } catch (error) {
         const mapped = mapAzureError(error);
+
         if (mapped.code === "NotFound") {
           return false;
         }
+
         throw mapped;
       }
     },
     async head(key, operationOpts) {
       try {
         const blobClient = containerClient.getBlobClient(key);
+
         const props = await blobClient.getProperties(
           abortOpts(operationOpts?.signal)
         );
+
         const etag = stripEtag(props.etag);
+
         return {
           contentType: props.contentType ?? DEFAULT_CONTENT_TYPE,
           ...(etag && { etag }),
@@ -1236,6 +1355,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         const toItem = (item: BlobItemLike): FileInfo => {
           const props = item.properties ?? {};
           const itemEtag = stripEtag(props.etag);
+
           return {
             contentType: props.contentType ?? DEFAULT_CONTENT_TYPE,
             ...(itemEtag && { etag: itemEtag }),
@@ -1249,6 +1369,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
             size: Number(props.contentLength ?? 0),
           };
         };
+
         // Hierarchy listing returns both blobs and "folders" (blobPrefixes);
         // nested so the flat `list` stays simple.
         const listByHierarchy = async (
@@ -1266,24 +1387,30 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
                 maxPageSize: options.limit,
               }),
             });
+
           // `IteratorResult#value` is `any` on the done branch; the page is
           // the typed response, or undefined once the iterator is exhausted.
           const step = await iterator.next();
+
           const hierarchyPage:
             | ContainerListBlobHierarchySegmentResponse
             | undefined = step.value;
+
           const segment = hierarchyPage?.segment;
           const prefixes = (segment?.blobPrefixes ?? []).map((p) => p.name);
           const nextToken = hierarchyPage?.continuationToken;
+
           return {
             items: (segment?.blobItems ?? []).map(toItem),
             ...(nextToken && { cursor: nextToken }),
             ...(prefixes.length && { prefixes }),
           };
         };
+
         if (options?.delimiter) {
           return await listByHierarchy(options.delimiter);
         }
+
         const iterator = containerClient
           .listBlobsFlat({
             includeMetadata: true,
@@ -1296,13 +1423,17 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
               maxPageSize: options.limit,
             }),
           });
+
         // See `listByHierarchy` — type the page rather than read it as `any`.
         const step = await iterator.next();
+
         const page: ContainerListBlobFlatSegmentResponse | undefined =
           step.value;
+
         const segment = page?.segment;
         const items = (segment?.blobItems ?? []).map(toItem);
         const nextToken = page?.continuationToken;
+
         return {
           items,
           ...(nextToken && { cursor: nextToken }),
@@ -1334,6 +1465,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
           "azure: `maxSize` is not supported. Azure SAS has no server-enforced upload size limit equivalent to S3's content-length-range policy. Enforce the limit at your application gateway / proxy before issuing the SAS, or omit `maxSize` and accept the unbounded PUT."
         );
       }
+
       // `minSize: 0` (no minimum) holds trivially; a positive floor has no
       // SAS equivalent, so fail closed like `maxSize`.
       if (signOpts.minSize !== undefined && signOpts.minSize > 0) {
@@ -1342,18 +1474,21 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
           "azure: `minSize` is not supported. Azure SAS has no minimum upload size constraint; pass `minSize: 0` or omit it, and reject small uploads at your application gateway / proxy."
         );
       }
+
       if (signOpts.contentType !== undefined) {
         throw new FilesError(
           "Unsupported",
           "azure: `contentType` is not supported for signed upload URLs. Azure SAS does not bind the request Content-Type into the signature, so validate it at your application gateway / proxy before issuing the SAS."
         );
       }
+
       try {
         const url = await buildSasUrl({
           expiresIn: signOpts.expiresIn,
           key,
           permissions: "cw",
         });
+
         return {
           headers: {
             "x-ms-blob-type": "BlockBlob",
@@ -1368,16 +1503,19 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     async upload(key, body, options) {
       const { cacheControl, metadata, multipart, onProgress, signal } =
         options ?? {};
+
       const { data, contentType, contentLength } = await normalizeBody(
         body,
         options?.contentType
       );
+
       const blockBlob = containerClient.getBlockBlobClient(key);
       // Azure already splits large bodies into parallel blocks; `multipart`
       // only tunes that — block size and how many blocks upload at once.
       const mp = isObject(multipart) ? multipart : undefined;
       const blockSize = mp?.partSize;
       const concurrency = mp?.concurrency;
+
       const writeOpts = {
         blobHTTPHeaders: {
           blobContentType: contentType,
@@ -1396,6 +1534,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
             ),
         }),
       };
+
       try {
         const { etag, lastModified } = await runAzureUpload(
           blockBlob,
@@ -1404,7 +1543,9 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
           blockSize,
           concurrency
         );
+
         let size = contentLength;
+
         // Stream bodies have no locally computed length; uploadStream's
         // response doesn't carry one either. Do a follow-up getProperties
         // to surface the authoritative size instead of returning 0.
@@ -1413,11 +1554,13 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
             const props = await blockBlob.getProperties(
               abortOpts(options?.signal)
             );
+
             size = Number(props.contentLength ?? 0);
           } catch {
             size = 0;
           }
         }
+
         return {
           contentType,
           ...(etag && { etag }),
@@ -1436,9 +1579,11 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         responseContentDisposition: urlOpts?.responseContentDisposition,
         responseContentType: urlOpts?.responseContentType,
       });
+
       if (strategy === "public" && publicBaseUrl) {
         return joinPublicUrl(publicBaseUrl, key);
       }
+
       try {
         // Awaited so a rejected signing call (e.g. a 403 fetching the user
         // delegation key) is mapped here instead of escaping as a raw error.

@@ -58,6 +58,7 @@ const humanize = <T>(data: T): string => {
   if (isString(data)) {
     return data;
   }
+
   return toJson(data, true);
 };
 
@@ -66,17 +67,21 @@ export const exitCode = (code: string): number => {
     case "NotFound": {
       return 1;
     }
+
     case "Unauthorized": {
       return 3;
     }
+
     case "Conflict": {
       return 4;
     }
+
     // The backend failed: distinct from a usage error, so a script can retry
     // this one and fix the command for the others.
     case "Provider": {
       return 5;
     }
+
     // `Invalid`, `Unsupported`, `ReadOnly`, and CLI usage errors.
     default: {
       return 2;
@@ -88,8 +93,10 @@ export const exitCode = (code: string): number => {
 export const emit = <T>(data: T, out: OutputOpts): void => {
   if (out.json) {
     process.stdout.write(`${toJson(data, out.pretty)}\n`);
+
     return;
   }
+
   process.stdout.write(`${humanize(data)}\n`);
 };
 
@@ -119,6 +126,7 @@ const errorCode = (cause: unknown): string => {
   if (cause instanceof FilesError) {
     return cause.code;
   }
+
   return isLocalPathError(cause) ? "Invalid" : "Provider";
 };
 
@@ -126,18 +134,23 @@ export const fail = (cause: unknown, out: OutputOpts): never => {
   const code = errorCode(cause);
   const message = cause instanceof Error ? cause.message : String(cause);
   const error: ErrorEnvelope = { code, message };
+
   if (out.verbose && cause instanceof Error && cause.stack) {
     error.stack = cause.stack;
   }
+
   const payload: ErrorPayload = { error };
+
   if (out.json) {
     process.stderr.write(`${JSON.stringify(payload)}\n`);
   } else {
     process.stderr.write(`error (${code}): ${message}\n`);
+
     if (out.verbose && cause instanceof Error && cause.stack) {
       process.stderr.write(`${cause.stack}\n`);
     }
   }
+
   process.exit(exitCode(code));
 };
 
@@ -167,10 +180,13 @@ export const readBody = async (source: BodySource): Promise<ResolvedBody> => {
       size: -1,
     };
   }
+
   if (!source.file) {
     throw new FilesError("Invalid", "expected --file <path> or --stdin");
   }
+
   const stats = await stat(source.file);
+
   // Check the source before the upload starts reading it. A read error from
   // inside the adapter's upload takes whatever code its error mapper gives it
   // (Conflict or Unauthorized on fs, a retryable Provider elsewhere), when the
@@ -181,7 +197,9 @@ export const readBody = async (source: BodySource): Promise<ResolvedBody> => {
       `--file is a directory: ${source.file} (use --dir to upload a directory)`
     );
   }
+
   await access(source.file, constants.R_OK);
+
   return {
     body: toWebStream(createReadStream(source.file)),
     hint: source.file,
@@ -200,11 +218,14 @@ export const writeBody = async (
 ): Promise<void> => {
   if (dest.stdout) {
     await pipeline(toNodeReadable(file.stream()), process.stdout);
+
     return;
   }
+
   if (!dest.out) {
     throw new FilesError("Invalid", "expected --out <path> or --stdout");
   }
+
   await pipeline(toNodeReadable(file.stream()), createWriteStream(dest.out));
 };
 
@@ -219,6 +240,7 @@ export const writeBody = async (
  */
 export const fileBodyStream = (absPath: string): ReadableStream<Uint8Array> => {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+
   return new ReadableStream<Uint8Array>(
     {
       async cancel(reason) {
@@ -228,11 +250,15 @@ export const fileBodyStream = (absPath: string): ReadableStream<Uint8Array> => {
         if (!reader) {
           reader = toWebStream(createReadStream(absPath)).getReader();
         }
+
         const { done, value } = await reader.read();
+
         if (done) {
           controller.close();
+
           return;
         }
+
         controller.enqueue(value);
       },
     },
@@ -254,11 +280,14 @@ export interface WalkedFile {
  */
 export const walkDir = async (root: string): Promise<WalkedFile[]> => {
   const out: WalkedFile[] = [];
+
   const walk = async (dir: string, prefix: string): Promise<void> => {
     const entries = await readdir(dir, { withFileTypes: true });
+
     for (const entry of entries) {
       const abs = path.join(dir, entry.name);
       const key = prefix ? `${prefix}/${entry.name}` : entry.name;
+
       if (entry.isDirectory()) {
         // eslint-disable-next-line no-await-in-loop -- recursive directory descent accumulating into a shared list.
         await walk(abs, key);
@@ -267,8 +296,10 @@ export const walkDir = async (root: string): Promise<WalkedFile[]> => {
       }
     }
   };
+
   await walk(root, "");
   out.sort((a, b) => (a.key < b.key ? -1 : 1));
+
   return out;
 };
 
@@ -287,14 +318,17 @@ export const writeBodyToDir = async (
   // A filesystem root (`/`, `C:\`) resolves with its separator already on the
   // end; appending another would refuse every key.
   const base = root.endsWith(path.sep) ? root : root + path.sep;
+
   if (dest !== root && !dest.startsWith(base)) {
     throw new FilesError(
       "Invalid",
       `refusing to write key outside --out-dir: ${file.key}`
     );
   }
+
   await mkdir(path.dirname(dest), { recursive: true });
   await pipeline(toNodeReadable(file.stream()), createWriteStream(dest));
+
   return dest;
 };
 
@@ -304,17 +338,22 @@ export const parseKeyValuePairs = (
   if (!pairs || pairs.length === 0) {
     return undefined;
   }
+
   const out: Record<string, string> = {};
+
   for (const p of pairs) {
     const idx = p.indexOf("=");
+
     if (idx === -1) {
       throw new FilesError(
         "Invalid",
         `--metadata expects key=value, got: ${p}`
       );
     }
+
     out[p.slice(0, idx)] = p.slice(idx + 1);
   }
+
   return out;
 };
 
@@ -333,15 +372,19 @@ export const parseRange = (raw?: string): ByteRange | undefined => {
   if (!raw) {
     return undefined;
   }
+
   const match = /^(?<start>\d+)-(?<end>\d*)$/u.exec(raw);
+
   if (!match) {
     throw new FilesError(
       "Invalid",
       `--range expects start-end or start- (bytes, 0-based, inclusive), got: ${raw}`
     );
   }
+
   const start = Number(match[1]);
   const end = match[2] === "" ? undefined : Number(match[2]);
+
   return end === undefined ? { start } : { end, start };
 };
 
@@ -357,8 +400,10 @@ export const parseJson = (
   if (!raw) {
     return undefined;
   }
+
   try {
     const decoded: JsonValue = JSON.parse(raw);
+
     return decoded;
   } catch (error) {
     // Name the flag the user actually passed — this also parses transfer/
@@ -379,12 +424,15 @@ export const parseJsonObject = (
   flag: string
 ): JsonObject | undefined => {
   const decoded = parseJson(raw, flag);
+
   if (decoded === undefined) {
     return undefined;
   }
+
   if (!isJsonObject(decoded)) {
     throw new FilesError("Invalid", `${flag} must be a JSON object`);
   }
+
   return decoded;
 };
 
@@ -397,9 +445,11 @@ export const parseProviderOptions = (
   flag: string
 ): GlobalCliOptions => {
   const decoded = parseJsonObject(raw, flag);
+
   if (decoded === undefined) {
     throw new FilesError("Invalid", `${flag} must be a JSON object`);
   }
+
   // SAFETY: the operator's JSON is trusted to mirror the global flags — the
   // same trust the flags themselves get. `loadFiles` rejects an unknown
   // `provider` and each adapter validates its own options at construction, so

@@ -61,6 +61,7 @@ export type IbmCosAdapter = Adapter<S3Client>;
 
 export const ibmCos = (opts: IbmCosAdapterOptions): IbmCosAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("IBM_COS_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("IBM_COS_SECRET_ACCESS_KEY");
 
@@ -70,6 +71,7 @@ export const ibmCos = (opts: IbmCosAdapterOptions): IbmCosAdapter => {
       'ibm-cos adapter: missing region. Pass `region` (e.g. "us-south").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

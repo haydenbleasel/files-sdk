@@ -73,6 +73,7 @@ const setup = <TData = undefined>(
   const files = createFiles({ adapter });
   const calls: UploadCompleteContext<{ userId: string }>[] = [];
   const { adapter: _adapter, ...rest } = opts;
+
   const r = createFilesRouter<TData, { userId: string }>({
     allowedOrigins: () => true,
     authorize: () => ({ context: { userId: "u1" }, keyPrefix: "users/u1/" }),
@@ -83,10 +84,12 @@ const setup = <TData = undefined>(
     ...(rest.onUploadComplete && {
       onUploadComplete: (ctx) => {
         calls.push(ctx);
+
         return rest.onUploadComplete?.(ctx) as TData;
       },
     }),
   });
+
   return { adapter, calls, files, r };
 };
 
@@ -98,7 +101,9 @@ const presign = async (
   const res = await r.handle(
     post({ files: [{ name, size, type: "image/png" }], op: "presign" })
   );
+
   const { uploads } = (await res.json()) as { uploads: Presigned[] };
+
   return uploads[0] as Presigned;
 };
 
@@ -108,6 +113,7 @@ const proxyPut = (
   body = "hello"
 ) => {
   const token = new URL(upload.target.url).searchParams.get("token") ?? "";
+
   return r.handle(put(`op=proxy&token=${encodeURIComponent(token)}`, body));
 };
 
@@ -118,7 +124,9 @@ const complete = async (
   const res = await r.handle(
     post({ completions: [{ id: upload.id, key: upload.key }], op: "complete" })
   );
+
   expect(res.status).toBe(200);
+
   return (await res.json()) as CompleteBody;
 };
 
@@ -127,6 +135,7 @@ describe("onUploadComplete — when it fires", () => {
     const { calls, r } = setup({
       onUploadComplete: ({ file }) => ({ id: `row:${file.key}` }),
     });
+
     const upload = await presign(r);
     expect((await proxyPut(r, upload)).status).toBe(200);
     expect(calls).toHaveLength(0);
@@ -152,10 +161,12 @@ describe("onUploadComplete — when it fires", () => {
 
   test("keyless direct-to-storage upload reports via presign", async () => {
     const adapter = signing();
+
     const { calls, files, r } = setup({
       adapter,
       onUploadComplete: () => "ok",
     });
+
     const upload = await presign(r);
     expect(upload.target.url).toContain("fake.local");
     // the browser PUTs straight to storage
@@ -173,12 +184,15 @@ describe("onUploadComplete — when it fires", () => {
         storageKey,
       }),
     });
+
     const res = await r.handle(put("op=upload&key=a.txt", "hello"));
     expect(res.status).toBe(200);
+
     const body = (await res.json()) as {
       ok: boolean;
       file: { key: string; data: unknown };
     };
+
     expect(body.ok).toBe(true);
     expect(body.file.key).toBe("a.txt");
     expect(body.file.data).toEqual({
@@ -219,6 +233,7 @@ describe("onUploadComplete — when it fires", () => {
       authorize: () => {},
       onUploadComplete: () => null,
     });
+
     const upload = await presign(r);
     await proxyPut(r, upload);
     await complete(r, upload);
@@ -234,6 +249,7 @@ describe("onUploadComplete — rejection", () => {
         throw new UploadRejectedError("not an image");
       },
     });
+
     const upload = await presign(r);
     await proxyPut(r, upload);
     const body = await complete(r, upload);
@@ -255,11 +271,14 @@ describe("onUploadComplete — rejection", () => {
 
   test("a FilesError keeps its code; any other throw is a generic Provider error, reported to onError", async () => {
     const dbDown = new Error("db down: postgres://admin:hunter2@10.0.0.5");
+
     const thrown: unknown[] = [
       new FilesError("Conflict", "already recorded"),
       dbDown,
     ];
+
     const reported: unknown[] = [];
+
     const { r } = setup({
       onError: (error, req) => {
         expect(req).toBeInstanceOf(Request);
@@ -269,6 +288,7 @@ describe("onUploadComplete — rejection", () => {
         throw thrown.shift();
       },
     });
+
     for (const [code, message] of [
       ["Conflict", "already recorded"],
       ["Provider", "internal server error"],
@@ -281,6 +301,7 @@ describe("onUploadComplete — rejection", () => {
       const body = await complete(r, upload);
       expect(body.errors?.[0]?.error).toMatchObject({ code, message });
     }
+
     // the raw message (credentials and all) stays on the server
     expect(reported).toEqual([dbDown]);
   });
@@ -291,6 +312,7 @@ describe("onUploadComplete — rejection", () => {
         throw new UploadRejectedError("quota exceeded");
       },
     });
+
     const res = await r.handle(put("op=upload&key=big.bin", "hello"));
     expect(res.status).toBe(422);
     expect(await res.json()).toEqual({
@@ -310,6 +332,7 @@ describe("onUploadComplete — rejection", () => {
         throw new UploadRejectedError("no");
       },
     });
+
     const upload = await presign(r);
     await proxyPut(r, upload);
     await complete(r, upload);
@@ -321,12 +344,15 @@ describe("onUploadComplete — rejection", () => {
 
   test("a failing cleanup delete doesn't mask the rejection", async () => {
     const adapter = memory();
+
     const flaky: Adapter = {
       ...adapter,
       delete: (key) =>
         Promise.reject(new FilesError("Provider", `delete failed: ${key}`)),
     };
+
     const reported: unknown[] = [];
+
     const { r } = setup({
       adapter: flaky,
       onError: (error) => {
@@ -336,6 +362,7 @@ describe("onUploadComplete — rejection", () => {
         throw new UploadRejectedError("nope");
       },
     });
+
     const upload = await presign(r);
     await proxyPut(r, upload);
     const body = await complete(r, upload);
@@ -352,21 +379,23 @@ describe("onUploadComplete — rejection", () => {
   });
 });
 
-describe("complete-time maxSize check", () => {
-  const oversized = async (onRejected?: "keep") => {
-    const { calls, files, r } = setup({
-      maxUploadSize: 3,
-      onUploadComplete: () => "never",
-      ...(onRejected && { onRejected }),
-    });
-    // A client that declares a small size, then stores more than it said
-    // (bypassing the proxy's streaming limit, as a direct-to-storage PUT could).
-    const upload = await presign(r, "photo.png", 1);
-    await files.upload(`users/u1/${upload.key}`, "0123456789");
-    const body = await complete(r, upload);
-    return { body, calls, exists: files.exists(`users/u1/${upload.key}`) };
-  };
+const oversized = async (onRejected?: "keep") => {
+  const { calls, files, r } = setup({
+    maxUploadSize: 3,
+    onUploadComplete: () => "never",
+    ...(onRejected && { onRejected }),
+  });
 
+  // A client that declares a small size, then stores more than it said
+  // (bypassing the proxy's streaming limit, as a direct-to-storage PUT could).
+  const upload = await presign(r, "photo.png", 1);
+  await files.upload(`users/u1/${upload.key}`, "0123456789");
+  const body = await complete(r, upload);
+
+  return { body, calls, exists: files.exists(`users/u1/${upload.key}`) };
+};
+
+describe("complete-time maxSize check", () => {
   test("deletes the oversized object and skips the hook", async () => {
     const { body, calls, exists } = await oversized();
     expect(body.errors?.[0]?.error.message).toContain("exceeds maxSize");
@@ -383,12 +412,15 @@ describe("complete-time maxSize check", () => {
 describe("completion replay", () => {
   test("a replayed complete fires again with the same uploadId", async () => {
     let n = 0;
+
     const { calls, r } = setup({
       onUploadComplete: () => {
         n += 1;
+
         return n;
       },
     });
+
     const upload = await presign(r);
     await proxyPut(r, upload);
     const a = await complete(r, upload);
@@ -402,6 +434,7 @@ describe("completion replay", () => {
     const store = new Map<string, CompletionRecord>();
     const ttls: number[] = [];
     let n = 0;
+
     const { calls, r } = setup({
       completions: {
         get: (id) => store.get(id),
@@ -413,9 +446,11 @@ describe("completion replay", () => {
       defaultExpiresIn: 60,
       onUploadComplete: () => {
         n += 1;
+
         return { row: n };
       },
     });
+
     const upload = await presign(r);
     await proxyPut(r, upload);
     const a = await complete(r, upload);
@@ -430,6 +465,7 @@ describe("completion replay", () => {
 
   test("the proxy refuses more bytes once complete has accepted the upload", async () => {
     const store = new Map<string, CompletionRecord>();
+
     const { files, r } = setup({
       completions: {
         get: (id) => store.get(id),
@@ -439,12 +475,15 @@ describe("completion replay", () => {
       },
       onUploadComplete: async ({ files: f, storageKey }) => {
         const text = await (await f.download(storageKey)).text();
+
         if (text.includes("EVIL")) {
           throw new UploadRejectedError("evil content");
         }
+
         return { ok: true };
       },
     });
+
     const upload = await presign(r);
     expect((await proxyPut(r, upload, "clean")).status).toBe(200);
     const accepted = await complete(r, upload);
@@ -472,6 +511,7 @@ describe("completion replay", () => {
 
   test("a rejected upload isn't recorded", async () => {
     const store = new Map<string, CompletionRecord>();
+
     const { r } = setup({
       completions: {
         get: (id) => store.get(id),
@@ -483,6 +523,7 @@ describe("completion replay", () => {
         throw new UploadRejectedError("no");
       },
     });
+
     const upload = await presign(r);
     await proxyPut(r, upload);
     await complete(r, upload);
@@ -492,6 +533,7 @@ describe("completion replay", () => {
   test("a store failure is reported for that completion", async () => {
     const kvDown = new Error("kv down");
     const reported: unknown[] = [];
+
     const { r } = setup({
       completions: {
         get: () => Promise.reject(kvDown),
@@ -502,6 +544,7 @@ describe("completion replay", () => {
       },
       onUploadComplete: () => "x",
     });
+
     const upload = await presign(r);
     // The proxy can't tell whether the upload already completed, so it
     // refuses rather than risk replacing approved bytes.
@@ -523,25 +566,29 @@ describe("completion replay", () => {
   });
 });
 
-describe("client data round-trip", () => {
-  const wire = (r: { handle: (req: Request) => Promise<Response> }) => {
-    const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
-      r.handle(new Request(input, init))) as typeof fetch;
-    const transport: Transport = async (req: SendRequest) => {
-      const res = await r.handle(
-        new Request(req.url, {
-          body: req.body as Blob | null,
-          headers: req.headers,
-          method: req.method,
-        })
-      );
-      return { status: res.status, text: await res.text() };
-    };
-    return { endpoint: ENDPOINT, fetchImpl, transport };
+const wire = (r: { handle: (req: Request) => Promise<Response> }) => {
+  const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
+    r.handle(new Request(input, init))) as typeof fetch;
+
+  const transport: Transport = async (req: SendRequest) => {
+    const res = await r.handle(
+      new Request(req.url, {
+        body: req.body as Blob | null,
+        headers: req.headers,
+        method: req.method,
+      })
+    );
+
+    return { status: res.status, text: await res.text() };
   };
 
+  return { endpoint: ENDPOINT, fetchImpl, transport };
+};
+
+describe("client data round-trip", () => {
   test("keyless, keyed and bulk uploads carry data", async () => {
     const files = createFiles({ adapter: memory() });
+
     const router = createFilesRouter({
       allowedOrigins: () => true,
       files,
@@ -549,15 +596,19 @@ describe("client data round-trip", () => {
       operations: ["upload"],
       secret: "s",
     });
+
     const client = createFilesClient<InferUploadData<typeof router>>(
       wire(router)
     );
+
     const states: { status: string; data?: unknown }[] = [];
+
     const keyless = await client.upload(new File(["hi"], "a.txt"), {
       onProgress: (_p, perFile) => {
         states.push({ ...perFile[0], status: perFile[0]?.status ?? "" });
       },
     });
+
     expect(keyless.data).toEqual({ key: keyless.key, via: "proxy" });
     expect(states.at(-1)?.data).toEqual(keyless.data);
 
@@ -578,6 +629,7 @@ describe("client data round-trip", () => {
       operations: ["upload"],
       secret: "s",
     });
+
     const client = createFilesClient(wire(router));
     const keyless = client.upload(new File(["hi"], "a.exe"));
     await expect(keyless).rejects.toThrow("blocked type");
@@ -591,6 +643,7 @@ describe("client data round-trip", () => {
       operations: ["upload"],
       secret: "s",
     });
+
     const data: InferUploadData<typeof router> = { id: "x" };
     // @ts-expect-error — `id` is a string
     const wrong: InferUploadData<typeof router> = { id: 1 };
@@ -599,6 +652,7 @@ describe("client data round-trip", () => {
 
   test("authorize's context type flows into the hook", async () => {
     const seen: unknown[] = [];
+
     const router = createFilesRouter({
       allowedOrigins: () => true,
       authorize: () => ({ context: { userId: "u9" } }),
@@ -610,6 +664,7 @@ describe("client data round-trip", () => {
       },
       secret: "s",
     });
+
     await router.handle(put("op=upload&key=a.txt", "x"));
     expect(seen).toEqual(["u9", undefined]);
   });
@@ -628,6 +683,7 @@ describe("RouterError across bundle copies", () => {
         this.name = "ForeignRouterError";
       }
     }
+
     Object.defineProperty(
       ForeignRouterError.prototype,
       Symbol.for("files-sdk.RouterError"),
@@ -668,16 +724,19 @@ describe("RouterError across bundle copies", () => {
         this.name = "ForeignRejectionError";
       }
     }
+
     Object.defineProperty(
       ForeignRejectionError.prototype,
       Symbol.for("files-sdk.RouterError"),
       { value: true }
     );
+
     const { r } = setup({
       onUploadComplete: () => {
         throw new ForeignRejectionError("only PNG images are allowed");
       },
     });
+
     const res = await r.handle(put("op=upload&key=a.txt", "x"));
     expect(res.status).toBe(422);
     expect(((await res.json()) as { error: unknown }).error).toEqual({

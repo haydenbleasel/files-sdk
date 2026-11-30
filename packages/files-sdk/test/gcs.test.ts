@@ -21,17 +21,22 @@ const baseMetadata = (name: string) => ({
 const downloadMock = mock(() =>
   Promise.resolve([Buffer.from("hello")] as [Buffer])
 );
+
 const existsMock = mock(() => Promise.resolve([true] as [boolean]));
+
 const getMetadataMock = mock(() =>
   Promise.resolve([baseMetadata("a.txt")] as const)
 );
+
 const deleteMock = mock(async () => {});
 const copyMock = mock(async (_dest: unknown) => {});
+
 const getSignedUrlMock = mock((opts: { action?: string; version?: string }) =>
   Promise.resolve([
     `https://signed.example.com/${opts.action ?? "read"}?v=${opts.version}`,
   ] as [string])
 );
+
 const generateSignedPostPolicyV4Mock = mock((_opts: unknown) =>
   Promise.resolve([
     {
@@ -40,26 +45,34 @@ const generateSignedPostPolicyV4Mock = mock((_opts: unknown) =>
     },
   ])
 );
+
 const createReadStreamMock = mock(() => Readable.from([Buffer.from("hello")]));
+
 // Bytes the default write stream received, so tests can inspect the upload
 // body (the adapter writes every upload through `createWriteStream`).
 let writtenChunks: Buffer[] = [];
+
 const recordingStream = () => {
   const pt = new PassThrough();
   pt.on("data", (chunk: Buffer) => writtenChunks.push(chunk));
+
   return pt;
 };
+
 const createWriteStreamMock = mock((_opts?: unknown) => recordingStream());
+
 // The object resource the "server" answers an upload with. The real SDK stores
 // it on `file.metadata` before the write stream finishes.
 let uploadResponse = (name: string): Record<string, unknown> =>
   baseMetadata(name);
+
 const lastWriteOpts = () =>
   createWriteStreamMock.mock.calls.at(-1)?.[0] as {
     contentType: string;
     resumable: boolean;
     metadata: { cacheControl?: string; metadata?: Record<string, string> };
   };
+
 const createResumableUploadMock = mock(() =>
   Promise.resolve([
     "https://storage.googleapis.com/upload/storage/v1/b/uploads/o?upload_id=uri1",
@@ -76,6 +89,7 @@ const makeFile = (name: string, populateMetadata = false) => {
       stream.once("finish", () => {
         file.metadata = uploadResponse(name);
       });
+
       return stream;
     },
     delete: deleteMock,
@@ -90,10 +104,12 @@ const makeFile = (name: string, populateMetadata = false) => {
     >,
     name,
   };
+
   return file;
 };
 
 const bucketFileMock = mock((name: string) => makeFile(name));
+
 const getFilesMock = mock((_opts?: unknown) =>
   Promise.resolve([
     [makeFile("a/1.txt", true), makeFile("a/2.txt", true)],
@@ -184,6 +200,22 @@ beforeEach(() => {
   );
 });
 
+// A write stream that accepts nothing until destroyed, like an upload
+// request still in flight.
+const stalledStream = () => {
+  const stream = new Writable({
+    write() {
+      // never completes
+    },
+  });
+
+  createWriteStreamMock.mockImplementationOnce(
+    () => stream as unknown as PassThrough
+  );
+
+  return stream;
+};
+
 describe("gcs adapter", () => {
   test("missing bucket throws at construction", () => {
     expect(() => gcs({ bucket: "" })).toThrow(/bucket/u);
@@ -221,21 +253,25 @@ describe("gcs adapter", () => {
           "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n",
       },
     });
+
     const creds = StorageStub.lastOpts?.credentials as {
       client_email: string;
       private_key: string;
     };
+
     expect(creds.client_email).toBe("sa@my-proj.iam.gserviceaccount.com");
     expect(creds.private_key).toMatch(/BEGIN PRIVATE KEY/u);
   });
 
   test("upload returns metadata from the post-save getMetadata round trip", async () => {
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const result = await files.upload("a.txt", "hello", {
       cacheControl: "public, max-age=60",
       contentType: "text/plain",
       metadata: { author: "me" },
     });
+
     expect(result.key).toBe("a.txt");
     expect(result.size).toBe(5);
     expect(result.contentType).toBe("text/plain");
@@ -262,12 +298,14 @@ describe("gcs adapter", () => {
 
   test("upload of a ReadableStream pipes through createWriteStream and reports authoritative size", async () => {
     const adapter = gcs({ bucket: "uploads" });
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new TextEncoder().encode("hello"));
         c.close();
       },
     });
+
     const result = await adapter.upload("s.txt", stream);
     expect(createWriteStreamMock).toHaveBeenCalledTimes(1);
     // For streams we have no local content-length; the value comes from
@@ -286,6 +324,7 @@ describe("gcs adapter", () => {
         written += chunk.length;
         pt.emit("progress", { bytesWritten: written });
       });
+
       return pt;
     });
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
@@ -305,15 +344,18 @@ describe("gcs adapter", () => {
         written += chunk.length;
         pt.emit("progress", { bytesWritten: written });
       });
+
       return pt;
     });
     const adapter = gcs({ bucket: "uploads" });
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new TextEncoder().encode("hello"));
         c.close();
       },
     });
+
     const events: { loaded: number; total?: number }[] = [];
     await adapter.upload("s.txt", stream, {
       onProgress: (p) => events.push(p),
@@ -325,9 +367,11 @@ describe("gcs adapter", () => {
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
     const result = await files.upload("a.txt", "hello", { multipart: true });
     expect(createWriteStreamMock).toHaveBeenCalledTimes(1);
+
     const opts = (createWriteStreamMock.mock.calls as unknown[][])[0]?.[0] as
       | { resumable: boolean; chunkSize?: number }
       | undefined;
+
     expect(opts?.resumable).toBe(true);
     expect(opts?.chunkSize).toBeUndefined();
     expect(result.size).toBe(5);
@@ -338,9 +382,11 @@ describe("gcs adapter", () => {
     await adapter.upload("a.txt", "hello", {
       multipart: { partSize: 1024 * 1024 },
     });
+
     const opts = (createWriteStreamMock.mock.calls as unknown[][])[0]?.[0] as
       | { resumable: boolean; chunkSize?: number }
       | undefined;
+
     expect(opts?.resumable).toBe(true);
     expect(opts?.chunkSize).toBe(1024 * 1024);
   });
@@ -383,26 +429,14 @@ describe("gcs adapter", () => {
   });
 
   describe("upload abort", () => {
-    // A write stream that accepts nothing until destroyed, like an upload
-    // request still in flight.
-    const stalledStream = () => {
-      const stream = new Writable({
-        write() {
-          // never completes
-        },
-      });
-      createWriteStreamMock.mockImplementationOnce(
-        () => stream as unknown as PassThrough
-      );
-      return stream;
-    };
-
     test("aborting a buffered upload destroys the write stream and rejects as aborted", async () => {
       const stalled = stalledStream();
       const controller = new AbortController();
+
       const pending = gcs({ bucket: "uploads" }).upload("a.txt", "hello", {
         signal: controller.signal,
       });
+
       await Bun.sleep(5);
       controller.abort(new Error("stop"));
       await expect(pending).rejects.toMatchObject({
@@ -417,6 +451,7 @@ describe("gcs adapter", () => {
     test("aborting a streamed upload cancels the source body", async () => {
       const stalled = stalledStream();
       let cancelled: unknown;
+
       const body = new ReadableStream<Uint8Array>({
         cancel(reason) {
           cancelled = reason;
@@ -425,10 +460,13 @@ describe("gcs adapter", () => {
           controller.enqueue(new Uint8Array([1]));
         },
       });
+
       const controller = new AbortController();
+
       const pending = gcs({ bucket: "uploads" }).upload("s.bin", body, {
         signal: controller.signal,
       });
+
       await Bun.sleep(5);
       controller.abort(new Error("stop"));
       await expect(pending).rejects.toMatchObject({ aborted: true });
@@ -474,16 +512,20 @@ describe("gcs adapter", () => {
     const reader = got.stream().getReader();
     expect(createReadStreamMock).toHaveBeenCalledTimes(1);
     let total = 0;
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
       const { value, done } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         total += value.byteLength;
       }
     }
+
     expect(total).toBe(5);
   });
 
@@ -491,10 +533,12 @@ describe("gcs adapter", () => {
     downloadMock.mockImplementationOnce(
       (opts?: { start?: number; end?: number }) => {
         const full = Buffer.from("hello");
+
         const slice = full.subarray(
           opts?.start ?? 0,
           opts?.end === undefined ? undefined : opts.end + 1
         );
+
         return Promise.resolve([slice] as [Buffer]);
       }
     );
@@ -507,10 +551,12 @@ describe("gcs adapter", () => {
 
   test("open-ended range streams from start and sizes via metadata", async () => {
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const got = await files.download("a.txt", {
       as: "stream",
       range: { start: 2 },
     });
+
     // metadata size is 5, so bytes 2..EOF is 3 bytes.
     expect(got.size).toBe(3);
     got.stream().getReader();
@@ -562,9 +608,11 @@ describe("gcs adapter", () => {
     await files.delete("a.txt");
     expect(deleteMock).toHaveBeenCalledTimes(1);
     const [fileCall] = bucketFileMock.mock.calls;
+
     if (!fileCall) {
       throw new Error("expected bucket.file to have been called");
     }
+
     expect(fileCall[0]).toBe("a.txt");
   });
 
@@ -582,15 +630,18 @@ describe("gcs adapter", () => {
     const out = await files.list({ cursor: "tok-1", limit: 10, prefix: "a/" });
     expect(out.items.map((i) => i.key)).toEqual(["a/1.txt", "a/2.txt"]);
     const [getFilesCall] = getFilesMock.mock.calls;
+
     if (!getFilesCall) {
       throw new Error("expected getFiles to have been called");
     }
+
     const opts = getFilesCall[0] as {
       autoPaginate: boolean;
       prefix: string;
       maxResults: number;
       pageToken: string;
     };
+
     expect(opts.autoPaginate).toBe(false);
     expect(opts.prefix).toBe("a/");
     expect(opts.maxResults).toBe(10);
@@ -610,9 +661,11 @@ describe("gcs adapter", () => {
     expect(out.items.map((i) => i.key)).toEqual(["a/1.txt"]);
     expect(out.prefixes).toEqual(["a/b/", "a/c/"]);
     const call = getFilesMock.mock.calls.at(-1);
+
     if (!call) {
       throw new Error("expected getFiles to have been called");
     }
+
     expect((call[0] as { delimiter?: string }).delimiter).toBe("/");
   });
 
@@ -642,6 +695,7 @@ describe("gcs adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     expect(getSignedUrlMock).not.toHaveBeenCalled();
   });
@@ -653,15 +707,18 @@ describe("gcs adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     expect(getSignedUrlMock).not.toHaveBeenCalled();
     const before = Date.now();
     const url = await files.url("a.txt", { expiresIn: 60 });
     expect(url).toBe("https://signed.example.com/read?v=v4");
     const [signCall] = getSignedUrlMock.mock.calls;
+
     if (!signCall) {
       throw new Error("expected getSignedUrl to have been called");
     }
+
     const { expires } = signCall[0] as { expires: number };
     expect(expires).toBeLessThanOrEqual(before + 60_000 + 5000);
   });
@@ -671,6 +728,7 @@ describe("gcs adapter", () => {
       bucket: "uploads",
       publicBaseUrl: "https://cdn.example.com/",
     });
+
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
   });
 
@@ -679,14 +737,17 @@ describe("gcs adapter", () => {
     const url = await files.url("a.txt");
     expect(url).toBe("https://signed.example.com/read?v=v4");
     const [signCall] = getSignedUrlMock.mock.calls;
+
     if (!signCall) {
       throw new Error("expected getSignedUrl to have been called");
     }
+
     const opts = signCall[0] as {
       action: string;
       version: string;
       expires: number;
     };
+
     expect(opts.action).toBe("read");
     expect(opts.version).toBe("v4");
     // expires is ms-since-epoch in the future.
@@ -698,9 +759,11 @@ describe("gcs adapter", () => {
     const before = Date.now();
     await adapter.url("a.txt", { expiresIn: 60 });
     const [signCall] = getSignedUrlMock.mock.calls;
+
     if (!signCall) {
       throw new Error("expected getSignedUrl to have been called");
     }
+
     const { expires } = signCall[0] as { expires: number };
     // Roughly before + 60s, with a small slack for test execution time.
     expect(expires).toBeGreaterThanOrEqual(before + 60_000 - 1000);
@@ -714,14 +777,18 @@ describe("gcs adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     const url = await files.url("a.txt", {
       responseContentDisposition: "attachment",
     });
+
     expect(url).toContain("https://signed.example.com/read");
     const [signCall] = getSignedUrlMock.mock.calls;
+
     if (!signCall) {
       throw new Error("expected getSignedUrl to have been called");
     }
+
     const opts = signCall[0] as { responseDisposition: string };
     expect(opts.responseDisposition).toBe("attachment");
   });
@@ -733,43 +800,55 @@ describe("gcs adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     const url = await files.url("a.pdf", {
       responseContentType: "application/pdf",
     });
+
     expect(url).toContain("https://signed.example.com/read");
     const [signCall] = getSignedUrlMock.mock.calls;
+
     if (!signCall) {
       throw new Error("expected getSignedUrl to have been called");
     }
+
     const opts = signCall[0] as {
       responseDisposition?: string;
       responseType: string;
     };
+
     expect(opts.responseType).toBe("application/pdf");
     expect(opts.responseDisposition).toBeUndefined();
   });
 
   test("signedUploadUrl without maxSize returns a PUT URL", async () => {
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const out = await files.signedUploadUrl("a.txt", {
       contentType: "image/png",
       expiresIn: 60,
     });
+
     expect(out.method).toBe("PUT");
+
     if (out.method !== "PUT") {
       throw new Error("expected PUT");
     }
+
     expect(out.url).toContain("https://signed.example.com/write");
     expect(out.headers).toEqual({ "Content-Type": "image/png" });
     const [signCall] = getSignedUrlMock.mock.calls;
+
     if (!signCall) {
       throw new Error("expected getSignedUrl to have been called");
     }
+
     const opts = signCall[0] as {
       action: string;
       version: string;
       contentType: string;
     };
+
     expect(opts.action).toBe("write");
     expect(opts.version).toBe("v4");
     expect(opts.contentType).toBe("image/png");
@@ -777,27 +856,34 @@ describe("gcs adapter", () => {
 
   test("signedUploadUrl with maxSize returns a POST policy with content-length-range", async () => {
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const out = await files.signedUploadUrl("a.txt", {
       contentType: "image/png",
       expiresIn: 60,
       maxSize: 5_000_000,
     });
+
     expect(out.method).toBe("POST");
+
     if (out.method !== "POST") {
       throw new Error("expected POST");
     }
+
     expect(out.url).toBe("https://gcs.example.com/policy");
     expect(out.fields.policy).toBe("abc");
     const [policyCall] = generateSignedPostPolicyV4Mock.mock.calls;
+
     if (!policyCall) {
       throw new Error(
         "expected generateSignedPostPolicyV4 to have been called"
       );
     }
+
     const opts = policyCall[0] as {
       conditions: unknown[][];
       fields?: Record<string, string>;
     };
+
     // Default minSize is 1 — we explicitly choose 1 over 0 so empty
     // uploads (a common silent-bug pattern) don't slip through.
     expect(opts.conditions[0]).toEqual(["content-length-range", 1, 5_000_000]);
@@ -816,11 +902,13 @@ describe("gcs adapter", () => {
       message: expect.stringContaining("gcs: `minSize`"),
     });
     expect(getSignedUrlMock).not.toHaveBeenCalled();
+
     // `minSize: 0` asks for nothing, so the PUT is still signed.
     const out = await files.signedUploadUrl("a.txt", {
       expiresIn: 60,
       minSize: 0,
     });
+
     expect(out.method).toBe("PUT");
   });
 
@@ -832,11 +920,13 @@ describe("gcs adapter", () => {
       minSize: 0,
     });
     const [policyCall] = generateSignedPostPolicyV4Mock.mock.calls;
+
     if (!policyCall) {
       throw new Error(
         "expected generateSignedPostPolicyV4 to have been called"
       );
     }
+
     const opts = policyCall[0] as { conditions: unknown[][] };
     expect(opts.conditions[0]).toEqual(["content-length-range", 0, 1000]);
   });
@@ -868,7 +958,9 @@ describe("gcs adapter", () => {
       adapter: gcs({ bucket: "uploads" }),
       retries: 2,
     });
+
     const tooLong = 604_801;
+
     for (const call of [
       () => files.url("a.txt", { expiresIn: tooLong }),
       () => files.signedUploadUrl("a.txt", { expiresIn: tooLong }),
@@ -884,6 +976,7 @@ describe("gcs adapter", () => {
         message: expect.stringMatching(/within 604800 seconds \(7 days\)/u),
       });
     }
+
     expect(getSignedUrlMock).not.toHaveBeenCalled();
     expect(generateSignedPostPolicyV4Mock).not.toHaveBeenCalled();
     // Exactly 7 days is still signed.
@@ -912,6 +1005,7 @@ describe("gcs adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     expect(files.capabilities.signedUrl.supported).toBe(true);
   });
@@ -927,6 +1021,7 @@ describe("gcs adapter", () => {
       const err = mapGCSError(
         Object.assign(new Error("denied"), { code: 403 })
       );
+
       expect(err.code).toBe("Unauthorized");
     });
 
@@ -939,6 +1034,7 @@ describe("gcs adapter", () => {
       const err = mapGCSError(
         Object.assign(new Error("conflict"), { code: 409 })
       );
+
       expect(err.code).toBe("Conflict");
     });
 
@@ -946,6 +1042,7 @@ describe("gcs adapter", () => {
       const err = mapGCSError(
         Object.assign(new Error("precondition"), { code: 412 })
       );
+
       expect(err.code).toBe("Conflict");
     });
 
@@ -958,6 +1055,7 @@ describe("gcs adapter", () => {
       const err = mapGCSError(
         Object.assign(new Error("boom"), { code: "ENOTFOUND" })
       );
+
       expect(err.code).toBe("Provider");
       expect(err.message).toBe("boom");
     });
@@ -966,6 +1064,7 @@ describe("gcs adapter", () => {
       const err = mapGCSError(
         Object.assign(new Error("missing"), { status: 404 })
       );
+
       expect(err.code).toBe("NotFound");
     });
 
@@ -974,6 +1073,7 @@ describe("gcs adapter", () => {
         Promise.reject(Object.assign(new Error("not here"), { code: 404 }))
       );
       const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
       try {
         await files.download("a.txt");
         throw new Error("should have thrown");
@@ -989,9 +1089,11 @@ describe("gcs adapter", () => {
         queueMicrotask(() =>
           stream.destroy(Object.assign(new Error("denied"), { code: 403 }))
         );
+
         return stream;
       });
       const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
       try {
         await files.upload("a.txt", "x");
         throw new Error("should have thrown");
@@ -1007,6 +1109,7 @@ describe("gcs adapter", () => {
       const original = new FilesError("Conflict", "already there", {
         original: true,
       });
+
       const out = mapGCSError(original);
       expect(out).toBe(original);
       expect(out.code).toBe("Conflict");
@@ -1018,6 +1121,7 @@ describe("gcs adapter", () => {
         Promise.reject(Object.assign(new Error("nope"), { code: 404 }))
       );
       const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
       try {
         await files.copy("a.txt", "b.txt");
         throw new Error("should have thrown");
@@ -1032,6 +1136,7 @@ describe("gcs adapter", () => {
         Promise.reject(Object.assign(new Error("denied"), { code: 403 }))
       );
       const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
       try {
         await files.delete("a.txt");
         throw new Error("should have thrown");
@@ -1046,6 +1151,7 @@ describe("gcs adapter", () => {
         Promise.reject(Object.assign(new Error("missing"), { code: 404 }))
       );
       const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
       try {
         await files.head("a.txt");
         throw new Error("should have thrown");
@@ -1060,6 +1166,7 @@ describe("gcs adapter", () => {
         Promise.reject(Object.assign(new Error("boom"), { code: 500 }))
       );
       const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
       try {
         await files.list();
         throw new Error("should have thrown");
@@ -1084,6 +1191,7 @@ describe("gcs adapter", () => {
         Promise.reject(Object.assign(new Error("denied"), { code: 403 }))
       );
       const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
       try {
         await files.signedUploadUrl("a.txt", { expiresIn: 60 });
         throw new Error("should have thrown");
@@ -1098,6 +1206,7 @@ describe("gcs adapter", () => {
         Promise.reject(Object.assign(new Error("oops"), { code: 500 }))
       );
       const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
       try {
         await files.signedUploadUrl("a.txt", {
           expiresIn: 60,
@@ -1134,9 +1243,11 @@ describe("gcs adapter", () => {
 
     test("upload of a Blob preserves the blob's contentType when the caller doesn't override it", async () => {
       const adapter = gcs({ bucket: "uploads" });
+
       const blob = new Blob([new Uint8Array([0xff, 0xd8, 0xff])], {
         type: "image/jpeg",
       });
+
       const result = await adapter.upload("photo.jpg", blob);
       expect(result.size).toBe(3);
       expect(result.contentType).toBe("image/jpeg");
@@ -1146,13 +1257,23 @@ describe("gcs adapter", () => {
     test("upload of a Blob lets the explicit contentType override the blob's type", async () => {
       const adapter = gcs({ bucket: "uploads" });
       const blob = new Blob(["hello"], { type: "text/plain" });
+
       const result = await adapter.upload("a.bin", blob, {
         contentType: "application/octet-stream",
       });
+
       expect(result.contentType).toBe("application/octet-stream");
     });
   });
 });
+
+const metaJson = () =>
+  Response.json({
+    contentType: "application/octet-stream",
+    etag: "final-etag",
+    size: "12",
+    updated: STABLE_UPDATED,
+  });
 
 describe("gcs resumable uploads", () => {
   const CHUNK = 256 * 1024;
@@ -1165,17 +1286,10 @@ describe("gcs resumable uploads", () => {
     restoreFetch = () => {
       globalThis.fetch = original;
     };
+
     globalThis.fetch = ((url: string, init: RequestInit = {}) =>
       Promise.resolve(handler(url, init))) as unknown as typeof fetch;
   };
-
-  const metaJson = () =>
-    Response.json({
-      contentType: "application/octet-stream",
-      etag: "final-etag",
-      size: "12",
-      updated: STABLE_UPDATED,
-    });
 
   afterEach(() => {
     restoreFetch?.();
@@ -1186,7 +1300,9 @@ describe("gcs resumable uploads", () => {
     installFetch((_url, init) => {
       const range =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       ranges.push(range);
+
       // Final chunk carries a concrete total; interim chunks end in `/*`.
       return range.endsWith("/*")
         ? new Response(null, {
@@ -1197,10 +1313,12 @@ describe("gcs resumable uploads", () => {
     });
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
     const control = new UploadControl();
+
     const result = await files.upload("big.bin", new Uint8Array(CHUNK + 12), {
       control,
       multipart: { partSize: CHUNK },
     });
+
     expect(result.etag).toBe("final-etag");
     expect(control.status).toBe("completed");
     expect(createResumableUploadMock).toHaveBeenCalledTimes(1);
@@ -1213,6 +1331,7 @@ describe("gcs resumable uploads", () => {
     installFetch((_url, init) => {
       const range =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       if (range === "bytes */*") {
         // Status probe — server already has the first chunk.
         return new Response(null, {
@@ -1220,20 +1339,25 @@ describe("gcs resumable uploads", () => {
           status: 308,
         });
       }
+
       sent.push(range);
+
       return metaJson();
     });
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const token: ResumableUploadSession = {
       bucket: "uploads",
       key: "big.bin",
       provider: "gcs",
       uri: "https://storage.googleapis.com/upload/storage/v1/b/uploads/o?upload_id=uri1",
     };
+
     const result = await files.upload("big.bin", new Uint8Array(CHUNK + 12), {
       control: UploadControl.from(token),
       multipart: { partSize: CHUNK },
     });
+
     expect(result.etag).toBe("final-etag");
     expect(createResumableUploadMock).not.toHaveBeenCalled();
     // Only the trailing 12 bytes are re-sent.
@@ -1243,16 +1367,19 @@ describe("gcs resumable uploads", () => {
   test("resuming an already-complete session finalizes without sending", async () => {
     installFetch(() => metaJson());
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const token: ResumableUploadSession = {
       bucket: "uploads",
       key: "done.bin",
       provider: "gcs",
       uri: "https://storage.googleapis.com/upload/storage/v1/b/uploads/o?upload_id=uri1",
     };
+
     const result = await files.upload("done.bin", new Uint8Array(CHUNK + 12), {
       control: UploadControl.from(token),
       multipart: { partSize: CHUNK },
     });
+
     expect(result.size).toBe(12);
   });
 
@@ -1261,6 +1388,7 @@ describe("gcs resumable uploads", () => {
     installFetch((_url, init) => {
       lastRange =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       return metaJson();
     });
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
@@ -1272,12 +1400,15 @@ describe("gcs resumable uploads", () => {
     const methods: string[] = [];
     installFetch((_url, init) => {
       methods.push(init.method ?? "GET");
+
       const range = (init.headers as Record<string, string> | undefined)?.[
         "Content-Range"
       ];
+
       if (init.method === "DELETE") {
         return new Response(null, { status: 204 });
       }
+
       return range?.endsWith("/*")
         ? new Response(null, {
             headers: { Range: `bytes=0-${CHUNK - 1}` },
@@ -1288,6 +1419,7 @@ describe("gcs resumable uploads", () => {
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("ab.bin", new Uint8Array(CHUNK * 2 + 5), {
       control,
       multipart: { partSize: CHUNK },
@@ -1297,6 +1429,7 @@ describe("gcs resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(methods).toContain("DELETE");
@@ -1317,6 +1450,7 @@ describe("gcs resumable uploads", () => {
     installFetch((_url, init) => {
       const range =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       return range.endsWith("/*")
         ? new Response(null, { status: 500 })
         : metaJson();
@@ -1342,12 +1476,14 @@ describe("gcs resumable uploads", () => {
   test("a non-308 resume probe throws", async () => {
     installFetch(() => new Response(null, { status: 410 }));
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const token: ResumableUploadSession = {
       bucket: "uploads",
       key: "x.bin",
       provider: "gcs",
       uri: "https://storage.googleapis.com/upload/storage/v1/b/uploads/o?upload_id=uri1",
     };
+
     await expect(
       files.upload("x.bin", new Uint8Array(CHUNK + 12), {
         control: UploadControl.from(token),
@@ -1360,12 +1496,14 @@ describe("gcs resumable uploads", () => {
   test("a session token with an empty uri is rejected", async () => {
     installFetch(() => metaJson());
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const token: ResumableUploadSession = {
       bucket: "uploads",
       key: "x.bin",
       provider: "gcs",
       uri: "",
     };
+
     await expect(
       files.upload("x.bin", new Uint8Array(12), {
         control: UploadControl.from(token),
@@ -1377,12 +1515,14 @@ describe("gcs resumable uploads", () => {
   test("a session token with an untrusted uri is rejected", async () => {
     installFetch(() => metaJson());
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const token: ResumableUploadSession = {
       bucket: "uploads",
       key: "x.bin",
       provider: "gcs",
       uri: "https://attacker.example/upload",
     };
+
     await expect(
       files.upload("x.bin", new Uint8Array(12), {
         control: UploadControl.from(token),
@@ -1395,6 +1535,7 @@ describe("gcs resumable uploads", () => {
     installFetch((_url, init) => {
       const range =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       // Probe reports the whole 12 bytes are present, so no chunk is sent and
       // the session was never finalized.
       return range === "bytes */*"
@@ -1402,12 +1543,14 @@ describe("gcs resumable uploads", () => {
         : metaJson();
     });
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const token: ResumableUploadSession = {
       bucket: "uploads",
       key: "x.bin",
       provider: "gcs",
       uri: "https://storage.googleapis.com/upload/storage/v1/b/uploads/o?upload_id=uri1",
     };
+
     await expect(
       files.upload("x.bin", new Uint8Array(12), {
         control: UploadControl.from(token),
@@ -1418,6 +1561,7 @@ describe("gcs resumable uploads", () => {
 
   test("resuming a non-gcs token throws", async () => {
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const token = {
       bucket: "uploads",
       key: "x.bin",
@@ -1425,6 +1569,7 @@ describe("gcs resumable uploads", () => {
       provider: "s3",
       uploadId: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -1435,12 +1580,14 @@ describe("gcs resumable uploads", () => {
 
   test("resuming a mismatched bucket/key throws", async () => {
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
     const token: ResumableUploadSession = {
       bucket: "uploads",
       key: "other.bin",
       provider: "gcs",
       uri: "u",
     };
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({

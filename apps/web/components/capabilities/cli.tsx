@@ -12,11 +12,13 @@ import { interpolate, useSceneFrame } from "./use-scene-frame";
 const COMMAND = "files --provider s3 list --prefix reports/";
 
 const OUTPUT_OPEN = '{"items":[';
+
 const OUTPUT_ITEMS = [
   '{"key":"reports/q1.pdf","size":184320,…}',
   '{"key":"reports/q2.pdf","size":201618,…}',
   '{"key":"reports/q3.pdf","size":176244,…}',
 ];
+
 const OUTPUT_CLOSE = "]}";
 
 const TYPE_END = 30;
@@ -31,9 +33,11 @@ const Cursor = () => (
 
 export const Cli = () => {
   const { frame, ref } = useSceneFrame(TOTAL);
+
   const typed = Math.round(
     interpolate(frame, [0, TYPE_END], [0, COMMAND.length])
   );
+
   const typing = frame < TYPE_END;
 
   return (
@@ -57,6 +61,7 @@ export const Cli = () => {
           {OUTPUT_OPEN}
           {OUTPUT_ITEMS.map((item, i) => {
             const appearAt = OUTPUT_START + i * OUTPUT_STEP;
+
             return (
               <span
                 key={item}

@@ -57,6 +57,7 @@ export type VultrAdapter = Adapter<S3Client>;
 
 export const vultr = (opts: VultrAdapterOptions): VultrAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("VULTR_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("VULTR_SECRET_ACCESS_KEY");
 
@@ -66,6 +67,7 @@ export const vultr = (opts: VultrAdapterOptions): VultrAdapter => {
       'vultr adapter: missing region. Pass `region` (e.g. "ewr1").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

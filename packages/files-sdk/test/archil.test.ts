@@ -14,6 +14,7 @@ describe("archil adapter", () => {
       region: "aws-us-east-1",
       ...creds,
     });
+
     expect(adapter.name).toBe("archil");
     expect(adapter.diskId).toBe("dsk-abc");
     const client = adapter.raw as S3Client;
@@ -30,6 +31,7 @@ describe("archil adapter", () => {
       region: "gcp-us-central1",
       ...creds,
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("s3.blue.us-central1.gcp.prod.archil.com");
@@ -43,6 +45,7 @@ describe("archil adapter", () => {
       region: "aws-us-east-1",
       ...creds,
     });
+
     expect(adapter.branch).toBe("feature-x");
     expect(adapter.diskId).toBe("dsk-abc");
     const url = new URL(await adapter.url("data.json"));
@@ -56,6 +59,7 @@ describe("archil adapter", () => {
       region: "aws-us-east-1",
       ...creds,
     });
+
     const url = new URL(await adapter.url("data.json"));
     expect(url.searchParams.get("X-Amz-Expires")).toBe("600");
   });
@@ -73,6 +77,7 @@ describe("archil adapter", () => {
       region: "aws-us-east-1",
       ...creds,
     });
+
     expect(adapter.disk).toBeUndefined();
   });
 
@@ -103,6 +108,7 @@ describe("archil adapter", () => {
     const oldSecret = process.env.ARCHIL_S3_SECRET_ACCESS_KEY;
     delete process.env.ARCHIL_S3_ACCESS_KEY_ID;
     delete process.env.ARCHIL_S3_SECRET_ACCESS_KEY;
+
     try {
       expect(() =>
         archil({ bucket: "dsk-abc", region: "aws-us-east-1" })
@@ -113,6 +119,7 @@ describe("archil adapter", () => {
       } else {
         process.env.ARCHIL_S3_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret === undefined) {
         delete process.env.ARCHIL_S3_SECRET_ACCESS_KEY;
       } else {

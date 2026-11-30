@@ -36,6 +36,7 @@ export interface DedupOptions {
 
 /** Prefix for every field this plugin stashes in a pointer's metadata. */
 const META_PREFIX = "fsdedup_";
+
 const META = {
   /** The content hash a pointer resolves to (also the "ours" marker). */
   ref: `${META_PREFIX}ref`,
@@ -45,6 +46,7 @@ const META = {
 
 const RADIX = 10;
 const HEX_WIDTH = 2;
+
 /** A pointer carries no bytes of its own — the content lives in the blob. */
 const EMPTY = new Uint8Array(0);
 
@@ -55,12 +57,14 @@ const EMPTY = new Uint8Array(0);
  */
 const normalizeDir = (prefix: string): string => {
   const normalized = prefix.replaceAll(/^\/+|(?<!\/)\/+$/gu, "");
+
   if (normalized.length === 0) {
     throw new FilesError(
       "Invalid",
       "dedup: prefix must not be empty or all slashes"
     );
   }
+
   return normalized;
 };
 
@@ -73,10 +77,13 @@ const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
     "SHA-256",
     bytes as Uint8Array<ArrayBuffer>
   );
+
   let hex = "";
+
   for (const byte of new Uint8Array(digest)) {
     hex += byte.toString(16).padStart(HEX_WIDTH, "0");
   }
+
   return hex;
 };
 
@@ -85,11 +92,13 @@ const stripInternalMeta = (
   metadata: Record<string, string>
 ): Record<string, string> | undefined => {
   const out: Record<string, string> = {};
+
   for (const [key, value] of Object.entries(metadata)) {
     if (!key.startsWith(META_PREFIX)) {
       out[key] = value;
     }
   }
+
   return Object.keys(out).length > 0 ? out : undefined;
 };
 
@@ -140,6 +149,55 @@ const NO_CONDITIONAL: AdapterCapabilities["conditional"] = {
   multipart: { create: false, replace: false },
   replace: false,
 };
+
+/**
+ * Re-report a pointer's logical (content) size and content-hash `etag`, and
+ * hide the internal metadata fields, without fetching the blob — what `head`
+ * and `list` return. Objects this plugin didn't write (no marker) pass
+ * through, as does a `list()` item with no metadata at all (S3 and the
+ * S3-compatibles don't return it from a listing), which can't be told apart
+ * from a plain object.
+ */
+const logical = (file: FileInfo): FileInfo => {
+  const ref = file.metadata?.[META.ref];
+
+  if (ref === undefined) {
+    return file;
+  }
+
+  const size = Number.parseInt(file.metadata?.[META.size] ?? "", RADIX);
+
+  return {
+    contentType: file.contentType,
+    etag: ref,
+    key: file.key,
+    lastModified: file.lastModified,
+    metadata: stripInternalMeta(file.metadata ?? {}),
+    size: Number.isNaN(size) ? file.size : size,
+  };
+};
+
+/** Build the caller-facing {@link StoredFile} for a followed pointer. */
+const rewrap = (
+  key: string,
+  ref: string,
+  pointer: FileInfo,
+  blob: StoredFile
+): StoredFile =>
+  createStoredFile(
+    {
+      contentType: pointer.contentType,
+      // The content hash, not the pointer's own (always-empty-body) ETag.
+      etag: ref,
+      key,
+      lastModified: pointer.lastModified,
+      metadata: stripInternalMeta(pointer.metadata ?? {}),
+      // The blob's size is the content length (the range length for a ranged
+      // read); the pointer's own size is always 0.
+      size: blob.size,
+    },
+    { factory: () => blob.stream(), kind: "stream" }
+  );
 
 /**
  * Content-address object bodies so identical content is stored only once. On
@@ -221,9 +279,11 @@ const NO_CONDITIONAL: AdapterCapabilities["conditional"] = {
 export const dedup = (options: DedupOptions = {}): FilesPlugin => {
   const store = normalizeDir(options.prefix ?? ".dedup");
   const blobKeyOf = (hash: string): string => `${store}/${hash}`;
+
   /** Whether a key lives in the blob store — those bypass de-duplication. */
   const isStoreKey = (key: string): boolean =>
     key === store || key.startsWith(`${store}/`);
+
   /**
    * Whether a write to `key` would land in the blob store, however it's
    * spelled (`/.dedup//x`, `a/../.dedup/x`, `.DEDUP/x` on a case-insensitive
@@ -232,28 +292,6 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
    * caller overwrite a blob.
    */
   const targetsStore = (key: string): boolean => resolvesUnder(key, store);
-
-  /** Build the caller-facing {@link StoredFile} for a followed pointer. */
-  const rewrap = (
-    key: string,
-    ref: string,
-    pointer: FileInfo,
-    blob: StoredFile
-  ): StoredFile =>
-    createStoredFile(
-      {
-        contentType: pointer.contentType,
-        // The content hash, not the pointer's own (always-empty-body) ETag.
-        etag: ref,
-        key,
-        lastModified: pointer.lastModified,
-        metadata: stripInternalMeta(pointer.metadata ?? {}),
-        // The blob's size is the content length (the range length for a ranged
-        // read); the pointer's own size is always 0.
-        size: blob.size,
-      },
-      { factory: () => blob.stream(), kind: "stream" }
-    );
 
   const download = async (
     op: Extract<FilesOperation, { kind: "download" }>,
@@ -267,54 +305,39 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
         kind: "head",
         options: op.options,
       });
+
       const ref = pointer.metadata?.[META.ref];
+
       if (ref === undefined) {
         return next(op);
       }
+
       const blob = await next({
         key: blobKeyOf(ref),
         kind: "download",
         options: op.options,
       });
+
       return rewrap(op.key, ref, pointer, blob);
     }
+
     const pointer = await next(op);
     const ref = pointer.metadata?.[META.ref];
+
     // No marker → an object we didn't write; hand it straight back.
     if (ref === undefined) {
       return pointer;
     }
+
     await discardBody(pointer);
+
     const blob = await next({
       key: blobKeyOf(ref),
       kind: "download",
       options: op.options,
     });
-    return rewrap(op.key, ref, pointer, blob);
-  };
 
-  /**
-   * Re-report a pointer's logical (content) size and content-hash `etag`, and
-   * hide the internal metadata fields, without fetching the blob — what `head`
-   * and `list` return. Objects this plugin didn't write (no marker) pass
-   * through, as does a `list()` item with no metadata at all (S3 and the
-   * S3-compatibles don't return it from a listing), which can't be told apart
-   * from a plain object.
-   */
-  const logical = (file: FileInfo): FileInfo => {
-    const ref = file.metadata?.[META.ref];
-    if (ref === undefined) {
-      return file;
-    }
-    const size = Number.parseInt(file.metadata?.[META.size] ?? "", RADIX);
-    return {
-      contentType: file.contentType,
-      etag: ref,
-      key: file.key,
-      lastModified: file.lastModified,
-      metadata: stripInternalMeta(file.metadata ?? {}),
-      size: Number.isNaN(size) ? file.size : size,
-    };
+    return rewrap(op.key, ref, pointer, blob);
   };
 
   /**
@@ -328,19 +351,24 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
     listOptions: ListOptions | undefined
   ): ListResult => {
     const requested = listOptions?.prefix;
+
     if (
       requested !== undefined &&
       (requested === store || requested.startsWith(`${store}/`))
     ) {
       return result;
     }
+
     const marker = `${store}/`;
+
     const items = result.items.flatMap((file) =>
       file.key.startsWith(marker) ? [] : [logical(file)]
     );
+
     const prefixes = result.prefixes?.filter(
       (entry) => !entry.startsWith(marker)
     );
+
     return {
       items,
       ...(result.cursor !== undefined && { cursor: result.cursor }),
@@ -353,12 +381,15 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
     next: PluginNext
   ): Promise<UploadResult> => {
     const normalized = await normalizeBody(op.body, op.options?.contentType);
+
     const bytes =
       normalized.data instanceof Uint8Array
         ? normalized.data
         : await collectStream(normalized.data);
+
     const hash = await sha256Hex(bytes);
     const blobKey = blobKeyOf(hash);
+
     // Store the content once: skip the byte upload when this hash is already
     // stored (an `exists` probe — re-routed cross-kind, which works in single
     // and bulk calls alike). The metadata describing the logical object rides
@@ -377,18 +408,21 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
         },
       });
     }
+
     // The logical key becomes a pointer: an empty object whose metadata carries
     // the hash and the content length. Progress reporting, multipart, and a
     // resumable `control` all belong to the blob write above — an
     // `UploadControl` drives exactly one upload, so forwarding it here would
     // throw after the blob landed — so they're dropped from this one.
     const uploadOptions: Omit<UploadOptions, "condition"> = op.options ?? {};
+
     const {
       control: _control,
       multipart: _multipart,
       onProgress: _onProgress,
       ...pointerOptions
     } = uploadOptions;
+
     const result = await next({
       ...op,
       body: EMPTY,
@@ -402,6 +436,7 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
         },
       },
     });
+
     return {
       ...result,
       contentType: normalized.contentType,
@@ -431,6 +466,7 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
         "a pointer's ETag never reflects its content, so no native compare-and-set can guard it"
       );
     }
+
     // Blobs are written only by the plugin itself (through `next`, which this
     // wrap never sees). A caller write into the store could replace the
     // content every pointer to that hash resolves to, so it's refused.
@@ -440,46 +476,56 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
     ) {
       rejectStoreWrite(op.kind, op.key);
     }
+
     if ((op.kind === "copy" || op.kind === "move") && targetsStore(op.to)) {
       rejectStoreWrite(op.kind, op.to);
     }
+
     // A move out of the store deletes the blob, breaking every pointer to it
     // at once. (A plain `delete` of a blob stays allowed: it's how a sweep
     // reclaims unreferenced content.)
     if (op.kind === "move" && targetsStore(op.from)) {
       rejectStoreMove(op.from);
     }
+
     // Direct reads of the blob store bypass the plugin: blobs are read
     // verbatim, never treated as pointers. Deleting a blob is allowed (it's how
     // a sweep reclaims unreferenced content).
     if ("key" in op && isStoreKey(op.key)) {
       return next(op);
     }
+
     switch (op.kind) {
       case "upload": {
         return upload(op, next);
       }
+
       case "download": {
         return download(op, next);
       }
+
       case "head": {
         return logical(await next(op));
       }
+
       case "list": {
         return hideBlobs(await next(op), op.options);
       }
+
       case "url": {
         throw new FilesError(
           "Unsupported",
           "dedup: url() would return a link to the pointer (an empty placeholder), not the content; download through the Files instance instead"
         );
       }
+
       case "signedUploadUrl": {
         throw new FilesError(
           "Unsupported",
           "dedup: signedUploadUrl() bypasses content-addressing (the client writes directly, never through the plugin); upload through the Files instance instead"
         );
       }
+
       // copy / move relocate the pointer (sharing the blob); delete drops it;
       // exists reports the pointer — all pass straight through.
       default: {
@@ -515,10 +561,13 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
       if (isStoreKey(event.key)) {
         return null;
       }
+
       if (isNumber(event.size) && event.size > 0) {
         return event;
       }
+
       const { etag: _pointerEtag, size: _pointerSize, ...rest } = event;
+
       return rest;
     },
     extend: (files) => {
@@ -526,6 +575,7 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
       // and list prefixes inside it, so a client can't list, read, delete, or
       // move another user's content by its hash.
       reserveKeyPrefix(files, "dedup", store);
+
       return {};
     },
     name: "dedup",

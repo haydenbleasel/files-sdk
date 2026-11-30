@@ -33,6 +33,7 @@ const contentLength = (header: string | null): number | undefined =>
 /** An HTTP date (`Last-Modified`) as epoch milliseconds, like `FileInfo`. */
 const httpDate = (header: string | null): number | undefined => {
   const ms = header ? Date.parse(header) : Number.NaN;
+
   return Number.isNaN(ms) ? undefined : ms;
 };
 
@@ -40,8 +41,10 @@ const decodeMeta = (header: string | null): MetaHeader => {
   if (!header) {
     return {};
   }
+
   try {
     const bytes = Uint8Array.from(atob(header), (c) => c.codePointAt(0) ?? 0);
+
     // SAFETY: `X-Files-Meta` is minted by the gateway's download handler
     // (`encodeMeta`) as the base64 JSON of exactly these optional fields; a
     // garbled or foreign header fails to decode and falls to the catch below.
@@ -56,6 +59,7 @@ export const decodeDownload = (
   fallbackKey: string
 ): StoredFile => {
   const meta = decodeMeta(res.headers.get("x-files-meta"));
+
   // The gateway's own `size` wins on a full download: compression middleware
   // between it and the browser drops or rewrites `Content-Length`. A 206 is a
   // slice, whose size is its own length, and a redirected download has no
@@ -64,7 +68,9 @@ export const decodeDownload = (
     (res.status === 206 ? undefined : byteCount(meta.size)) ??
     contentLength(res.headers.get("content-length")) ??
     0;
+
   const { body } = res;
+
   return createStoredFile(
     {
       contentType:

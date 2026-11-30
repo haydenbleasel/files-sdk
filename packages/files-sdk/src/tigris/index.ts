@@ -58,6 +58,7 @@ export type TigrisAdapter = Adapter<S3Client>;
 
 export const tigris = (opts: TigrisAdapterOptions): TigrisAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("TIGRIS_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("TIGRIS_SECRET_ACCESS_KEY");
 

@@ -15,6 +15,7 @@ import { createStoredFile } from "../src/index.js";
 import { FilesError } from "../src/internal/errors.js";
 
 type WriteFn = typeof process.stdout.write;
+
 type ExitFn = typeof process.exit;
 
 interface Capture {
@@ -39,16 +40,19 @@ const capture = (): Capture => {
   const origExitCode = process.exitCode;
   (process.stdout as { write: WriteFn }).write = ((chunk: unknown) => {
     stdout.push(toStr(chunk));
+
     return true;
   }) as WriteFn;
   (process.stderr as { write: WriteFn }).write = ((chunk: unknown) => {
     stderr.push(toStr(chunk));
+
     return true;
   }) as WriteFn;
   (process as { exit: ExitFn }).exit = ((code?: number): never => {
     exits.push(code ?? 0);
     throw new Error(`__exit:${code ?? 0}`);
   }) as ExitFn;
+
   return {
     exits,
     restore() {
@@ -102,6 +106,7 @@ describe("cli/io emit", () => {
     const providerError = Object.assign(new Error("raw provider failure"), {
       requestId: "req-123",
     });
+
     const payload = {
       errors: [
         {
@@ -111,10 +116,13 @@ describe("cli/io emit", () => {
       ],
       results: ["a.txt"],
     };
+
     emit(payload, { json: true, pretty: false, verbose: false });
+
     const parsed = JSON.parse(cap.stdout.join("")) as {
       errors: { key: string; error: Record<string, unknown> }[];
     };
+
     expect(parsed.errors[0]?.error).toEqual({
       aborted: false,
       code: "NotFound",
@@ -169,6 +177,7 @@ describe("cli/io fail", () => {
     for (const code of ["Invalid", "Unsupported", "ReadOnly"] as const) {
       expect(() => fail(new FilesError(code, "x"), out)).toThrow("__exit:2");
     }
+
     expect(cap.exits).toEqual([2, 2, 2]);
   });
 
@@ -183,6 +192,7 @@ describe("cli/io fail", () => {
       code: "ENOENT",
       path: "/nope/missing.txt",
     });
+
     expect(() => fail(enoent, out)).toThrow("__exit:2");
     const payload = JSON.parse(cap.stderr.join(""));
     expect(payload.error.code).toBe("Invalid");
@@ -194,6 +204,7 @@ describe("cli/io fail", () => {
     const eisdir = await fsp
       .readFile(os.tmpdir(), "utf-8")
       .catch((error: unknown) => error);
+
     expect(eisdir).toMatchObject({ code: "EISDIR" });
     expect(eisdir).not.toHaveProperty("path");
     expect(() => fail(eisdir, out)).toThrow("__exit:2");
@@ -239,13 +250,16 @@ describe("cli/io fail", () => {
 
 describe("cli/io readBody", () => {
   const tmpDirs: string[] = [];
+
   const makeTmpFile = async (contents: string): Promise<string> => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-cli-io-"));
     tmpDirs.push(dir);
     const file = path.join(dir, "body.bin");
     await fsp.writeFile(file, contents);
+
     return file;
   };
+
   afterEach(async () => {
     await Promise.all(
       tmpDirs.splice(0).map((d) => fsp.rm(d, { force: true, recursive: true }))
@@ -259,23 +273,29 @@ describe("cli/io readBody", () => {
     expect(size).toBe("hello world".length);
     const reader = (body as ReadableStream<Uint8Array>).getReader();
     const chunks: Uint8Array[] = [];
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
       const r = await reader.read();
+
       if (r.done) {
         break;
       }
+
       if (r.value) {
         chunks.push(r.value);
       }
     }
+
     const total = chunks.reduce((acc, c) => acc + c.byteLength, 0);
     const buf = new Uint8Array(total);
     let off = 0;
+
     for (const c of chunks) {
       buf.set(c, off);
       off += c.byteLength;
     }
+
     expect(new TextDecoder().decode(buf)).toBe("hello world");
   });
 
@@ -295,9 +315,11 @@ describe("cli/io readBody", () => {
     // took whatever code its error mapper gave it (Conflict on fs, Provider
     // elsewhere) instead of the usage error it is.
     const file = await makeTmpFile("x");
+
     const error = await readBody({ file: path.dirname(file) }).catch(
       (error_: unknown) => error_
     );
+
     expect(error).toBeInstanceOf(FilesError);
     expect((error as FilesError).code).toBe("Invalid");
     expect((error as FilesError).message).toMatch(/--file is a directory/u);
@@ -308,8 +330,10 @@ describe("cli/io readBody", () => {
       // chmod is a no-op for root on POSIX and isn't meaningful on Windows.
       return;
     }
+
     const file = await makeTmpFile("secret");
     await fsp.chmod(file, 0o000);
+
     try {
       // A Node system error naming the path is what `fail()` reports as
       // Invalid (exit 2); from inside the upload it read as Unauthorized or
@@ -326,6 +350,7 @@ describe("cli/io readBody", () => {
 
 const makeStoredFile = (text: string) => {
   const bytes = new TextEncoder().encode(text);
+
   return createStoredFile(
     {
       contentType: "text/plain",
@@ -340,11 +365,14 @@ const makeStoredFile = (text: string) => {
 
 describe("cli/io writeBody", () => {
   const tmpDirs: string[] = [];
+
   const makeTmpDir = async (): Promise<string> => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-cli-io-"));
     tmpDirs.push(dir);
+
     return dir;
   };
+
   afterEach(async () => {
     await Promise.all(
       tmpDirs.splice(0).map((d) => fsp.rm(d, { force: true, recursive: true }))
@@ -368,13 +396,16 @@ describe("cli/io writeBody", () => {
           ? chunk
           : Buffer.from(chunk as Uint8Array).toString("utf-8")
       );
+
       return true;
     }) as WriteFn;
+
     try {
       await writeBody(makeStoredFile("piped"), { stdout: true });
     } finally {
       (process.stdout as { write: WriteFn }).write = origWrite;
     }
+
     expect(chunks.join("")).toContain("piped");
   });
 
@@ -398,6 +429,7 @@ describe("cli/io fileInfoToJson", () => {
       },
       { data: new Uint8Array(9), kind: "buffer" }
     );
+
     const json = fileInfoToJson(file);
     expect(json).toEqual({
       contentType: "text/plain",

@@ -15,6 +15,7 @@ describe("readEnv", () => {
 
   test("returns the value of a defined env var", () => {
     process.env.__FILES_SDK_TEST_VAR__ = "hello";
+
     try {
       expect(readEnv("__FILES_SDK_TEST_VAR__")).toBe("hello");
     } finally {

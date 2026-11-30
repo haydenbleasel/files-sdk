@@ -20,12 +20,15 @@ const Example = () => {
     // synchronous phase, so it's gone by the time the upload below resolves.
     const input = event.currentTarget;
     const file = input.files?.[0];
+
     if (!file) {
       return;
     }
+
     const result = await files.upload(`demo/${file.name}`, file, {
       contentType: file.type,
     });
+
     setKey(result.key);
     input.value = "";
   };

@@ -28,6 +28,7 @@ const recorder = (): Recorder => {
     signOpts: undefined,
     urlOpts: undefined,
   };
+
   rec.adapter = {
     // It signs (and binds a disposition), like the S3 family.
     capabilities: { signedUrl: { disposition: true, supported: true } },
@@ -41,6 +42,7 @@ const recorder = (): Recorder => {
     raw: {},
     signedUploadUrl: (key, opts): Promise<SignedUpload> => {
       rec.signOpts = opts;
+
       return Promise.resolve({ method: "PUT", url: `rec://${key}` });
     },
     upload: (key) =>
@@ -53,9 +55,11 @@ const recorder = (): Recorder => {
       }),
     url: (key, opts): Promise<string> => {
       rec.urlOpts = opts;
+
       return Promise.resolve(`rec://${key}`);
     },
   };
+
   return rec;
 };
 
@@ -123,6 +127,7 @@ describe("signedUrlPolicy — url() disposition", () => {
     const { files, rec } = withPolicy({
       disposition: 'attachment; filename="download.bin"',
     });
+
     await files.url("blob");
     expect(rec.urlOpts?.responseContentDisposition).toBe(
       'attachment; filename="download.bin"'
@@ -167,10 +172,12 @@ describe("signedUrlPolicy — url() expiry", () => {
       ...rec.adapter,
       capabilities: { publicUrl: true },
     };
+
     const { files } = withPolicy(
       { disposition: false, maxExpiresIn: 900 },
       rec
     );
+
     await files.url("a");
     expect(rec.urlOpts?.expiresIn).toBeUndefined();
     // An explicit one still can't be honored there, so the core refuses it.
@@ -248,6 +255,7 @@ const declaring = (
 ): Recorder => {
   const rec = recorder();
   rec.adapter = { ...rec.adapter, capabilities };
+
   return rec;
 };
 
@@ -257,6 +265,7 @@ describe("signedUrlPolicy — capabilities", () => {
       publicUrl: true,
       signedUrl: { disposition: true, supported: true },
     });
+
     const { files } = withPolicy({}, rec);
     expect(new Files({ adapter: rec.adapter }).capabilities.publicUrl).toBe(
       true
@@ -276,6 +285,7 @@ describe("signedUrlPolicy — capabilities", () => {
       {},
       declaring({ signedUrl: { disposition: false, supported: true } })
     ).files;
+
     expect(signer.capabilities.signedUrl).toEqual({
       contentType: false,
       disposition: false,
@@ -298,16 +308,21 @@ describe("signedUrlPolicy — capabilities", () => {
       { disposition: false, maxExpiresIn: 900 },
       declaring({ publicUrl: true, signedUrl: { supported: true } })
     ).files;
+
     expect(signing.capabilities.publicUrl).toBe(false);
+
     const permanent = withPolicy(
       { disposition: false, maxExpiresIn: 900 },
       declaring({ publicUrl: true })
     ).files;
+
     expect(permanent.capabilities.publicUrl).toBe(true);
+
     const uncapped = withPolicy(
       { disposition: false },
       declaring({ publicUrl: true, signedUrl: { supported: true } })
     ).files;
+
     expect(uncapped.capabilities.publicUrl).toBe(true);
   });
 
@@ -315,6 +330,7 @@ describe("signedUrlPolicy — capabilities", () => {
     const unbounded = declaring({
       signedUpload: { contentType: true, maxSize: false, supported: true },
     });
+
     expect(
       withPolicy({ maxUploadSize: 1024 }, unbounded).files.capabilities
         .signedUpload
@@ -323,9 +339,11 @@ describe("signedUrlPolicy — capabilities", () => {
       withPolicy({ maxExpiresIn: 900 }, unbounded).files.capabilities
         .signedUpload.supported
     ).toBe(true);
+
     const bounded = declaring({
       signedUpload: { maxSize: true, supported: true },
     });
+
     expect(
       withPolicy({ maxUploadSize: 1024 }, bounded).files.capabilities
         .signedUpload

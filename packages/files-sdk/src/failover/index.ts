@@ -175,6 +175,7 @@ const normalizeSecondaries = (
   if (secondaries === undefined) {
     return [];
   }
+
   return Array.isArray(secondaries) ? secondaries : [secondaries];
 };
 
@@ -257,12 +258,14 @@ const normalizeSecondaries = (
  */
 export const failover = (options: FailoverOptions): FilesPlugin => {
   const secondaries = normalizeSecondaries(options?.secondaries);
+
   if (secondaries.length === 0) {
     throw new FilesError(
       "Invalid",
       "failover: at least one secondary adapter is required"
     );
   }
+
   const shouldFailover = options.shouldFailover ?? defaultShouldFailover;
   const { onFailover } = options;
   // Each secondary's own capability snapshot, read through a plain Files over
@@ -278,6 +281,7 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
     if (!onFailover) {
       return;
     }
+
     try {
       onFailover(event);
     } catch {
@@ -303,15 +307,18 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
       return await run(runners[index] as BackendRunner);
     } catch (error) {
       const wrapped = FilesError.wrap(error);
+
       if (index + 1 >= runners.length || !shouldFailover(wrapped)) {
         throw error;
       }
+
       notify({
         error: wrapped,
         failed: index,
         next: index + 1,
         operation: op.kind,
       });
+
       return runChain(op, runners, run, index + 1);
     }
   };
@@ -324,11 +331,13 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
     // secondary would only throw "already driven" and hide the outage.
     const control =
       op.options && "control" in op.options ? op.options.control : undefined;
+
     if (isReplayable(op.body) && control === undefined) {
       return runChain(op, runners, (r) =>
         r.upload(op.key, op.body, op.options)
       );
     }
+
     // A stream is read-once, and a resumable `control` single-use: hand the
     // upload to the primary alone and surface its error.
     // SAFETY: the chain always starts with the primary runner (`runnerViaNext`).
@@ -343,34 +352,46 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
       case "upload": {
         return uploadFailover(op, runners);
       }
+
       case "download": {
         return runChain(op, runners, (r) => r.download(op.key, op.options));
       }
+
       case "head": {
         return runChain(op, runners, (r) => r.head(op.key, op.options));
       }
+
       case "exists": {
         return runChain(op, runners, (r) => r.exists(op.key, op.options));
       }
+
       case "url": {
         return runChain(op, runners, (r) => r.url(op.key, op.options));
       }
+
       // delete / copy / move resolve to no value, like the verbs they run.
       case "delete": {
         await runChain(op, runners, (r) => r.delete(op.key, op.options));
+
         return;
       }
+
       case "copy": {
         await runChain(op, runners, (r) => r.copy(op.from, op.to, op.options));
+
         return;
       }
+
       case "move": {
         await runChain(op, runners, (r) => r.move(op.from, op.to, op.options));
+
         return;
       }
+
       case "list": {
         return runChain(op, runners, (r) => r.list(op.options));
       }
+
       default: {
         // signedUploadUrl: sign against the first reachable backend.
         // SAFETY: `Files.signedUploadUrl` requires its options (`expiresIn` is
@@ -399,6 +420,7 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
         "retrying against another backend cannot preserve one native compare-and-set"
       );
     }
+
     return dispatch(op, [runnerViaNext(next), ...secondaryRunners]);
   }) as NonNullable<FilesPlugin["wrap"]>;
 
@@ -411,9 +433,11 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
     // plan one.
     capabilities: (caps) => {
       let shared = caps;
+
       for (const probe of secondaryProbes) {
         shared = intersectCapabilities(shared, probe.capabilities);
       }
+
       return {
         ...shared,
         conditional: {
@@ -436,6 +460,7 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
       secondaryRunners = secondaries.map((adapter) =>
         runnerFor(new Files({ adapter, ...defaults }))
       );
+
       // No surface is added — `extend` is used only to reach the instance.
       return {};
     },

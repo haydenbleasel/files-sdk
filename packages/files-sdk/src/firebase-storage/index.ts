@@ -150,13 +150,16 @@ export const mapFirebaseStorageError = makeErrorMapper({
     // wrappers use `status` instead. String `code` values (e.g. "ENOTFOUND")
     // fall through to Provider — we don't classify network errors further.
     let status: number | undefined;
+
     if (e && "code" in e && isNumber(e.code)) {
       status = e.code;
     } else if (e && "status" in e && isNumber(e.status)) {
       ({ status } = e);
     }
+
     const message =
       e && "message" in e && isString(e.message) ? e.message : undefined;
+
     return {
       ...(message && { message }),
       ...(status !== undefined && { status }),
@@ -188,6 +191,7 @@ const writeObject = async (
   signal: AbortSignal | undefined
 ): Promise<void> => {
   const writeStream = file.createWriteStream(writeOpts);
+
   if (report) {
     writeStream.on("progress", (evt: { bytesWritten?: number }) =>
       report(
@@ -197,10 +201,12 @@ const writeObject = async (
       )
     );
   }
+
   const source =
     data instanceof ReadableStream
       ? toNodeReadable(data)
       : Readable.from(uint8ToBuffer(data));
+
   await pipeline(source, writeStream, signal ? { signal } : {});
 };
 
@@ -219,8 +225,10 @@ const uploadedMetadata = async (
   if (file.metadata?.etag) {
     return file.metadata;
   }
+
   try {
     const [meta] = await file.getMetadata();
+
     return meta;
   } catch {
     return file.metadata;
@@ -242,6 +250,7 @@ const metaToStored = (meta: FileMetadata | undefined): StoredObjectMeta => {
   // always a string record.
   const userMeta = meta?.metadata as Record<string, string> | undefined;
   const updated = meta?.updated;
+
   return {
     contentType: meta?.contentType ?? "application/octet-stream",
     ...(meta?.etag && { etag: meta.etag }),
@@ -268,12 +277,15 @@ const resolveBucketName = (
   explicit: string | undefined
 ): string => {
   const fromOpts = explicit ?? readEnv("FIREBASE_STORAGE_BUCKET");
+
   if (fromOpts) {
     return fromOpts;
   }
+
   if (projectId) {
     return `${projectId}.firebasestorage.app`;
   }
+
   throw new FilesError(
     "Invalid",
     "firebase-storage adapter: missing bucket. Pass `bucket` (e.g. `<project>.firebasestorage.app`) or set FIREBASE_STORAGE_BUCKET."
@@ -289,6 +301,7 @@ const resolveBucketName = (
 const adminBucket = (app: App, name?: string): Bucket => {
   const { getStorage } = loadFirebaseAdminStorage();
   const bucket = name ? getStorage(app).bucket(name) : getStorage(app).bucket();
+
   // SAFETY: same runtime class, two copies of its declaration (see above);
   // the copies differ only in private members, so TS rejects a direct
   // assertion between them.
@@ -301,6 +314,7 @@ const buildBucket = (opts: FirebaseStorageAdapterOptions): Bucket => {
     if (isBucket(opts.app)) {
       return opts.app;
     }
+
     // The app's own `storageBucket` beats the env var: in a process serving
     // several Firebase projects, `FIREBASE_STORAGE_BUCKET` belongs to one of
     // them and must not pair another project's credentials with its bucket.
@@ -309,6 +323,7 @@ const buildBucket = (opts: FirebaseStorageAdapterOptions): Bucket => {
       opts.app.options.storageBucket ??
       readEnv("FIREBASE_STORAGE_BUCKET") ??
       "";
+
     return adminBucket(opts.app, bucketName || undefined);
   }
 
@@ -328,11 +343,14 @@ const buildBucket = (opts: FirebaseStorageAdapterOptions): Bucket => {
     if (opts.credentials) {
       return opts.credentials;
     }
+
     if (readEnv("GOOGLE_APPLICATION_CREDENTIALS")) {
       return;
     }
+
     const clientEmail = readEnv("FIREBASE_CLIENT_EMAIL");
     const privateKey = readEnv("FIREBASE_PRIVATE_KEY");
+
     if (clientEmail && privateKey) {
       return { clientEmail, privateKey };
     }
@@ -349,7 +367,9 @@ const buildBucket = (opts: FirebaseStorageAdapterOptions): Bucket => {
 
   const { applicationDefault, cert, getApps, initializeApp } =
     loadFirebaseAdminApp();
+
   const existing = getApps().find((a) => a.name === appName);
+
   const app =
     existing ??
     initializeApp(
@@ -359,6 +379,7 @@ const buildBucket = (opts: FirebaseStorageAdapterOptions): Bucket => {
           if (opts.serviceAccountPath) {
             return cert(opts.serviceAccountPath);
           }
+
           if (inlineCredentials) {
             // Firebase normalizes \\n -> \n in env-sourced private keys,
             // but only when the env var is read directly. When threaded
@@ -373,6 +394,7 @@ const buildBucket = (opts: FirebaseStorageAdapterOptions): Bucket => {
               ...(projectId && { projectId }),
             });
           }
+
           return applicationDefault();
         })(),
         storageBucket,
@@ -389,6 +411,7 @@ export const firebaseStorage = (
   const bucket = buildBucket(opts);
   const bucketName = bucket.name;
   const { publicBaseUrl } = opts;
+
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
 
@@ -446,6 +469,7 @@ export const firebaseStorage = (
       try {
         const file = bucket.file(key);
         const range = downloadOpts?.range;
+
         // GCS byte offsets are inclusive on both ends, matching ByteRange.
         const rangeOpts = range
           ? {
@@ -453,12 +477,14 @@ export const firebaseStorage = (
               ...(range.end !== undefined && { end: range.end }),
             }
           : undefined;
+
         if (downloadOpts?.as === "stream") {
           // Stream path needs metadata up front for size/type — the stream
           // itself only carries bytes. One extra round trip vs. the buffer
           // path; same trade-off as the GCS adapter.
           const [meta] = await file.getMetadata();
           const m = metaToStored(meta);
+
           return createStoredFile(
             { key, ...m, ...(range && { size: rangedSize(m.size, range) }) },
             {
@@ -467,14 +493,17 @@ export const firebaseStorage = (
             }
           );
         }
+
         const [downloadResult, metaResult] = await Promise.all([
           file.download(rangeOpts),
           file.getMetadata(),
         ]);
+
         const [buf] = downloadResult;
         const [meta] = metaResult;
         const m = metaToStored(meta);
         const bytes = bufferToUint8(buf);
+
         return createStoredFile(
           { key, ...m, size: bytes.byteLength },
           { data: bytes, kind: "buffer" }
@@ -486,18 +515,22 @@ export const firebaseStorage = (
     async exists(key) {
       try {
         const [exists] = await bucket.file(key).exists();
+
         return exists;
       } catch (error) {
         const mapped = mapFirebaseStorageError(error);
+
         if (mapped.code === "NotFound") {
           return false;
         }
+
         throw mapped;
       }
     },
     async head(key) {
       try {
         const [meta] = await bucket.file(key).getMetadata();
+
         return { key, ...metaToStored(meta) };
       } catch (error) {
         throw mapFirebaseStorageError(error);
@@ -514,17 +547,21 @@ export const firebaseStorage = (
           ...(options?.cursor && { pageToken: options.cursor }),
           ...(options?.delimiter && { delimiter: options.delimiter }),
         });
+
         const items: FileInfo[] = files.map((f) => ({
           key: f.name,
           ...metaToStored(f.metadata),
         }));
+
         const cursor = nextQuery?.pageToken;
+
         // The raw API response is untyped; `prefixes` is the JSON string list
         // of common prefixes for a delimiter listing.
         const prefixes =
           isJsonObject(apiResponse) && isJsonArray(apiResponse.prefixes)
             ? apiResponse.prefixes.filter(isString)
             : undefined;
+
         return {
           items,
           ...(cursor && { cursor }),
@@ -547,6 +584,7 @@ export const firebaseStorage = (
     },
     async signedUploadUrl(key, signOpts): Promise<SignedUpload> {
       assertV4ExpiresIn(signOpts.expiresIn);
+
       // A size floor rides on the POST policy's `content-length-range`, which
       // only `maxSize` selects. A signed PUT has no size condition at all, so
       // a positive `minSize` on its own can't be enforced. (`0` asks for
@@ -561,16 +599,21 @@ export const firebaseStorage = (
           "firebase-storage: `minSize` is enforced only by the signed POST policy that `maxSize` selects; a signed PUT has no size condition. Pass `maxSize` as well, or omit `minSize`."
         );
       }
+
       try {
         const file = bucket.file(key);
+
         if (signOpts.maxSize !== undefined) {
           const minSize = signOpts.minSize ?? 1;
+
           const conditions: unknown[][] = [
             ["content-length-range", minSize, signOpts.maxSize],
           ];
+
           if (signOpts.contentType) {
             conditions.push(["eq", "$Content-Type", signOpts.contentType]);
           }
+
           const policyOpts: GenerateSignedPostPolicyV4Options = {
             conditions,
             expires: expiresAt(signOpts.expiresIn),
@@ -578,15 +621,19 @@ export const firebaseStorage = (
               fields: { "content-type": signOpts.contentType },
             }),
           };
+
           const [policy] = await file.generateSignedPostPolicyV4(policyOpts);
+
           return { fields: policy.fields, method: "POST", url: policy.url };
         }
+
         const [url] = await file.getSignedUrl({
           action: "write",
           expires: expiresAt(signOpts.expiresIn),
           version: "v4",
           ...(signOpts.contentType && { contentType: signOpts.contentType }),
         });
+
         return {
           ...(signOpts.contentType && {
             headers: { "Content-Type": signOpts.contentType },
@@ -601,13 +648,16 @@ export const firebaseStorage = (
     async upload(key, body, options) {
       const { cacheControl, metadata, multipart, onProgress, signal } =
         options ?? {};
+
       const { data, contentType, contentLength } = await normalizeBody(
         body,
         options?.contentType
       );
+
       const file = bucket.file(key);
       const wantsMultipart = isMultipartRequested(multipart);
       const chunkSize = resumableChunkSize(multipart);
+
       const writeOpts = {
         contentType,
         metadata: {
@@ -620,6 +670,7 @@ export const firebaseStorage = (
         resumable: Boolean(onProgress) || wantsMultipart,
         ...(chunkSize !== undefined && { chunkSize }),
       };
+
       try {
         await writeObject(
           file,
@@ -634,8 +685,10 @@ export const firebaseStorage = (
           ? abortError(signal.reason)
           : mapFirebaseStorageError(error);
       }
+
       const meta = await uploadedMetadata(file);
       const updated = meta?.updated;
+
       return {
         contentType,
         ...(meta?.etag && { etag: meta.etag }),
@@ -651,11 +704,14 @@ export const firebaseStorage = (
         responseContentDisposition: urlOpts?.responseContentDisposition,
         responseContentType: urlOpts?.responseContentType,
       });
+
       if (strategy === "public" && publicBaseUrl) {
         return joinPublicUrl(publicBaseUrl, key);
       }
+
       const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
       assertV4ExpiresIn(expiresIn);
+
       try {
         const [signed] = await bucket.file(key).getSignedUrl({
           action: "read",
@@ -668,6 +724,7 @@ export const firebaseStorage = (
             responseType: urlOpts.responseContentType,
           }),
         });
+
         return signed;
       } catch (error) {
         throw mapFirebaseStorageError(error);

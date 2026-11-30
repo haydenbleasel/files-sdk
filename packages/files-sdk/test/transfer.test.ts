@@ -8,6 +8,7 @@ const newFiles = (): Files => new Files({ adapter: fakeAdapter() });
 
 const textOf = async (files: Files, key: string): Promise<string> => {
   const file = await files.download(key);
+
   return file.text();
 };
 
@@ -101,6 +102,7 @@ describe("transfer", () => {
   test("collects per-key failures without throwing", async () => {
     const sourceAdapter = fakeAdapter();
     const original = sourceAdapter.download;
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,
@@ -110,6 +112,7 @@ describe("transfer", () => {
             : original(key),
       },
     });
+
     const dest = newFiles();
     await source.upload("a.txt", "alpha");
     await source.upload("bad.txt", "x");
@@ -128,11 +131,13 @@ describe("transfer", () => {
     let cancelled = 0;
     const sourceAdapter = fakeAdapter();
     const original = sourceAdapter.download.bind(sourceAdapter);
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,
         async download(key: string, opts?: unknown): Promise<StoredFile> {
           const file = await original(key, opts as never);
+
           // Wrap the body in a stream whose cancellation we can observe —
           // this is the HTTP response / fd that would leak per failed key.
           return {
@@ -150,13 +155,16 @@ describe("transfer", () => {
         },
       },
     });
+
     const destAdapter = fakeAdapter();
+
     const dest = new Files({
       adapter: {
         ...destAdapter,
         upload: () => Promise.reject(new FilesError("Unauthorized", "denied")),
       },
     });
+
     await source.upload("a.txt", "alpha");
     await source.upload("b.txt", "beta");
 
@@ -169,11 +177,13 @@ describe("transfer", () => {
   test("a source stream whose cancel throws still reports the upload error", async () => {
     const sourceAdapter = fakeAdapter();
     const original = sourceAdapter.download.bind(sourceAdapter);
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,
         async download(key: string, opts?: unknown): Promise<StoredFile> {
           const file = await original(key, opts as never);
+
           return {
             ...file,
             stream: () =>
@@ -189,13 +199,16 @@ describe("transfer", () => {
         },
       },
     });
+
     const destAdapter = fakeAdapter();
+
     const dest = new Files({
       adapter: {
         ...destAdapter,
         upload: () => Promise.reject(new FilesError("Unauthorized", "denied")),
       },
     });
+
     await source.upload("a.txt", "alpha");
 
     const result = await transfer(source, dest);
@@ -206,6 +219,7 @@ describe("transfer", () => {
   test("stopOnError bails at the first failure", async () => {
     const sourceAdapter = fakeAdapter();
     const original = sourceAdapter.download;
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,
@@ -215,6 +229,7 @@ describe("transfer", () => {
             : original(key),
       },
     });
+
     const dest = newFiles();
     await source.upload("a.txt", "alpha");
     await source.upload("b.txt", "beta");
@@ -251,6 +266,7 @@ describe("transfer", () => {
   test("reports failed keys too, so done reaches total", async () => {
     const sourceAdapter = fakeAdapter();
     const original = sourceAdapter.download;
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,
@@ -260,12 +276,14 @@ describe("transfer", () => {
             : original(key),
       },
     });
+
     const dest = newFiles();
     await source.upload("a.txt", "alpha");
     await source.upload("b.txt", "beta");
     await source.upload("c.txt", "gamma");
 
     const events: TransferProgress[] = [];
+
     const result = await transfer(source, dest, {
       concurrency: 1,
       onProgress: (event) => events.push(event),
@@ -298,9 +316,11 @@ describe("transfer", () => {
 
   test("drops metadata for a destination without metadata support", async () => {
     const source = newFiles();
+
     const dest = new Files({
       adapter: withCapabilities(fakeAdapter(), { metadata: false }),
     });
+
     await source.upload("a.txt", "alpha", {
       contentType: "text/plain",
       metadata: { user: "1" },
@@ -345,6 +365,7 @@ describe("transfer", () => {
 
   test("a listing failure rejects the whole transfer", async () => {
     const sourceAdapter = fakeAdapter();
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,

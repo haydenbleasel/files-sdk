@@ -19,6 +19,7 @@ const backing = new Map<string, StoredEntry>();
 const stripPath = (path: string): string => {
   const url = new URL("https://storage.bunnycdn.com/zone/");
   url.pathname = `${url.pathname}${path}`;
+
   return decodeURIComponent(url.pathname.slice("/zone/".length)).replace(
     /^\/+/u,
     ""
@@ -31,8 +32,10 @@ const bytesFromStream = async (
   new Uint8Array(await new Response(stream).arrayBuffer());
 
 let checksumCounter = 0;
+
 const nextChecksum = () => {
   checksumCounter += 1;
+
   return `checksum-${checksumCounter}`;
 };
 
@@ -65,11 +68,14 @@ const downloadMock = mock((_storageZone: unknown, path: string) => {
       )
     );
   }
+
   const key = stripPath(path);
   const entry = backing.get(key);
+
   if (!entry) {
     return Promise.reject(new Error(`File not found: ${path}`));
   }
+
   return Promise.resolve(downloadResult(entry.bytes));
 });
 
@@ -88,6 +94,7 @@ const makeStorageFile = (
   const objectName = lastSlash === -1 ? trimmed : trimmed.slice(lastSlash + 1);
   const parentDir = lastSlash === -1 ? "" : trimmed.slice(0, lastSlash);
   const path = parentDir ? `/${MOCK_ZONE}/${parentDir}/` : `/${MOCK_ZONE}/`;
+
   return {
     _tag: "StorageFile" as const,
     checksum: entry.checksum,
@@ -122,9 +129,11 @@ const connectWithAccessKeyMock = mock(
 const getMock = mock((_storageZone: unknown, path: string) => {
   const key = stripPath(path);
   const entry = backing.get(key);
+
   if (!entry) {
     return Promise.reject(new Error(`File not found: ${path}`));
   }
+
   return Promise.resolve(makeStorageFile(key, entry, false, false, path));
 });
 
@@ -133,17 +142,22 @@ const listMock = mock((_storageZone: unknown, path: string) => {
   const prefix = directory ? `${directory}/` : "";
   const directories = new Set<string>();
   const entries: ReturnType<typeof makeStorageFile>[] = [];
+
   for (const [key, entry] of backing.entries()) {
     if (!key.startsWith(prefix)) {
       continue;
     }
+
     const childPath = key.slice(prefix.length);
     const childDirectoryIndex = childPath.indexOf("/");
+
     if (childDirectoryIndex === -1) {
       entries.push(makeStorageFile(key, entry, false, true));
       continue;
     }
+
     const directoryKey = `${prefix}${childPath.slice(0, childDirectoryIndex)}/`;
+
     if (!directories.has(directoryKey)) {
       directories.add(directoryKey);
       entries.push(
@@ -161,6 +175,7 @@ const listMock = mock((_storageZone: unknown, path: string) => {
       );
     }
   }
+
   return Promise.resolve(entries);
 });
 
@@ -186,6 +201,7 @@ const uploadMock = mock(
       contentType: options?.contentType ?? "application/octet-stream",
       lastChanged: new Date("2024-01-01T00:00:00.000Z"),
     });
+
     return true;
   }
 );
@@ -241,6 +257,21 @@ afterEach(() => {
   backing.clear();
 });
 
+// A `get()` that answers from `backing`, or rejects like a missing file.
+const backingGet = (_storageZone: unknown, path: string) => {
+  const key = stripPath(path);
+  const entry = backing.get(key);
+
+  if (!entry) {
+    return Promise.reject(new Error(`File not found: ${path}`));
+  }
+
+  return Promise.resolve(makeStorageFile(key, entry, false, false, path));
+};
+
+const uploadsAdapter = () =>
+  bunnyStorage({ accessKey: "key", region: "de", zone: "uploads" });
+
 describe("bunnyStorage adapter", () => {
   test("missing credentials throw at construction", () => {
     expect(() => bunnyStorage()).toThrow(/missing credentials/u);
@@ -285,9 +316,11 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     const result = await files.upload("docs/a.txt", "hello", {
       contentType: "text/plain",
     });
+
     expect(result).toEqual({
       contentType: "text/plain",
       etag: "checksum-1",
@@ -305,31 +338,33 @@ describe("bunnyStorage adapter", () => {
   });
 
   describe("abort signal", () => {
-    const adapter = () =>
-      bunnyStorage({ accessKey: "key", region: "de", zone: "uploads" });
-
     test("a buffered body is sent in slices and arrives intact", async () => {
       const body = new Uint8Array(200 * 1024).map((_, i) => i % 251);
-      await adapter().upload("big.bin", body);
+      await uploadsAdapter().upload("big.bin", body);
       expect(backing.get("big.bin")?.bytes).toEqual(body);
     });
 
     test("aborting an upload mid-body errors the request body so nothing lands", async () => {
       let cancelled: unknown;
+
       const body = new ReadableStream<Uint8Array>({
         cancel(reason) {
           cancelled = reason;
         },
         pull(controller) {
           controller.enqueue(new Uint8Array([1]));
+
           // then stall, like a slow client body
           return Promise.withResolvers<undefined>().promise;
         },
       });
+
       const controller = new AbortController();
-      const pending = adapter().upload("a.bin", body, {
+
+      const pending = uploadsAdapter().upload("a.bin", body, {
         signal: controller.signal,
       });
+
       await Bun.sleep(5);
       controller.abort(new Error("stop"));
       await expect(pending).rejects.toMatchObject({
@@ -352,7 +387,7 @@ describe("bunnyStorage adapter", () => {
       const controller = new AbortController();
       controller.abort(new Error("stop"));
       await expect(
-        adapter().download("a.txt", { signal: controller.signal })
+        uploadsAdapter().download("a.txt", { signal: controller.signal })
       ).rejects.toMatchObject({ aborted: true });
     });
 
@@ -371,16 +406,19 @@ describe("bunnyStorage adapter", () => {
           stream: new ReadableStream<Uint8Array>({
             pull(controller) {
               controller.enqueue(new TextEncoder().encode("he"));
+
               return Promise.withResolvers<undefined>().promise;
             },
           }),
         })
       );
       const controller = new AbortController();
-      const file = await adapter().download("a.txt", {
+
+      const file = await uploadsAdapter().download("a.txt", {
         as: "stream",
         signal: controller.signal,
       });
+
       controller.abort(new Error("stop"));
       await expect(new Response(file.stream()).text()).rejects.toThrow("stop");
     });
@@ -393,7 +431,7 @@ describe("bunnyStorage adapter", () => {
         lastChanged: new Date(),
       });
       const { signal } = new AbortController();
-      const file = await adapter().download("a.txt", { signal });
+      const file = await uploadsAdapter().download("a.txt", { signal });
       expect(await file.text()).toBe("hello");
     });
 
@@ -407,7 +445,7 @@ describe("bunnyStorage adapter", () => {
       const controller = new AbortController();
       controller.abort(new Error("stop"));
       await expect(
-        adapter().copy("a.txt", "b.txt", { signal: controller.signal })
+        uploadsAdapter().copy("a.txt", "b.txt", { signal: controller.signal })
       ).rejects.toMatchObject({ aborted: true });
       expect(backing.has("b.txt")).toBe(false);
     });
@@ -421,28 +459,25 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     // Force the post-upload `get()` to reject without affecting the upload
     // itself. The adapter should still return a sensible UploadResult.
-    const realGet = (_storageZone: unknown, path: string) => {
-      const key = stripPath(path);
-      const entry = backing.get(key);
-      if (!entry) {
-        return Promise.reject(new Error(`File not found: ${path}`));
-      }
-      return Promise.resolve(makeStorageFile(key, entry, false, false, path));
-    };
     let getCalls = 0;
     getMock.mockImplementation((zone: unknown, path: string) => {
       getCalls += 1;
+
       if (getCalls === 1) {
         return Promise.reject(new Error("transient network blip"));
       }
-      return realGet(zone, path);
+
+      return backingGet(zone, path);
     });
+
     try {
       const result = await files.upload("docs/a.txt", "hello", {
         contentType: "text/plain",
       });
+
       expect(result).toEqual({
         contentType: "text/plain",
         key: "docs/a.txt",
@@ -451,7 +486,7 @@ describe("bunnyStorage adapter", () => {
       expect(result.etag).toBeUndefined();
       expect(result.lastModified).toBeUndefined();
     } finally {
-      getMock.mockImplementation(realGet);
+      getMock.mockImplementation(backingGet);
     }
   });
 
@@ -463,6 +498,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await expect(
       files.upload("a.txt", "hi", { cacheControl: "max-age=60" })
     ).rejects.toMatchObject({ code: "Unsupported" });
@@ -480,6 +516,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("a.txt", "hello", { contentType: "text/plain" });
 
     const downloaded = await files.download("a.txt");
@@ -506,6 +543,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("docs/a.txt", "a");
     await files.upload("docs/b.txt", "b");
     await files.upload("images/c.txt", "c");
@@ -519,6 +557,7 @@ describe("bunnyStorage adapter", () => {
       limit: 1,
       prefix: "docs/",
     });
+
     expect(second.items.map((item) => item.key)).toEqual(["docs/b.txt"]);
     expect(second.cursor).toBeUndefined();
   });
@@ -531,6 +570,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("docs/2024/a.txt", "a");
 
     const result = await files.list({ prefix: "docs/" });
@@ -547,6 +587,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("a.txt", "hello", { contentType: "text/plain" });
     await files.copy("a.txt", "b.txt");
     const copied = await files.download("b.txt");
@@ -562,6 +603,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("a.txt", "hello");
     getMock.mockClear();
     await files.delete("a.txt");
@@ -587,6 +629,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("a.txt", "hello");
     removeMock.mockImplementationOnce(() => Promise.resolve(false));
     await expect(files.delete("a.txt")).rejects.toMatchObject({
@@ -604,6 +647,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("a.txt", "hello");
     // A 401 (wrong or read-only key) is a definitive refusal, not a retried
     // Provider failure — and no probe is needed to find that out.
@@ -647,6 +691,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     removeMock.mockImplementationOnce(() => Promise.resolve(false));
     getMock.mockImplementationOnce(() =>
       Promise.reject(new Error("Unauthorized access to storage zone: uploads"))
@@ -666,8 +711,10 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("x/keep.txt", "keep");
     uploadMock.mockClear();
+
     const rejected = expect.objectContaining({
       code: "Invalid",
       message: expect.stringContaining(
@@ -676,6 +723,7 @@ describe("bunnyStorage adapter", () => {
       // Deterministic: `retries` must not re-send it.
       permanent: true,
     });
+
     for (const key of [".", "..", "a/..", "x/.", "%2e%2E", "a/.%2e/b"]) {
       // eslint-disable-next-line no-await-in-loop -- each key's rejections are asserted in turn
       await expect(files.delete(key)).rejects.toEqual(rejected);
@@ -690,6 +738,7 @@ describe("bunnyStorage adapter", () => {
       // eslint-disable-next-line no-await-in-loop -- see above
       await expect(files.copy("x/keep.txt", key)).rejects.toEqual(rejected);
     }
+
     expect(removeMock).not.toHaveBeenCalled();
     expect(uploadMock).not.toHaveBeenCalled();
     expect(backing.has("x/keep.txt")).toBe(true);
@@ -706,6 +755,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     // The SDK puts the path into a URL unencoded: `%20` was sent as an
     // escaped space, `\` as a `/` and a tab dropped, so each of these keys
     // was written under (and read back as) another name.
@@ -715,6 +765,7 @@ describe("bunnyStorage adapter", () => {
       "docs/a\\b.txt",
       "docs/a\tb",
     ];
+
     for (const key of keys) {
       // eslint-disable-next-line no-await-in-loop -- each key's round trip is asserted in turn
       await files.upload(key, key);
@@ -727,6 +778,7 @@ describe("bunnyStorage adapter", () => {
       // eslint-disable-next-line no-await-in-loop -- see above
       expect(await file.text()).toBe(key);
     }
+
     const listed = await files.list({ prefix: "docs/" });
     expect(listed.items.map((item) => item.key).toSorted()).toEqual(
       keys.toSorted()
@@ -745,6 +797,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await expect(privateFiles.url("a.txt")).rejects.toMatchObject({
       code: "Unsupported",
     });
@@ -757,6 +810,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await expect(publicFiles.url("a.txt")).resolves.toBe(
       "https://cdn.example.com/uploads/a.txt"
     );
@@ -784,6 +838,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     expect(capabilities).toMatchObject({
       cacheControl: false,
       delimiter: false,
@@ -803,6 +858,7 @@ describe("bunnyStorage adapter", () => {
       region: "de",
       zone: "uploads",
     });
+
     const files = new Files({ adapter });
     await expect(
       adapter.signedUploadUrl("a.txt", { expiresIn: 60 })
@@ -848,9 +904,11 @@ describe("bunnyStorage adapter", () => {
       name: "custom-zone",
       region: "ny",
     } as never;
+
     const adapter = bunnyStorage({
       client: customClient,
     });
+
     expect(adapter.zone).toBe("custom-zone");
     expect(adapter.raw).toBe(customClient);
     expect(connectWithAccessKeyMock).not.toHaveBeenCalled();
@@ -864,6 +922,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     const bytes = new TextEncoder().encode("binary-payload");
     const result = await files.upload("bin.dat", bytes);
     expect(result.size).toBe(bytes.byteLength);
@@ -881,6 +940,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     const ab = new TextEncoder().encode("from-arraybuffer").buffer;
     const result = await files.upload("ab.dat", ab);
     expect(result.size).toBe(ab.byteLength);
@@ -894,6 +954,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     const blob = new Blob(["from-blob"], { type: "text/markdown" });
     const result = await files.upload("note.md", blob);
     expect(result.contentType).toBe("text/markdown");
@@ -908,13 +969,16 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     const payload = new TextEncoder().encode("streamed-payload");
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(payload);
         controller.close();
       },
     });
+
     const result = await files.upload("stream.dat", stream);
     expect(result.size).toBe(payload.byteLength);
     expect(getMock).toHaveBeenCalledTimes(1);
@@ -928,6 +992,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await expect(
       files.upload("a.txt", "hi", { metadata: {} })
     ).resolves.toMatchObject({ key: "a.txt" });
@@ -942,6 +1007,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await expect(files.download("missing.txt")).rejects.toMatchObject({
       code: "NotFound",
     });
@@ -955,6 +1021,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await expect(files.head("missing.txt")).rejects.toMatchObject({
       code: "NotFound",
     });
@@ -968,6 +1035,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await expect(files.copy("missing.txt", "dest.txt")).rejects.toMatchObject({
       code: "NotFound",
     });
@@ -982,6 +1050,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("a.bin", "payload", { contentType: "image/png" });
     uploadMock.mockClear();
     await files.copy("a.bin", "b.bin");
@@ -998,6 +1067,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await expect(files.url("folder name/file (1).png")).resolves.toBe(
       "https://cdn.example.com/uploads/folder%20name/file%20(1).png"
     );
@@ -1011,6 +1081,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("top.txt", "x");
     await files.upload("docs/nested.txt", "y");
     listMock.mockClear();
@@ -1027,6 +1098,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("docs/alpha.txt", "a");
     await files.upload("docs/beta.txt", "b");
     listMock.mockClear();
@@ -1043,6 +1115,7 @@ describe("bunnyStorage adapter", () => {
         zone: "uploads",
       }),
     });
+
     await files.upload("docs/a.txt", "a");
     const result = await files.list({ prefix: "videos/" });
     expect(result.items).toEqual([]);
@@ -1053,6 +1126,7 @@ describe("bunnyStorage adapter", () => {
     const mapped = mapBunnyStorageError(
       new Error("Unauthorized access to storage zone: uploads")
     );
+
     expect(mapped.code).toBe("Unauthorized");
     expect(mapped.cause).toBeInstanceOf(Error);
   });
@@ -1069,6 +1143,7 @@ describe("bunnyStorage adapter", () => {
       region: "de",
       zone: "uploads",
     });
+
     expect(adapter.name).toBe("bunny-storage");
     expect(adapter.zone).toBe("uploads");
     expect(adapter.raw).toMatchObject({
@@ -1113,12 +1188,14 @@ describe("bunnyStorage adapter", () => {
         userId: "u",
       })
     );
+
     try {
       const adapter = bunnyStorage({
         accessKey: "key",
         region: "de",
         zone: "uploads",
       });
+
       const stored = await adapter.head("root.txt");
       expect(stored.key).toBe("root.txt");
     } finally {
@@ -1174,12 +1251,14 @@ describe("bunnyStorage adapter", () => {
         },
       ])
     );
+
     try {
       const adapter = bunnyStorage({
         accessKey: "key",
         region: "de",
         zone: "uploads",
       });
+
       const result = await adapter.list();
       expect(result.items.map((item) => item.key)).toEqual([
         "docs/file.txt",
@@ -1219,12 +1298,14 @@ describe("bunnyStorage adapter", () => {
         },
       ])
     );
+
     try {
       const adapter = bunnyStorage({
         accessKey: "key",
         region: "de",
         zone: "uploads",
       });
+
       const result = await adapter.list();
       expect(result.items.map((item) => item.key)).toEqual(["loose.txt"]);
     } finally {
@@ -1261,12 +1342,14 @@ describe("bunnyStorage adapter", () => {
         },
       ])
     );
+
     try {
       const adapter = bunnyStorage({
         accessKey: "key",
         region: "de",
         zone: "uploads",
       });
+
       const result = await adapter.list();
       expect(result.items.map((item) => item.key)).toEqual(["docs"]);
     } finally {
@@ -1306,12 +1389,14 @@ describe("bunnyStorage adapter", () => {
         },
       ])
     );
+
     try {
       const adapter = bunnyStorage({
         accessKey: "key",
         region: "de",
         zone: "uploads",
       });
+
       const result = await adapter.list();
       expect(result.items.map((item) => item.key)).toEqual([
         "docs/somename/somename",
@@ -1351,12 +1436,14 @@ describe("bunnyStorage adapter", () => {
         },
       ])
     );
+
     try {
       const adapter = bunnyStorage({
         accessKey: "key",
         region: "de",
         zone: "uploads",
       });
+
       const result = await adapter.list();
       expect(result.items.map((item) => item.key)).toEqual(["docs/file.txt"]);
     } finally {
@@ -1371,6 +1458,7 @@ describe("bunnyStorage adapter", () => {
       code: "NotFound",
       message: "object missing",
     });
+
     expect(mapped.code).toBe("NotFound");
     expect(mapped.message).toBe("object missing");
   });
@@ -1398,9 +1486,11 @@ describe("bunnyStorage adapter", () => {
   test("mapBunnyStorageError classifies conflict/precondition messages as Conflict", () => {
     const fromConflict = mapBunnyStorageError(new Error("Conflict on write"));
     expect(fromConflict.code).toBe("Conflict");
+
     const fromPrecondition = mapBunnyStorageError(
       new Error("Precondition failed")
     );
+
     expect(fromPrecondition.code).toBe("Conflict");
   });
 
@@ -1413,6 +1503,7 @@ describe("bunnyStorage adapter", () => {
         ).code
       ).toBe("Provider");
     }
+
     expect(
       mapBunnyStorageError(new Error("File not found: forbidden.txt")).code
     ).toBe("NotFound");
@@ -1435,6 +1526,7 @@ describe("bunnyStorage adapter", () => {
     removeMock.mockImplementation(() =>
       Promise.reject(new Error("Unauthorized access to storage zone: uploads"))
     );
+
     try {
       const files = new Files({
         adapter: bunnyStorage({
@@ -1443,6 +1535,7 @@ describe("bunnyStorage adapter", () => {
           zone: "uploads",
         }),
       });
+
       const promise = files.delete("a.txt");
       await expect(promise).rejects.toBeInstanceOf(FilesError);
       await expect(promise).rejects.toMatchObject({ code: "Unauthorized" });
@@ -1458,6 +1551,7 @@ describe("bunnyStorage adapter", () => {
     listMock.mockImplementation(() =>
       Promise.reject(new Error("Unauthorized access to storage zone: uploads"))
     );
+
     try {
       const files = new Files({
         adapter: bunnyStorage({
@@ -1466,6 +1560,7 @@ describe("bunnyStorage adapter", () => {
           zone: "uploads",
         }),
       });
+
       const promise = files.list();
       await expect(promise).rejects.toBeInstanceOf(FilesError);
       await expect(promise).rejects.toMatchObject({ code: "Unauthorized" });

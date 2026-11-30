@@ -68,6 +68,7 @@ const intArg = (raw: string): number => {
   if (!/^-?\d+$/u.test(raw.trim())) {
     throw new InvalidArgumentError(`expected an integer, got: ${raw}`);
   }
+
   // oxlint-disable-next-line unicorn/prefer-number-coercion -- explicit radix parseInt is clearer here than Math.trunc(Number(raw))
   return Number.parseInt(raw, 10);
 };
@@ -75,6 +76,7 @@ const intArg = (raw: string): number => {
 const collect = (value: string, prev: string[] | undefined): string[] => {
   const arr = prev ?? [];
   arr.push(value);
+
   return arr;
 };
 
@@ -99,6 +101,7 @@ export const rewrapMcpLoadError = <C>(cause: C): Error | C => {
       cause
     );
   }
+
   return cause;
 };
 
@@ -333,12 +336,14 @@ const wrap =
     const commandArgs = args.slice(0, -1) as A;
     const raw = rawFlags(cmd);
     const out = resolveOutput(raw);
+
     try {
       const common: CommonRunOpts = {
         ...out,
         dryRun: raw.dryRun === true,
         global: resolveGlobal(raw),
       };
+
       await fn(buildOpts(common, ...commandArgs));
     } catch (error) {
       fail(error, out);
@@ -815,6 +820,7 @@ export const buildProgram = (
   const eventsCommand = program
     .command("events")
     .description("work with storage notifications (files-sdk/events)");
+
   eventsCommand
     .command("parse [file]")
     .description(
@@ -856,6 +862,7 @@ export const buildProgram = (
     .action(async (opts: McpFlags, cmd: Command) => {
       const raw = rawFlags(cmd);
       const out = resolveOutput(raw);
+
       try {
         const global = resolveGlobal(raw);
         const destination = parseDestination(opts.to);
@@ -864,11 +871,13 @@ export const buildProgram = (
         // cost. If it's missing, give a clearer hint than the raw
         // ERR_MODULE_NOT_FOUND.
         let mcp: typeof McpModule;
+
         try {
           mcp = await (loadMcp ? loadMcp() : import("./mcp.js"));
         } catch (loadError) {
           throw rewrapMcpLoadError(loadError);
         }
+
         await mcp.startMcpServer({
           allowWrites: opts.allowWrites === true,
           destination,

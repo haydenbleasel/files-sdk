@@ -27,6 +27,7 @@ describe("normalizeBody content types", () => {
     const normalized = await normalizeBody(
       new Blob(["hi"], { type: "image/png" })
     );
+
     expect(normalized.contentType).toBe("image/png");
   });
 
@@ -35,6 +36,7 @@ describe("normalizeBody content types", () => {
       new Blob(["hi"], { type: "image/png" }),
       "application/json"
     );
+
     expect(normalized.contentType).toBe("application/json");
   });
 });
@@ -47,6 +49,7 @@ const stalling = (cancelled: unknown[]) =>
     },
     pull: (controller) => {
       controller.enqueue(new TextEncoder().encode("ab"));
+
       return Promise.withResolvers<undefined>().promise;
     },
   });
@@ -73,15 +76,18 @@ describe("collectStream", () => {
 
   test("a source that throws while cancelling still rejects with the abort", async () => {
     const controller = new AbortController();
+
     const source = new ReadableStream<Uint8Array>({
       cancel: () => {
         throw new Error("cancel failed");
       },
       pull: (streamController) => {
         streamController.enqueue(new TextEncoder().encode("ab"));
+
         return Promise.withResolvers<undefined>().promise;
       },
     });
+
     const pending = collectStream(source, controller.signal);
     await Bun.sleep(0);
     controller.abort("stop");
@@ -181,24 +187,30 @@ describe("range helpers", () => {
 describe("deleteManyWithFallback", () => {
   test("returns empty result without calling remove for an empty list", async () => {
     let calls = 0;
+
     const result = await deleteManyWithFallback([], () => {
       calls += 1;
+
       return Promise.resolve();
     });
+
     expect(result).toEqual({ results: [] });
     expect(calls).toBe(0);
   });
 
   test("stopOnError returns every key when all removes succeed", async () => {
     const removed: string[] = [];
+
     const result = await deleteManyWithFallback(
       ["a", "b", "c"],
       (key) => {
         removed.push(key);
+
         return Promise.resolve();
       },
       { stopOnError: true }
     );
+
     expect(result).toEqual({ results: ["a", "b", "c"] });
     expect(removed).toEqual(["a", "b", "c"]);
   });
@@ -208,10 +220,13 @@ describe("deleteManyWithFallback", () => {
     const keys: string[] = ["a"];
     keys[2] = "c";
     const removed: string[] = [];
+
     const result = await deleteManyWithFallback(keys, (key) => {
       removed.push(key);
+
       return Promise.resolve();
     });
+
     expect(result.results).toEqual(["a", "c"]);
     expect(result.errors).toBeUndefined();
     expect(removed).toEqual(["a", "c"]);
@@ -223,14 +238,17 @@ describe("deleteManyWithFallback", () => {
     const keys: string[] = ["a"];
     keys[2] = "c";
     const removed: string[] = [];
+
     const result = await deleteManyWithFallback(
       keys,
       (key) => {
         removed.push(key);
+
         return Promise.resolve();
       },
       { concurrency: 1 }
     );
+
     expect(result.results).toEqual(["a", "c"]);
     expect(removed).toEqual(["a", "c"]);
   });
@@ -244,18 +262,21 @@ describe("mapMany", () => {
       (item) => Promise.resolve(item.toUpperCase()),
       { stopOnError: true }
     );
+
     expect(result).toEqual({ errors: [], results: ["A", "B"] });
   });
 
   test("a sparse slot doesn't strand later items at low concurrency", async () => {
     const items: string[] = ["a"];
     items[2] = "c";
+
     const result = await mapMany(
       items,
       (item) => item,
       (item) => Promise.resolve(item.toUpperCase()),
       { concurrency: 1 }
     );
+
     expect(result).toEqual({ errors: [], results: ["A", "C"] });
   });
 });

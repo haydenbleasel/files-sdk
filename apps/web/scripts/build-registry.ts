@@ -25,6 +25,7 @@ const main = async () => {
   await Promise.all(
     items.map(async (meta) => {
       const item = await getRegistryItem(meta.name);
+
       if (item) {
         await writeFile(
           path.join(OUT, `${meta.name}.json`),
@@ -49,6 +50,7 @@ const main = async () => {
     title: "All components",
     type: "registry:block",
   };
+
   await writeFile(
     path.join(OUT, "all.json"),
     `${JSON.stringify(all, null, 2)}\n`

@@ -18,6 +18,7 @@ const sizeOf = async (
   key: string
 ): Promise<number> => {
   const info = await files.head(key);
+
   return info.size;
 };
 
@@ -35,8 +36,10 @@ const STABLE_MODIFIED_MS = new Date(STABLE_MODIFIED).getTime();
 
 let store: Map<string, FakeFile>;
 let nextId = 0;
+
 const newId = (): string => {
   nextId += 1;
+
   return `id:${nextId}`;
 };
 
@@ -48,21 +51,28 @@ const keyFromPath = (path: string): string =>
 const parseSummaryToErrorBody = (summary: string): Record<string, unknown> => {
   if (summary.startsWith("path/")) {
     const leaf = summary.split("/")[1] ?? "other";
+
     return { ".tag": "path", path: { ".tag": leaf } };
   }
+
   if (summary.startsWith("path_lookup/")) {
     const leaf = summary.split("/")[1] ?? "other";
+
     return { ".tag": "path_lookup", path_lookup: { ".tag": leaf } };
   }
+
   if (summary.startsWith("invalid_access_token")) {
     return { ".tag": "invalid_access_token" };
   }
+
   if (summary.startsWith("expired_access_token")) {
     return { ".tag": "expired_access_token" };
   }
+
   if (summary.startsWith("missing_scope")) {
     return { ".tag": "missing_scope", required_scope: "files.content.read" };
   }
+
   return { ".tag": "other" };
 };
 
@@ -93,6 +103,7 @@ const makeFile = (key: string, bytes: Buffer): FakeFile => {
   const id = newId();
   const idx = key.lastIndexOf("/");
   const name = idx === -1 ? key : key.slice(idx + 1);
+
   return {
     bytes,
     id,
@@ -116,6 +127,7 @@ const filesUploadMock = mock(
     const key = keyFromPath(arg.path);
     const item = makeFile(key, Buffer.from(arg.contents));
     store.set(key, item);
+
     return Promise.resolve(wrapResult(fileMetadata(item, key)));
   }
 );
@@ -123,6 +135,7 @@ const filesUploadMock = mock(
 const filesDownloadMock = mock((arg: { path: string }) => {
   const key = keyFromPath(arg.path);
   const it = store.get(key);
+
   if (!it) {
     return Promise.reject(
       responseError(409, {
@@ -131,11 +144,13 @@ const filesDownloadMock = mock((arg: { path: string }) => {
       })
     );
   }
+
   // Mimic SDK by attaching fileBinary onto the result.
   const meta: Record<string, unknown> = {
     ...fileMetadata(it, key),
     fileBinary: it.bytes,
   };
+
   return Promise.resolve(wrapResult(meta));
 });
 
@@ -155,11 +170,13 @@ const conflictError = (leaf: "file" | "folder") =>
 const filesGetMetadataMock = mock((arg: { path: string }) => {
   const key = keyFromPath(arg.path);
   const it = store.get(key);
+
   if (!it && isFolderKey(key)) {
     return Promise.resolve(
       wrapResult({ ".tag": "folder", id: `folder-${key}`, name: key })
     );
   }
+
   if (!it) {
     return Promise.reject(
       responseError(409, {
@@ -168,12 +185,14 @@ const filesGetMetadataMock = mock((arg: { path: string }) => {
       })
     );
   }
+
   return Promise.resolve(wrapResult(fileMetadataReference(it, key)));
 });
 
 const filesDeleteV2Mock = mock((arg: { path: string }) => {
   const key = keyFromPath(arg.path);
   const it = store.get(key);
+
   if (!it && isFolderKey(key)) {
     // Like Dropbox: deleting a folder removes everything under it.
     for (const k of store.keys()) {
@@ -181,8 +200,10 @@ const filesDeleteV2Mock = mock((arg: { path: string }) => {
         store.delete(k);
       }
     }
+
     return Promise.resolve(wrapResult({ metadata: { ".tag": "folder" } }));
   }
+
   if (!it) {
     return Promise.reject(
       responseError(409, {
@@ -191,7 +212,9 @@ const filesDeleteV2Mock = mock((arg: { path: string }) => {
       })
     );
   }
+
   store.delete(key);
+
   return Promise.resolve(
     wrapResult({ metadata: fileMetadataReference(it, key) })
   );
@@ -201,6 +224,7 @@ const filesCopyV2Mock = mock((arg: { from_path: string; to_path: string }) => {
   const fromKey = keyFromPath(arg.from_path);
   const toKey = keyFromPath(arg.to_path);
   const src = store.get(fromKey);
+
   if (!src) {
     return Promise.reject(
       responseError(409, {
@@ -212,14 +236,18 @@ const filesCopyV2Mock = mock((arg: { from_path: string; to_path: string }) => {
       })
     );
   }
+
   if (store.has(toKey)) {
     return Promise.reject(conflictError("file"));
   }
+
   if (isFolderKey(toKey)) {
     return Promise.reject(conflictError("folder"));
   }
+
   const copy = makeFile(toKey, src.bytes);
   store.set(toKey, copy);
+
   return Promise.resolve(
     wrapResult({ metadata: fileMetadataReference(copy, toKey) })
   );
@@ -236,34 +264,44 @@ const folderMetadataReference = (name: string, pathKey: string) => ({
 const filesListFolderMock = mock(
   (arg: { path: string; recursive?: boolean; limit?: number }) => {
     const root = arg.path === "" ? "" : keyFromPath(arg.path);
+
     if (arg.recursive === false) {
       // Immediate children: direct files plus one entry per subfolder.
       const entries: unknown[] = [];
       const folders = new Set<string>();
+
       for (const [k, it] of store) {
         if (root && !(k === root || k.startsWith(`${root}/`))) {
           continue;
         }
+
         const rest = root ? k.slice(root.length + 1) : k;
         const slash = rest.indexOf("/");
+
         if (slash === -1) {
           entries.push(fileMetadataReference(it, k));
         } else {
           folders.add(rest.slice(0, slash));
         }
       }
+
       for (const name of folders) {
         entries.push(
           folderMetadataReference(name, root ? `${root}/${name}` : name)
         );
       }
+
       return Promise.resolve(
         wrapResult({ cursor: "next-cursor", entries, has_more: false })
       );
     }
-    const entries = [...store.entries()]
-      .filter(([k]) => !root || k === root || k.startsWith(`${root}/`))
-      .map(([k, it]) => fileMetadataReference(it, k));
+
+    const entries = [...store.entries()].flatMap(([k, it]) =>
+      !root || k === root || k.startsWith(`${root}/`)
+        ? [fileMetadataReference(it, k)]
+        : []
+    );
+
     return Promise.resolve(
       wrapResult({ cursor: "next-cursor", entries, has_more: false })
     );
@@ -277,6 +315,7 @@ const filesListFolderContinueMock = mock((_arg: { cursor: string }) =>
 const filesGetTemporaryLinkMock = mock((arg: { path: string }) => {
   const key = keyFromPath(arg.path);
   const it = store.get(key);
+
   if (!it) {
     return Promise.reject(
       responseError(409, {
@@ -285,6 +324,7 @@ const filesGetTemporaryLinkMock = mock((arg: { path: string }) => {
       })
     );
   }
+
   return Promise.resolve(
     wrapResult({
       link: `https://content.dropboxapi.com/tmp/${it.id}`,
@@ -297,6 +337,7 @@ const sharingCreateSharedLinkWithSettingsMock = mock(
   (arg: { path: string }) => {
     const key = keyFromPath(arg.path);
     const it = store.get(key);
+
     if (!it) {
       return Promise.reject(
         responseError(409, {
@@ -305,6 +346,7 @@ const sharingCreateSharedLinkWithSettingsMock = mock(
         })
       );
     }
+
     return Promise.resolve(
       wrapResult({
         ".tag": "file",
@@ -320,6 +362,7 @@ const filesUploadSessionStartMock = mock(
   (_arg: { close: boolean; contents: Buffer }) =>
     Promise.resolve(wrapResult({ session_id: "session-1" }))
 );
+
 const filesUploadSessionAppendV2Mock = mock(
   (_arg: {
     close: boolean;
@@ -327,6 +370,7 @@ const filesUploadSessionAppendV2Mock = mock(
     cursor: { offset: number; session_id: string };
   }) => Promise.resolve(wrapResult({}))
 );
+
 const filesUploadSessionFinishMock = mock(
   (arg: {
     commit: { path: string; mode?: { ".tag": string }; mute?: boolean };
@@ -336,6 +380,7 @@ const filesUploadSessionFinishMock = mock(
     const key = keyFromPath(arg.commit.path);
     const item = makeFile(key, Buffer.from(arg.contents));
     store.set(key, item);
+
     return Promise.resolve(wrapResult(fileMetadata(item, key)));
   }
 );
@@ -388,6 +433,21 @@ afterEach(() => {
   // No-op — fetch is restored per-test where used.
 });
 
+const listedEntry = (path: string, tag: "file" | "folder" = "file") => ({
+  ".tag": tag,
+  client_modified: STABLE_MODIFIED,
+  id: `id:${path}`,
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path_display: path,
+  path_lower: path.toLowerCase(),
+  rev: "rev-1",
+  server_modified: STABLE_MODIFIED,
+  size: 3,
+});
+
+// Reads `store` at call time: it is reassigned per test.
+const storedFileId = (key: string) => store.get(key)?.id;
+
 describe("dropbox adapter", () => {
   test("missing auth throws at construction", () => {
     expect(() => dropbox({})).toThrow(/missing auth/iu);
@@ -416,9 +476,11 @@ describe("dropbox adapter", () => {
 
   test("upload writes content with the right path", async () => {
     const files = new Files({ adapter: dropbox(baseOpts) });
+
     const result = await files.upload("docs/a.txt", "hello", {
       contentType: "text/plain",
     });
+
     expect(result.key).toBe("docs/a.txt");
     expect(result.size).toBe(5);
     expect(result.contentType).toBe("text/plain");
@@ -448,6 +510,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hello");
     expect(sharingCreateSharedLinkWithSettingsMock).toHaveBeenCalledTimes(1);
     const [arg] = sharingCreateSharedLinkWithSettingsMock.mock.calls;
@@ -457,6 +520,7 @@ describe("dropbox adapter", () => {
   test("upload accepts a ReadableStream and collects all chunks", async () => {
     const files = new Files({ adapter: dropbox(baseOpts) });
     const enc = new TextEncoder();
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(enc.encode("part-1-"));
@@ -464,6 +528,7 @@ describe("dropbox adapter", () => {
         controller.close();
       },
     });
+
     const r = await files.upload("streamed.txt", stream);
     expect(r.size).toBe("part-1-part-2".length);
     const f = await files.download("streamed.txt");
@@ -506,24 +571,30 @@ describe("dropbox adapter", () => {
           controller.close();
         },
       });
+
       return Promise.resolve(new Response(stream, { status: 200 }));
     }) as typeof fetch;
+
     try {
       const files = new Files({ adapter: dropbox(baseOpts) });
       await files.upload("a.txt", "stream-bytes");
       const f = await files.download("a.txt", { as: "stream" });
       const reader = f.stream().getReader();
       let total = 0;
+
       while (true) {
         // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
         const { value, done } = await reader.read();
+
         if (done) {
           break;
         }
+
         if (value) {
           total += value.byteLength;
         }
       }
+
       expect(total).toBe("stream-bytes".length);
     } finally {
       globalThis.fetch = originalFetch;
@@ -535,8 +606,10 @@ describe("dropbox adapter", () => {
     let seenSignal: AbortSignal | undefined;
     globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) => {
       seenSignal = init?.signal ?? undefined;
+
       return Promise.resolve(new Response("hi", { status: 200 }));
     }) as typeof fetch;
+
     try {
       const files = new Files({ adapter: dropbox(baseOpts) });
       await files.upload("a.txt", "hi");
@@ -553,6 +626,7 @@ describe("dropbox adapter", () => {
     let seenRange: string | null | undefined;
     globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) => {
       seenRange = new Headers(init?.headers).get("range");
+
       return Promise.resolve(
         new Response("234", {
           headers: { "content-length": "3" },
@@ -560,6 +634,7 @@ describe("dropbox adapter", () => {
         })
       );
     }) as typeof fetch;
+
     try {
       const files = new Files({ adapter: dropbox(baseOpts) });
       await files.upload("a.txt", "0123456789");
@@ -578,13 +653,16 @@ describe("dropbox adapter", () => {
       Promise.resolve(
         new Response("789", { headers: { "content-length": "3" }, status: 206 })
       )) as typeof fetch;
+
     try {
       const files = new Files({ adapter: dropbox(baseOpts) });
       await files.upload("a.txt", "0123456789");
+
       const f = await files.download("a.txt", {
         as: "stream",
         range: { start: 7 },
       });
+
       expect(f.size).toBe(3);
     } finally {
       globalThis.fetch = originalFetch;
@@ -668,6 +746,7 @@ describe("dropbox adapter", () => {
             ...(rootFolderPath && { rootFolderPath }),
           }),
         });
+
         // oxlint-disable-next-line no-await-in-loop -- one adapter config at a time
         await expect(files.delete(key)).rejects.toMatchObject({
           code: "Invalid",
@@ -685,6 +764,7 @@ describe("dropbox adapter", () => {
           code: "Invalid",
         });
       }
+
       expect(filesDeleteV2Mock).not.toHaveBeenCalled();
       expect(filesCopyV2Mock).not.toHaveBeenCalled();
       expect(filesUploadMock).not.toHaveBeenCalled();
@@ -914,6 +994,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     const url = await files.url("a.txt");
     expect(url).toContain("dl=1");
@@ -927,6 +1008,7 @@ describe("dropbox adapter", () => {
         publicBaseUrl: "https://cdn.example.com/files",
       }),
     });
+
     await files.upload("a.txt", "hi");
     const url = await files.url("a.txt");
     expect(url).toBe("https://cdn.example.com/files/a.txt");
@@ -945,9 +1027,6 @@ describe("dropbox adapter", () => {
       files.url("a.txt", { responseContentDisposition: "attachment" })
     );
   });
-
-  // Outside the loop below: `store` is reassigned per test.
-  const storedFileId = (key: string) => store.get(key)?.id;
 
   for (const [mode, opts, permanent] of [
     ["the default mode", {}, /^https:\/\/content\.dropboxapi\.com\/tmp\//u],
@@ -990,6 +1069,7 @@ describe("dropbox adapter", () => {
     ] as const) {
       const caps = new Files({ adapter: dropbox({ ...baseOpts, ...opts }) })
         .capabilities;
+
       expect(caps.signedUrl).toEqual({
         contentType: false,
         disposition: false,
@@ -1032,6 +1112,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, rootFolderPath: "/SDK Storage/" }),
     });
+
     await files.upload("a.txt", "hi");
     const [putCall] = filesUploadMock.mock.calls;
     expect(putCall?.[0]?.path).toBe("/SDK Storage/a.txt");
@@ -1142,12 +1223,15 @@ describe("dropbox adapter", () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = ((_input: string | URL | Request) =>
       Promise.resolve(new Response("nope", { status: 502 }))) as typeof fetch;
+
     try {
       const files = new Files({ adapter: dropbox(baseOpts) });
       await files.upload("a.txt", "hi");
+
       const err = await files
         .download("a.txt", { as: "stream" })
         .catch((error: unknown) => error);
+
       expect(err).toBeInstanceOf(FilesError);
       expect((err as FilesError).code).toBe("Provider");
       expect((err as FilesError).message).toMatch(
@@ -1234,12 +1318,15 @@ describe("dropbox adapter", () => {
       Promise.resolve(
         new Response("server down", { status: 503 })
       )) as typeof fetch;
+
     try {
       const files = new Files({ adapter: dropbox(baseOpts) });
       await files.upload("a.txt", "hi");
+
       const err = await files
         .download("a.txt", { as: "stream" })
         .catch((error: unknown) => error);
+
       expect((err as FilesError).code).toBe("Provider");
       expect((err as FilesError).message).toMatch(
         /temporary-link fetch failed \(503\)/u
@@ -1344,9 +1431,11 @@ describe("dropbox adapter", () => {
         })
       )
     );
+
     const err = await files
       .copy("a.txt", "b.txt")
       .catch((error: unknown) => error);
+
     expect((err as FilesError).code).toBe("Unauthorized");
   });
 
@@ -1360,9 +1449,11 @@ describe("dropbox adapter", () => {
         })
       )
     );
+
     const err = await files
       .upload("a.txt", "hi")
       .catch((error: unknown) => error);
+
     expect((err as FilesError).code).toBe("Unauthorized");
   });
 
@@ -1398,6 +1489,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     // Two calls happen: one during upload, one during url(). Both should
     // return the dl=1 URL unchanged. The minimal `{ url }` shape is
     // sufficient for the adapter; cast around the SDK's stricter type.
@@ -1408,6 +1500,7 @@ describe("dropbox adapter", () => {
           url: "https://www.dropbox.com/scl/fi/x?dl=1",
         })
       )) as never;
+
     sharingCreateSharedLinkWithSettingsMock.mockImplementationOnce(dl1Result);
     sharingCreateSharedLinkWithSettingsMock.mockImplementationOnce(dl1Result);
     await files.upload("a.txt", "hi");
@@ -1419,6 +1512,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     // First call (during upload) — no query string at all
     sharingCreateSharedLinkWithSettingsMock.mockImplementationOnce((() =>
       Promise.resolve(
@@ -1441,6 +1535,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     // The Dropbox SDK's `throwAsError` stores the ENTIRE parsed body at
     // err.error, so the failed variant sits under a second `error` envelope
@@ -1469,6 +1564,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     sharingCreateSharedLinkWithSettingsMock.mockImplementationOnce(() =>
       Promise.reject(
@@ -1488,6 +1584,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     sharingCreateSharedLinkWithSettingsMock.mockImplementationOnce(() =>
       Promise.reject(
@@ -1503,6 +1600,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("report.pdf", "hi");
     sharingCreateSharedLinkWithSettingsMock.mockImplementationOnce((() =>
       Promise.resolve(
@@ -1522,6 +1620,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("weird.txt", "hi");
     sharingCreateSharedLinkWithSettingsMock.mockImplementationOnce((() =>
       Promise.resolve(
@@ -1534,6 +1633,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     sharingCreateSharedLinkWithSettingsMock.mockImplementationOnce(() =>
       Promise.reject(
@@ -1554,6 +1654,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     sharingCreateSharedLinkWithSettingsMock.mockImplementationOnce(() =>
       Promise.reject(
@@ -1571,6 +1672,7 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, rootFolderPath: "rootDir" }),
     });
+
     filesListFolderMock.mockImplementationOnce(() =>
       Promise.resolve(
         wrapResult({
@@ -1603,29 +1705,19 @@ describe("dropbox adapter", () => {
     const files = new Files({
       adapter: dropbox({ ...baseOpts, rootFolderPath: "uploads" }),
     });
-    const entry = (path: string, tag: "file" | "folder" = "file") => ({
-      ".tag": tag,
-      client_modified: STABLE_MODIFIED,
-      id: `id:${path}`,
-      name: path.slice(path.lastIndexOf("/") + 1),
-      path_display: path,
-      path_lower: path.toLowerCase(),
-      rev: "rev-1",
-      server_modified: STABLE_MODIFIED,
-      size: 3,
-    });
+
     filesListFolderMock.mockImplementationOnce((() =>
       Promise.resolve(
         wrapResult({
           cursor: "",
           entries: [
-            entry("/Uploads", "folder"),
-            entry("/Uploads/a.txt"),
-            entry("/Uploads/Docs/b.txt"),
+            listedEntry("/Uploads", "folder"),
+            listedEntry("/Uploads/a.txt"),
+            listedEntry("/Uploads/Docs/b.txt"),
             // A sibling whose name merely starts with the root isn't under
             // it, and neither is an unrelated path.
-            entry("/UploadsX/c.txt"),
-            entry("/elsewhere/d.txt"),
+            listedEntry("/UploadsX/c.txt"),
+            listedEntry("/elsewhere/d.txt"),
           ],
           has_more: false,
         })
@@ -1642,7 +1734,10 @@ describe("dropbox adapter", () => {
       Promise.resolve(
         wrapResult({
           cursor: "",
-          entries: [entry("/Uploads/Docs", "folder"), entry("/Uploads/a.txt")],
+          entries: [
+            listedEntry("/Uploads/Docs", "folder"),
+            listedEntry("/Uploads/a.txt"),
+          ],
           has_more: false,
         })
       )) as never);
@@ -1694,12 +1789,15 @@ describe("dropbox adapter", () => {
       nested?: DeepNode;
       ".tag"?: string;
     }
+
     const body: DeepNode = {};
     let cur = body;
+
     for (let i = 0; i < 8; i += 1) {
       cur.nested = { ".tag": `level-${i}` };
       cur = cur.nested;
     }
+
     const files = new Files({ adapter: dropbox(baseOpts) });
     filesGetMetadataMock.mockImplementationOnce(() =>
       Promise.reject(responseError(500, body))
@@ -1727,9 +1825,11 @@ describe("dropbox adapter", () => {
     // 150 MiB + 1 byte — just over the simple-upload threshold.
     const SIZE = 150 * 1024 * 1024 + 1;
     const big = Buffer.allocUnsafe(SIZE);
+
     const r = await files.upload("big.bin", big, {
       multipart: { concurrency: 1 },
     });
+
     expect(r.size).toBe(SIZE);
     expect(filesUploadMock).not.toHaveBeenCalled();
     expect(filesUploadSessionStartMock).toHaveBeenCalledTimes(1);
@@ -1742,12 +1842,15 @@ describe("dropbox adapter", () => {
     expect(finishArg?.cursor.session_id).toBe("session-1");
     expect(finishArg?.cursor.offset).toBe(144 * 1024 * 1024);
     expect(finishArg?.commit.path).toBe("/big.bin");
+
     // The append cursor offsets must monotonically advance by 8 MiB.
     const offsets = filesUploadSessionAppendV2Mock.mock.calls.map(
       (c) => (c[0] as { cursor: { offset: number } }).cursor.offset
     );
+
     expect(offsets[0]).toBe(8 * 1024 * 1024);
     expect(offsets.at(-1)).toBe(136 * 1024 * 1024);
+
     for (let i = 1; i < offsets.length; i += 1) {
       expect((offsets[i] ?? 0) - (offsets[i - 1] ?? 0)).toBe(8 * 1024 * 1024);
     }
@@ -1756,15 +1859,18 @@ describe("dropbox adapter", () => {
   test("streams a large body through the session chunk-by-chunk (no full buffer)", async () => {
     const files = new Files({ adapter: dropbox(baseOpts) });
     const MB = 1024 * 1024;
+
     // Five 2 MiB reads = 10 MiB, coalesced into 4 MiB session chunks.
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         for (let i = 0; i < 5; i += 1) {
           controller.enqueue(new Uint8Array(2 * MB));
         }
+
         controller.close();
       },
     });
+
     const r = await files.upload("streamed-big.bin", stream, {
       multipart: { partSize: 4 * MB },
     });
@@ -1791,9 +1897,11 @@ describe("dropbox adapter", () => {
     const files = new Files({ adapter: dropbox(baseOpts) });
     const MB = 1024 * 1024;
     const big = Buffer.allocUnsafe(160 * MB);
+
     const r = await files.upload("capped.bin", big, {
       multipart: { concurrency: 1, partSize: 1024 * MB },
     });
+
     expect(r.size).toBe(160 * MB);
     expect(filesUploadSessionStartMock).toHaveBeenCalledTimes(1);
     const startArg = filesUploadSessionStartMock.mock.calls[0]?.[0];
@@ -1810,22 +1918,28 @@ describe("dropbox adapter", () => {
     // 150 MiB + 1 byte in 8 MiB chunks: 18 full chunks plus a 6 MiB + 1 tail.
     const SIZE = 150 * MB + 1;
     const { signal } = new AbortController();
+
     const r = await adapter.upload("big.bin", Buffer.allocUnsafe(SIZE), {
       signal,
     });
+
     expect(r.size).toBe(SIZE);
     expect(filesUploadMock).not.toHaveBeenCalled();
+
     const startArg = filesUploadSessionStartMock.mock.calls[0]?.[0] as {
       contents: Uint8Array;
       session_type?: { ".tag": string };
     };
+
     expect(filesUploadSessionStartMock).toHaveBeenCalledTimes(1);
     expect(startArg.session_type).toEqual({ ".tag": "concurrent" });
     expect(startArg.contents.byteLength).toBe(0);
+
     // Every chunk is an append; only the tail closes the session.
     const appends = filesUploadSessionAppendV2Mock.mock.calls.map(
       ([arg]) => arg
     );
+
     expect(appends).toHaveLength(19);
     expect(
       appends.map((arg) => arg.cursor.offset).toSorted((a, b) => a - b)
@@ -1835,11 +1949,13 @@ describe("dropbox adapter", () => {
         cursor: expect.objectContaining({ offset: 144 * MB }),
       }),
     ]);
+
     for (const options of requestOptions(filesUploadSessionAppendV2Mock)) {
       expect((options as { signal?: unknown }).signal).toBeInstanceOf(
         AbortSignal
       );
     }
+
     // Finish commits the closed session with no further bytes.
     const finishArg = filesUploadSessionFinishMock.mock.calls[0]?.[0];
     expect(filesUploadSessionFinishMock).toHaveBeenCalledTimes(1);
@@ -1854,11 +1970,13 @@ describe("dropbox adapter", () => {
 
   test("an empty stream uploads as a single empty file", async () => {
     const files = new Files({ adapter: dropbox(baseOpts) });
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.close();
       },
     });
+
     const r = await files.upload("empty.txt", stream);
     expect(r.size).toBe(0);
     expect(filesUploadMock).toHaveBeenCalledTimes(1);
@@ -1867,12 +1985,14 @@ describe("dropbox adapter", () => {
 
   test("a small stream uses a single simple upload, not a session", async () => {
     const files = new Files({ adapter: dropbox(baseOpts) });
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode("tiny stream body"));
         controller.close();
       },
     });
+
     const r = await files.upload("small-stream.txt", stream);
 
     expect(r.size).toBe("tiny stream body".length);
@@ -1887,12 +2007,14 @@ describe("dropbox adapter", () => {
     // separate reads, so the session sees clean 4 MiB pieces.
     const files = new Files({ adapter: dropbox(baseOpts) });
     const MB = 1024 * 1024;
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array(12 * MB));
         controller.close();
       },
     });
+
     const r = await files.upload("oversized-read.bin", stream, {
       multipart: { partSize: 4 * MB },
     });
@@ -1917,12 +2039,15 @@ describe("dropbox adapter", () => {
     // checks to collectStream, which drains it into a single buffer.
     const adapter = dropbox(baseOpts);
     const enc = new TextEncoder();
+
     const reads = [
       enc.encode("collect-"),
       enc.encode("via-"),
       enc.encode("reader"),
     ];
+
     let i = 0;
+
     const streamLike = {
       getReader() {
         return {
@@ -1930,13 +2055,16 @@ describe("dropbox adapter", () => {
             if (i < reads.length) {
               const value = reads[i];
               i += 1;
+
               return Promise.resolve({ done: false, value });
             }
+
             return Promise.resolve({ done: true, value: undefined });
           },
         };
       },
     };
+
     const r = await adapter.upload("collected.bin", streamLike as never);
     expect(r.size).toBe("collect-via-reader".length);
     expect(r.contentType).toBe("application/octet-stream");
@@ -1945,18 +2073,21 @@ describe("dropbox adapter", () => {
   });
 });
 
+const resumableAdapter = () => dropbox(baseOpts);
+
 describe("dropbox resumable uploads", () => {
   const FOUR_MIB = 4 * 1024 * 1024;
-  const adapter = () => dropbox(baseOpts);
 
   test("fresh multi-chunk upload starts, appends, and finishes", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     const control = new UploadControl();
+
     const result = await files.upload(
       "doc.bin",
       new Uint8Array(FOUR_MIB + 10),
       { control, multipart: { partSize: FOUR_MIB } }
     );
+
     expect(result.size).toBe(FOUR_MIB + 10);
     expect(control.status).toBe("completed");
     expect(filesUploadSessionStartMock).toHaveBeenCalledTimes(1);
@@ -1966,7 +2097,7 @@ describe("dropbox resumable uploads", () => {
   });
 
   test("a single-chunk body goes straight to finish", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     await files.upload("small.bin", "hello", {
       control: new UploadControl(),
     });
@@ -1976,7 +2107,8 @@ describe("dropbox resumable uploads", () => {
   });
 
   test("resume continues from the token's offset", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       offset: FOUR_MIB,
@@ -1984,11 +2116,13 @@ describe("dropbox resumable uploads", () => {
       provider: "dropbox",
       sessionId: "session-1",
     };
+
     const result = await files.upload(
       "doc.bin",
       new Uint8Array(FOUR_MIB + 10),
       { control: UploadControl.from(token), multipart: { partSize: FOUR_MIB } }
     );
+
     expect(result.size).toBe(FOUR_MIB + 10);
     expect(filesUploadSessionStartMock).not.toHaveBeenCalled();
     expect(filesUploadSessionAppendV2Mock).not.toHaveBeenCalled();
@@ -1996,9 +2130,10 @@ describe("dropbox resumable uploads", () => {
   });
 
   test("abort stops appending (discard is a no-op)", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("ab.bin", new Uint8Array(FOUR_MIB + 10), {
       control,
       multipart: { partSize: FOUR_MIB },
@@ -2008,6 +2143,7 @@ describe("dropbox resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(control.status).toBe("aborted");
@@ -2015,7 +2151,7 @@ describe("dropbox resumable uploads", () => {
   });
 
   test("metadata is rejected", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     await expect(
       files.upload("m.bin", "data", {
         control: new UploadControl(),
@@ -2025,7 +2161,7 @@ describe("dropbox resumable uploads", () => {
   });
 
   test("cacheControl is rejected", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     await expect(
       files.upload("c.bin", "data", {
         cacheControl: "public",
@@ -2038,7 +2174,7 @@ describe("dropbox resumable uploads", () => {
     filesUploadSessionStartMock.mockImplementationOnce(() =>
       Promise.reject(new Error("start boom"))
     );
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     await expect(
       files.upload("x.bin", "data", { control: new UploadControl() })
     ).rejects.toBeInstanceOf(FilesError);
@@ -2048,7 +2184,7 @@ describe("dropbox resumable uploads", () => {
     filesUploadSessionAppendV2Mock.mockImplementationOnce(() =>
       Promise.reject(new Error("append boom"))
     );
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     await expect(
       files.upload("x.bin", new Uint8Array(FOUR_MIB + 10), {
         control: new UploadControl(),
@@ -2061,14 +2197,17 @@ describe("dropbox resumable uploads", () => {
   test("a retried append Dropbox already applied moves on from its correct_offset", async () => {
     // The first append lands but its reply is lost, so the retry re-sends the
     // same bytes and Dropbox answers with where the session really is.
-    const driver = adapter().resumableUpload?.("doc.bin", {
+    const driver = resumableAdapter().resumableUpload?.("doc.bin", {
       multipart: { partSize: FOUR_MIB },
     }) as OffsetResumableDriver;
+
     const total = FOUR_MIB + 10;
+
     const session = await driver.begin({
       contentType: "application/octet-stream",
       total,
     });
+
     filesUploadSessionAppendV2Mock.mockImplementationOnce(() =>
       Promise.reject(
         responseError(409, {
@@ -2101,9 +2240,10 @@ describe("dropbox resumable uploads", () => {
   });
 
   test("a stale resume token's finish moves on from the nested correct_offset", async () => {
-    const driver = adapter().resumableUpload?.("doc.bin", {
+    const driver = resumableAdapter().resumableUpload?.("doc.bin", {
       multipart: { partSize: FOUR_MIB },
     }) as OffsetResumableDriver;
+
     driver.adopt({
       contentType: "application/octet-stream",
       offset: 0,
@@ -2133,9 +2273,10 @@ describe("dropbox resumable uploads", () => {
   });
 
   test("an incorrect_offset that isn't ahead of the chunk still fails", async () => {
-    const driver = adapter().resumableUpload?.("doc.bin", {
+    const driver = resumableAdapter().resumableUpload?.("doc.bin", {
       multipart: { partSize: FOUR_MIB },
     }) as OffsetResumableDriver;
+
     await driver.begin({ contentType: "application/octet-stream", total: 20 });
     filesUploadSessionAppendV2Mock.mockImplementationOnce(() =>
       Promise.reject(
@@ -2156,10 +2297,11 @@ describe("dropbox resumable uploads", () => {
   });
 
   test("driving the session out of order is Invalid, not a retryable Provider", async () => {
-    const driver = adapter().resumableUpload?.(
+    const driver = resumableAdapter().resumableUpload?.(
       "doc.bin",
       {}
     ) as OffsetResumableDriver;
+
     await expect(
       Promise.resolve().then(() => driver.probe())
     ).rejects.toMatchObject({
@@ -2175,13 +2317,15 @@ describe("dropbox resumable uploads", () => {
   });
 
   test("resuming a non-dropbox token throws", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
+
     const token = {
       bucket: "b",
       key: "doc.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("doc.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -2191,7 +2335,8 @@ describe("dropbox resumable uploads", () => {
   });
 
   test("resuming a mismatched path throws", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       offset: 0,
@@ -2199,6 +2344,7 @@ describe("dropbox resumable uploads", () => {
       provider: "dropbox",
       sessionId: "session-1",
     };
+
     await expect(
       files.upload("doc.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -2229,6 +2375,7 @@ describe("dropbox request options", () => {
     await adapter.list({ cursor: "next", signal });
     await adapter.url("a.txt", { signal });
     await adapter.delete("b.txt", { signal });
+
     for (const route of [
       filesUploadMock,
       filesUploadSessionStartMock,
@@ -2243,6 +2390,7 @@ describe("dropbox request options", () => {
       filesDeleteV2Mock,
     ]) {
       expect(requestOptions(route).length).toBeGreaterThan(0);
+
       for (const options of requestOptions(route)) {
         expect(options).toEqual({ signal });
       }
@@ -2264,11 +2412,14 @@ describe("dropbox request options", () => {
       control: new UploadControl(),
       multipart: { partSize: FOUR_MIB },
     });
+
     const chunkOptions = [
       ...requestOptions(filesUploadSessionAppendV2Mock),
       ...requestOptions(filesUploadSessionFinishMock),
     ];
+
     expect(chunkOptions).toHaveLength(2);
+
     for (const options of chunkOptions) {
       expect((options as { signal?: unknown }).signal).toBeInstanceOf(
         AbortSignal

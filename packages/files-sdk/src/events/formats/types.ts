@@ -86,14 +86,17 @@ export const pubsubText = (
   if (isString(data) && data !== "") {
     try {
       const bytes = Uint8Array.from(atob(data), (c) => c.codePointAt(0) ?? 0);
+
       return new TextDecoder().decode(bytes);
     } catch {
       throw malformed(format, "message data is not base64");
     }
   }
+
   if (data instanceof Uint8Array && data.byteLength > 0) {
     return new TextDecoder().decode(data);
   }
+
   return undefined;
 };
 
@@ -111,12 +114,15 @@ export const toTime = (
   if (isNumber(value) && Number.isFinite(value)) {
     return value;
   }
+
   if (isString(value)) {
     const parsed = Date.parse(value);
+
     if (!Number.isNaN(parsed)) {
       return parsed;
     }
   }
+
   return fallback;
 };
 
@@ -125,9 +131,11 @@ export const toSize = (value: JsonValue | undefined): number | undefined => {
   if (isNumber(value) && Number.isFinite(value) && value >= 0) {
     return value;
   }
+
   if (isString(value) && /^\d+$/u.test(value)) {
     return Number(value);
   }
+
   return undefined;
 };
 
@@ -137,15 +145,19 @@ const canonical = (value: JsonValue | undefined): string => {
   if (value === undefined) {
     return "null";
   }
+
   if (isJsonArray(value)) {
     return `[${value.map(canonical).join(",")}]`;
   }
+
   if (isJsonObject(value)) {
     const fields = Object.keys(value)
       .toSorted()
       .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`);
+
     return `{${fields.join(",")}}`;
   }
+
   return JSON.stringify(value);
 };
 
@@ -163,6 +175,7 @@ export const stampOf = (
   const parts = stamps.flatMap((stamp) =>
     (isString(stamp) && stamp !== "") || isNumber(stamp) ? [String(stamp)] : []
   );
+
   return parts.length > 0
     ? parts.join("#")
     : `h:${stableHash(canonical(record))}`;
@@ -173,5 +186,6 @@ export const bareEtag = (value: JsonValue | undefined): string | undefined => {
   if (!isString(value) || value === "") {
     return undefined;
   }
+
   return value.replace(/^(?:W\/)?"(?<tag>.*)"$/u, "$<tag>");
 };

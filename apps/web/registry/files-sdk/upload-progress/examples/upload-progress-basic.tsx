@@ -78,16 +78,20 @@ const seeded = (): Simulated[] => [
 
 const advance = (item: Simulated): Simulated => {
   const { state, step, stopAt } = item;
+
   if (state.status !== "pending" && state.status !== "uploading") {
     return item;
   }
+
   const progress = Math.min(1, state.progress + step);
+
   if (stopAt && progress >= stopAt.fraction) {
     return {
       ...item,
       state: { ...state, status: stopAt.status },
     };
   }
+
   return {
     ...item,
     state: {
@@ -111,9 +115,11 @@ const Example = () => {
     if (!isActive) {
       return;
     }
+
     const timer = setInterval(() => {
       setItems((prev) => prev.map(advance));
     }, TICK_MS);
+
     return () => clearInterval(timer);
   }, [isActive]);
 
@@ -121,10 +127,12 @@ const Example = () => {
     const uploads = items.map(({ state }) => state);
     let loaded = 0;
     let total = 0;
+
     for (const upload of uploads) {
       loaded += upload.loaded;
       total += upload.total;
     }
+
     return {
       ...demoFiles,
       isUploading: isActive,

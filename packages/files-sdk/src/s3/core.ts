@@ -191,6 +191,7 @@ const stripEtag = (etag: string | undefined): string | undefined => {
   if (!etag) {
     return;
   }
+
   return etag.replaceAll(/^"+|"+$/gu, "");
 };
 
@@ -207,6 +208,7 @@ const assertCanonicalEtag = (etag: string): string => {
       "s3 adapter: conditional ETags must be canonical bare strong values"
     );
   }
+
   return etag;
 };
 
@@ -237,12 +239,15 @@ function normalizeConditionalResponseEtag(
         { permanent: true }
       );
     }
+
     return;
   }
+
   const bare =
     etag.length >= 2 && etag.startsWith('"') && etag.endsWith('"')
       ? etag.slice(1, -1)
       : etag;
+
   try {
     return assertCanonicalEtag(bare);
   } catch (error) {
@@ -302,26 +307,32 @@ const conditionalRequestGuard =
     // SAFETY: `input` is the command's typed input object; the SDK declares
     // every conditional field it may carry as an optional string.
     const input = args.input as ConditionalInput;
+
     const expected = CONDITIONAL_HEADERS.filter(
       ([field]) => input[field] !== undefined
     );
+
     // The common case: no predicate on this command, nothing to scan.
     if (expected.length === 0) {
       return next(args);
     }
+
     // SAFETY: this guard is registered at the `build` step, where the SDK
     // has already serialized `args.request` into its HttpRequest (headers +
     // resolved hostname).
     const request = args.request as BuiltRequest;
+
     if (!(allowAnyHost || isAwsHost(request.hostname ?? ""))) {
       throw new FilesError(
         "Unsupported",
         `s3 adapter: conditional requests are only sent to AWS S3, but this client resolves to ${request.hostname ?? "an unknown host"}; pass \`conditional: true\` to opt an S3-compatible endpoint in`
       );
     }
+
     const sent = new Set(
       Object.keys(request.headers ?? {}).map((name) => name.toLowerCase())
     );
+
     for (const [, header] of expected) {
       if (!sent.has(header)) {
         throw new FilesError(
@@ -330,6 +341,7 @@ const conditionalRequestGuard =
         );
       }
     }
+
     return next(args);
   };
 
@@ -355,8 +367,10 @@ const presignWithoutChecksum =
     // SAFETY: registered at the `build` step, where `args.request` is the
     // serialized HttpRequest; `headers` is read optionally all the same.
     const { headers } = args.request as BuiltRequest;
+
     for (const name of Object.keys(headers ?? {})) {
       const lower = name.toLowerCase();
+
       if (
         lower.startsWith(CHECKSUM_HEADER_PREFIX) ||
         lower === CHECKSUM_ALGORITHM_HEADER
@@ -365,6 +379,7 @@ const presignWithoutChecksum =
         delete headers?.[name];
       }
     }
+
     return next(args);
   };
 
@@ -379,12 +394,14 @@ const assertConditionalUploadOptions = (
   const untrusted = options as
     | (AdapterUploadOptions & Pick<UploadOptions, "control" | "multipart">)
     | undefined;
+
   if (isMultipartRequested(untrusted?.multipart)) {
     throw new FilesError(
       "Invalid",
       "s3 adapter: conditional multipart uploads are not supported"
     );
   }
+
   if (untrusted?.control !== undefined) {
     throw new FilesError(
       "Invalid",
@@ -472,6 +489,7 @@ const resolveUploadPartSize = (
     Math.max(partSize, S3_MIN_PART_SIZE),
     S3_MAX_PART_SIZE
   );
+
   return total === undefined ? bounded : fitPartSizeToTotal(bounded, total);
 };
 
@@ -480,6 +498,7 @@ const resolveMultipart = (
   total: number | undefined
 ): LibStorageUploadKnobs => {
   const opts = isObject(multipart) ? multipart : {};
+
   return {
     ...(opts.partSize !== undefined && {
       partSize: resolveUploadPartSize(opts.partSize, total),
@@ -507,11 +526,14 @@ const abortableUploadClient = (
     if (command instanceof sdk.PutObjectCommand) {
       return client.send(command, { abortSignal: signal });
     }
+
     if (command instanceof sdk.UploadPartCommand) {
       return client.send(command, { abortSignal: signal });
     }
+
     return client.send(command);
   };
+
   // SAFETY: an object whose prototype is the client, so every member `Upload`
   // reads (`config`, and `send` above) is the client's own or delegates to it.
   return Object.create(client, { send: { value: send } }) as ClientS3.S3Client;
@@ -532,10 +554,12 @@ const runLibStorageUpload = async (
   signal: AbortSignal | undefined
 ): Promise<string | undefined> => {
   const { Upload } = await loadLibStorage();
+
   const { partSize, queueSize } = resolveMultipart(
     multipart,
     params.ContentLength
   );
+
   const upload = new Upload({
     client: signal ? abortableUploadClient(sdk, client, signal) : client,
     params,
@@ -544,6 +568,7 @@ const runLibStorageUpload = async (
     // Abort cleanly on failure so we don't leave dangling parts behind.
     leavePartsOnError: false,
   });
+
   if (onProgress) {
     upload.on("httpUploadProgress", (progress) => {
       onProgress({
@@ -552,6 +577,7 @@ const runLibStorageUpload = async (
       });
     });
   }
+
   // The Upload runs its own requests, so wire the abort signal to its abort()
   // rather than relying on a per-command abortSignal. The signal may already
   // have flipped during the awaits that ran before this (body normalization,
@@ -562,12 +588,16 @@ const runLibStorageUpload = async (
     await upload.abort();
     throw abortError(signal.reason);
   }
+
   const onAbort = () => {
     void upload.abort();
   };
+
   signal?.addEventListener("abort", onAbort, { once: true });
+
   try {
     const result = await upload.done();
+
     return stripEtag(result.ETag);
   } finally {
     // Detach once the upload settles: a long-lived signal (a `Files`-level
@@ -579,6 +609,7 @@ const runLibStorageUpload = async (
 
 const resolveResumablePartSize = (multipart: MultipartInput): number => {
   const partSize = isObject(multipart) ? multipart.partSize : undefined;
+
   return partSize && partSize > S3_MIN_PART_SIZE ? partSize : S3_MIN_PART_SIZE;
 };
 
@@ -606,11 +637,13 @@ const createS3ResumableDriver = (
     ListPartsCommand,
     UploadPartCommand,
   } = sdk;
+
   let partSize = resolveResumablePartSize(driverOpts.multipart);
   let uploadId: string | undefined;
   // The type the session was created with, known when `begin` ran in this
   // process. A resume token doesn't carry it (see `complete`).
   let contentType: string | undefined;
+
   const requireUploadId = (): string => {
     if (uploadId === undefined) {
       // Only reachable by driving the driver out of order (a part, probe, or
@@ -620,8 +653,10 @@ const createS3ResumableDriver = (
         "S3 resumable upload has no session: call begin() or adopt() first."
       );
     }
+
     return uploadId;
   };
+
   return {
     adopt(session: ResumableUploadSession) {
       if (session.provider !== "s3") {
@@ -630,12 +665,14 @@ const createS3ResumableDriver = (
           `Cannot resume a ${session.provider} session on an S3 adapter.`
         );
       }
+
       if (session.bucket !== bucket || session.key !== key) {
         throw new FilesError(
           "Invalid",
           "Resume token does not match this upload's bucket/key."
         );
       }
+
       ({ uploadId } = session);
       ({ partSize } = session);
     },
@@ -647,6 +684,7 @@ const createS3ResumableDriver = (
       ({ contentType } = meta);
       // Pinned in the token below, so a resume slices on the same boundaries.
       partSize = fitPartSizeToTotal(partSize, meta.total);
+
       try {
         const result = await client.send(
           new CreateMultipartUploadCommand({
@@ -659,10 +697,13 @@ const createS3ResumableDriver = (
             ...(driverOpts.metadata && { Metadata: driverOpts.metadata }),
           })
         );
+
         if (!result.UploadId) {
           throw new FilesError("Provider", "S3 did not return an UploadId.");
         }
+
         uploadId = result.UploadId;
+
         return { bucket, key, partSize, provider: "s3", uploadId };
       } catch (error) {
         throw wrapErr(error);
@@ -670,6 +711,7 @@ const createS3ResumableDriver = (
     },
     async complete(parts: PartMeta[]): Promise<UploadResult> {
       let completed: ClientS3.CompleteMultipartUploadCommandOutput;
+
       try {
         completed = await client.send(
           new CompleteMultipartUploadCommand({
@@ -687,11 +729,13 @@ const createS3ResumableDriver = (
       } catch (error) {
         throw wrapErr(error);
       }
+
       const etag = stripEtag(completed.ETag);
       const summedSize = parts.reduce((sum, part) => sum + part.size, 0);
       // Without a type from `begin` (a resumed session), approximate it from
       // the key, as `list()` does.
       const knownType = contentType ?? inferTypeFromName(key);
+
       // CompleteMultipartUpload doesn't return size/contentType; head the
       // object for authoritative metadata, mirroring upload()'s stream path.
       // Best-effort: the object has committed and the upload id is gone, so
@@ -702,6 +746,7 @@ const createS3ResumableDriver = (
         const head = await client.send(
           new HeadObjectCommand({ Bucket: bucket, Key: key })
         );
+
         return {
           contentType: head.ContentType ?? knownType,
           etag,
@@ -717,6 +762,7 @@ const createS3ResumableDriver = (
       if (uploadId === undefined) {
         return;
       }
+
       try {
         await client.send(
           new AbortMultipartUploadCommand({
@@ -738,6 +784,7 @@ const createS3ResumableDriver = (
         const id = requireUploadId();
         const committedParts: PartMeta[] = [];
         let marker: string | undefined;
+
         for (;;) {
           // eslint-disable-next-line no-await-in-loop -- pagination: each page uses the PartNumberMarker from the previous response
           const page = await client.send(
@@ -748,6 +795,7 @@ const createS3ResumableDriver = (
               ...(marker !== undefined && { PartNumberMarker: marker }),
             })
           );
+
           for (const part of page.Parts ?? []) {
             if (part.PartNumber !== undefined) {
               committedParts.push({
@@ -757,12 +805,14 @@ const createS3ResumableDriver = (
               });
             }
           }
+
           if (page.IsTruncated && page.NextPartNumberMarker) {
             marker = page.NextPartNumberMarker;
           } else {
             break;
           }
         }
+
         return { committedParts };
       } catch (error) {
         throw wrapErr(error);
@@ -780,6 +830,7 @@ const createS3ResumableDriver = (
           }),
           signal ? { abortSignal: signal } : undefined
         );
+
         return {
           partNumber,
           size: data.byteLength,
@@ -803,6 +854,7 @@ const S3_NOT_FOUND_CODES: ReadonlySet<string> = new Set([
   "NoSuchKey",
   "NotFound",
 ]);
+
 // Credential failures. Most arrive as 403 and classify by status alone, but
 // an expired or malformed session token is a 400 (`ExpiredToken`,
 // `InvalidToken`), which would otherwise be a retried Provider error.
@@ -813,10 +865,13 @@ const S3_UNAUTH_CODES: ReadonlySet<string> = new Set([
   "InvalidToken",
   "SignatureDoesNotMatch",
 ]);
+
 const S3_CONFLICT_CODES: ReadonlySet<string> = new Set(["PreconditionFailed"]);
+
 const S3_RETRYABLE_CONDITIONAL_CONFLICT_CODES: ReadonlySet<string> = new Set([
   "ConditionalRequestConflict",
 ]);
+
 // `DeleteObjects` rejects requests with more than 1000 keys, so the bulk path
 // has to chunk longer key lists into separate requests.
 const S3_DELETE_BATCH_LIMIT = 1000;
@@ -833,6 +888,7 @@ interface S3ServiceExceptionFields {
 // `<Message>` from: every failed HEAD, since a HEAD response has no body. It
 // says nothing, so it's treated as no message at all.
 const SDK_NO_BODY_MESSAGE = "UnknownError";
+
 // What S3 puts in a GetObject 404's `NoSuchKey` body. A HEAD 404 (`head()`,
 // `exists()`) has no body, so it gets the same text: a missing key reads the
 // same whichever call found it. Kept in step with `internal/s3-fetch.ts`.
@@ -849,11 +905,13 @@ const extractS3Error = (cause: unknown): ErrorExtract => {
   const e = cause as S3ServiceExceptionFields | null | undefined;
   const code = e?.name ?? e?.Code;
   const status = e?.$metadata?.httpStatusCode;
+
   const message =
     ownS3Message(e) ??
     (status === 404 && (!code || S3_NOT_FOUND_CODES.has(code))
       ? S3_KEY_NOT_FOUND_MESSAGE
       : undefined);
+
   return {
     ...(code && { code }),
     ...(message && { message }),
@@ -871,11 +929,14 @@ const buildMapS3Error = (providerLabel = "S3 error") => {
     extract: extractS3Error,
     providerLabel,
   });
+
   return (cause: unknown): FilesError => {
     if (cause instanceof FilesError) {
       return cause;
     }
+
     const extracted = extractS3Error(cause);
+
     // Unlike PreconditionFailed (412), AWS documents this 409 as a transient
     // race that clients should retry. Keep it Provider-coded so Files' retry
     // policy can safely reissue the same native conditional request.
@@ -889,6 +950,7 @@ const buildMapS3Error = (providerLabel = "S3 error") => {
         cause
       );
     }
+
     // 416: the range starts past the end of the object. A provider answer,
     // so still `Provider`, but reissuing it can only fail the same way.
     if (isUnsatisfiableRange(extracted.code, extracted.status)) {
@@ -899,6 +961,7 @@ const buildMapS3Error = (providerLabel = "S3 error") => {
         { permanent: true }
       );
     }
+
     return mapDefault(cause);
   };
 };
@@ -920,24 +983,29 @@ export const mapS3Error = (
   if (!messages) {
     return _defaultMapS3Error(cause);
   }
+
   if (cause instanceof FilesError) {
     return cause;
   }
+
   // 2-arg form: the caller has provided per-code fallback strings.
   // Re-derive code/status, then prefer the original error's own message
   // (so server-side reasons surface) and fall back to the caller's table.
   // SAFETY: `message` is read optionally; a non-SDK (or non-object) thrown
   // value simply contributes no message of its own.
   const e = cause as S3ServiceExceptionFields | null | undefined;
+
   const wrapped = _defaultMapS3Error({
     ...(isObject(cause) && cause),
     // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined strips any spread-in message so mapping is by code only; null would be a real message value
     message: undefined,
   });
+
   // SAFETY: `wrapped` was built by `makeErrorMapper` from a plain object (never
   // a pass-through FilesError), and that mapper only ever assigns the four
   // provider-family codes.
   const code = wrapped.code as ProviderFilesErrorCode;
+
   return new FilesError(
     code,
     ownS3Message(e) ?? messages[code] ?? wrapped.message,
@@ -956,7 +1024,41 @@ export const mapS3Error = (
 const resolvesToAws = (endpoint: string | undefined): boolean => {
   const resolved =
     endpoint ?? readEnv("AWS_ENDPOINT_URL_S3") ?? readEnv("AWS_ENDPOINT_URL");
+
   return resolved === undefined || isAwsEndpoint(resolved);
+};
+
+// Turn a GetObject response into a StoredFile: a lazy stream that trusts
+// S3's ContentLength (falling back to 0 only if the header is missing,
+// which is rare in practice), or a buffer whose size is the real byte
+// length so what we surface always matches what the caller can read.
+const toStoredFile = async (
+  result: ClientS3.GetObjectCommandOutput,
+  meta: { etag: string | undefined; key: string },
+  downloadOpts: AdapterDownloadOptions | undefined
+): Promise<StoredFile> => {
+  const baseMeta = {
+    ...meta,
+    contentType: result.ContentType ?? DEFAULT_CONTENT_TYPE,
+    lastModified: result.LastModified?.getTime(),
+    metadata: result.Metadata,
+  };
+
+  if (downloadOpts?.as === "stream") {
+    const stream = result.Body?.transformToWebStream();
+
+    return createStoredFile(
+      { ...baseMeta, size: Number(result.ContentLength ?? 0) },
+      { factory: () => stream ?? emptyStream(), kind: "stream" }
+    );
+  }
+
+  const bytes = (await result.Body?.transformToByteArray()) ?? new Uint8Array();
+
+  return createStoredFile(
+    { ...baseMeta, size: bytes.byteLength },
+    { data: bytes, kind: "buffer" }
+  );
 };
 
 export const createS3Adapter = (
@@ -981,8 +1083,10 @@ export const createS3Adapter = (
     presignedPost: { createPresignedPost },
     requestPresigner: { getSignedUrl },
   } = sdk;
+
   const region =
     opts.region ?? readEnv("AWS_REGION") ?? readEnv("AWS_DEFAULT_REGION");
+
   if (!region) {
     throw new FilesError(
       "Invalid",
@@ -996,6 +1100,7 @@ export const createS3Adapter = (
   // for an explicit `endpoint` fall back to the pre-3.729 behavior: checksums
   // only where the operation requires one. The standard env vars still win.
   const checksumsWhenRequired = Boolean(opts.endpoint);
+
   const config: S3ClientConfig = {
     region,
     ...(opts.endpoint && { endpoint: opts.endpoint }),
@@ -1030,11 +1135,14 @@ export const createS3Adapter = (
   );
   const { bucket } = opts;
   const { publicBaseUrl } = opts;
+
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
+
   const wrapErr = opts.defaultProviderMessage
     ? buildMapS3Error(opts.defaultProviderMessage)
     : mapS3Error;
+
   const providerLabel = opts.defaultProviderMessage ?? "S3 error";
   // Canonical AWS only, unless the caller says otherwise: an endpoint that
   // isn't an AWS host points at a service whose conditional-header support is
@@ -1104,36 +1212,6 @@ export const createS3Adapter = (
       abortOptions(downloadOpts?.signal)
     );
 
-  // Turn a GetObject response into a StoredFile: a lazy stream that trusts
-  // S3's ContentLength (falling back to 0 only if the header is missing,
-  // which is rare in practice), or a buffer whose size is the real byte
-  // length so what we surface always matches what the caller can read.
-  const toStoredFile = async (
-    result: ClientS3.GetObjectCommandOutput,
-    meta: { etag: string | undefined; key: string },
-    downloadOpts: AdapterDownloadOptions | undefined
-  ): Promise<StoredFile> => {
-    const baseMeta = {
-      ...meta,
-      contentType: result.ContentType ?? DEFAULT_CONTENT_TYPE,
-      lastModified: result.LastModified?.getTime(),
-      metadata: result.Metadata,
-    };
-    if (downloadOpts?.as === "stream") {
-      const stream = result.Body?.transformToWebStream();
-      return createStoredFile(
-        { ...baseMeta, size: Number(result.ContentLength ?? 0) },
-        { factory: () => stream ?? emptyStream(), kind: "stream" }
-      );
-    }
-    const bytes =
-      (await result.Body?.transformToByteArray()) ?? new Uint8Array();
-    return createStoredFile(
-      { ...baseMeta, size: bytes.byteLength },
-      { data: bytes, kind: "buffer" }
-    );
-  };
-
   // CopySource must be URL-encoded per
   // https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html.
   // S3 bucket naming rules don't require encoding in practice, but we
@@ -1175,10 +1253,13 @@ export const createS3Adapter = (
     operationOpts: OperationOptions | undefined
   ): Promise<ClientS3.HeadObjectCommandOutput | undefined> => {
     const { code, status } = extractS3Error(error);
+
     if (!mayBeCopySizeRefusal(code, status)) {
       return;
     }
+
     let head: ClientS3.HeadObjectCommandOutput;
+
     try {
       head = await client.send(
         new HeadObjectCommand({ Bucket: bucket, Key: from }),
@@ -1187,6 +1268,7 @@ export const createS3Adapter = (
     } catch {
       return;
     }
+
     return Number(head.ContentLength ?? 0) > S3_MAX_COPY_OBJECT_SIZE
       ? head
       : undefined;
@@ -1208,6 +1290,7 @@ export const createS3Adapter = (
     operationOpts: OperationOptions | undefined
   ): Promise<void> => {
     const abortOpt = abortOptions(operationOpts?.signal);
+
     const created = await client.send(
       new CreateMultipartUploadCommand({
         Bucket: bucket,
@@ -1228,19 +1311,24 @@ export const createS3Adapter = (
       }),
       abortOpt
     );
+
     const uploadId = created.UploadId;
+
     if (!uploadId) {
       throw new FilesError(
         "Provider",
         `${providerLabel}: CreateMultipartUpload returned no UploadId for the multipart copy`
       );
     }
+
     const pin =
       nativeConditional && source.ETag
         ? { CopySourceIfMatch: source.ETag }
         : undefined;
+
     try {
       const parts: ClientS3.CompletedPart[] = [];
+
       for (const part of copyParts(Number(source.ContentLength))) {
         // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- sequential part copies, so a failure stops the copy and the abort below leaves no part in flight
         const result = await client.send(
@@ -1255,11 +1343,13 @@ export const createS3Adapter = (
           }),
           abortOpt
         );
+
         parts.push({
           ETag: result.CopyPartResult?.ETag,
           PartNumber: part.partNumber,
         });
       }
+
       await client.send(
         new CompleteMultipartUploadCommand({
           Bucket: bucket,
@@ -1282,6 +1372,7 @@ export const createS3Adapter = (
         // Best-effort: the copy's own failure is the one to report, and an
         // unaborted upload is reclaimed by the bucket's lifecycle rules.
       }
+
       throw error;
     }
   };
@@ -1304,11 +1395,14 @@ export const createS3Adapter = (
   ): Promise<ConditionalUploadResult> => {
     assertConditionalUploadOptions(options);
     assertHeaderSafeUploadOptions(providerLabel, options);
+
     const predicate =
       condition.type === "create"
         ? { IfNoneMatch: "*" }
         : { IfMatch: quoteCanonicalEtag(condition.etag) };
+
     const normalized = await normalizeBody(body, options?.contentType);
+
     // `normalizeBody` never sizes a stream, so this rejects every stream
     // body: PutObject with a predicate needs Content-Length up front, and
     // there is no multipart fallback for conditional writes.
@@ -1321,8 +1415,10 @@ export const createS3Adapter = (
         "s3 adapter: conditional uploads do not accept stream bodies; buffer to a Blob or Uint8Array first"
       );
     }
+
     const total = normalized.contentLength ?? 0;
     reportProgress(options?.onProgress, { loaded: 0, total });
+
     try {
       const result = await client.send(
         new PutObjectCommand({
@@ -1331,12 +1427,15 @@ export const createS3Adapter = (
         }),
         abortOptions(options?.signal)
       );
+
       const etag = normalizeConditionalResponseEtag(
         result.ETag,
         "a conditional upload",
         true
       );
+
       reportProgress(options?.onProgress, { loaded: total, total });
+
       return { contentType: normalized.contentType, etag, key, size: total };
     } catch (error) {
       throw wrapErr(error);
@@ -1349,15 +1448,18 @@ export const createS3Adapter = (
     downloadOpts?: AdapterDownloadOptions
   ): Promise<StoredFile> => {
     const canonicalEtag = assertCanonicalEtag(etag);
+
     try {
       const result = await getObject(key, downloadOpts, {
         IfMatch: quoteCanonicalEtag(canonicalEtag),
       });
+
       const responseEtag = normalizeConditionalResponseEtag(
         result.ETag,
         "an exact read",
         false
       );
+
       if (responseEtag !== undefined && responseEtag !== canonicalEtag) {
         throw new FilesError(
           "Provider",
@@ -1366,6 +1468,7 @@ export const createS3Adapter = (
           { permanent: true }
         );
       }
+
       // S3 validated If-Match even when a test double/proxy omits ETag from
       // the response, so retain the exact canonical predicate as provenance.
       return await toStoredFile(
@@ -1396,6 +1499,7 @@ export const createS3Adapter = (
                 : {
                     IfMatch: quoteCanonicalEtag(condition.destination.etag),
                   };
+
             try {
               await copyObject(from, to, operationOpts, {
                 CopySourceIfMatch: quoteCanonicalEtag(condition.source.etag),
@@ -1412,6 +1516,7 @@ export const createS3Adapter = (
                   error
                 );
               }
+
               throw wrapErr(error);
             }
           },
@@ -1491,9 +1596,11 @@ export const createS3Adapter = (
         // CopyObject copies at most 5 GiB; past that, S3 needs the multipart
         // copy API, which keeps the copy server-side.
         const source = await oversizedCopySource(from, error, operationOpts);
+
         if (!source) {
           throw wrapErr(error);
         }
+
         try {
           await multipartCopy(from, to, source, operationOpts);
         } catch (copyError) {
@@ -1516,9 +1623,11 @@ export const createS3Adapter = (
       if (keys.length === 0) {
         return { results: [] };
       }
+
       if (deleteOpts?.stopOnError) {
         const deleted: string[] = [];
         const errors: NonNullable<DeleteManyResult["errors"]> = [];
+
         for (const key of keys) {
           try {
             // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- stopOnError: sequential deletes that early-exit on the first failure
@@ -1528,17 +1637,22 @@ export const createS3Adapter = (
             deleted.push(key);
           } catch (error) {
             errors.push({ error: wrapErr(error), key });
+
             return { errors, results: deleted };
           }
         }
+
         return { results: deleted };
       }
+
       const deletedKeys = new Set<string>();
       const errors: NonNullable<DeleteManyResult["errors"]> = [];
+
       // `DeleteObjects` caps each request at 1000 keys; send in chunks and
       // merge the per-key results so callers see one combined result.
       for (let start = 0; start < keys.length; start += S3_DELETE_BATCH_LIMIT) {
         const batch = keys.slice(start, start + S3_DELETE_BATCH_LIMIT);
+
         try {
           // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- chunked batch deletes merged into shared result accumulators in request order
           const result = await client.send(
@@ -1549,11 +1663,13 @@ export const createS3Adapter = (
             // Cancels the request in flight once the core's slice is cut off.
             abortOptions(deleteOpts?.signal)
           );
+
           for (const item of result.Deleted ?? []) {
             if (item.Key !== undefined) {
               deletedKeys.add(item.Key);
             }
           }
+
           for (const item of result.Errors ?? []) {
             errors.push({
               error: wrapErr({
@@ -1568,20 +1684,25 @@ export const createS3Adapter = (
           // The whole batch failed — S3 doesn't tell us which keys, so map
           // the error onto every key in this batch and keep going.
           const mapped = wrapErr(error);
+
           for (const key of batch) {
             errors.push({ error: mapped, key });
           }
         }
       }
+
       const deleted = keys.filter((key) => deletedKeys.has(key));
+
       if (errors.length === 0) {
         return { results: deleted };
       }
+
       return { errors, results: deleted };
     },
     async download(key, downloadOpts) {
       try {
         const result = await getObject(key, downloadOpts);
+
         return await toStoredFile(
           result,
           { etag: stripEtag(result.ETag), key },
@@ -1611,6 +1732,7 @@ export const createS3Adapter = (
             ? { abortSignal: operationOpts.signal }
             : undefined
         );
+
         return {
           contentType: result.ContentType ?? DEFAULT_CONTENT_TYPE,
           etag: stripEtag(result.ETag),
@@ -1635,8 +1757,10 @@ export const createS3Adapter = (
           }),
           options?.signal ? { abortSignal: options.signal } : undefined
         );
+
         const items: FileInfo[] = (result.Contents ?? []).map((obj) => {
           const objKey = obj.Key ?? "";
+
           return {
             // `ListObjectsV2` carries no `Content-Type`, so approximate it
             // from the key rather than labelling every object as a binary
@@ -1649,9 +1773,11 @@ export const createS3Adapter = (
             size: Number(obj.Size ?? 0),
           };
         });
+
         const prefixes = (result.CommonPrefixes ?? [])
           .map((p) => p.Prefix)
           .filter((p): p is string => p !== undefined);
+
         return {
           cursor: result.IsTruncated ? result.NextContinuationToken : undefined,
           items,
@@ -1683,6 +1809,7 @@ export const createS3Adapter = (
       assertHeaderSafeUploadOptions(providerLabel, {
         contentType: signOpts.contentType,
       });
+
       // A size floor rides on the POST policy's `content-length-range`, which
       // only `maxSize` selects. A presigned PUT has no size condition at all,
       // so a positive `minSize` on its own can't be enforced. (`0` asks for
@@ -1697,15 +1824,19 @@ export const createS3Adapter = (
           `${providerLabel}: \`minSize\` is enforced only by the presigned POST policy that \`maxSize\` selects; a presigned PUT has no size condition. Pass \`maxSize\` as well, or omit \`minSize\`.`
         );
       }
+
       try {
         if (signOpts.maxSize !== undefined) {
           const minSize = signOpts.minSize ?? 1;
+
           const conditions: NonNullable<
             PresignedPost.PresignedPostOptions["Conditions"]
           > = [["content-length-range", minSize, signOpts.maxSize]];
+
           if (signOpts.contentType) {
             conditions.push(["eq", "$Content-Type", signOpts.contentType]);
           }
+
           const post = await createPresignedPost(client, {
             Bucket: bucket,
             Conditions: conditions,
@@ -1715,18 +1846,22 @@ export const createS3Adapter = (
               Fields: { "Content-Type": signOpts.contentType },
             }),
           });
+
           return { fields: post.fields, method: "POST", url: post.url };
         }
+
         const command = new PutObjectCommand({
           Bucket: bucket,
           Key: key,
           ...(signOpts.contentType && { ContentType: signOpts.contentType }),
         });
+
         command.middlewareStack.add(presignWithoutChecksum, {
           name: "filesSdkPresignWithoutChecksum",
           priority: "low",
           step: "build",
         });
+
         // The presigner always adds `content-type` to its unsignable set, so
         // without an override the URL is signed over `host` alone and the
         // Content-Type is advisory: a client could PUT any type. Opting it into
@@ -1739,6 +1874,7 @@ export const createS3Adapter = (
             signableHeaders: new Set(["content-type"]),
           }),
         });
+
         return {
           headers: signOpts.contentType
             ? { "Content-Type": signOpts.contentType }
@@ -1756,18 +1892,23 @@ export const createS3Adapter = (
       const normalized = await normalizeBody(body, options?.contentType);
       const { data, contentType, contentLength } = normalized;
       const params = putParams(key, normalized, options);
+
       // lib-storage's Upload is the path for explicit multipart, for progress
       // reporting, and for unknown-length streams — a single PutObject can't
       // reliably send a stream without a Content-Length, so auto-engage there.
       const isUnsizedStream =
         data instanceof ReadableStream && contentLength === undefined;
+
       const useUpload =
         Boolean(onProgress) ||
         isMultipartRequested(multipart) ||
         isUnsizedStream;
+
       const abortOpt = signal ? { abortSignal: signal } : undefined;
+
       try {
         let etag: string | undefined;
+
         if (useUpload) {
           etag = await runLibStorageUpload(
             sdk.clientS3,
@@ -1782,10 +1923,13 @@ export const createS3Adapter = (
             new PutObjectCommand(params),
             abortOpt
           );
+
           etag = stripEtag(result.ETag);
         }
+
         let size = contentLength;
         let lastModified: number | undefined;
+
         // Stream bodies have no locally computed length; PutObject's response
         // doesn't carry size either. Do a follow-up head() to surface the
         // authoritative size and lastModified instead of silently returning 0.
@@ -1795,12 +1939,14 @@ export const createS3Adapter = (
               new HeadObjectCommand({ Bucket: bucket, Key: key }),
               abortOpt
             );
+
             size = Number(head.ContentLength ?? 0);
             lastModified = head.LastModified?.getTime();
           } catch {
             size = 0;
           }
         }
+
         return {
           contentType,
           etag,
@@ -1819,11 +1965,14 @@ export const createS3Adapter = (
         responseContentDisposition: urlOpts?.responseContentDisposition,
         responseContentType: urlOpts?.responseContentType,
       });
+
       if (strategy === "public" && publicBaseUrl) {
         return joinPublicUrl(publicBaseUrl, key);
       }
+
       const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
       assertSigV4ExpiresIn(providerLabel, expiresIn);
+
       try {
         return await signGet(key, expiresIn, urlOpts);
       } catch (error) {

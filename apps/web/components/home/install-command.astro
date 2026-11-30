@@ -52,6 +52,7 @@ const { command = "npm i files-sdk", class: className } = Astro.props;
           // rather than claim a copy that didn't happen.
           return;
         }
+
         track("install_copy", {
           manager: (btn.dataset.command ?? "").split(" ")[0] ?? "",
           page: location.pathname,

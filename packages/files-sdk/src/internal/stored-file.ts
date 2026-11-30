@@ -77,6 +77,7 @@ export const withBufferedReads = (
   reads: BufferedReads
 ): StoredFile => {
   const wrapped: WithBufferedReads = { ...file, [BUFFERED_READS]: reads };
+
   return wrapped;
 };
 
@@ -100,6 +101,7 @@ const blobBytes = async (blob: Blob): Promise<Uint8Array> => {
   if (isFunction(blob.arrayBuffer)) {
     return new Uint8Array(await blob.arrayBuffer());
   }
+
   // oxlint-disable-next-line promise/avoid-new -- FileReader is callback-only; there is no promise API to return
   return await new Promise<Uint8Array>((resolve, reject) => {
     const reader = new FileReader();
@@ -143,6 +145,7 @@ export const createStoredFile = (
   let cachePromise: Promise<Uint8Array> | undefined;
   let streamConsumed = false;
   let nativeBlobPromise: Promise<Blob> | undefined;
+
   let drain:
     | { controller: AbortController; held: boolean; waiting: number }
     | undefined;
@@ -152,6 +155,7 @@ export const createStoredFile = (
   ): Promise<Uint8Array> => {
     const bytes = await source();
     cached = bytes;
+
     return bytes;
   };
 
@@ -159,27 +163,36 @@ export const createStoredFile = (
     if (cached) {
       return Promise.resolve(cached);
     }
+
     if (cachePromise) {
       return cachePromise;
     }
+
     if (nativeBlobPromise) {
       // blob() already consumed the source as a native Blob — read the bytes
       // back through it rather than re-consuming the source.
       const pending = nativeBlobPromise;
       cachePromise = cacheFrom(async () => blobBytes(await pending));
+
       return cachePromise;
     }
+
     if (body.kind === "buffer") {
       cached = body.data;
+
       return Promise.resolve(cached);
     }
+
     if (body.kind === "lazy") {
       cachePromise = cacheFrom(body.factory);
+
       return cachePromise;
     }
+
     if (streamConsumed) {
       return Promise.reject(consumedError());
     }
+
     const stream = body.factory();
     const controller = new AbortController();
     drain = { controller, held: false, waiting: 0 };
@@ -199,33 +212,44 @@ export const createStoredFile = (
         drain = undefined;
       }
     });
+
     return cachePromise;
   };
 
   const toBytes = async (signal?: AbortSignal): Promise<Uint8Array> => {
     if (!signal) {
       const pending = load();
+
       if (drain) {
         drain.held = true;
       }
+
       return await pending;
     }
+
     if (signal.aborted) {
       throw abortError(signal.reason);
     }
+
     const pending = load();
     const current = drain;
+
     if (!current) {
       return await runWithSignal(signal, () => pending);
     }
+
     current.waiting += 1;
+
     const leave = () => {
       current.waiting -= 1;
+
       if (current.waiting === 0 && !current.held) {
         current.controller.abort(signal.reason);
       }
     };
+
     signal.addEventListener("abort", leave, { once: true });
+
     try {
       return await runWithSignal(signal, () => pending);
     } finally {
@@ -236,6 +260,7 @@ export const createStoredFile = (
   const reads: BufferedReads = {
     async arrayBuffer(signal) {
       const bytes = await toBytes(signal);
+
       // SAFETY: download bytes come from `collectStream`, `Response#arrayBuffer`
       // or an adapter SDK buffer — never a `SharedArrayBuffer` — and `slice`
       // preserves the backing kind, so the copy is a plain `ArrayBuffer`.
@@ -248,6 +273,7 @@ export const createStoredFile = (
       if (nativeBlobPromise) {
         return await nativeBlobPromise;
       }
+
       if (
         nativeBlob &&
         cached === undefined &&
@@ -257,9 +283,12 @@ export const createStoredFile = (
         // React Native: Blob can't wrap bytes, but the source (a Response)
         // can produce a native Blob directly — consume it as one.
         nativeBlobPromise = nativeBlob();
+
         return await nativeBlobPromise;
       }
+
       const bytes = await toBytes(signal);
+
       try {
         // SAFETY: `BlobPart` pins the view to `ArrayBuffer` backing; see
         // `arrayBuffer()` above — download bytes never share memory.
@@ -276,6 +305,7 @@ export const createStoredFile = (
     },
     async text(signal) {
       const bytes = await toBytes(signal);
+
       return new TextDecoder().decode(bytes);
     },
   };
@@ -295,20 +325,26 @@ export const createStoredFile = (
       if (cached) {
         return streamFromBytes(cached);
       }
+
       if (cachePromise) {
         return streamFromPromise(toBytes());
       }
+
       if (body.kind === "stream") {
         if (streamConsumed) {
           throw consumedError();
         }
+
         streamConsumed = true;
+
         return body.factory();
       }
+
       return streamFromPromise(toBytes());
     },
     text: () => reads.text(),
     type: meta.contentType,
   };
+
   return file;
 };

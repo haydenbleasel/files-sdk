@@ -35,6 +35,7 @@ const mk = (
   opts: Partial<CreateFilesRouterOptions> & { adapter?: Adapter } = {}
 ) => {
   const { adapter, ...rest } = opts;
+
   return createFilesRouter({
     files: createFiles({ adapter: adapter ?? memory() }),
     now: () => NOW,
@@ -49,8 +50,10 @@ const post = (body: unknown, headers: Record<string, string> = {}) =>
     headers: { "content-type": "application/json", ...headers },
     method: "POST",
   });
+
 const readJson = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
 const first = <T>(items: readonly T[]): T => items[0] as T;
+
 const put = (
   query: string,
   body: string | null,
@@ -100,7 +103,8 @@ describe("sign-token", () => {
   test("a correctly signed body that isn't JSON → malformed", async () => {
     // Sign a non-JSON body with the real secret, so the HMAC check passes and
     // only the payload decode can reject it.
-    const body = btoa("not json").replace(/=+$/u, "");
+    const body = btoa("not json").replace(/[=]+$/u, "");
+
     const key = await crypto.subtle.importKey(
       "raw",
       new TextEncoder().encode(SECRET),
@@ -108,13 +112,16 @@ describe("sign-token", () => {
       false,
       ["sign"]
     );
+
     const mac = new Uint8Array(
       await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body))
     );
+
     const signature = btoa(String.fromCodePoint(...mac))
       .replaceAll("+", "-")
       .replaceAll("/", "_")
-      .replace(/=+$/u, "");
+      .replace(/[=]+$/u, "");
+
     expect(
       await verifyToken(`${body}.${signature}`, SECRET, NOW)
     ).toStrictEqual({ failure: "malformed", ok: false });
@@ -124,10 +131,12 @@ describe("sign-token", () => {
 describe("createFilesRouter — secret resolution", () => {
   test("uses FILES_API_SECRET when no secret is given", () => {
     process.env.FILES_API_SECRET = "env-secret";
+
     const router = createFilesRouter({
       files: createFiles({ adapter: memory() }),
       operations: ["head"],
     });
+
     delete process.env.FILES_API_SECRET;
     expect(router.handle).toBeInstanceOf(Function);
   });
@@ -144,23 +153,31 @@ describe("createFilesRouter — secret resolution", () => {
   });
 });
 
-describe("handler — request validation", () => {
-  const r = () => mk({ authorize: () => {} });
+const openRouter = () => mk({ authorize: () => {} });
 
+describe("handler — request validation", () => {
   test("non-object body, bad key/keys, bad limit", async () => {
-    expect((await r().handle(post([1, 2]))).status).toBe(422);
-    expect((await r().handle(post({ key: 5, op: "head" }))).status).toBe(422);
+    expect((await openRouter().handle(post([1, 2]))).status).toBe(422);
     expect(
-      (await r().handle(post({ keys: "x", op: "head-many" }, { origin: "" })))
-        .status
+      (await openRouter().handle(post({ key: 5, op: "head" }))).status
     ).toBe(422);
-    expect((await r().handle(post({ limit: "big", op: "list" }))).status).toBe(
-      422
-    );
+    expect(
+      (
+        await openRouter().handle(
+          post({ keys: "x", op: "head-many" }, { origin: "" })
+        )
+      ).status
+    ).toBe(422);
+    expect(
+      (await openRouter().handle(post({ limit: "big", op: "list" }))).status
+    ).toBe(422);
   });
 
   test("unsafe list prefix → 422 key", async () => {
-    const res = await r().handle(post({ op: "list", prefix: "../escape" }));
+    const res = await openRouter().handle(
+      post({ op: "list", prefix: "../escape" })
+    );
+
     expect(res.status).toBe(422);
     expect(
       (await readJson<{ error: { reason: string } }>(res)).error.reason
@@ -189,14 +206,17 @@ describe("handler — expiry clamping", () => {
   test("url clamps to authorize.maxExpiresIn and capability cap", async () => {
     const adapter = signing(30);
     await createFiles({ adapter }).upload("a", "x");
+
     const router = mk({
       adapter,
       authorize: () => ({ maxExpiresIn: 100 }),
       operations: ["url"],
     });
+
     const res = await router.handle(
       post({ expiresIn: 999, key: "a", op: "url" })
     );
+
     // fakeAdapter.url echoes the (clamped) expiry; capability cap 30 wins.
     expect((await readJson<{ url: string }>(res)).url).toContain("expires=30");
   });
@@ -205,11 +225,14 @@ describe("handler — expiry clamping", () => {
     const adapter = withCapabilities(fakeAdapter(), {
       signedUrl: { disposition: true, maxExpiresIn: 30, supported: true },
     });
+
     await createFiles({ adapter }).upload("a", "x");
     const router = mk({ adapter, operations: ["download"] });
+
     const res = await router.handle(
       new Request(`${ENDPOINT}?op=download&key=a`, { method: "GET" })
     );
+
     expect(res.status).toBe(302);
     // The gateway's 300s default is clamped to the adapter's 30s ceiling.
     expect(res.headers.get("location")).toContain("expires=30");
@@ -217,26 +240,32 @@ describe("handler — expiry clamping", () => {
 
   test("signedUploadUrl clamps to the upload cap, not the download one", async () => {
     let expiresIn: number | undefined;
+
     const base = withCapabilities(fakeAdapter(), {
       signedUpload: { maxExpiresIn: 20, supported: true },
       signedUrl: { maxExpiresIn: 500, supported: true },
     });
+
     const adapter: Adapter = {
       ...base,
       signedUploadUrl: (key, opts) => {
         ({ expiresIn } = opts);
+
         return base.signedUploadUrl(key, opts);
       },
     };
+
     const router = mk({
       adapter,
       allowedOrigins: () => true,
       authorize: () => ({ maxExpiresIn: 100 }),
       operations: ["signedUploadUrl"],
     });
+
     const res = await router.handle(
       post({ expiresIn: 999, key: "a", op: "signed-upload-url" })
     );
+
     expect(res.status).toBe(200);
     expect(expiresIn).toBe(20);
   });
@@ -274,11 +303,13 @@ describe("origin checks", () => {
   test("absent Origin is allowed; listed Origin is allowed", async () => {
     const adapter = memory();
     await createFiles({ adapter }).upload("a", "1");
+
     const router = mk({
       adapter,
       allowedOrigins: ["https://trusted.test"],
       authorize: () => {},
     });
+
     expect((await router.handle(post({ key: "a", op: "delete" }))).status).toBe(
       200
     );
@@ -293,68 +324,83 @@ describe("origin checks", () => {
   });
 });
 
+const targetFor = async (
+  adapter: Adapter,
+  file: { name: string; size: number; type: string },
+  maxUploadSize?: number
+): Promise<string> => {
+  const router = mk({
+    adapter,
+    allowedOrigins: () => true,
+    operations: ["upload"],
+    ...(maxUploadSize !== undefined && { maxUploadSize }),
+  });
+
+  const res = await router.handle(post({ files: [file], op: "presign" }));
+
+  const { uploads } = await readJson<{
+    uploads: { target: { url: string } }[];
+  }>(res);
+
+  return first(uploads).target.url;
+};
+
+const presignWithSignError = (error: Error) =>
+  mk({
+    adapter: throwingSign(error),
+    allowedOrigins: () => true,
+    authorize: () => ({ maxExpiresIn: 60 }),
+    operations: ["upload"],
+  }).handle(
+    post({
+      files: [{ name: "noext", size: 3, type: "text/plain" }],
+      op: "presign",
+    })
+  );
+
 describe("upload edges", () => {
   test("presign falls back to proxy when signing refuses, and surfaces a failure", async () => {
-    const presign = (error: Error) =>
-      mk({
-        adapter: throwingSign(error),
-        allowedOrigins: () => true,
-        authorize: () => ({ maxExpiresIn: 60 }),
-        operations: ["upload"],
-      }).handle(
-        post({
-          files: [{ name: "noext", size: 3, type: "text/plain" }],
-          op: "presign",
-        })
-      );
     // A deterministic refusal the capabilities didn't predict has a working
     // path: the proxy.
     const targets = await Promise.all(
       (["Unsupported", "Invalid"] as const).map(async (code) => {
-        const res = await presign(new FilesError(code, "can't bind that"));
+        const res = await presignWithSignError(
+          new FilesError(code, "can't bind that")
+        );
+
         const { uploads } = (await res.json()) as {
           uploads: { target: { url: string } }[];
         };
+
         return first(uploads).target.url;
       })
     );
+
     for (const url of targets) {
       expect(url).toContain("op=proxy");
     }
+
     // A backend failure is a real error, not a reason to proxy.
-    const failed = await presign(new Error("storage is down"));
+    const failed = await presignWithSignError(new Error("storage is down"));
     expect(failed.status).toBe(500);
   });
 
   test("presign follows signedUpload: what it can't bind goes through the proxy", async () => {
     let signs = 0;
+
     const counting = (caps: Adapter["capabilities"]): Adapter => {
       const base = withCapabilities(fakeAdapter(), caps ?? {});
+
       return {
         ...base,
         signedUploadUrl: (key, opts) => {
           signs += 1;
+
           return base.signedUploadUrl(key, opts);
         },
       };
     };
-    const targetFor = async (
-      adapter: Adapter,
-      file: { name: string; size: number; type: string },
-      maxUploadSize?: number
-    ): Promise<string> => {
-      const router = mk({
-        adapter,
-        allowedOrigins: () => true,
-        operations: ["upload"],
-        ...(maxUploadSize !== undefined && { maxUploadSize }),
-      });
-      const res = await router.handle(post({ files: [file], op: "presign" }));
-      const { uploads } = await readJson<{
-        uploads: { target: { url: string } }[];
-      }>(res);
-      return first(uploads).target.url;
-    };
+
     const typed = { name: "a.txt", size: 3, type: "text/plain" };
     const untyped = { name: "a.bin", size: 3, type: "" };
 
@@ -373,6 +419,7 @@ describe("upload edges", () => {
     const noSize = counting({
       signedUpload: { contentType: true, supported: true },
     });
+
     expect(await targetFor(noSize, typed, 1024)).toContain("op=proxy");
     expect(await targetFor(noSize, typed)).toContain("fake.local");
     expect(signs).toBe(2);
@@ -380,6 +427,7 @@ describe("upload edges", () => {
 
   test("presign clamps expiry to signedUpload.maxExpiresIn", async () => {
     let expiresIn: number | undefined;
+
     const base = withCapabilities(fakeAdapter(), {
       signedUpload: {
         contentType: true,
@@ -388,18 +436,22 @@ describe("upload edges", () => {
         supported: true,
       },
     });
+
     const adapter: Adapter = {
       ...base,
       signedUploadUrl: (key, opts) => {
         ({ expiresIn } = opts);
+
         return base.signedUploadUrl(key, opts);
       },
     };
+
     const router = mk({
       adapter,
       allowedOrigins: () => true,
       operations: ["upload"],
     });
+
     await router.handle(
       post({
         expiresIn: 600,
@@ -412,14 +464,17 @@ describe("upload edges", () => {
 
   test("complete rejects a tampered token and a missing object", async () => {
     const adapter = memory();
+
     const router = mk({
       adapter,
       allowedOrigins: () => true,
       operations: ["upload"],
     });
+
     const bad = await router.handle(
       post({ completions: [{ id: "no.dot.here", key: "k" }], op: "complete" })
     );
+
     expect(
       first(
         (await readJson<{ errors: { error: { code: string } }[] }>(bad)).errors
@@ -435,9 +490,11 @@ describe("upload edges", () => {
       },
       SECRET
     );
+
     const missing = await router.handle(
       post({ completions: [{ id, key: "ghost" }], op: "complete" })
     );
+
     expect(
       first(
         (await readJson<{ errors: { error: { code: string } }[] }>(missing))
@@ -449,12 +506,14 @@ describe("upload edges", () => {
   test("proxy upload: missing token, missing body, oversize", async () => {
     const adapter = memory();
     const files = createFiles({ adapter });
+
     const router = mk({
       adapter,
       allowedOrigins: () => true,
       maxUploadSize: 4,
       operations: ["upload"],
     });
+
     expect((await router.handle(put("op=proxy", "x"))).status).toBe(401);
 
     const presign = await router.handle(
@@ -463,12 +522,15 @@ describe("upload edges", () => {
         op: "presign",
       })
     );
+
     const { uploads } = (await presign.json()) as {
       uploads: { key: string; target: { url: string } }[];
     };
+
     const token = new URL(first(uploads).target.url).searchParams.get(
       "token"
     ) as string;
+
     const q = `op=proxy&token=${encodeURIComponent(token)}`;
     expect((await router.handle(put(q, null))).status).toBe(422);
     expect(
@@ -488,6 +550,7 @@ describe("upload edges", () => {
       allowedOrigins: () => true,
       operations: ["upload"],
     });
+
     const res = await router.handle(put("op=upload", "hello"));
     expect(res.status).toBe(422);
     expect(
@@ -498,12 +561,14 @@ describe("upload edges", () => {
   test("explicit upload: missing body and oversize", async () => {
     const adapter = memory();
     const files = createFiles({ adapter });
+
     const router = mk({
       adapter,
       allowedOrigins: () => true,
       maxUploadSize: 3,
       operations: ["upload"],
     });
+
     expect((await router.handle(put("op=upload&key=k", null))).status).toBe(
       422
     );
@@ -524,11 +589,14 @@ describe("upload edges", () => {
 
   test("explicit upload without a size cap reports the provider error to onError", async () => {
     const failure = new Error("provider write failed");
+
     const adapter: Adapter = {
       ...fakeAdapter(),
       upload: () => Promise.reject(failure),
     };
+
     const reported: unknown[] = [];
+
     const router = mk({
       adapter,
       allowedOrigins: () => true,
@@ -537,6 +605,7 @@ describe("upload edges", () => {
       },
       operations: ["upload"],
     });
+
     const res = await router.handle(put("op=upload&key=k", "hello"));
     expect(res.status).toBe(500);
     expect(
@@ -550,11 +619,13 @@ describe("origin predicate path", () => {
   test("a function predicate sees a present Origin", async () => {
     const adapter = memory();
     await createFiles({ adapter }).upload("a", "1");
+
     const router = mk({
       adapter,
       allowedOrigins: (origin) => origin === "https://ok.test",
       authorize: () => {},
     });
+
     expect(
       (
         await router.handle(
@@ -573,19 +644,20 @@ describe("origin predicate path", () => {
   });
 });
 
-describe("download range parsing", () => {
-  const ranged = async (range: string) => {
-    const adapter = memory();
-    await createFiles({ adapter }).upload("a.txt", "hello world");
-    const router = mk({ adapter, operations: ["download"] });
-    return router.handle(
-      new Request(`${ENDPOINT}?op=download&key=a.txt`, {
-        headers: { range },
-        method: "GET",
-      })
-    );
-  };
+const ranged = async (range: string) => {
+  const adapter = memory();
+  await createFiles({ adapter }).upload("a.txt", "hello world");
+  const router = mk({ adapter, operations: ["download"] });
 
+  return router.handle(
+    new Request(`${ENDPOINT}?op=download&key=a.txt`, {
+      headers: { range },
+      method: "GET",
+    })
+  );
+};
+
+describe("download range parsing", () => {
   test("malformed and empty ranges fall back to the whole object", async () => {
     expect((await ranged("bytes=abc")).status).toBe(200);
     expect((await ranged("bytes=-")).status).toBe(200);
@@ -600,6 +672,7 @@ describe("download range parsing", () => {
     const adapter = memory();
     await createFiles({ adapter }).upload("empty.txt", "");
     const router = mk({ adapter, operations: ["download"] });
+
     const get = (range: string) =>
       router.handle(
         new Request(`${ENDPOINT}?op=download&key=empty.txt`, {
@@ -607,6 +680,7 @@ describe("download range parsing", () => {
           method: "GET",
         })
       );
+
     // A suffix range used to resolve to `end = -1`, which the SDK rejected as
     // an inverted range — surfacing as a 500 instead of a 416.
     const suffix = await get("bytes=-5");

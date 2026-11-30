@@ -40,19 +40,23 @@ const restoreEnv = (key: string, value: string | undefined): void => {
 const fakeApi = (path: string) => ({
   delete: () => {
     lastCalls.push({ method: "DELETE", path });
+
     return Promise.resolve(deleteHandler(path));
   },
   get: () => {
     lastCalls.push({ method: "GET", path });
+
     return Promise.resolve(getHandler(path));
   },
   header: () => fakeApi(path),
   post: (body?: unknown) => {
     lastCalls.push({ body, method: "POST", path });
+
     return Promise.resolve(postHandler(path, body));
   },
   put: (body?: unknown) => {
     lastCalls.push({ body, method: "PUT", path });
+
     return Promise.resolve(putHandler(path, body));
   },
   query: () => fakeApi(path),
@@ -113,6 +117,7 @@ beforeEach(() => {
   postHandler = () => ({});
   putHandler = () => ({});
   deleteHandler = () => ({});
+
   for (const key of ENV_KEYS) {
     savedEnv.set(key, process.env[key]);
     Reflect.deleteProperty(process.env, key);
@@ -146,6 +151,7 @@ describe("sharepoint adapter", () => {
       clientCredentials: CREDS,
       siteId: "site-1",
     });
+
     expect(adapter.name).toBe("sharepoint");
     expect(adapter.raw).toBe(fakeGraphClient as unknown as typeof adapter.raw);
   });
@@ -155,22 +161,28 @@ describe("sharepoint adapter", () => {
       if (path === "/sites/contoso.sharepoint.com:/sites/marketing") {
         return { id: "site-resolved" };
       }
+
       if (path === "/sites/site-resolved/drive") {
         return { id: "drive-default" };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       siteUrl: "https://contoso.sharepoint.com/sites/marketing",
     });
+
     // Trigger lazy resolution by calling any method.
     await adapter.list().catch(() => {
       /* ignore — list() goes through onedrive; we only need resolution */
     });
+
     const siteCall = lastCalls.find((c) =>
       c.path.includes(":/sites/marketing")
     );
+
     expect(siteCall).toBeDefined();
     expect(siteCall?.path).toBe(
       "/sites/contoso.sharepoint.com:/sites/marketing"
@@ -182,6 +194,7 @@ describe("sharepoint adapter", () => {
       if (path === "/sites/site-1") {
         return { id: "site-1-id" };
       }
+
       if (path === "/sites/site-1-id/drives") {
         return {
           value: [
@@ -190,21 +203,27 @@ describe("sharepoint adapter", () => {
           ],
         };
       }
+
       // Subsequent onedrive() calls — list children at the root.
       if (path === "/drives/drive-reports/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       documentLibrary: "Reports",
       hostname: "site-1",
     });
+
     await adapter.list();
+
     const childrenCall = lastCalls.find((c) =>
       c.path.startsWith("/drives/drive-reports/")
     );
+
     expect(childrenCall).toBeDefined();
   });
 
@@ -213,6 +232,7 @@ describe("sharepoint adapter", () => {
       if (path === "/sites/site-1") {
         return { id: "site-1-id" };
       }
+
       if (path === "/sites/site-1-id/drives") {
         return {
           value: [
@@ -221,13 +241,16 @@ describe("sharepoint adapter", () => {
           ],
         };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       documentLibrary: "DoesNotExist",
       hostname: "site-1",
     });
+
     await expect(adapter.list()).rejects.toMatchObject({
       code: "Invalid",
       message: expect.stringContaining("DoesNotExist"),
@@ -242,12 +265,15 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/drive-explicit/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       driveId: "drive-explicit",
     });
+
     await adapter.list();
     const sitesCalls = lastCalls.filter((c) => c.path.includes("/sites/"));
     expect(sitesCalls).toHaveLength(0);
@@ -259,11 +285,14 @@ describe("sharepoint adapter", () => {
       if (path === "/sites/env-site/drive") {
         return { id: "env-drive" };
       }
+
       if (path === "/drives/env-drive/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({ clientCredentials: CREDS });
     await adapter.list();
     expect(lastCalls.some((c) => c.path === "/sites/env-site/drive")).toBe(
@@ -280,22 +309,29 @@ describe("sharepoint adapter", () => {
         "/sites/contoso.sharepoint.com": "host-site",
         "/sites/contoso.sharepoint.com:/sites/marketing": "url-site",
       };
+
       if (sites[path]) {
         return { id: sites[path] };
       }
+
       if (path.endsWith("/drive")) {
         return { id: `${path.split("/")[2]}-drive` };
       }
+
       if (path.endsWith("/drives")) {
         return { value: [{ id: "reports-drive", name: "Reports" }] };
       }
+
       return { value: [] };
     };
+
     const listedDrive = async (siteOpts: Record<string, string>) => {
       lastCalls = [];
       await sharepoint({ clientCredentials: CREDS, ...siteOpts }).list();
+
       return lastCalls.at(-1)?.path;
     };
+
     expect(
       await listedDrive({
         siteUrl: "https://contoso.sharepoint.com/sites/marketing",
@@ -322,11 +358,14 @@ describe("sharepoint adapter", () => {
       if (path === "/sites/contoso.sharepoint.com:/sites/hr") {
         return { id: "hr-site" };
       }
+
       if (path === "/sites/hr-site/drive") {
         return { id: "hr-drive" };
       }
+
       return { value: [] };
     };
+
     await sharepoint({
       clientCredentials: CREDS,
       sitePath: "/sites/hr",
@@ -342,8 +381,10 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({ driveId: "d" });
     await adapter.list();
     expect(lastCalls.some((c) => c.path === "/drives/d/root/children")).toBe(
@@ -356,20 +397,26 @@ describe("sharepoint adapter", () => {
     getHandler = (path) => {
       if (path === "/sites/site-1") {
         siteLookups += 1;
+
         return { id: "site-1-id" };
       }
+
       if (path === "/sites/site-1-id/drive") {
         return { id: "drive-default" };
       }
+
       if (path === "/drives/drive-default/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       hostname: "site-1",
     });
+
     await adapter.list();
     await adapter.list();
     await adapter.list();
@@ -381,23 +428,30 @@ describe("sharepoint adapter", () => {
     getHandler = (path) => {
       if (path === "/sites/site-1") {
         attempt += 1;
+
         if (attempt === 1) {
           throw new Error("transient");
         }
+
         return { id: "site-1-id" };
       }
+
       if (path === "/sites/site-1-id/drive") {
         return { id: "d" };
       }
+
       if (path === "/drives/d/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       hostname: "site-1",
     });
+
     await expect(adapter.list()).rejects.toBeDefined();
     const result = await adapter.list();
     expect(result.items).toEqual([]);
@@ -409,13 +463,16 @@ describe("sharepoint adapter", () => {
       if (path === "/sites/denied") {
         throw new GraphError(403, "Access denied");
       }
+
       if (path === "/sites/missing") {
         const err = new GraphError(404, "Not found");
         err.code = "itemNotFound";
         throw err;
       }
+
       return {};
     };
+
     await expect(
       sharepoint({ clientCredentials: CREDS, hostname: "denied" }).list()
     ).rejects.toMatchObject({ code: "Unauthorized" });
@@ -427,6 +484,7 @@ describe("sharepoint adapter", () => {
   test("resolution > ONEDRIVE_* drive targets in env don't clash with the resolved drive", async () => {
     process.env.ONEDRIVE_SITE_ID = "unrelated-site";
     process.env.ONEDRIVE_USER_ID = "unrelated-user";
+
     try {
       getHandler = (path) =>
         path === "/drives/d/root/children" ? { value: [] } : {};
@@ -447,12 +505,15 @@ describe("sharepoint adapter", () => {
         err.code = "itemNotFound";
         throw err;
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       driveId: "d",
     });
+
     // head() routes through itemApiPath which is /drives/d/root:/missing:
     try {
       await adapter.head("missing");
@@ -471,15 +532,19 @@ describe("sharepoint adapter", () => {
         const e = new Error("OneDrive error") as Error & {
           statusCode: number;
         };
+
         e.statusCode = 500;
         throw e;
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       driveId: "d",
     });
+
     try {
       await adapter.head("k");
       expect.unreachable();
@@ -502,8 +567,10 @@ describe("sharepoint adapter", () => {
           size: 5,
         };
       }
+
       return {};
     };
+
     putHandler = (path) => {
       if (path === "/drives/d/root:/hello.txt:/content") {
         return {
@@ -515,20 +582,25 @@ describe("sharepoint adapter", () => {
           size: 5,
         };
       }
+
       return {};
     };
+
     const files = new Files({
       adapter: sharepoint({
         clientCredentials: CREDS,
         driveId: "d",
       }),
     });
+
     const result = await files.upload("hello.txt", "hello");
     expect(result.size).toBe(5);
     expect(result.contentType).toBe("text/plain; charset=utf-8");
+
     const putCall = lastCalls.find(
       (c) => c.method === "PUT" && c.path.endsWith(":/content")
     );
+
     expect(putCall).toBeDefined();
   });
 
@@ -563,6 +635,7 @@ describe("sharepoint adapter", () => {
       driveId: "d",
       publicByDefault: true,
     });
+
     expect(adapter.capabilities).toEqual(
       onedrive({
         client: fakeGraphClient as unknown as Client,
@@ -580,21 +653,27 @@ describe("sharepoint adapter", () => {
           uploadUrl: "https://upload.example.com/session-abc",
         };
       }
+
       return {};
     };
+
     const files = new Files({
       adapter: sharepoint({
         clientCredentials: CREDS,
         driveId: "d",
       }),
     });
+
     const signed = await files.signedUploadUrl("big.bin", {
       expiresIn: 3600,
     });
+
     expect(signed.method).toBe("PUT");
+
     if (signed.method !== "PUT") {
       throw new Error("expected PUT shape");
     }
+
     expect(signed.url).toBe("https://upload.example.com/session-abc");
   });
 
@@ -605,6 +684,7 @@ describe("sharepoint adapter", () => {
         driveId: "d",
       }),
     });
+
     await expect(
       files.signedUploadUrl("big.bin", { expiresIn: 3600, maxSize: 1024 })
     ).rejects.toMatchObject({
@@ -623,6 +703,7 @@ describe("sharepoint adapter", () => {
         driveId: "d",
       }),
     });
+
     await expect(
       files.signedUploadUrl("big.bin", { expiresIn: 3600, minSize: 1 })
     ).rejects.toMatchObject({
@@ -639,6 +720,7 @@ describe("sharepoint adapter", () => {
       clientCredentials: CREDS,
       siteUrl: "not a url",
     });
+
     await expect(adapter.list()).rejects.toMatchObject({
       code: "Invalid",
       message: expect.stringContaining("not a valid URL"),
@@ -650,12 +732,15 @@ describe("sharepoint adapter", () => {
       client: fakeGraphClient as unknown as Client,
       driveId: "d",
     });
+
     getHandler = (path) => {
       if (path === "/drives/d/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const result = await adapter.list();
     expect(result.items).toEqual([]);
   });
@@ -665,8 +750,10 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       driveId: "d",
       oauth: {
@@ -675,6 +762,7 @@ describe("sharepoint adapter", () => {
         refreshToken: "rt",
       },
     });
+
     const result = await adapter.list();
     expect(result.items).toEqual([]);
   });
@@ -684,12 +772,15 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       accessToken: "static-token",
       driveId: "d",
     });
+
     const result = await adapter.list();
     expect(result.items).toEqual([]);
   });
@@ -699,12 +790,15 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       accessToken: () => Promise.resolve("async-token"),
       driveId: "d",
     });
+
     const result = await adapter.list();
     expect(result.items).toEqual([]);
   });
@@ -715,8 +809,10 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({ driveId: "d" });
     const result = await adapter.list();
     expect(result.items).toEqual([]);
@@ -728,8 +824,10 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({ driveId: "d" });
     const result = await adapter.list();
     expect(result.items).toEqual([]);
@@ -749,12 +847,15 @@ describe("sharepoint adapter", () => {
         // no id
         return {};
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       hostname: "missing-host",
     });
+
     await expect(adapter.list()).rejects.toMatchObject({
       code: "Provider",
       message: expect.stringContaining("returned no id"),
@@ -766,16 +867,20 @@ describe("sharepoint adapter", () => {
       if (path === "/sites/site-1") {
         return { id: "site-id" };
       }
+
       if (path === "/sites/site-id/drive") {
         // no id
         return {};
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       hostname: "site-1",
     });
+
     await expect(adapter.list()).rejects.toMatchObject({
       code: "Provider",
       message: expect.stringContaining("default drive"),
@@ -787,21 +892,27 @@ describe("sharepoint adapter", () => {
     getHandler = (path) => {
       if (path.startsWith("/sites/contoso") && path.includes(":/")) {
         captured = path;
+
         return { id: "site-id" };
       }
+
       if (path === "/sites/site-id/drive") {
         return { id: "d" };
       }
+
       if (path === "/drives/d/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       hostname: "contoso.sharepoint.com",
       sitePath: "/sites/legal",
     });
+
     await adapter.list();
     expect(captured).toBe("/sites/contoso.sharepoint.com:/sites/legal");
   });
@@ -812,6 +923,7 @@ describe("sharepoint adapter", () => {
       driveId: "d",
       rootFolderPath: "/Uploads/2024/",
     });
+
     expect(adapter.rootFolderPath).toBe("Uploads/2024");
   });
 
@@ -820,6 +932,7 @@ describe("sharepoint adapter", () => {
       clientCredentials: CREDS,
       driveId: "d",
     });
+
     expect(adapter.rootFolderPath).toBe("");
   });
 
@@ -829,6 +942,7 @@ describe("sharepoint adapter", () => {
       driveId: "d",
       rootFolderPath: "../Uploads",
     });
+
     await expect(unsafeRoot.list()).rejects.toThrow(
       /rootFolderPath must not contain/u
     );
@@ -840,6 +954,7 @@ describe("sharepoint adapter", () => {
         rootFolderPath: "Uploads",
       }),
     });
+
     await expect(files.download("../secret.txt")).rejects.toThrow(
       /key must not contain/u
     );
@@ -848,16 +963,20 @@ describe("sharepoint adapter", () => {
 
   test("delete > delegates to onedrive (DELETE on item path)", async () => {
     deleteHandler = () => Promise.resolve({});
+
     const files = new Files({
       adapter: sharepoint({
         clientCredentials: CREDS,
         driveId: "d",
       }),
     });
+
     await files.delete("hello.txt");
+
     const deleteCall = lastCalls.find(
       (c) => c.method === "DELETE" && c.path === "/drives/d/root:/hello.txt:"
     );
+
     expect(deleteCall).toBeDefined();
   });
 
@@ -873,14 +992,17 @@ describe("sharepoint adapter", () => {
           size: 5,
         };
       }
+
       return {};
     };
+
     const files = new Files({
       adapter: sharepoint({
         clientCredentials: CREDS,
         driveId: "d",
       }),
     });
+
     const file = await files.head("hello.txt");
     expect(file.size).toBe(5);
     expect(file.contentType).toBe("text/plain");
@@ -899,17 +1021,21 @@ describe("sharepoint adapter", () => {
           size: 5,
         };
       }
+
       if (path === "/drives/d/root:/hello.txt:/content") {
         return Buffer.from("hello").buffer;
       }
+
       return {};
     };
+
     const files = new Files({
       adapter: sharepoint({
         clientCredentials: CREDS,
         driveId: "d",
       }),
     });
+
     const file = await files.download("hello.txt");
     expect(await file.text()).toBe("hello");
   });
@@ -919,14 +1045,17 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root:/hello.txt:") {
         return { id: "id1" };
       }
+
       return {};
     };
+
     const files = new Files({
       adapter: sharepoint({
         clientCredentials: CREDS,
         driveId: "d",
       }),
     });
+
     await expect(files.exists("hello.txt")).resolves.toBe(true);
   });
 
@@ -937,14 +1066,17 @@ describe("sharepoint adapter", () => {
         err.code = "itemNotFound";
         throw err;
       }
+
       return {};
     };
+
     const files = new Files({
       adapter: sharepoint({
         clientCredentials: CREDS,
         driveId: "d",
       }),
     });
+
     await expect(files.exists("missing.txt")).resolves.toBe(false);
   });
 
@@ -954,14 +1086,18 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root:/big.bin:/createUploadSession") {
         return { uploadUrl: "https://contoso.sharepoint.com/up/session/1" };
       }
+
       return {};
     };
+
     const ranges: string[] = [];
     const origFetch = globalThis.fetch;
     globalThis.fetch = mock((_url: string, init: RequestInit = {}) => {
       const range =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       ranges.push(range);
+
       return Promise.resolve(
         range.startsWith(`bytes 0-${CHUNK - 1}`)
           ? new Response(null, { status: 202 })
@@ -976,15 +1112,18 @@ describe("sharepoint adapter", () => {
             )
       );
     }) as unknown as typeof globalThis.fetch;
+
     try {
       const adapter = sharepoint({ clientCredentials: CREDS, driveId: "d" });
       const files = new Files({ adapter });
       expect(files.capabilities.resumable).toBe(true);
       const control = new UploadControl();
+
       const result = await files.upload("big.bin", new Uint8Array(CHUNK + 5), {
         control,
         multipart: { partSize: CHUNK },
       });
+
       expect(result.etag).toBe("sp-etag");
       expect(control.status).toBe("completed");
       expect(control.session?.provider).toBe("onedrive");
@@ -1003,11 +1142,13 @@ describe("sharepoint adapter", () => {
     const origFetch = globalThis.fetch;
     globalThis.fetch = mock((_url: string, init: RequestInit = {}) => {
       methods.push(init.method ?? "GET");
+
       if (init.method === "GET") {
         return Promise.resolve(
           Response.json({ nextExpectedRanges: [`${CHUNK}-`] })
         );
       }
+
       return Promise.resolve(
         Response.json(
           {
@@ -1020,19 +1161,23 @@ describe("sharepoint adapter", () => {
         )
       );
     }) as unknown as typeof globalThis.fetch;
+
     try {
       const files = new Files({
         adapter: sharepoint({ clientCredentials: CREDS, driveId: "d" }),
       });
+
       const token: ResumableUploadSession = {
         itemPath: "big.bin",
         provider: "onedrive",
         uploadUrl: "https://contoso.sharepoint.com/up/session/1",
       };
+
       const result = await files.upload("big.bin", new Uint8Array(CHUNK + 5), {
         control: UploadControl.from(token),
         multipart: { partSize: CHUNK },
       });
+
       expect(result.size).toBe(CHUNK + 5);
       // Probe (GET) then a single PUT for the remaining tail — no new session.
       expect(methods).toEqual(["GET", "PUT"]);
@@ -1048,12 +1193,14 @@ describe("sharepoint adapter", () => {
     const files = new Files({
       adapter: sharepoint({ clientCredentials: CREDS, driveId: "d" }),
     });
+
     const token = {
       bucket: "b",
       key: "big.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("big.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -1068,20 +1215,26 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root:/ab.bin:/createUploadSession") {
         return { uploadUrl: "https://contoso.sharepoint.com/up/session/2" };
       }
+
       return {};
     };
+
     const methods: string[] = [];
     const origFetch = globalThis.fetch;
     globalThis.fetch = mock((_url: string, init: RequestInit = {}) => {
       methods.push(init.method ?? "GET");
+
       return Promise.resolve(new Response(null, { status: 202 }));
     }) as unknown as typeof globalThis.fetch;
+
     try {
       const files = new Files({
         adapter: sharepoint({ clientCredentials: CREDS, driveId: "d" }),
       });
+
       const control = new UploadControl();
       let aborting: Promise<void> | undefined;
+
       const promise = files.upload("ab.bin", new Uint8Array(CHUNK * 3), {
         control,
         multipart: { partSize: CHUNK },
@@ -1091,6 +1244,7 @@ describe("sharepoint adapter", () => {
           }
         },
       });
+
       await expect(promise).rejects.toMatchObject({ aborted: true });
       await aborting;
       expect(control.status).toBe("aborted");
@@ -1119,11 +1273,14 @@ describe("sharepoint adapter", () => {
           status: 202,
         });
       }
+
       return {};
     };
+
     const origFetch = globalThis.fetch;
     globalThis.fetch = mock(() => {
       monitorHit = true;
+
       return Promise.resolve(
         Response.json(
           { status: "completed" },
@@ -1134,6 +1291,7 @@ describe("sharepoint adapter", () => {
         )
       );
     }) as unknown as typeof globalThis.fetch;
+
     try {
       const files = new Files({
         adapter: sharepoint({
@@ -1141,6 +1299,7 @@ describe("sharepoint adapter", () => {
           driveId: "d",
         }),
       });
+
       await files.copy("src.txt", "dest.txt");
       expect(monitorHit).toBe(true);
     } finally {
@@ -1153,8 +1312,10 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root:/k:/createLink") {
         return { link: { webUrl: "https://share.example.com/abc" } };
       }
+
       return {};
     };
+
     const files = new Files({
       adapter: sharepoint({
         clientCredentials: CREDS,
@@ -1162,6 +1323,7 @@ describe("sharepoint adapter", () => {
         publicByDefault: true,
       }),
     });
+
     const url = await files.url("k");
     expect(url).toBe("https://share.example.com/abc");
   });
@@ -1173,6 +1335,7 @@ describe("sharepoint adapter", () => {
         driveId: "d",
       }),
     });
+
     await expect(files.url("k")).rejects.toMatchObject({
       code: "Unsupported",
       message: expect.stringContaining("url()"),
@@ -1188,8 +1351,10 @@ describe("sharepoint adapter", () => {
           status: 202,
         });
       }
+
       return {};
     };
+
     const origFetch = globalThis.fetch;
     globalThis.fetch = mock(() =>
       Promise.resolve(
@@ -1202,12 +1367,14 @@ describe("sharepoint adapter", () => {
         )
       )
     ) as unknown as typeof globalThis.fetch;
+
     try {
       const adapter = sharepoint({
         clientCredentials: CREDS,
         copyTimeoutMs: 10,
         driveId: "d",
       });
+
       await expect(adapter.copy("src.txt", "dest.txt")).rejects.toMatchObject({
         code: "Provider",
         message: expect.stringContaining("did not finish within 10ms"),
@@ -1223,12 +1390,15 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root/children") {
         return { value: [] };
       }
+
       return {};
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       driveId: "d",
     });
+
     const result = await adapter.list();
     expect(result.items).toEqual([]);
   });
@@ -1255,12 +1425,15 @@ describe("sharepoint adapter", () => {
       if (path === "/drives/d/root:/safe:/children?$skiptoken=abc") {
         return { value: [] };
       }
+
       return {};
     };
+
     const result = await adapter.list({
       cursor:
         "https://graph.microsoft.com/v1.0/drives/d/root:/safe:/children?$skiptoken=abc",
     });
+
     expect(result.items).toEqual([]);
     expect(lastCalls.at(-1)?.path).toBe(
       "/drives/d/root:/safe:/children?$skiptoken=abc"
@@ -1271,10 +1444,12 @@ describe("sharepoint adapter", () => {
     getHandler = () => {
       throw new Error("plain non-graph error");
     };
+
     const adapter = sharepoint({
       clientCredentials: CREDS,
       hostname: "site-1",
     });
+
     try {
       await adapter.list();
       expect.unreachable();

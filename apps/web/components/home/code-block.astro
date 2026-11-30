@@ -20,6 +20,7 @@ const TOKEN_CLASS: Record<TokenKind, string | undefined> = {
   plain: undefined,
   string: "text-(--tok-string)",
 };
+
 const LINE_CLASS = "block px-5 whitespace-pre";
 const HIGHLIGHT_CLASS = "code-tokens-highlight bg-highlighter text-neutral-950";
 
@@ -34,21 +35,25 @@ const html = tokenize(code)
     // Marked lines carry `data-hl` and their order among the marked ones
     // (`--hl`), so the highlighter sweep in theme.css can stagger them.
     const marked = highlight.toSorted((a, b) => a - b).indexOf(index + 1);
+
     const lineAttrs =
       marked === -1
         ? `class="${LINE_CLASS}"`
         : `class="${LINE_CLASS} ${HIGHLIGHT_CLASS}" data-hl style="--hl: ${marked}"`;
+
     const body =
       line.length === 0
         ? " "
         : line
             .map((token) => {
               const tokenClass = TOKEN_CLASS[token.kind];
+
               return tokenClass
                 ? `<span class="${tokenClass}">${escape(token.text)}</span>`
                 : escape(token.text);
             })
             .join("");
+
     return `<span ${lineAttrs}>${body}</span>`;
   })
   .join("");

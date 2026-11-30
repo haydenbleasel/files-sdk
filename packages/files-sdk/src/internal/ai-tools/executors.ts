@@ -16,6 +16,7 @@ const BASE64_CHUNK_SIZE = 0x80_00;
 
 const base64ToBytes = (input: string): Uint8Array => {
   let binary: string;
+
   try {
     binary = atob(input);
   } catch (error) {
@@ -27,21 +28,26 @@ const base64ToBytes = (input: string): Uint8Array => {
       error
     );
   }
+
   const bytes = new Uint8Array(binary.length);
+
   for (let i = 0; i < binary.length; i += 1) {
     // atob() yields one code point per byte (0-255), so the nullish coalesce
     // is a type-safety floor — it can never actually trigger inside the loop.
     bytes[i] = binary.codePointAt(i) ?? 0;
   }
+
   return bytes;
 };
 
 const bytesToBase64 = (bytes: Uint8Array): string => {
   let binary = "";
+
   for (let i = 0; i < bytes.byteLength; i += BASE64_CHUNK_SIZE) {
     const chunk = bytes.subarray(i, i + BASE64_CHUNK_SIZE);
     binary += String.fromCodePoint(...chunk);
   }
+
   return btoa(binary);
 };
 
@@ -67,18 +73,24 @@ const readCapped = async (
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+
   while (true) {
     // eslint-disable-next-line no-await-in-loop -- single stream reader; chunks arrive sequentially.
     const { done, value } = await reader.read();
+
     if (done) {
       break;
     }
+
     total += value.byteLength;
+
     if (total > limit) {
       break;
     }
+
     chunks.push(value);
   }
+
   if (total > limit) {
     // Stop the transfer so the rest of the body is never pulled.
     try {
@@ -86,25 +98,31 @@ const readCapped = async (
     } catch {
       // Best-effort cleanup — the size error is what matters.
     }
+
     throw tooLarge(key, `at least ${total}`, limit);
   }
+
   const out = new Uint8Array(total);
   let offset = 0;
+
   for (const chunk of chunks) {
     out.set(chunk, offset);
     offset += chunk.byteLength;
   }
+
   return out;
 };
 
 export const executors = {
   copyFile: async (files: Files, { from, to }: CopyFileInput) => {
     await files.copy(from, to);
+
     return { copied: true as const, from, to };
   },
 
   deleteFile: async (files: Files, { key }: DeleteFileInput) => {
     await files.delete(key);
+
     return { deleted: true as const, key };
   },
 
@@ -113,21 +131,26 @@ export const executors = {
     { key, maxBytes, binary }: DownloadFileInput
   ) => {
     const limit = maxBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
+
     if (limit > MAX_DOWNLOAD_BYTES) {
       throw new FilesError(
         "Invalid",
         `maxBytes must be less than or equal to ${MAX_DOWNLOAD_BYTES}. Use getFileUrl to delegate larger downloads to the client.`
       );
     }
+
     // Cheap early refusal before any body is transferred.
     const meta = await files.head(key);
+
     if (meta.size > limit) {
       throw tooLarge(key, meta.size, limit);
     }
+
     // Stream the body so the cap is enforced on what's actually read, not on
     // what head() reported a moment ago.
     const file = await files.download(key, { as: "stream" });
     const bytes = await readCapped(file.stream(), key, limit);
+
     if (binary) {
       return {
         content: bytesToBase64(bytes),
@@ -137,6 +160,7 @@ export const executors = {
         size: bytes.byteLength,
       };
     }
+
     return {
       content: new TextDecoder().decode(bytes),
       contentType: file.contentType,
@@ -148,6 +172,7 @@ export const executors = {
 
   getFileMetadata: async (files: Files, { key }: GetFileMetadataInput) => {
     const file = await files.head(key);
+
     return {
       contentType: file.contentType,
       etag: file.etag,
@@ -166,6 +191,7 @@ export const executors = {
       expiresIn,
       responseContentDisposition,
     });
+
     return { key, url };
   },
 
@@ -174,6 +200,7 @@ export const executors = {
     { prefix, cursor, limit }: ListFilesInput
   ) => {
     const result = await files.list({ cursor, limit, prefix });
+
     return {
       cursor: result.cursor,
       items: result.items.map((item) => ({
@@ -209,11 +236,13 @@ export const executors = {
     }: UploadFileInput
   ) => {
     const body = encoding === "base64" ? base64ToBytes(content) : content;
+
     const result = await files.upload(key, body, {
       cacheControl,
       contentType,
       metadata,
     });
+
     return {
       contentType: result.contentType,
       etag: result.etag,

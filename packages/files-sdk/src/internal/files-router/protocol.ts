@@ -183,33 +183,41 @@ export interface PresignedUpload {
 export interface HeadResponse {
   file: WireFileInfo;
 }
+
 export interface HeadManyResponse {
   results: WireFileInfo[];
   errors?: WireBulkError[];
 }
+
 export interface ExistsResponse {
   exists: boolean;
 }
+
 export interface ExistsManyResponse {
   existing: string[];
   missing: string[];
   errors?: WireBulkError[];
 }
+
 export interface OkResponse {
   ok: true;
 }
+
 export interface DeleteManyResponse {
   results: string[];
   errors?: WireBulkError[];
 }
+
 export interface UrlResponse {
   url: string;
 }
+
 export interface ListResponse {
   items: WireFileInfo[];
   prefixes?: string[];
   cursor?: string;
 }
+
 export interface SearchResponse {
   matches: WireFileInfo[];
   /**
@@ -218,23 +226,29 @@ export interface SearchResponse {
    */
   truncated: boolean;
 }
+
 export interface CapabilitiesResponse {
   capabilities: AdapterCapabilities;
 }
+
 export interface SignedUploadUrlResponse {
   signed: SignedUpload;
 }
+
 export interface PresignResponse {
   uploads: PresignedUpload[];
 }
+
 /** A completed upload: its metadata, plus whatever the gateway's `onUploadComplete` returned. */
 export interface WireUploadedFile extends WireFileInfo {
   data?: JsonValue;
 }
+
 export interface CompleteResponse {
   files: WireUploadedFile[];
   errors?: WireBulkError[];
 }
+
 /** The keyed `PUT ?op=upload&key=` response. */
 export interface ExplicitUploadResponse {
   ok: true;
@@ -267,6 +281,7 @@ export interface WireTrashedFile {
 export interface VersionsResponse {
   versions: WireFileVersion[];
 }
+
 export interface TrashedResponse {
   trashed: WireTrashedFile[];
 }

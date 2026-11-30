@@ -43,7 +43,9 @@ import {
 import { buildSearchMatcher } from "./internal/search-matcher.js";
 
 export { rejectConditional } from "./internal/conditional.js";
+
 export { FilesError, type FilesErrorCode } from "./internal/errors.js";
+
 export type {
   EventCapability,
   EventFormat,
@@ -51,7 +53,9 @@ export type {
   FileEventSource,
   FileEventType,
 } from "./internal/events.js";
+
 export { UploadControl } from "./internal/resumable.js";
+
 export type {
   OffsetResumableDriver,
   PartMeta,
@@ -62,13 +66,17 @@ export type {
   ResumableUploadSession,
   UploadControlStatus,
 } from "./internal/resumable.js";
+
 export type {
   ConditionalActionType,
   Receipt,
   ReceiptOp,
 } from "./internal/receipts.js";
+
 export type { BodySource } from "./internal/stored-file.js";
+
 export { createStoredFile } from "./internal/stored-file.js";
+
 export {
   sync,
   type SyncCompare,
@@ -76,12 +84,14 @@ export {
   type SyncProgress,
   type SyncResult,
 } from "./internal/sync.js";
+
 export {
   transfer,
   type TransferOptions,
   type TransferProgress,
   type TransferResult,
 } from "./internal/transfer.js";
+
 // Provider catalog. The full data, per-provider env specs, and helpers live in
 // the zero-dependency `files-sdk/providers` subpath; the name list and core
 // types are surfaced here too so callers can discover providers without a
@@ -1540,7 +1550,9 @@ export type PluginHandlers = {
 // `FilesOperation` union and the result the union of every verb's result —
 // and restore the per-verb pairing at the boundary.
 type AnyOperationResult = OperationResult<FilesOperation>;
+
 type InternalNext = (op: FilesOperation) => Promise<AnyOperationResult>;
+
 type InternalWrap = (
   op: FilesOperation,
   next: InternalNext
@@ -1581,6 +1593,7 @@ const assertValidKey = (key: string, label = "key"): void => {
   if (!isString(key) || key.length === 0) {
     throw new FilesError("Invalid", `${label} must be a non-empty string`);
   }
+
   if (key.includes("\0")) {
     throw new FilesError("Invalid", `${label} must not contain null bytes`);
   }
@@ -1604,6 +1617,7 @@ const assertPositiveInteger = (
   if (value === undefined || isPositiveInteger(value)) {
     return;
   }
+
   throw new FilesError(
     "Invalid",
     `${label} must be a positive integer${unit ? ` number of ${unit}` : ""}; got ${String(value)}`
@@ -1616,6 +1630,7 @@ const assertValidMultipartOptions = (
   if (!isObject(multipart)) {
     return;
   }
+
   assertPositiveInteger(multipart.partSize, "multipart.partSize", "bytes");
   assertPositiveInteger(multipart.concurrency, "multipart.concurrency");
 };
@@ -1647,6 +1662,7 @@ const assertValidOperationOptions = (op: FilesOperation): void => {
     assertPositiveInteger(op.options?.limit, "limit");
   } else if (op.kind === "url" || op.kind === "signedUploadUrl") {
     assertPositiveInteger(op.options?.expiresIn, "expiresIn", "seconds");
+
     if (op.kind === "url") {
       assertMediaTypeOption(op.options?.responseContentType);
     }
@@ -1663,21 +1679,26 @@ const assertCanonicalStrongEtag: (
       `${label} must be a canonical bare strong ETag`
     );
   }
+
   const invalidLength = etag.length === 0 || etag.length > 1024;
   const invalidForm = etag === "*" || etag.startsWith("W/");
   let invalidCharacter = false;
+
   if (!invalidLength) {
     for (const character of etag) {
       const code = character.codePointAt(0) ?? 0;
+
       if (code < 0x21 || code > 0x7e || code === 0x22 || code === 0x2c) {
         invalidCharacter = true;
         break;
       }
     }
   }
+
   if (!(invalidLength || invalidForm || invalidCharacter)) {
     return;
   }
+
   throw new FilesError(
     "Invalid",
     `${label} must be a canonical bare strong ETag`
@@ -1695,6 +1716,7 @@ const assertConditionalUploadResult: (
       { permanent: true }
     );
   }
+
   try {
     assertCanonicalStrongEtag(result.etag);
   } catch (error) {
@@ -1713,6 +1735,7 @@ const toAdapterUploadOptions = (
   if (!opts) {
     return;
   }
+
   // oxlint-disable-next-line sonarjs/no-unused-vars -- destructure-omit keeps public-only conditional controls out of the adapter contract
   const {
     condition: _condition,
@@ -1720,6 +1743,7 @@ const toAdapterUploadOptions = (
     multipart: _multipart,
     ...adapterOptions
   } = opts;
+
   return adapterOptions;
 };
 
@@ -1729,8 +1753,10 @@ const toAdapterDownloadOptions = (
   if (!opts) {
     return;
   }
+
   // oxlint-disable-next-line sonarjs/no-unused-vars -- condition is a first-class operation field, never an adapter option
   const { condition: _condition, ...adapterOptions } = opts;
+
   return adapterOptions;
 };
 
@@ -1744,8 +1770,10 @@ const toOperationOptions = (
   if (!opts) {
     return;
   }
+
   // oxlint-disable-next-line sonarjs/no-unused-vars -- destructure-omit keeps the predicate out of the options bag
   const { condition: _condition, ...operationOptions } = opts;
+
   return operationOptions;
 };
 
@@ -1763,16 +1791,21 @@ const snapshotUploadCondition = (
   if (condition === undefined) {
     return;
   }
+
   if (!isObject(condition)) {
     return invalidCondition("upload");
   }
+
   if (condition.type === "create") {
     return { type: "create" };
   }
+
   if (condition.type !== "replace") {
     return invalidCondition("upload");
   }
+
   assertCanonicalStrongEtag(condition.etag);
+
   return { etag: condition.etag, type: "replace" };
 };
 
@@ -1783,10 +1816,13 @@ const snapshotEtagCondition = (
   if (condition === undefined) {
     return;
   }
+
   if (!isObject(condition)) {
     return invalidCondition(operation);
   }
+
   assertCanonicalStrongEtag(condition.etag);
+
   return { etag: condition.etag };
 };
 
@@ -1796,24 +1832,32 @@ const snapshotCopyCondition = (
   if (condition === undefined) {
     return;
   }
+
   if (!isObject(condition)) {
     return invalidCondition("copy");
   }
+
   const { destination, source } = condition;
+
   if (!(isObject(destination) && isObject(source))) {
     return invalidCondition("copy");
   }
+
   assertCanonicalStrongEtag(source.etag, "source etag");
+
   if (destination.type === "create") {
     return {
       destination: { type: "create" },
       source: { etag: source.etag },
     };
   }
+
   if (destination.type !== "replace") {
     return invalidCondition("copy");
   }
+
   assertCanonicalStrongEtag(destination.etag, "destination etag");
+
   return {
     destination: { etag: destination.etag, type: "replace" },
     source: { etag: source.etag },
@@ -1830,9 +1874,11 @@ const assertNoBulkCondition = (
     (value) =>
       isObject(value) && "condition" in value && value.condition !== undefined
   );
+
   if (!hasCondition) {
     return;
   }
+
   throw new FilesError(
     "Invalid",
     `${operation} does not support conditional predicates`
@@ -1847,6 +1893,7 @@ const assertConditionalUploadOptions = (
   if (opts?.control === undefined && !isMultipartRequested(opts?.multipart)) {
     return;
   }
+
   throw new FilesError(
     "Invalid",
     "conditional uploads do not support multipart or resumable controls"
@@ -1864,6 +1911,7 @@ const assertConditionalUploadOptions = (
 const uploadSha256 = async (body: Body): Promise<string | undefined> => {
   try {
     const bytes = await bufferedBodyBytes(body);
+
     return bytes === undefined ? undefined : await sha256Hex(bytes);
   } catch {
     return undefined;
@@ -1890,12 +1938,15 @@ const conditionalOperationFingerprint = (
         ? JSON.stringify(["upload", "replace", op.etag])
         : JSON.stringify(["upload", "create"]);
     }
+
     case "download": {
       return JSON.stringify(["download", "exact", op.etag]);
     }
+
     case "delete": {
       return JSON.stringify(["delete", "match", op.etag]);
     }
+
     // `copy` is the only conditional kind left, so it needs no case of its own
     // (and there's no unreachable arm to leave untested).
     default: {
@@ -1979,6 +2030,7 @@ const normalizeSignedUrl = (
       supported: false,
     };
   }
+
   return {
     contentType: declared.contentType === true,
     disposition: declared.disposition === true,
@@ -1996,6 +2048,7 @@ const normalizeSignedUpload = (
   if (declared?.supported !== true) {
     return { contentType: false, maxSize: false, supported: false };
   }
+
   return {
     contentType: declared.contentType === true,
     maxSize: declared.maxSize === true,
@@ -2010,21 +2063,26 @@ const normalizePrefix = (prefix: string | undefined): string => {
   if (prefix === undefined) {
     return "";
   }
+
   if (!isString(prefix)) {
     throw new FilesError("Invalid", "prefix must be a string");
   }
+
   // The `(?<!\/)` before the trailing-slash run anchors each match to the
   // first slash of the run, so the engine can't re-attempt at every slash —
   // that backtracking is what makes a bare `\/+$` polynomial (ReDoS) on input
   // like `"users////…"`.
   const normalized = prefix.replaceAll(/^\/+|(?<!\/)\/+$/gu, "");
+
   // `""` and an all-slash prefix (`"/"`) both mean "no prefix", the same as
   // leaving the option out — common when it comes from an optional env var.
   if (normalized === "") {
     return "";
   }
+
   assertValidKey(normalized, "prefix");
   assertNoRelativeSegments(normalized, "prefix");
+
   return normalized;
 };
 
@@ -2086,9 +2144,11 @@ const emitHook = <E>(
   if (!hook) {
     return;
   }
+
   try {
     // Hooks are typed `void`, but an async observer returns a promise.
     const outcome: unknown = hook(event);
+
     if (isPromiseLike(outcome)) {
       // Hooks are deliberately not awaited, but an async observer still needs
       // a rejection handler so it cannot escape after the provider settles.
@@ -2111,6 +2171,7 @@ const bindFileUpload = <A extends Adapter>(
   function upload(body: Body, opts?: UploadOptions): Promise<UploadResult> {
     return files.upload(key, body, opts);
   }
+
   return upload;
 };
 
@@ -2151,6 +2212,7 @@ export class Files<A extends Adapter = Adapter> {
       receipts,
       ...defaults
     } = opts;
+
     this.#adapter = adapter;
     this.#hooks = hooks;
     this.#isReadOnly = readOnly === true;
@@ -2171,6 +2233,7 @@ export class Files<A extends Adapter = Adapter> {
     this.#gatesBeforePlugins = (plugins ?? []).some(
       (plugin) => plugin.wrap !== undefined || plugin.capabilities !== undefined
     );
+
     // `extend` runs against the fully-wrapped instance (fields + `#wraps` are
     // already set), so an extension method that calls back into `this.upload()`
     // goes through the onion too.
@@ -2189,14 +2252,17 @@ export class Files<A extends Adapter = Adapter> {
    */
   #applyExtensions(plugins: readonly FilesPlugin[]): void {
     const contributed = new Set<PropertyKey>();
+
     for (const plugin of plugins) {
       if (!plugin.extend) {
         continue;
       }
+
       // SAFETY: `Files<A>` differs from `Files` only in the adapter type
       // parameter, which narrows `raw`; `extend` is written against the base
       // `Files` surface, which every instance satisfies.
       const surface = plugin.extend(this as Files);
+
       // Every own key `Object.assign` will copy — symbols included, since a
       // symbol-keyed member (the internal event-folding method) is shadowed
       // just as easily as a named one.
@@ -2210,14 +2276,17 @@ export class Files<A extends Adapter = Adapter> {
             `plugin "${plugin.name}": extension "${String(key)}" collides with an existing Files member`
           );
         }
+
         if (contributed.has(key)) {
           throw new FilesError(
             "Invalid",
             `plugin "${plugin.name}": extension "${String(key)}" collides with another plugin's extension`
           );
         }
+
         contributed.add(key);
       }
+
       Object.assign(this, surface);
     }
   }
@@ -2253,11 +2322,13 @@ export class Files<A extends Adapter = Adapter> {
         return Promise.reject(error);
       }
     }
+
     if (!isConditionalOperation(op)) {
       if (this.#wraps.length === 0) {
         // SAFETY: see above.
         return base(op) as Promise<OperationResult<O>>;
       }
+
       // The one guard an ordinary root needs sits innermost: whatever a plugin
       // hands to `next()` ends up here before it can reach the provider, so a
       // predicate introduced anywhere in the onion is rejected exactly once
@@ -2275,14 +2346,18 @@ export class Files<A extends Adapter = Adapter> {
             "a plugin cannot introduce a conditional predicate into an ordinary operation"
           );
         }
+
         return await base(nextOp);
       };
+
       // Fold from the innermost wrap outward so `plugins[0]` ends up outermost.
       let chain: InternalNext = rejectIntroducedConditional;
+
       for (const wrap of this.#wraps.toReversed()) {
         const next = chain;
         chain = async (nextOp) => await wrap(nextOp, next);
       }
+
       // SAFETY: see above.
       return chain(op) as Promise<OperationResult<O>>;
     }
@@ -2318,13 +2393,16 @@ export class Files<A extends Adapter = Adapter> {
       violation ??= error;
       throw error;
     };
+
     const assertSamePredicate = (candidate: FilesOperation): void => {
       if (!isConditionalOperation(candidate)) {
         return rejectViolation(
           "a plugin cannot remove or change a conditional operation predicate"
         );
       }
+
       let candidateFingerprint = fingerprints.get(candidate);
+
       if (candidateFingerprint === undefined) {
         try {
           candidateFingerprint = conditionalOperationFingerprint(candidate);
@@ -2334,8 +2412,10 @@ export class Files<A extends Adapter = Adapter> {
             error
           );
         }
+
         fingerprints.set(candidate, candidateFingerprint);
       }
+
       if (candidateFingerprint !== fingerprint) {
         rejectViolation(
           "a plugin cannot remove or change a conditional operation predicate"
@@ -2370,8 +2450,10 @@ export class Files<A extends Adapter = Adapter> {
           settlement.state === "error" ? baseFailure : undefined
         );
       }
+
       settlement.state = "pending";
       let result: AnyOperationResult;
+
       try {
         result = await base(nextOp);
       } catch (error) {
@@ -2379,18 +2461,22 @@ export class Files<A extends Adapter = Adapter> {
         baseFailure = error;
         throw error;
       }
+
       // The provider accepted the write, so it has committed whatever the
       // result looks like: a malformed ETag is a post-commit failure, marked
       // applied (with no `appliedEtag`, since there's no usable one).
       settlement.state = "success";
+
       if (op.kind === "upload") {
         try {
           assertConditionalUploadResult(result);
         } catch (error) {
           throw applied(error);
         }
+
         nativeUploadEtag = result.etag;
       }
+
       return result;
     };
 
@@ -2411,6 +2497,7 @@ export class Files<A extends Adapter = Adapter> {
     // the wrap sees it, so an outer observer (e.g. `audit()`) records the
     // mutation as applied rather than as a plain failure.
     let chain: InternalNext = guardedBase;
+
     for (const wrap of this.#wraps.toReversed()) {
       const next = chain;
       // eslint-disable-next-line no-loop-func -- each iteration captures its own block-scoped wrap/next pair
@@ -2420,6 +2507,7 @@ export class Files<A extends Adapter = Adapter> {
           // throwing out of it (see the ordinary chain in `#dispatch`).
           return await wrap(nextOp, async (candidate) => {
             assertSamePredicate(candidate);
+
             return await markCommitted(next(candidate));
           });
         } catch (error) {
@@ -2431,17 +2519,20 @@ export class Files<A extends Adapter = Adapter> {
             postNextFailure = error;
             hasPostNextFailure = true;
           }
+
           throw error;
         }
       };
     }
 
     let result: AnyOperationResult;
+
     try {
       result = await chain(op);
     } catch (error) {
       throw settlement.state === "success" ? applied(error) : error;
     }
+
     if (settlement.state !== "success") {
       // A latched violation is only decisive when nothing committed. Every
       // violation is rejected *before* the guarded base runs, so a plugin
@@ -2453,19 +2544,23 @@ export class Files<A extends Adapter = Adapter> {
       if (violation !== undefined) {
         throw FilesError.wrap(violation);
       }
+
       rejectViolation(
         "a plugin cannot synthesize a successful conditional operation"
       );
     }
+
     if (hasPostNextFailure) {
       throw applied(postNextFailure);
     }
+
     if (op.kind === "upload") {
       try {
         assertConditionalUploadResult(result);
       } catch (error) {
         throw applied(error);
       }
+
       if (result.etag !== nativeUploadEtag) {
         throw applied(
           new FilesError(
@@ -2475,6 +2570,7 @@ export class Files<A extends Adapter = Adapter> {
         );
       }
     }
+
     return result;
   }
 
@@ -2507,21 +2603,27 @@ export class Files<A extends Adapter = Adapter> {
           op.mode === "create" || op.mode === "replace" ? op : undefined
         );
       }
+
       case "download": {
         const ctx: ActionContext = {
           ...(op.mode === "exact" && { condition: "exact-read" }),
           key: op.key,
           type: "download",
         };
+
         const path = this.#path(op.key);
+
         if (op.options?.range) {
           this.#assertRangeSupported(op.options.range);
         }
+
         if (op.mode === "exact") {
           const exactRead = this.#adapter.conditional?.exactRead;
+
           if (!exactRead) {
             return this.#unsupportedConditional("exact reads");
           }
+
           return this.#run(
             op.options,
             async (attemptOpts) =>
@@ -2530,6 +2632,7 @@ export class Files<A extends Adapter = Adapter> {
             ctx
           );
         }
+
         return this.#run(
           op.options,
           async (attemptOpts) =>
@@ -2538,9 +2641,11 @@ export class Files<A extends Adapter = Adapter> {
           ctx
         );
       }
+
       case "head": {
         const ctx: ActionContext = { key: op.key, type: "head" };
         const path = this.#path(op.key);
+
         return this.#run(
           op.options,
           async (attemptOpts) =>
@@ -2549,9 +2654,11 @@ export class Files<A extends Adapter = Adapter> {
           ctx
         );
       }
+
       case "exists": {
         const ctx: ActionContext = { key: op.key, type: "exists" };
         const path = this.#path(op.key);
+
         return this.#run(
           op.options,
           (attemptOpts) => this.#adapter.exists(path, attemptOpts),
@@ -2559,18 +2666,23 @@ export class Files<A extends Adapter = Adapter> {
           ctx
         );
       }
+
       case "delete": {
         const ctx: ActionContext = {
           ...(op.mode === "match" && { condition: "match-delete" }),
           key: op.key,
           type: "delete",
         };
+
         const path = this.#path(op.key);
+
         if (op.mode === "match") {
           const conditionalDelete = this.#adapter.conditional?.delete;
+
           if (!conditionalDelete) {
             return this.#unsupportedConditional("conditional deletes");
           }
+
           return settled(
             this.#run(
               op.options,
@@ -2580,6 +2692,7 @@ export class Files<A extends Adapter = Adapter> {
             )
           );
         }
+
         return settled(
           this.#run(
             op.options,
@@ -2589,6 +2702,7 @@ export class Files<A extends Adapter = Adapter> {
           )
         );
       }
+
       case "copy": {
         const ctx: ActionContext = {
           ...(op.mode === "conditional" && {
@@ -2598,14 +2712,18 @@ export class Files<A extends Adapter = Adapter> {
           to: op.to,
           type: "copy",
         };
+
         const fromPath = this.#path(op.from, "copy source");
         const toPath = this.#path(op.to, "copy destination");
+
         if (op.mode === "conditional") {
           const conditionalCopy = this.#adapter.conditional?.copy;
+
           const supportsDestination =
             op.destination.type === "create"
               ? conditionalCopy?.destinationCreate === true
               : conditionalCopy?.destinationReplace === true;
+
           if (
             !isFunction(conditionalCopy?.run) ||
             conditionalCopy.sourceEtag !== true ||
@@ -2614,6 +2732,7 @@ export class Files<A extends Adapter = Adapter> {
           ) {
             return this.#unsupportedConditional("conditional copies");
           }
+
           return settled(
             this.#run(
               op.options,
@@ -2629,6 +2748,7 @@ export class Files<A extends Adapter = Adapter> {
             )
           );
         }
+
         return settled(
           this.#run(
             op.options,
@@ -2638,10 +2758,12 @@ export class Files<A extends Adapter = Adapter> {
           )
         );
       }
+
       case "move": {
         const ctx: ActionContext = { from: op.from, to: op.to, type: "move" };
         const fromPath = this.#path(op.from, "move source");
         const toPath = this.#path(op.to, "move destination");
+
         return settled(
           this.#run(
             op.options,
@@ -2651,9 +2773,11 @@ export class Files<A extends Adapter = Adapter> {
           )
         );
       }
+
       case "list": {
         return this.#performList(op.options);
       }
+
       case "url": {
         const ctx: ActionContext = { key: op.key, type: "url" };
         const path = this.#path(op.key);
@@ -2663,6 +2787,7 @@ export class Files<A extends Adapter = Adapter> {
         // building the rest of it. The content type goes first: it's the more
         // specific refusal, and the one the gateway explains.
         const signedUrl = normalizeSignedUrl(this.#declared().signedUrl);
+
         if (
           op.options?.responseContentType !== undefined &&
           signedUrl.contentType !== true
@@ -2671,12 +2796,14 @@ export class Files<A extends Adapter = Adapter> {
             `${this.#adapter.name}: ${URL_CONTENT_TYPE_UNSUPPORTED} this adapter`
           );
         }
+
         if (op.options?.expiresIn !== undefined && !signedUrl.supported) {
           throw new FilesError(
             "Unsupported",
             `${this.#adapter.name}: ${EXPIRING_URL_UNSUPPORTED} this adapter`
           );
         }
+
         return this.#run(
           op.options,
           (attemptOpts) => this.#adapter.url(path, attemptOpts),
@@ -2684,10 +2811,12 @@ export class Files<A extends Adapter = Adapter> {
           ctx
         );
       }
+
       case "signedUploadUrl": {
         const ctx: ActionContext = { key: op.key, type: "signedUploadUrl" };
         const path = this.#path(op.key);
         assertValidOperationOptions(op);
+
         // SAFETY: the public `signedUploadUrl(key, opts)` always supplies
         // options and `#run` hands that same object back (minus
         // `retries`/`timeout`); `op.options` is optional only because every
@@ -2703,6 +2832,7 @@ export class Files<A extends Adapter = Adapter> {
           ctx
         );
       }
+
       default: {
         return unreachableOperation(op);
       }
@@ -2714,6 +2844,7 @@ export class Files<A extends Adapter = Adapter> {
     const ctx: ActionContext = { type: "list" };
     assertPositiveInteger(opts?.limit, "limit");
     this.#assertDelimiterSupported(opts);
+
     if (!this.#prefix) {
       return this.#run(
         opts,
@@ -2722,13 +2853,16 @@ export class Files<A extends Adapter = Adapter> {
         ctx
       );
     }
+
     const prefix = opts?.prefix
       ? `${this.#prefix}/${opts.prefix.replace(/^\/+/u, "")}`
       : `${this.#prefix}/`;
+
     return this.#run(
       opts,
       async (attemptOpts) => {
         const result = await this.#adapter.list({ ...attemptOpts, prefix });
+
         return {
           ...result,
           items: result.items.map((item) => this.#fileInfo(item)),
@@ -2754,6 +2888,7 @@ export class Files<A extends Adapter = Adapter> {
     sha256Of?: () => Promise<string | undefined>
   ): Promise<T> {
     const hooks = this.#hooks;
+
     if (!(hooks?.onAction || hooks?.onError)) {
       // Still normalize a plugin's bare throw: callers always get a FilesError,
       // hooks or no hooks.
@@ -2763,11 +2898,14 @@ export class Files<A extends Adapter = Adapter> {
         throw FilesError.wrap(error);
       }
     }
+
     const startedAt = Date.now();
+
     try {
       const result = await fn();
       const settledAt = Date.now();
       const durationMs = settledAt - startedAt;
+
       if (hooks.onAction) {
         // The fingerprint is resolved here — on the success path, and only when
         // an `onAction` is present to receive it — so a missing receipt
@@ -2776,6 +2914,7 @@ export class Files<A extends Adapter = Adapter> {
         // break the operation it observes.
         const sha256 =
           this.#receipts.sha256 && sha256Of ? await sha256Of() : undefined;
+
         const receipt = this.#makeReceipt(
           ctx,
           result,
@@ -2783,6 +2922,7 @@ export class Files<A extends Adapter = Adapter> {
           settledAt,
           sha256
         );
+
         emitHook(hooks.onAction, {
           ...ctx,
           durationMs,
@@ -2791,6 +2931,7 @@ export class Files<A extends Adapter = Adapter> {
           ...(receipt && { receipt }),
         });
       }
+
       return result;
     } catch (error) {
       const wrapped = FilesError.wrap(error);
@@ -2825,18 +2966,22 @@ export class Files<A extends Adapter = Adapter> {
     if (!this.#receipts.enabled) {
       return;
     }
+
     const op = receiptOpFor(ctx.type);
     // Receipts describe content landing at a key. `copy` / `move` report the
     // destination; everything else reports its own key. The bulk array forms
     // carry `keys` rather than `key` and aggregate many results, so they don't
     // map onto a single per-object receipt — skip them.
     const key = op === "copy" || op === "move" ? ctx.to : ctx.key;
+
     if (op === undefined || key === undefined) {
       return;
     }
+
     // A single upload resolves to an `UploadResult`; read `size` / `etag` off
     // it as checked fields, since a plugin may hand back a reshaped result.
     const upload = op === "upload" && isObject(result) ? result : undefined;
+
     return buildReceipt({
       durationMs,
       key,
@@ -2913,11 +3058,13 @@ export class Files<A extends Adapter = Adapter> {
    */
   get capabilities(): AdapterCapabilities {
     let caps = this.#adapterCapabilities();
+
     for (const plugin of this.#plugins ?? []) {
       if (plugin.capabilities) {
         caps = plugin.capabilities(caps);
       }
     }
+
     return caps;
   }
 
@@ -2926,10 +3073,12 @@ export class Files<A extends Adapter = Adapter> {
     const a = this.#adapter;
     const declared = this.#declared();
     const conditionalCopy = a.conditional?.copy;
+
     const nativeConditionalCopy =
       isFunction(conditionalCopy?.run) &&
       conditionalCopy.sourceEtag === true &&
       conditionalCopy.atomicSourceDestination === true;
+
     return {
       cacheControl: declared.cacheControl === true,
       conditional: {
@@ -2976,41 +3125,52 @@ export class Files<A extends Adapter = Adapter> {
    */
   #assertSupportedBeforePlugins(op: FilesOperation): void {
     const opts = op.options;
+
     if (op.kind === "upload") {
       const uploadOpts: UploadOptions | undefined = opts;
+
       if (uploadOpts?.metadata && Object.keys(uploadOpts.metadata).length > 0) {
         this.#assertCapability(
           (caps) => caps.metadata,
           "`metadata` is not supported by"
         );
       }
+
       if (uploadOpts?.cacheControl) {
         this.#assertCapability(
           (caps) => caps.cacheControl,
           "`cacheControl` is not supported by"
         );
       }
+
       if (uploadOpts?.control !== undefined) {
         this.#assertCapability(
           (caps) => caps.resumable,
           "pause-able/resumable uploads are not supported by"
         );
       }
+
       return;
     }
+
     if (op.kind === "download" && op.options?.range) {
       this.#assertCapability(
         (caps) => caps.rangeRead,
         "range downloads are not supported by"
       );
+
       return;
     }
+
     if (op.kind === "url") {
       this.#assertUrlSupported(op.options);
+
       return;
     }
+
     if (op.kind === "list") {
       const delimiter = op.options?.delimiter;
+
       if (isString(delimiter) && delimiter !== "") {
         this.#assertCapability(
           (caps) => caps.delimiter !== false,
@@ -3028,6 +3188,7 @@ export class Files<A extends Adapter = Adapter> {
     // The content type goes first: it's the more specific refusal, and the
     // one the gateway explains.
     const checks: CapabilityCheck[] = [];
+
     if (opts?.responseContentType !== undefined) {
       checks.push({
         // A hook that turns signing off but spreads the rest of `signedUrl`
@@ -3038,12 +3199,14 @@ export class Files<A extends Adapter = Adapter> {
         unsupported: URL_CONTENT_TYPE_UNSUPPORTED,
       });
     }
+
     if (opts?.expiresIn !== undefined) {
       checks.push({
         allows: (caps) => caps.signedUrl.supported,
         unsupported: EXPIRING_URL_UNSUPPORTED,
       });
     }
+
     this.#assertCapabilities(checks);
   }
 
@@ -3063,11 +3226,13 @@ export class Files<A extends Adapter = Adapter> {
     if (checks.length === 0) {
       return;
     }
+
     const refuseUnless = (
       caps: AdapterCapabilities,
       describe: (unsupported: string) => string
     ): void => {
       const failed = checks.find((check) => !check.allows(caps));
+
       if (failed) {
         const message = describe(failed.unsupported);
         throw failed.refuse
@@ -3075,11 +3240,13 @@ export class Files<A extends Adapter = Adapter> {
           : new FilesError("Unsupported", message);
       }
     };
+
     let caps = this.#adapterCapabilities();
     refuseUnless(
       caps,
       (unsupported) => `${this.#adapter.name}: ${unsupported} this adapter`
     );
+
     for (const plugin of this.#plugins ?? []) {
       if (plugin.capabilities) {
         caps = plugin.capabilities(caps);
@@ -3109,6 +3276,7 @@ export class Files<A extends Adapter = Adapter> {
 
   file(key: string): FileHandle {
     assertValidKey(key);
+
     return {
       copyFrom: (sourceKey, opts) => this.copy(sourceKey, key, opts),
       copyTo: (destinationKey, opts) => this.copy(key, destinationKey, opts),
@@ -3134,6 +3302,7 @@ export class Files<A extends Adapter = Adapter> {
       ctx,
       () => {
         this.#assertWritable(ctx.type);
+
         return fn();
       },
       sha256Of
@@ -3177,20 +3346,25 @@ export class Files<A extends Adapter = Adapter> {
       // the implementation signature's union is TS overload erasure, not a
       // runtime possibility.
       const bulkOpts = bodyOrOpts as UploadManyOptions | undefined;
+
       return this.#writeAction(
         { keys: items.map((item) => item.key), type: "upload" },
         () => {
           assertNoBulkCondition("bulk upload", [bulkOpts, ...items]);
+
           return this.#uploadMany(items, bulkOpts);
         }
       );
     }
+
     // SAFETY: the overloads pair a single key with a `Body` (see above).
     const body = bodyOrOpts as Body;
+
     const ctx: ActionContext & { type: "upload" } = {
       key: keyOrItems,
       type: "upload",
     };
+
     // The body is handed to the adapter untouched. Any `sha256` is taken from it
     // lazily on the success path (see `#action`), so an upload with no receipt
     // consumer — or one that fails — never reads or hashes the body.
@@ -3198,15 +3372,18 @@ export class Files<A extends Adapter = Adapter> {
       ctx,
       () => {
         const condition = snapshotUploadCondition(opts?.condition);
+
         if (!condition) {
           return this.#dispatch(
             { body, key: keyOrItems, kind: "upload", options: opts },
             (op) => this.#perform(op)
           );
         }
+
         ctx.condition = condition.type;
         assertConditionalUploadOptions(opts);
         const options = toAdapterUploadOptions(opts);
+
         return condition.type === "create"
           ? this.#dispatch(
               {
@@ -3261,6 +3438,7 @@ export class Files<A extends Adapter = Adapter> {
     assertValidMultipartOptions(opts?.multipart);
     this.#assertUploadOptionsSupported(opts);
     const path = this.#path(key);
+
     if (
       conditional &&
       (opts?.control !== undefined || isMultipartRequested(opts?.multipart))
@@ -3270,17 +3448,22 @@ export class Files<A extends Adapter = Adapter> {
         "conditional uploads do not support multipart or resumable controls"
       );
     }
+
     const nativeConditionalUpload = (() => {
       if (!conditional) {
         return;
       }
+
       if (conditional.mode === "create") {
         return this.#adapter.conditional?.create;
       }
+
       const replace = this.#adapter.conditional?.replace;
+
       if (!replace) {
         return;
       }
+
       return (
         uploadPath: string,
         uploadBody: Body,
@@ -3288,6 +3471,7 @@ export class Files<A extends Adapter = Adapter> {
       ): Promise<ConditionalUploadResult> =>
         replace(uploadPath, uploadBody, conditional.etag, uploadOptions);
     })();
+
     if (conditional && !nativeConditionalUpload) {
       return this.#unsupportedConditional(
         conditional.mode === "create"
@@ -3295,9 +3479,11 @@ export class Files<A extends Adapter = Adapter> {
           : "conditional replaces"
       );
     }
+
     if (opts?.control) {
       return this.#runResumable(path, body, opts, opts.control);
     }
+
     const isStream = body instanceof ReadableStream;
     const canRetryBody = retryable && !isStream;
     const onProgress = opts?.onProgress;
@@ -3311,6 +3497,7 @@ export class Files<A extends Adapter = Adapter> {
           await this.#adapter.upload(path, uploadBody, attemptOpts)
         );
       }
+
       // The result's ETag is checked by the conditional dispatcher once this
       // returns: the write has committed by then, so a failed check must be
       // reported as applied rather than as a plain provider failure.
@@ -3365,6 +3552,7 @@ export class Files<A extends Adapter = Adapter> {
           total === undefined ? { loaded } : { loaded, total }
         )
       );
+
       return this.#run(
         rest,
         async (attemptOpts) => {
@@ -3381,6 +3569,7 @@ export class Files<A extends Adapter = Adapter> {
             } catch {
               // Locked by the adapter, or already errored: nothing to release.
             }
+
             throw error;
           }
         },
@@ -3397,12 +3586,14 @@ export class Files<A extends Adapter = Adapter> {
       onProgress,
       total === undefined ? { loaded: 0 } : { loaded: 0, total }
     );
+
     return this.#run(
       rest,
       async (attemptOpts) => {
         const result = await upload(body, attemptOpts);
         const done = total ?? result.size;
         emitHook(onProgress, { loaded: done, total: done });
+
         return result;
       },
       retryable,
@@ -3431,15 +3622,19 @@ export class Files<A extends Adapter = Adapter> {
         `${this.#adapter.name}: pause-able/resumable uploads are not supported by this adapter`
       );
     }
+
     const driver = this.#adapter.resumableUpload(path, {
       ...(opts.multipart !== undefined && { multipart: opts.multipart }),
       ...(opts.cacheControl && { cacheControl: opts.cacheControl }),
       ...(opts.metadata && { metadata: opts.metadata }),
     });
+
     const signals = [this.#defaults.signal, opts.signal].filter(
       (signal): signal is AbortSignal => signal !== undefined
     );
+
     const timeout = opts.timeout ?? this.#defaults.timeout;
+
     const result = await runResumableUpload({
       body,
       control,
@@ -3451,6 +3646,7 @@ export class Files<A extends Adapter = Adapter> {
       retries: opts.retries ?? this.#defaults.retries,
       ...(timeout !== undefined && { timeout }),
     });
+
     return this.#uploadResult(result);
   }
 
@@ -3459,6 +3655,7 @@ export class Files<A extends Adapter = Adapter> {
     opts?: UploadManyOptions
   ): Promise<UploadManyResult> {
     const onProgress = opts?.onProgress;
+
     const { errors, results } = await mapMany(
       items,
       (item) => item.key,
@@ -3473,6 +3670,7 @@ export class Files<A extends Adapter = Adapter> {
               onProgress({ ...progress, key: item.key }),
           }),
         };
+
         // Route each item through the onion (so a transform/veto sees bulk
         // uploads too). The item's own upload uses #runUpload as the base
         // with `retryable: false` and no `ctx`, so bulk items are retry-free
@@ -3492,12 +3690,14 @@ export class Files<A extends Adapter = Adapter> {
             if (op.kind !== "upload") {
               return this.#perform(op);
             }
+
             return this.#runUpload(op.key, op.body, op.options, false);
           }
         );
       },
       opts
     );
+
     return errors.length === 0 ? { results } : { errors, results };
   }
 
@@ -3525,8 +3725,10 @@ export class Files<A extends Adapter = Adapter> {
   ): Promise<StoredFile | DownloadManyResult> {
     if (Array.isArray(keyOrKeys)) {
       const keys = keyOrKeys;
+
       return this.#action({ keys, type: "download" }, () => {
         assertNoBulkCondition("bulk download", [opts]);
+
         // SAFETY: the overloads pair a key array with `DownloadManyOptions`;
         // the implementation signature's union is TS overload erasure.
         return this.#downloadMany(
@@ -3535,20 +3737,25 @@ export class Files<A extends Adapter = Adapter> {
         );
       });
     }
+
     // SAFETY: the overloads pair a single key with `DownloadOptions` (see above).
     const downloadOptions = opts as DownloadOptions | undefined;
+
     const ctx: ActionContext = {
       key: keyOrKeys,
       type: "download",
     };
+
     return this.#action(ctx, () => {
       const condition = snapshotEtagCondition(
         downloadOptions?.condition,
         "download"
       );
+
       if (condition) {
         ctx.condition = "exact-read";
       }
+
       return this.#dispatch(
         condition
           ? {
@@ -3578,18 +3785,21 @@ export class Files<A extends Adapter = Adapter> {
    */
   #assertRangeSupported(range: ByteRange): void {
     const { start, end } = range;
+
     if (!Number.isInteger(start) || start < 0) {
       throw new FilesError(
         "Invalid",
         "range.start must be a non-negative integer"
       );
     }
+
     if (end !== undefined && (!Number.isInteger(end) || end < start)) {
       throw new FilesError(
         "Invalid",
         "range.end must be an integer greater than or equal to range.start"
       );
     }
+
     if (this.#declared().rangeRead !== true) {
       throw new FilesError(
         "Unsupported",
@@ -3620,6 +3830,7 @@ export class Files<A extends Adapter = Adapter> {
         `${this.#adapter.name}: \`metadata\` is not supported by this adapter`
       );
     }
+
     if (opts?.cacheControl && this.#declared().cacheControl !== true) {
       throw new FilesError(
         "Unsupported",
@@ -3633,6 +3844,7 @@ export class Files<A extends Adapter = Adapter> {
     opts?: DownloadManyOptions
   ): Promise<DownloadManyResult> {
     const as = opts?.as;
+
     const { errors, results } = await mapMany(
       keys,
       (key) => key,
@@ -3654,11 +3866,13 @@ export class Files<A extends Adapter = Adapter> {
             if (op.kind !== "download") {
               return this.#perform(op);
             }
+
             // The bulk options carry no `range`, but a plugin can inject one;
             // gate it exactly as the single-key path does.
             if (op.options?.range) {
               this.#assertRangeSupported(op.options.range);
             }
+
             return this.#storedFile(
               await this.#run(
                 op.options,
@@ -3670,6 +3884,7 @@ export class Files<A extends Adapter = Adapter> {
         ),
       opts
     );
+
     return errors.length === 0 ? { results } : { errors, results };
   }
 
@@ -3691,13 +3906,16 @@ export class Files<A extends Adapter = Adapter> {
       // SAFETY: the overloads pair a key array with `BulkOptions`; the
       // implementation signature's union is TS overload erasure.
       const bulkOpts = opts as BulkOptions | undefined;
+
       return this.#action({ keys, type: "head" }, () =>
         this.#headMany(keys, bulkOpts)
       );
     }
+
     const ctx: ActionContext = { key: keyOrKeys, type: "head" };
     // SAFETY: the overloads pair a single key with `OperationOptions` (see above).
     const options = opts as OperationOptions | undefined;
+
     return this.#action(ctx, () =>
       this.#dispatch({ key: keyOrKeys, kind: "head", options }, (op) =>
         this.#perform(op)
@@ -3721,6 +3939,7 @@ export class Files<A extends Adapter = Adapter> {
             if (op.kind !== "head") {
               return this.#perform(op);
             }
+
             return this.#fileInfo(
               await this.#run(
                 op.options,
@@ -3732,6 +3951,7 @@ export class Files<A extends Adapter = Adapter> {
         ),
       opts
     );
+
     return errors.length === 0 ? { results } : { errors, results };
   }
 
@@ -3758,13 +3978,16 @@ export class Files<A extends Adapter = Adapter> {
       // SAFETY: the overloads pair a key array with `BulkOptions`; the
       // implementation signature's union is TS overload erasure.
       const bulkOpts = opts as BulkOptions | undefined;
+
       return this.#action({ keys, type: "exists" }, () =>
         this.#existsMany(keys, bulkOpts)
       );
     }
+
     const ctx: ActionContext = { key: keyOrKeys, type: "exists" };
     // SAFETY: the overloads pair a single key with `OperationOptions` (see above).
     const options = opts as OperationOptions | undefined;
+
     return this.#action(ctx, () =>
       this.#dispatch({ key: keyOrKeys, kind: "exists", options }, (op) =>
         this.#perform(op)
@@ -3791,6 +4014,7 @@ export class Files<A extends Adapter = Adapter> {
             if (op.kind !== "exists") {
               return this.#perform(op);
             }
+
             return this.#run(
               op.options,
               (o) => this.#adapter.exists(this.#path(op.key), o),
@@ -3802,11 +4026,14 @@ export class Files<A extends Adapter = Adapter> {
       }),
       opts
     );
+
     const existing: string[] = [];
     const missing: string[] = [];
+
     for (const result of results) {
       (result.exists ? existing : missing).push(result.key);
     }
+
     return errors.length === 0
       ? { existing, missing }
       : { errors, existing, missing };
@@ -3839,27 +4066,34 @@ export class Files<A extends Adapter = Adapter> {
   ): Promise<void | DeleteManyResult> {
     if (Array.isArray(key)) {
       const keys = key;
+
       return this.#writeAction({ keys, type: "delete" }, () => {
         assertNoBulkCondition("bulk delete", [opts]);
+
         // SAFETY: the overloads pair a key array with `DeleteManyOptions`;
         // the implementation signature's union is TS overload erasure.
         return this.#deleteMany(keys, opts as DeleteManyOptions | undefined);
       });
     }
+
     // SAFETY: the overloads pair a single key with `DeleteOptions` (see above).
     const deleteOptions = opts as DeleteOptions | undefined;
+
     const ctx: ActionContext & { type: "delete" } = {
       key,
       type: "delete",
     };
+
     return this.#writeAction(ctx, () => {
       const condition = snapshotEtagCondition(
         deleteOptions?.condition,
         "delete"
       );
+
       if (condition) {
         ctx.condition = "match-delete";
       }
+
       return this.#dispatch(
         condition
           ? {
@@ -3911,6 +4145,7 @@ export class Files<A extends Adapter = Adapter> {
               if (op.kind !== "delete") {
                 return this.#perform(op);
               }
+
               return settled(
                 this.#run(
                   op.options,
@@ -3923,6 +4158,7 @@ export class Files<A extends Adapter = Adapter> {
         opts
       );
     }
+
     // Track each error's position in the caller's array so the final
     // `errors` list stays in input order, even when invalid keys (caught
     // here) interleave with provider failures (reported by the adapter).
@@ -3935,13 +4171,16 @@ export class Files<A extends Adapter = Adapter> {
 
     for (const [index, key] of keys.entries()) {
       let path: string;
+
       try {
         path = this.#path(key);
       } catch (error) {
         errors.push({ error: FilesError.wrap(error), index, key: String(key) });
         continue;
       }
+
       paths.push(path);
+
       if (!keyByPath.has(path)) {
         keyByPath.set(path, key);
         indexByPath.set(path, index);
@@ -3956,6 +4195,7 @@ export class Files<A extends Adapter = Adapter> {
     // fan-out fallback one per key. (`stopOnError` never gets here — it took
     // the per-key path above.)
     const nativeDeleteMany = this.#adapter.deleteMany?.bind(this.#adapter);
+
     const result = nativeDeleteMany
       ? await this.#nativeDeleteMany(nativeDeleteMany, paths, opts)
       : await deleteManyWithFallback(
@@ -3966,6 +4206,7 @@ export class Files<A extends Adapter = Adapter> {
         );
 
     const deleted = result.results.map(toKey);
+
     for (const entry of result.errors ?? []) {
       errors.push({
         error: entry.error,
@@ -3977,7 +4218,9 @@ export class Files<A extends Adapter = Adapter> {
     if (errors.length === 0) {
       return { results: deleted };
     }
+
     errors.sort((a, b) => a.index - b.index);
+
     return {
       errors: errors.map(({ error, key }) => ({ error, key })),
       results: deleted,
@@ -4015,10 +4258,12 @@ export class Files<A extends Adapter = Adapter> {
     const bounded =
       this.#defaults.signal !== undefined ||
       timeoutMs(this.#defaults.timeout) !== undefined;
+
     // Bulk calls take no per-call signal, so one that rides in on the
     // caller's options anyway (untyped, or through a wider type) is dropped:
     // only a slice's own attempt signal reaches the adapter.
     const bulkOpts = opts && { ...opts, signal: undefined };
+
     if (!bounded) {
       return await this.#run(
         undefined,
@@ -4026,10 +4271,13 @@ export class Files<A extends Adapter = Adapter> {
         false
       );
     }
+
     const results: string[] = [];
     const errors: BulkError[] = [];
+
     for (let start = 0; start < paths.length; start += NATIVE_DELETE_SLICE) {
       const slice = paths.slice(start, start + NATIVE_DELETE_SLICE);
+
       try {
         // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- slices run one at a time so a cut-off slice ends the delete before another overlaps it
         const sliceResult = await this.#run(
@@ -4039,25 +4287,32 @@ export class Files<A extends Adapter = Adapter> {
           (o) => deleteMany(slice, { ...bulkOpts, signal: o?.signal }),
           false
         );
+
         results.push(...sliceResult.results);
         errors.push(...(sliceResult.errors ?? []));
       } catch (error) {
         const wrapped = FilesError.wrap(error);
+
         if (!wrapped.aborted) {
           if (start === 0) {
             throw wrapped;
           }
+
           for (const path of slice) {
             errors.push({ error: wrapped, key: path });
           }
+
           continue;
         }
+
         for (const path of paths.slice(start)) {
           errors.push({ error: wrapped, key: path });
         }
+
         break;
       }
     }
+
     return errors.length === 0 ? { results } : { errors, results };
   }
 
@@ -4067,11 +4322,14 @@ export class Files<A extends Adapter = Adapter> {
       to,
       type: "copy",
     };
+
     return this.#writeAction(ctx, () => {
       const condition = snapshotCopyCondition(opts?.condition);
+
       if (condition) {
         ctx.condition = "conditional-copy";
       }
+
       return this.#dispatch(
         condition
           ? {
@@ -4118,6 +4376,7 @@ export class Files<A extends Adapter = Adapter> {
       to,
       type: "move",
     };
+
     return this.#writeAction(ctx, () =>
       this.#dispatch({ from, kind: "move", options: opts, to }, (op) =>
         this.#perform(op)
@@ -4133,16 +4392,20 @@ export class Files<A extends Adapter = Adapter> {
     if (fromPath === toPath) {
       return;
     }
+
     if (this.#adapter.move) {
       await this.#adapter.move(fromPath, toPath, opts);
+
       return;
     }
+
     await this.#adapter.copy(fromPath, toPath, opts);
     await this.#adapter.delete(fromPath, opts);
   }
 
   list(opts?: ListOptions): Promise<ListResult> {
     const ctx: ActionContext = { type: "list" };
+
     return this.#action(ctx, () =>
       this.#dispatch({ kind: "list", options: opts }, (op) => this.#perform(op))
     );
@@ -4177,6 +4440,7 @@ export class Files<A extends Adapter = Adapter> {
     // oxlint-disable-next-line sonarjs/no-unused-vars -- destructure-omit strips delimiter so listAll always walks the full tree
     const { delimiter: _delimiter, ...rest } = opts ?? {};
     let { cursor } = rest;
+
     do {
       // eslint-disable-next-line no-await-in-loop -- pagination: each page's cursor comes from the previous response.
       const page = await this.list(cursor ? { ...rest, cursor } : rest);
@@ -4226,6 +4490,7 @@ export class Files<A extends Adapter = Adapter> {
       caseInsensitive = false,
       ...rest
     } = opts ?? {};
+
     // `0` is a valid "no matches wanted"; a negative, fractional, or `NaN` cap
     // would otherwise yield nothing, one extra match, or everything.
     if (
@@ -4237,28 +4502,38 @@ export class Files<A extends Adapter = Adapter> {
         `maxResults must be a non-negative integer; got ${String(maxResults)}`
       );
     }
+
     if (maxResults === 0) {
       return;
     }
+
     const matches = buildSearchMatcher(pattern, match, caseInsensitive);
+
     // Only a glob carries an inferable literal prefix, and only when matching
     // case-sensitively (a provider prefix filter can't be case-folded).
     const isCaseSensitiveGlob =
       isString(pattern) && match === "glob" && !caseInsensitive;
+
     const walkPrefix =
       prefix ?? (isCaseSensitiveGlob ? globPrefix(pattern) : "");
+
     const listOpts: ListOptions = { ...rest };
+
     if (walkPrefix) {
       listOpts.prefix = walkPrefix;
     }
+
     if (limit !== undefined) {
       listOpts.limit = limit;
     }
+
     let yielded = 0;
+
     for await (const file of this.listAll(listOpts)) {
       if (matches(file.key)) {
         yield file;
         yielded += 1;
+
         if (maxResults !== undefined && yielded >= maxResults) {
           return;
         }
@@ -4283,6 +4558,7 @@ export class Files<A extends Adapter = Adapter> {
    */
   url(key: string, opts?: UrlOptions): Promise<string> {
     const ctx: ActionContext = { key, type: "url" };
+
     return this.#action(ctx, () =>
       this.#dispatch({ key, kind: "url", options: opts }, (op) =>
         this.#perform(op)
@@ -4295,6 +4571,7 @@ export class Files<A extends Adapter = Adapter> {
       key,
       type: "signedUploadUrl",
     };
+
     return this.#writeAction(ctx, () =>
       this.#dispatch({ key, kind: "signedUploadUrl", options: opts }, (op) =>
         this.#perform(op)
@@ -4337,6 +4614,7 @@ export class Files<A extends Adapter = Adapter> {
       key,
       type: "abortUpload",
     };
+
     return this.#writeAction(ctx, async () => {
       if (!this.#adapter.resumableUpload) {
         throw new FilesError(
@@ -4344,13 +4622,16 @@ export class Files<A extends Adapter = Adapter> {
           `${this.#adapter.name}: pause-able/resumable uploads are not supported by this adapter`
         );
       }
+
       if (!(isObject(session) && isString(session.provider))) {
         throw new FilesError(
           "Invalid",
           "abortUpload() needs the resumable-upload session token from control.toJSON()."
         );
       }
+
       const driver = this.#adapter.resumableUpload(this.#path(key), {});
+
       try {
         // Throws when the token belongs to another key, bucket, or provider —
         // never discard a session this call wasn't pointed at.
@@ -4358,6 +4639,7 @@ export class Files<A extends Adapter = Adapter> {
       } catch (error) {
         throw FilesError.wrap(error);
       }
+
       try {
         await this.#run(opts, () => driver.discard(), true, ctx);
       } catch (error) {
@@ -4365,6 +4647,7 @@ export class Files<A extends Adapter = Adapter> {
         if (error instanceof FilesError && error.code === "NotFound") {
           return;
         }
+
         throw error;
       }
     });
@@ -4386,6 +4669,7 @@ export class Files<A extends Adapter = Adapter> {
     const baseOpts = opts ? (adapterOpts as O) : undefined;
     const retryOptions = opts?.retries ?? this.#defaults.retries;
     const maxAttempts = maxRetries(retryOptions, retryable);
+
     const signals = [this.#defaults.signal, opts?.signal].filter(
       (signal): signal is AbortSignal => signal !== undefined
     );
@@ -4396,12 +4680,14 @@ export class Files<A extends Adapter = Adapter> {
         signals,
         opts?.timeout ?? this.#defaults.timeout
       );
+
       // SAFETY: `signal` is itself an `OperationOptions` field on every `O`;
       // spreading `baseOpts` and overriding it yields an `O` (TS types the
       // spread as an anonymous object).
       const attemptOpts = runtime.signal
         ? ({ ...baseOpts, signal: runtime.signal } as O)
         : baseOpts;
+
       try {
         // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- retry loop is sequential: each attempt must resolve before deciding to retry
         return await runWithSignal(runtime.signal, () => fn(attemptOpts));
@@ -4409,10 +4695,13 @@ export class Files<A extends Adapter = Adapter> {
         const wrapped = runtime.signal?.aborted
           ? abortError(runtime.signal.reason)
           : FilesError.wrap(error);
+
         if (!canRetry(wrapped, attempt, maxAttempts)) {
           throw wrapped;
         }
+
         const delayMs = retryBackoff(retryOptions, attempt + 1, wrapped);
+
         if (ctx && this.#hooks?.onRetry) {
           emitHook(this.#hooks.onRetry, {
             attempt: attempt + 1,
@@ -4426,7 +4715,9 @@ export class Files<A extends Adapter = Adapter> {
             type: ctx.type,
           });
         }
+
         const wait = mergeSignals(signals);
+
         try {
           // eslint-disable-next-line no-await-in-loop -- sequential backoff between retry attempts.
           await sleep(delayMs, wait.signal);
@@ -4441,14 +4732,17 @@ export class Files<A extends Adapter = Adapter> {
 
   #path(key: string, label = "key"): string {
     assertValidKey(key, label);
+
     if (!this.#prefix) {
       return key;
     }
+
     const normalized = key.replace(/^\/+/u, "");
     // A key of only slashes strips to nothing, which would address the
     // prefix's own `prefix/` folder marker rather than an object under it.
     assertValidKey(normalized, label);
     assertNoRelativeSegments(normalized, label);
+
     return `${this.#prefix}/${normalized}`;
   }
 
@@ -4456,6 +4750,7 @@ export class Files<A extends Adapter = Adapter> {
     if (!this.#isReadOnly) {
       return;
     }
+
     throw new FilesError(
       "ReadOnly",
       `Cannot call ${operation}() on a read-only Files instance.`
@@ -4473,16 +4768,20 @@ export class Files<A extends Adapter = Adapter> {
     if (opts?.delimiter === undefined) {
       return;
     }
+
     if (opts.delimiter === "") {
       throw new FilesError("Invalid", "delimiter must be a non-empty string");
     }
+
     const support = normalizeDelimiterSupport(this.#declared().delimiter);
+
     if (support === false) {
       throw new FilesError(
         "Unsupported",
         `${this.#adapter.name}: directory-style listing (delimiter) is not supported by this adapter`
       );
     }
+
     if (!delimiterAllowed(support, opts.delimiter)) {
       throw new FilesError(
         "Unsupported",
@@ -4495,6 +4794,7 @@ export class Files<A extends Adapter = Adapter> {
     if (!this.#prefix) {
       return file;
     }
+
     // `name` is an alias for the full key (see createStoredFile), so strip it
     // alongside `key` — otherwise the result is internally inconsistent.
     return {
@@ -4516,6 +4816,7 @@ export class Files<A extends Adapter = Adapter> {
 
   #stripPrefix(key: string): string {
     const scoped = `${this.#prefix}/`;
+
     return key.startsWith(scoped) ? key.slice(scoped.length) : key;
   }
 
@@ -4529,20 +4830,27 @@ export class Files<A extends Adapter = Adapter> {
    */
   [FOLD_PROVIDER_EVENT](event: FileEvent): FileEvent | null {
     let folded: FileEvent | null = event;
+
     if (this.#prefix) {
       const scoped = `${this.#prefix}/`;
+
       if (!event.key.startsWith(scoped) || event.key === scoped) {
         return null;
       }
+
       folded = { ...event, key: event.key.slice(scoped.length) };
     }
+
     const plugins = this.#plugins ?? [];
+
     for (let i = plugins.length - 1; i >= 0 && folded; i -= 1) {
       const hook = plugins[i]?.event;
+
       if (hook) {
         folded = hook(folded);
       }
     }
+
     return folded;
   }
 }
@@ -4580,8 +4888,10 @@ export const handlers = (
     // narrower per-verb parameter types; the erased signature only forgets
     // that pairing.
     const handler = map[op.kind] as InternalWrap | undefined;
+
     return handler ? handler(op, next) : next(op);
   };
+
   // SAFETY: the public `wrap` is the same function with its `O` left generic;
   // instantiating `O` to the whole `FilesOperation` union yields exactly
   // `wrap`'s erased signature.

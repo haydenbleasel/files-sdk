@@ -86,6 +86,7 @@ export interface FtpAdapterOptions {
 }
 
 export type FtpRaw = Client | { connect: () => Promise<Client> };
+
 export type FtpAdapter = Adapter<FtpRaw> & { readonly root: string };
 
 const DEFAULT_PORT = 21;
@@ -105,6 +106,7 @@ export const mapFtpError = makeErrorMapper({
   // plain Errors with a string code and fall through to Provider (retryable).
   extract: (cause) => {
     const e = isObject(cause) ? cause : undefined;
+
     return {
       ...(e && "code" in e && isNumber(e.code) && { code: String(e.code) }),
       ...(e && "message" in e && isString(e.message) && { message: e.message }),
@@ -132,9 +134,11 @@ interface RemotePathParts {
 
 const splitRemote = (remote: string): RemotePathParts => {
   const idx = remote.lastIndexOf("/");
+
   if (idx === -1) {
     return { base: remote, dir: "" };
   }
+
   return {
     base: remote.slice(idx + 1),
     dir: idx === 0 ? "/" : remote.slice(0, idx),
@@ -145,7 +149,9 @@ const lastModMs = (date: Date | undefined): number | undefined => {
   if (!date) {
     return;
   }
+
   const ms = date.getTime();
+
   return Number.isFinite(ms) ? ms : undefined;
 };
 
@@ -161,11 +167,15 @@ const uploadInto = async (
   source: Readable
 ): Promise<void> => {
   const { dir, base } = splitRemote(remote);
+
   if (!dir) {
     await client.uploadFrom(source, remote);
+
     return;
   }
+
   const savedCwd = await client.pwd();
+
   // `ensureDir` walks the tree one `cd`/`mkdir` at a time, so a failure
   // partway through leaves the cwd somewhere inside it — it has to sit inside
   // the try so the restore still runs.
@@ -185,6 +195,7 @@ const ensureDirRestoringCwd = async (
   dir: string
 ): Promise<void> => {
   const savedCwd = await client.pwd();
+
   try {
     await client.ensureDir(dir);
   } finally {
@@ -200,14 +211,17 @@ const listedInParent = async (
 ): Promise<boolean> => {
   const { dir, base } = splitRemote(remote);
   let entries: FtpFileInfo[];
+
   try {
     entries = await client.list(dir);
   } catch (error) {
     if (ftpReplyCode(error) === 550) {
       return false;
     }
+
     throw error;
   }
+
   return entries.some((entry) => entry.name === base && !entry.isDirectory);
 };
 
@@ -219,11 +233,13 @@ const listedInParent = async (
 const isFileAt = async (client: Client, remote: string): Promise<boolean> => {
   try {
     await client.size(remote);
+
     return true;
   } catch (error) {
     if (ftpReplyCode(error) === undefined) {
       throw error;
     }
+
     return await listedInParent(client, remote);
   }
 };
@@ -244,6 +260,7 @@ const removeIfPresent = async (
     if (ftpReplyCode(error) !== 550) {
       throw error;
     }
+
     if (await listedInParent(client, remote)) {
       const reply = error instanceof Error ? error.message : String(error);
       throw new FilesError(
@@ -272,6 +289,7 @@ const renameOver = async (
     await client.rename(from, to);
   } catch (error) {
     const code = ftpReplyCode(error);
+
     if (
       code === undefined ||
       code < 500 ||
@@ -279,6 +297,7 @@ const renameOver = async (
     ) {
       throw error;
     }
+
     try {
       await client.size(from);
     } catch {
@@ -286,6 +305,7 @@ const renameOver = async (
       // way, so don't touch it.
       throw error;
     }
+
     await removeIfPresent(client, to);
     await client.rename(from, to);
   }
@@ -298,15 +318,18 @@ const downloadToBuffer = async (
   startAt?: number
 ): Promise<Buffer> => {
   const chunks: Buffer[] = [];
+
   const sink = new Writable({
     write(chunk: Buffer, _enc, cb) {
       chunks.push(Buffer.from(chunk));
       cb();
     },
   });
+
   // `startAt` issues a REST command so the transfer begins at that byte offset
   // (used for ranged reads); omitted, it downloads from the start.
   await client.downloadTo(sink, remote, startAt);
+
   return Buffer.concat(chunks);
 };
 /* oxlint-enable promise/prefer-await-to-callbacks */
@@ -317,6 +340,7 @@ const childListPath = (dir: string, name: string): string => {
   if (dir === "" || dir === ".") {
     return name;
   }
+
   return dir === "/" ? `/${name}` : `${dir}/${name}`;
 };
 
@@ -326,8 +350,10 @@ const childListPath = (dir: string, name: string): string => {
 const createLock = (): (() => Promise<() => void>) => {
   let held = false;
   const waiters: (() => void)[] = [];
+
   const handOver = (): void => {
     const next = waiters.shift();
+
     if (next) {
       // Still held: the turn passes straight to the next waiter.
       next();
@@ -335,6 +361,7 @@ const createLock = (): (() => Promise<() => void>) => {
       held = false;
     }
   };
+
   return async () => {
     if (held) {
       // oxlint-disable-next-line promise/avoid-new -- woken by the previous holder's release, which isn't a promise.
@@ -342,8 +369,10 @@ const createLock = (): (() => Promise<() => void>) => {
         waiters.push(resolve);
       });
     }
+
     held = true;
     let released = false;
+
     return () => {
       if (!released) {
         released = true;
@@ -370,18 +399,22 @@ const resolveConnection = (opts: FtpAdapterOptions): Resolved => {
   if (opts.client) {
     return { injected: opts.client };
   }
+
   const host = opts.host ?? readEnv("FTP_HOST");
+
   if (!host) {
     throw new FilesError(
       "Invalid",
       "ftp adapter: missing connection. Pass `host` (and `user` / `password`), set FTP_HOST / FTP_USERNAME / FTP_PASSWORD, or pass a pre-connected `client`."
     );
   }
+
   const envPort = readEnv("FTP_PORT");
   const envSecure = readEnv("FTP_SECURE");
   const user = opts.user ?? readEnv("FTP_USERNAME") ?? readEnv("FTP_USER");
   const password = opts.password ?? readEnv("FTP_PASSWORD");
   let { secure } = opts;
+
   if (secure === undefined) {
     if (envSecure === "implicit") {
       secure = "implicit";
@@ -389,6 +422,7 @@ const resolveConnection = (opts: FtpAdapterOptions): Resolved => {
       secure = true;
     }
   }
+
   const accessConfig = {
     host,
     port: opts.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
@@ -397,8 +431,10 @@ const resolveConnection = (opts: FtpAdapterOptions): Resolved => {
     ...(secure !== undefined && { secure }),
     ...(opts.secureOptions && { secureOptions: opts.secureOptions }),
   };
+
   const access = async (): Promise<Client> => {
     const client = new Client(opts.timeout);
+
     try {
       await client.access(accessConfig);
     } catch (error) {
@@ -407,9 +443,24 @@ const resolveConnection = (opts: FtpAdapterOptions): Resolved => {
       client.close();
       throw error;
     }
+
     return client;
   };
+
   return { access };
+};
+
+// Last-modified is an optional MDTM probe; many servers don't support it, so
+// a failure just yields `undefined` rather than failing the whole call.
+const tryLastMod = async (
+  client: Client,
+  remote: string
+): Promise<number | undefined> => {
+  try {
+    return lastModMs(await client.lastMod(remote));
+  } catch {
+    // MDTM unsupported by this server — leave last-modified undefined.
+  }
 };
 
 export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
@@ -421,9 +472,11 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
   // (the login directory).
   const remoteRoot = (() => {
     const inner = trimSlashes(root === "." ? "" : root);
+
     if (!inner) {
       return root.startsWith("/") ? "/" : ".";
     }
+
     return root.startsWith("/") ? `/${inner}` : inner;
   })();
 
@@ -440,6 +493,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
         `ftp: key must not contain line breaks: ${JSON.stringify(key)}`
       );
     }
+
     return joinRemotePath(root, key);
   };
 
@@ -461,19 +515,24 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
         release: await lockInjected(),
       };
     }
+
     const client = await resolved.access();
     let released = false;
+
     const close = (): void => {
       if (released) {
         return;
       }
+
       released = true;
+
       try {
         client.close();
       } catch {
         // best-effort: a close failure must not mask the operation result.
       }
     };
+
     return { client, interrupt: close, release: close };
   };
 
@@ -485,15 +544,18 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
     signal: AbortSignal | undefined
   ): Promise<Lease> => {
     let lease: Lease;
+
     try {
       lease = await acquire();
     } catch (error) {
       throw mapFtpError(error);
     }
+
     if (signal?.aborted) {
       lease.release();
       throw abortError(signal.reason);
     }
+
     return lease;
   };
 
@@ -503,6 +565,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
   ): Promise<T> => {
     const { client, interrupt, release } = await acquireMapped(signal);
     signal?.addEventListener("abort", interrupt, { once: true });
+
     try {
       return await fn(client);
     } catch (error) {
@@ -510,19 +573,6 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
     } finally {
       signal?.removeEventListener("abort", interrupt);
       release();
-    }
-  };
-
-  // Last-modified is an optional MDTM probe; many servers don't support it, so
-  // a failure just yields `undefined` rather than failing the whole call.
-  const tryLastMod = async (
-    client: Client,
-    remote: string
-  ): Promise<number | undefined> => {
-    try {
-      return lastModMs(await client.lastMod(remote));
-    } catch {
-      // MDTM unsupported by this server — leave last-modified undefined.
     }
   };
 
@@ -568,9 +618,11 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
     ): Promise<DeleteManyResult> {
       const deleted: string[] = [];
       const errors: BulkError[] = [];
+
       if (keys.length === 0) {
         return { results: deleted };
       }
+
       const signal = opts2?.signal;
       // One connection, sequential deletes — a socket per key (the default
       // fan-out) would trip FTP servers' per-IP connection limits. Once the
@@ -579,18 +631,21 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
       await run(signal, async (client) => {
         for (const key of keys) {
           throwIfAborted(signal);
+
           try {
             // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- single FTP control connection cannot multiplex; concurrent removes would corrupt the protocol, and stopOnError early-exits
             await removeIfPresent(client, keyToRemote(key));
             deleted.push(key);
           } catch (error) {
             errors.push({ error: mapFtpError(error), key });
+
             if (opts2?.stopOnError) {
               return;
             }
           }
         }
       });
+
       return errors.length === 0
         ? { results: deleted }
         : { errors, results: deleted };
@@ -598,6 +653,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
     async download(key, downloadOpts?: DownloadOptions): Promise<StoredFile> {
       const remote = keyToRemote(key);
       const range = downloadOpts?.range;
+
       if (range) {
         // Ranged reads use FTP's REST offset to begin at `range.start`, then
         // slice to `range.end` client-side: the protocol has no "stop at byte",
@@ -607,15 +663,19 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
         // slice logic in one place.
         return run(downloadOpts?.signal, async (client) => {
           const buf = await downloadToBuffer(client, remote, range.start);
+
           let bytes = new Uint8Array(
             buf.buffer,
             buf.byteOffset,
             buf.byteLength
           );
+
           if (range.end !== undefined) {
             bytes = bytes.subarray(0, range.end - range.start + 1);
           }
+
           const lastModified = await tryLastMod(client, remote);
+
           return createStoredFile(
             {
               contentType: inferTypeFromName(key),
@@ -627,6 +687,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
           );
         });
       }
+
       if (downloadOpts?.as === "stream") {
         // The stream outlives this method, so we bypass `run`'s finally and
         // hand the connection back once the transfer settles — which, for a
@@ -635,16 +696,19 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
         // until it is consumed or cancelled.
         const { signal } = downloadOpts;
         const { client, interrupt, release } = await acquireMapped(signal);
+
         try {
           const size = await client.size(remote);
           const lastModified = await tryLastMod(client, remote);
           const pass = new PassThrough();
+
           // Destroying `pass` fails basic-ftp's pipe, so the transfer below
           // settles (and releases) on abort or cancel too.
           const onAbort = (): void => {
             pass.destroy();
             interrupt();
           };
+
           // Detach from the signal once the stream settles: it can be a
           // long-lived (e.g. constructor-level) signal, and a listener left
           // behind would pin this connection and stream for its lifetime.
@@ -652,10 +716,12 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             signal?.removeEventListener("abort", onAbort);
             interrupt();
           };
+
           pass.once("end", cleanup);
           pass.once("error", cleanup);
           pass.once("close", cleanup);
           signal?.addEventListener("abort", onAbort, { once: true });
+
           // Kick off the transfer without awaiting; basic-ftp pipes the data
           // socket into `pass` and resolves when it completes. It rejects with
           // `FTPError` or a Node system error, both `Error` instances.
@@ -668,8 +734,10 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
               release();
             }
           };
+
           // oxlint-disable-next-line typescript/no-floating-promises -- fire-and-forget: `transfer` never rejects; errors surface on the returned stream.
           transfer();
+
           return createStoredFile(
             {
               contentType: inferTypeFromName(key),
@@ -687,15 +755,18 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
           throw mapFtpError(error);
         }
       }
+
       return run(downloadOpts?.signal, async (client) => {
         const buf = await downloadToBuffer(client, remote);
         // oxlint-disable-next-line react-doctor/server-sequential-independent-await -- single FTP control connection cannot multiplex; these commands must run one at a time
         const lastModified = await tryLastMod(client, remote);
+
         const bytes = new Uint8Array(
           buf.buffer,
           buf.byteOffset,
           buf.byteLength
         );
+
         return createStoredFile(
           {
             contentType: inferTypeFromName(key),
@@ -709,6 +780,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
     },
     exists(key, opts2?: OperationOptions) {
       const remote = keyToRemote(key);
+
       return existsByProbe(
         () =>
           run(opts2?.signal, async (client) => {
@@ -719,10 +791,12 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
     },
     head(key, opts2?: OperationOptions): Promise<FileInfo> {
       const remote = keyToRemote(key);
+
       return run(opts2?.signal, async (client) => {
         const size = await client.size(remote);
         // oxlint-disable-next-line react-doctor/server-sequential-independent-await -- single FTP control connection cannot multiplex; these commands must run one at a time
         const lastModified = await tryLastMod(client, remote);
+
         return {
           contentType: inferTypeFromName(key),
           key,
@@ -735,8 +809,10 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
       return run(options?.signal, async (client) => {
         const keys: string[] = [];
         const meta = new Map<string, { size: number; lastModified?: number }>();
+
         const walk = async (dir: string, prefix: string): Promise<void> => {
           let entries: FtpFileInfo[];
+
           try {
             entries = await client.list(dir);
           } catch (error) {
@@ -746,14 +822,18 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             if (prefix && mapFtpError(error).code === "NotFound") {
               return;
             }
+
             throw error;
           }
+
           for (const entry of entries) {
             if (entry.isSymbolicLink) {
               // Skip symlinks: following them risks loops and root escapes.
               continue;
             }
+
             const childKey = prefix ? `${prefix}/${entry.name}` : entry.name;
+
             if (entry.isDirectory) {
               // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- recursive walk over a single FTP control connection that cannot multiplex
               await walk(childListPath(dir, entry.name), childKey);
@@ -771,6 +851,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             }
           }
         };
+
         try {
           await walk(remoteRoot, "");
         } catch (error) {
@@ -778,17 +859,22 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
           if (mapFtpError(error).code === "NotFound") {
             return { items: [] };
           }
+
           throw error;
         }
+
         keys.sort(compareKeys);
+
         const page = pageKeyList(keys, {
           ...(options?.delimiter && { delimiter: options.delimiter }),
           ...(options?.cursor !== undefined && { cursor: options.cursor }),
           ...(options?.limit !== undefined && { limit: options.limit }),
           ...(options?.prefix !== undefined && { prefix: options.prefix }),
         });
+
         const items: FileInfo[] = page.keys.map((key) => {
           const m = meta.get(key);
+
           return {
             contentType: inferTypeFromName(key),
             key,
@@ -798,6 +884,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             size: m?.size ?? 0,
           };
         });
+
         return {
           items,
           ...(page.cursor !== undefined && { cursor: page.cursor }),
@@ -809,11 +896,13 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
       const fromRemote = keyToRemote(from);
       const toRemote = keyToRemote(to);
       assertNotStagingPath("ftp", toRemote, to);
+
       if (fromRemote === toRemote) {
         // Two spellings of one path (`a//b`, `a/./b`): a no-op, like moving a
         // key onto itself.
         return;
       }
+
       await run(opts2?.signal, async (client) => {
         // RNFR/RNTO renames a directory with everything under it. A directory
         // is not an object (`head` reports it as NotFound), so neither is its
@@ -822,6 +911,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
         if (!(await isFileAt(client, fromRemote))) {
           throw new FilesError("NotFound", `ftp: no file at ${from}`);
         }
+
         // Native rename — no body round-trip. RNFR/RNTO won't create the
         // destination's parent, so ensure it first (ensureDir changes cwd, so
         // restore it) and then rename relative to the login dir like every
@@ -829,9 +919,11 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
         // every other adapter: `renameOver` falls back to delete-then-rename
         // on servers (IIS among them) that refuse to replace it.
         const { dir } = splitRemote(toRemote);
+
         if (dir && dir !== "." && dir !== "/") {
           await ensureDirRestoringCwd(client, dir);
         }
+
         await renameOver(client, fromRemote, toRemote);
       });
     },
@@ -840,6 +932,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
       if ("injected" in resolved) {
         return resolved.injected;
       }
+
       return { connect: resolved.access };
     },
     resumableUpload(key, resumableOpts): OffsetResumableDriver {
@@ -851,6 +944,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
       // object, and `discard()` only removes the partial. The path derives
       // from the key alone, so a resume in another process finds it.
       const staging = `${remote}${RESUMABLE_STAGING_SUFFIX}`;
+
       return {
         adopt(session: ResumableUploadSession) {
           if (session.provider !== "ftp") {
@@ -859,6 +953,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
               `Cannot resume a ${session.provider} session on an ftp adapter.`
             );
           }
+
           if (session.key !== key) {
             throw new FilesError(
               "Invalid",
@@ -874,12 +969,15 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             // gets it from ensureDir), so create it here or the first chunk
             // fails with a 550 that surfaces as a bogus NotFound.
             const { dir } = splitRemote(remote);
+
             if (dir && dir !== "." && dir !== "/") {
               await ensureDirRestoringCwd(client, dir);
             }
+
             // Clear any stale partial so appended chunks build a fresh file.
             await removeIfPresent(client, staging);
           });
+
           return { key, provider: "ftp" };
         },
         complete(): Promise<UploadResult> {
@@ -887,6 +985,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             const size = await client.size(staging);
             await renameOver(client, staging, remote);
             const lastModified = await tryLastMod(client, remote);
+
             return {
               contentType: inferTypeFromName(key),
               key,
@@ -924,18 +1023,22 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             // report the server's real offset so the orchestrator re-slices
             // from there.
             let current: number | undefined;
+
             try {
               current = await client.size(staging);
             } catch {
               // No partial yet (or the server lacks SIZE) — append as-is.
             }
+
             if (current !== undefined && current !== offset) {
               return { nextOffset: current };
             }
+
             await client.appendFrom(
               Readable.from(uint8ToBuffer(data)),
               staging
             );
+
             return { nextOffset: offset + data.byteLength };
           });
         },
@@ -958,16 +1061,20 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
       // or cache-header field.
       const remote = keyToRemote(key);
       assertNotStagingPath("ftp", remote, key);
+
       return run(options?.signal, async (client) => {
         const { data, contentType, contentLength } = await normalizeBody(
           body,
           options?.contentType
         );
+
         const source =
           data instanceof ReadableStream
             ? toNodeReadable(data)
             : Readable.from(uint8ToBuffer(data));
+
         const report = options?.onProgress;
+
         if (report) {
           // trackProgress is client-wide and resets its byte counter on each
           // call; scope it to this transfer and stop tracking afterwards.
@@ -979,6 +1086,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             )
           );
         }
+
         try {
           await uploadInto(client, remote, source);
         } finally {
@@ -986,31 +1094,38 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             client.trackProgress();
           }
         }
+
         let size = contentLength;
+
         if (size === undefined) {
           // Unknown-length stream: ask the server for the authoritative size.
           // cwd is restored to the login dir, so size the full remote path.
           size = await client.size(remote);
         }
+
         return { contentType, key, size } satisfies UploadResult;
       });
     },
     url(key, urlOpts): Promise<string> {
       // Validate the key (traversal guard) even though we don't connect.
       keyToRemote(key);
+
       if (urlOpts?.responseContentDisposition) {
         throw dispositionUnsupported(
           "ftp: `responseContentDisposition` is not supported. FTP publicBaseUrl URLs are static HTTP-front URLs, with no signature in which to bind the override."
         );
       }
+
       if (publicBaseUrl) {
         return Promise.resolve(joinPublicUrl(publicBaseUrl, key));
       }
+
       throw new FilesError(
         "Unsupported",
         "ftp: url() requires `publicBaseUrl`. FTP serves no HTTP and has no signing primitive; configure `publicBaseUrl` to point at an HTTP server fronting the same tree, or use download()."
       );
     },
   };
+
   return adapter;
 };

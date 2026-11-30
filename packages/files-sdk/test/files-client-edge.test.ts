@@ -29,6 +29,7 @@ describe("client error mapping", () => {
     ["Unsupported", 422, "Unsupported"],
     ["Mystery", 500, "Provider"],
   ];
+
   for (const [wire, status, mapped] of cases) {
     test(`${wire} → ${mapped}`, async () => {
       const client = createFilesClient({
@@ -37,6 +38,7 @@ describe("client error mapping", () => {
           Response.json({ error: { code: wire, message: wire } }, { status })
         ),
       });
+
       await expect(client.exists("k")).rejects.toMatchObject({ code: mapped });
     });
   }
@@ -46,6 +48,7 @@ describe("client error mapping", () => {
       endpoint: ENDPOINT,
       fetchImpl: fetchReturning(() => new Response("boom", { status: 500 })),
     });
+
     await expect(client.exists("k")).rejects.toMatchObject({
       code: "Provider",
     });
@@ -58,10 +61,12 @@ describe("call failures normalize to FilesError", () => {
 
   test("a network failure on a JSON verb or download is a Provider FilesError", async () => {
     const network = new TypeError("Failed to fetch");
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: throwing(network),
     });
+
     const head = await client.head("a.txt").catch((error: unknown) => error);
     expect(head).toBeInstanceOf(FilesError);
     expect(head).toMatchObject({
@@ -70,9 +75,11 @@ describe("call failures normalize to FilesError", () => {
       code: "Provider",
       message: "Failed to fetch",
     });
+
     const download = await client
       .download("a.txt")
       .catch((error: unknown) => error);
+
     expect(download).toBeInstanceOf(FilesError);
     expect(download).toMatchObject({ cause: network, code: "Provider" });
   });
@@ -81,10 +88,13 @@ describe("call failures normalize to FilesError", () => {
     const controller = new AbortController();
     const reason = new Error("user cancelled");
     controller.abort(reason);
+
     // Real fetch rejects with the signal's reason once it has aborted.
     const fetchImpl = ((_input: unknown, init?: RequestInit) =>
       Promise.reject(init?.signal?.reason)) as unknown as typeof fetch;
+
     const client = createFilesClient({ endpoint: ENDPOINT, fetchImpl });
+
     for (const call of [
       () => client.list({ signal: controller.signal }),
       () => client.download("k", { signal: controller.signal }),
@@ -94,16 +104,19 @@ describe("call failures normalize to FilesError", () => {
       expect(failure).toBeInstanceOf(FilesError);
       expect(failure).toMatchObject({ aborted: true, cause: reason });
     }
+
     // An `AbortError` with no signal of ours (a fetch wrapper's own timeout,
     // say) still reads as an abort.
     const domAbort = new DOMException(
       "The operation was aborted.",
       "AbortError"
     );
+
     const wrapped = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: throwing(domAbort),
     });
+
     await expect(wrapped.exists("k")).rejects.toMatchObject({
       aborted: true,
       cause: domAbort,
@@ -117,18 +130,21 @@ describe("call failures normalize to FilesError", () => {
         () => new Response("<!doctype html><html></html>", { status: 200 })
       ),
     });
+
     const failure = await client.head("k").catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(FilesError);
     expect(failure).toMatchObject({
       code: "Provider",
       message: "gateway answered 200 with a body that isn't JSON",
     });
+
     // The through-endpoint upload holds its 2xx body to the same rule.
     const upload = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
       transport: () => Promise.resolve({ status: 200, text: "ok" }),
     });
+
     await expect(upload.upload("k", "x")).rejects.toMatchObject({
       code: "Provider",
       message: "gateway answered 200 with a body that isn't JSON",
@@ -141,13 +157,16 @@ describe("call failures normalize to FilesError", () => {
     Object.defineProperty(res, "json", {
       value: () => {
         controller.abort(new Error("stop"));
+
         return Promise.reject(controller.signal.reason);
       },
     });
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: fetchReturning(() => res),
     });
+
     await expect(
       client.list({ signal: controller.signal })
     ).rejects.toMatchObject({
@@ -159,8 +178,10 @@ describe("call failures normalize to FilesError", () => {
   test("a custom transport's raw failure is normalized for keyed and keyless uploads", async () => {
     const raw = new TypeError("Load failed");
     const transport: Transport = () => Promise.reject(raw);
+
     const presign = ((_input: unknown, init?: RequestInit) => {
       const { op } = JSON.parse(String(init?.body));
+
       return Promise.resolve(
         Response.json(
           op === "presign"
@@ -173,11 +194,13 @@ describe("call failures normalize to FilesError", () => {
         )
       );
     }) as unknown as typeof fetch;
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: presign,
       transport,
     });
+
     for (const call of [
       () => client.upload("k", "x"),
       () => client.upload(new Blob(["x"])),
@@ -204,6 +227,7 @@ describe("call failures normalize to FilesError", () => {
     });
     const controller = new AbortController();
     controller.abort(new Error("stop"));
+
     const aborted = await fetchTransport(
       throwing(new DOMException("aborted", "AbortError"))
     )({
@@ -212,6 +236,7 @@ describe("call failures normalize to FilesError", () => {
       signal: controller.signal,
       url: "u",
     }).catch((error: unknown) => error);
+
     expect(aborted).toBeInstanceOf(FilesError);
     expect(aborted).toMatchObject({ aborted: true });
   });
@@ -260,6 +285,7 @@ describe("non-envelope failure bodies", () => {
       [500, "<html><body>Bad gateway</body></html>", "Provider", ""],
       [502, "[1,2]", "Provider", ""],
     ];
+
     for (const [status, text, code, detail] of cases) {
       // oxlint-disable-next-line no-await-in-loop -- sequential assertions
       await expect(uploadFailing(status, text)).rejects.toMatchObject({
@@ -274,6 +300,7 @@ describe("non-envelope failure bodies", () => {
       500,
       `too\n\n   ${"x".repeat(400)}`
     ).catch((error: unknown) => error);
+
     expect(failure).toBeInstanceOf(FilesError);
     const { message } = failure as FilesError;
     expect(message.startsWith("upload failed (500): too x")).toBe(true);
@@ -288,6 +315,7 @@ describe("non-envelope failure bodies", () => {
         () => new Response("Unauthorized", { status: 401 })
       ),
     });
+
     await expect(client.list()).rejects.toMatchObject({
       code: "Unauthorized",
       message: "gateway responded 401: Unauthorized",
@@ -299,10 +327,12 @@ describe("non-envelope failure bodies", () => {
     Object.defineProperty(res, "text", {
       value: () => Promise.reject(new Error("body stream already read")),
     });
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: fetchReturning(() => res),
     });
+
     await expect(client.head("k")).rejects.toMatchObject({
       code: "Unauthorized",
       message: "gateway responded 403",
@@ -316,6 +346,7 @@ describe("non-envelope failure bodies", () => {
         Response.json({ error: { code: "Conflict" } }, { status: 409 })
       ),
     });
+
     await expect(client.copy("a", "b")).rejects.toMatchObject({
       aborted: false,
       code: "Conflict",
@@ -328,24 +359,30 @@ describe("non-envelope failure bodies", () => {
 describe("upload content types", () => {
   const capture = () => {
     const sent: SendRequest[] = [];
+
     const transport: Transport = (req) => {
       sent.push(req);
       const key = new URL(req.url).searchParams.get("key");
+
       return Promise.resolve({
         status: 200,
         text: JSON.stringify({ file: { contentType: "x", key, size: 1 } }),
       });
     };
+
     return { sent, transport };
   };
 
   test("a global Content-Type header never overrides a keyed upload's type", async () => {
     const { sent, transport } = capture();
     const posts: Headers[] = [];
+
     const fetchImpl = ((_input: unknown, init?: RequestInit) => {
       posts.push(new Headers(init?.headers));
+
       return Promise.resolve(Response.json({ exists: true }));
     }) as unknown as typeof fetch;
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl,
@@ -355,6 +392,7 @@ describe("upload content types", () => {
       },
       transport,
     });
+
     await client.upload(
       "pic.png",
       new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" })
@@ -368,12 +406,14 @@ describe("upload content types", () => {
     ]);
     // The other headers still ride along.
     expect(sent[0]?.headers?.authorization).toBe("Bearer t");
+
     // JSON verbs always label their JSON body, whatever the global says.
     const relabel = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl,
       headers: { "content-type": "text/plain" },
     });
+
     await relabel.exists("k");
     expect(posts.at(-1)?.get("content-type")).toBe("application/json");
   });
@@ -381,11 +421,13 @@ describe("upload content types", () => {
   test("a string body defaults to text/plain like the SDK", async () => {
     const { sent, transport } = capture();
     const states: FileUploadState[] = [];
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
       transport,
     });
+
     await client.upload("notes.txt", "hello", {
       onProgress: (_agg, perFile) => {
         states.push(...perFile);
@@ -408,12 +450,14 @@ describe("upload edge paths", () => {
     ((_input: unknown, init?: RequestInit) => {
       const { op } = JSON.parse(String(init?.body));
       const body = op === "presign" ? { uploads } : (complete ?? { files: [] });
+
       return Promise.resolve(Response.json(body, { status: 200 }));
     }) as unknown as typeof fetch;
 
   test("sendToTarget throws on a non-2xx storage response", async () => {
     const transport: Transport = () =>
       Promise.resolve({ status: 500, text: "" });
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: presignFetch([
@@ -421,6 +465,7 @@ describe("upload edge paths", () => {
       ]),
       transport,
     });
+
     await expect(client.upload(new Blob(["x"]))).rejects.toMatchObject({
       code: "Provider",
     });
@@ -434,6 +479,7 @@ describe("upload edge paths", () => {
           error: { code: "Conflict", message: "upload was already completed" },
         }),
       });
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: presignFetch([
@@ -445,6 +491,7 @@ describe("upload edge paths", () => {
       ]),
       transport,
     });
+
     await expect(client.upload(new Blob(["x"]))).rejects.toMatchObject({
       code: "Conflict",
       message: "upload was already completed",
@@ -457,6 +504,7 @@ describe("upload edge paths", () => {
       fetchImpl: presignFetch([]),
       transport: () => Promise.resolve({ status: 200, text: "" }),
     });
+
     await expect(client.upload(new Blob(["x"]))).rejects.toThrow(
       /no upload target/u
     );
@@ -484,6 +532,7 @@ describe("upload edge paths", () => {
       ),
       transport: () => Promise.resolve({ status: 200, text: "" }),
     });
+
     await expect(client.upload(new Blob(["x"]))).rejects.toMatchObject({
       message: "boom",
     });
@@ -497,11 +546,13 @@ describe("upload edge paths", () => {
           error: { code: "Unauthorized", message: "no" },
         }),
       });
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
       transport,
     });
+
     await expect(client.upload("k", "body")).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -510,11 +561,13 @@ describe("upload edge paths", () => {
   test("explicit upload non-JSON failure → Provider", async () => {
     const transport: Transport = () =>
       Promise.resolve({ status: 500, text: "oops" });
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
       transport,
     });
+
     await expect(client.upload("k", new ArrayBuffer(2))).rejects.toMatchObject({
       code: "Provider",
     });
@@ -532,15 +585,18 @@ describe("upload edge paths", () => {
               }),
             }
       );
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
       transport,
     });
+
     const result = await client.upload([
       { body: "1", key: "good" },
       { body: "2", key: "bad" },
     ]);
+
     expect(result.results).toHaveLength(1);
     expect(result.errors?.[0]?.key).toBe("bad");
   });
@@ -550,6 +606,7 @@ describe("upload state lifecycle", () => {
   const presignOk = (): typeof fetch =>
     ((_input: unknown, init?: RequestInit) => {
       const { op } = JSON.parse(String(init?.body));
+
       const body =
         op === "presign"
           ? {
@@ -562,12 +619,14 @@ describe("upload state lifecycle", () => {
               ],
             }
           : { files: [{ contentType: "x/y", key: "minted.bin", size: 3 }] };
+
       return Promise.resolve(Response.json(body, { status: 200 }));
     }) as unknown as typeof fetch;
 
   const endpointOk: Transport = (req) => {
     req.onProgress?.(1, 3);
     const key = new URL(req.url).searchParams.get("key");
+
     return Promise.resolve({
       status: 200,
       text: JSON.stringify({ file: { contentType: "x", key, size: 3 } }),
@@ -576,6 +635,7 @@ describe("upload state lifecycle", () => {
 
   const snapshots = () => {
     const seen: FileUploadState[][] = [];
+
     return {
       onProgress: (_agg: unknown, perFile: readonly FileUploadState[]) => {
         seen.push(perFile.map((state) => ({ ...state })));
@@ -587,19 +647,23 @@ describe("upload state lifecycle", () => {
   test("keyless success reports uploading → success, one object throughout", async () => {
     const identities = new Set<FileUploadState>();
     const { onProgress, seen } = snapshots();
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: presignOk(),
       transport: (req) => {
         req.onProgress?.(3, 3);
+
         return Promise.resolve({ status: 200, text: "" });
       },
     });
+
     await client.upload(new Blob(["abc"]), {
       onProgress: (agg, perFile) => {
         for (const state of perFile) {
           identities.add(state);
         }
+
         onProgress(agg, perFile);
       },
     });
@@ -613,11 +677,13 @@ describe("upload state lifecycle", () => {
 
   test("keyless failure reports error with the FilesError", async () => {
     const { onProgress, seen } = snapshots();
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: presignOk(),
       transport: () => Promise.resolve({ status: 500, text: "" }),
     });
+
     await expect(
       client.upload(new Blob(["abc"]), { onProgress })
     ).rejects.toBeDefined();
@@ -628,6 +694,7 @@ describe("upload state lifecycle", () => {
 
   test("a presign failure still settles the state", async () => {
     const { onProgress, seen } = snapshots();
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: fetchReturning(() =>
@@ -637,6 +704,7 @@ describe("upload state lifecycle", () => {
         )
       ),
     });
+
     await expect(
       client.upload(new Blob(["abc"]), { onProgress })
     ).rejects.toMatchObject({ code: "Unauthorized" });
@@ -646,14 +714,17 @@ describe("upload state lifecycle", () => {
   test("an aborted keyless upload reports aborted", async () => {
     const controller = new AbortController();
     const { onProgress, seen } = snapshots();
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: presignOk(),
       transport: () => {
         controller.abort(new Error("user cancelled"));
+
         return Promise.reject(new Error("user cancelled"));
       },
     });
+
     await expect(
       client.upload(new Blob(["abc"]), {
         onProgress,
@@ -665,6 +736,7 @@ describe("upload state lifecycle", () => {
 
   test("a DOMException AbortError is recognised as an abort", async () => {
     const { onProgress, seen } = snapshots();
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
@@ -673,6 +745,7 @@ describe("upload state lifecycle", () => {
           new DOMException("The operation was aborted.", "AbortError")
         ),
     });
+
     await expect(
       client.upload("k", "abc", { onProgress })
     ).rejects.toBeDefined();
@@ -681,11 +754,13 @@ describe("upload state lifecycle", () => {
 
   test("keyed success settles to success (and reports without byte events)", async () => {
     const { onProgress, seen } = snapshots();
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
       transport: endpointOk,
     });
+
     await client.upload("k", "abc", { onProgress });
     expect(seen.map((batch) => batch[0]?.status)).toEqual([
       "uploading",
@@ -697,11 +772,13 @@ describe("upload state lifecycle", () => {
 
   test("keyed failure settles to error", async () => {
     const { onProgress, seen } = snapshots();
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
       transport: () => Promise.resolve({ status: 500, text: "" }),
     });
+
     await expect(
       client.upload("k", "abc", { onProgress })
     ).rejects.toBeDefined();
@@ -711,6 +788,7 @@ describe("upload state lifecycle", () => {
 
   test("bulk upload reports one state per item and settles each", async () => {
     const { onProgress, seen } = snapshots();
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
@@ -719,6 +797,7 @@ describe("upload state lifecycle", () => {
           ? Promise.resolve({ status: 500, text: "" })
           : endpointOk(req),
     });
+
     const result = await client.upload(
       [
         { body: "abc", key: "good" },
@@ -726,6 +805,7 @@ describe("upload state lifecycle", () => {
       ],
       { concurrency: 1, onProgress }
     );
+
     expect(result.errors).toHaveLength(1);
     const last = seen.at(-1);
     expect(last?.map((state) => state.key)).toEqual(["good", "bad"]);
@@ -734,11 +814,13 @@ describe("upload state lifecycle", () => {
 
   test("stopOnError settles never-started items as aborted", async () => {
     const { onProgress, seen } = snapshots();
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
       transport: () => Promise.resolve({ status: 500, text: "" }),
     });
+
     const result = await client.upload(
       [
         { body: "a", key: "one" },
@@ -746,6 +828,7 @@ describe("upload state lifecycle", () => {
       ],
       { onProgress, stopOnError: true }
     );
+
     // Like the SDK: the partial result, not a rejection.
     expect(result.results).toEqual([]);
     expect(result.errors?.map((e) => e.key)).toEqual(["one"]);
@@ -757,17 +840,20 @@ describe("upload state lifecycle", () => {
 
   test("stopOnError with nothing left pending resolves without a sweep report", async () => {
     let reports = 0;
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
       transport: () => Promise.resolve({ status: 500, text: "" }),
     });
+
     const result = await client.upload([{ body: "a", key: "one" }], {
       onProgress: () => {
         reports += 1;
       },
       stopOnError: true,
     });
+
     expect(result.errors).toHaveLength(1);
     // uploading + error only — no extra "aborted" sweep.
     expect(reports).toBe(2);
@@ -776,11 +862,13 @@ describe("upload state lifecycle", () => {
   test("stopOnError runs items one at a time and leaves none running after it resolves", async () => {
     const started: string[] = [];
     const finished: string[] = [];
+
     const transport: Transport = async (req) => {
       const key = new URL(req.url).searchParams.get("key") ?? "";
       started.push(key);
       await Bun.sleep(key === "bad" ? 1 : 5);
       finished.push(key);
+
       return key === "bad"
         ? {
             status: 500,
@@ -793,11 +881,13 @@ describe("upload state lifecycle", () => {
             text: JSON.stringify({ file: { contentType: "x", key, size: 1 } }),
           };
     };
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
       transport,
     });
+
     const result = await client.upload(
       [
         { body: "a", key: "first" },
@@ -807,6 +897,7 @@ describe("upload state lifecycle", () => {
       // `concurrency` is ignored under stopOnError, as in the SDK.
       { concurrency: 8, stopOnError: true }
     );
+
     expect(result.results.map((r) => r.key)).toEqual(["first"]);
     expect(result.errors?.map((e) => [e.key, e.error.message])).toEqual([
       ["bad", "boom"],
@@ -819,9 +910,11 @@ describe("upload state lifecycle", () => {
 
   test("bulk download with stopOnError resolves the partial result in input order", async () => {
     const requested: string[] = [];
+
     const fetchImpl = ((input: RequestInfo | URL) => {
       const key = new URL(String(input)).searchParams.get("key") ?? "";
       requested.push(key);
+
       return Promise.resolve(
         key === "missing"
           ? Response.json(
@@ -831,10 +924,13 @@ describe("upload state lifecycle", () => {
           : new Response(key, { status: 200 })
       );
     }) as typeof fetch;
+
     const client = createFilesClient({ endpoint: ENDPOINT, fetchImpl });
+
     const result = await client.download(["a", "missing", "c"], {
       stopOnError: true,
     });
+
     expect(result.results.map((f) => f.key)).toEqual(["a"]);
     expect(result.errors?.map((e) => [e.key, e.error.code])).toEqual([
       ["missing", "NotFound"],
@@ -847,19 +943,25 @@ describe("upload state lifecycle", () => {
 
   test("keyless upload honours opts.contentType over the file's type", async () => {
     const presigned: unknown[] = [];
+
     const fetchImpl = ((_input: unknown, init?: RequestInit) => {
       const payload = JSON.parse(String(init?.body));
+
       if (payload.op === "presign") {
         presigned.push(...payload.files);
       }
+
       return presignOk()(_input as RequestInfo, init);
     }) as unknown as typeof fetch;
+
     const { onProgress, seen } = snapshots();
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl,
       transport: () => Promise.resolve({ status: 200, text: "" }),
     });
+
     await client.upload(new Blob(["abc"], { type: "text/plain" }), {
       contentType: "text/markdown",
       onProgress,
@@ -877,6 +979,7 @@ describe("ranged download", () => {
       endpoint: ENDPOINT,
       fetchImpl: fetchReturning(() => new Response("whole", { status: 200 })),
     });
+
     await expect(
       client.download("k", { range: { end: 1, start: 0 } })
     ).rejects.toThrow(/ignored the requested byte range/u);
@@ -887,6 +990,7 @@ describe("ranged download", () => {
       endpoint: ENDPOINT,
       fetchImpl: fetchReturning(() => new Response("wh", { status: 206 })),
     });
+
     const file = await client.download("k", { range: { end: 1, start: 0 } });
     expect(await file.text()).toBe("wh");
   });
@@ -900,9 +1004,12 @@ describe("download edge paths", () => {
       const res = new Response("<Error><Code>NoSuchKey</Code></Error>", {
         status,
       });
+
       Object.defineProperty(res, "redirected", { value: true });
+
       return res;
     };
+
     for (const [status, code] of [
       [404, "NotFound"],
       [403, "Unauthorized"],
@@ -912,21 +1019,25 @@ describe("download edge paths", () => {
         endpoint: ENDPOINT,
         fetchImpl: fetchReturning(() => fromStorage(status)),
       });
+
       // oxlint-disable-next-line no-await-in-loop -- sequential assertions
       await expect(client.download("missing.txt")).rejects.toMatchObject({
         code,
         message: `storage responded ${status}`,
       });
     }
+
     // A bare 416 — an older gateway, or the storage host — is the caller's
     // bad range, not a backend failure.
     for (const redirected of [false, true]) {
       const res = new Response(null, { status: 416 });
       Object.defineProperty(res, "redirected", { value: redirected });
+
       const client = createFilesClient({
         endpoint: ENDPOINT,
         fetchImpl: fetchReturning(() => res),
       });
+
       // oxlint-disable-next-line no-await-in-loop -- sequential assertions
       await expect(
         client.download("k", { range: { end: 9, start: 5 } })
@@ -935,12 +1046,14 @@ describe("download edge paths", () => {
         message: "range not satisfiable",
       });
     }
+
     // A non-envelope failure from in front of the gateway (auth middleware, a
     // proxy) is classified by its status too, with its reason appended.
     const direct = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: fetchReturning(() => new Response("nope", { status: 404 })),
     });
+
     await expect(direct.download("k")).rejects.toMatchObject({
       code: "NotFound",
       message: "gateway responded 404: nope",
@@ -951,6 +1064,7 @@ describe("download edge paths", () => {
     const fetchImpl = fetchReturning(
       () => new Response("data", { status: 200 })
     );
+
     const failing = ((input: RequestInfo | URL) =>
       Promise.resolve(
         String(input).includes("missing")
@@ -963,10 +1077,12 @@ describe("download edge paths", () => {
               status: 200,
             })
       )) as unknown as typeof fetch;
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: failing,
     });
+
     const result = await client.download(["ok", "missing"]);
     expect(result.results).toHaveLength(1);
     expect(result.errors?.[0]?.key).toBe("missing");
@@ -977,6 +1093,7 @@ describe("download edge paths", () => {
     const res = new Response("bytes", {
       headers: { "content-length": "5", "x-files-meta": "@@@not-base64" },
     });
+
     const file = decodeDownload(res, "fallback-key");
     expect(file.key).toBe("fallback-key");
     expect(file.size).toBe(5);
@@ -984,18 +1101,22 @@ describe("download edge paths", () => {
 
   test("decodeDownload takes the stored etag from the meta header over the quoted ETag", () => {
     const meta = btoa(JSON.stringify({ etag: "abc123", key: "k" }));
+
     const proxied = decodeDownload(
       new Response("bytes", {
         headers: { etag: '"abc123"', "x-files-meta": meta },
       }),
       "k"
     );
+
     expect(proxied.etag).toBe("abc123");
+
     // A redirected download (no meta header) keeps the storage ETag.
     const redirected = decodeDownload(
       new Response("bytes", { headers: { etag: '"from-storage"' } }),
       "k"
     );
+
     expect(redirected.etag).toBe('"from-storage"');
     const none = decodeDownload(new Response("bytes"), "k");
     expect(none.etag).toBeUndefined();
@@ -1004,6 +1125,7 @@ describe("download edge paths", () => {
   test("decodeDownload takes the size from the meta header on a full download", () => {
     const meta = (fields: Record<string, number>) =>
       btoa(JSON.stringify({ key: "k", ...fields }));
+
     // Compression middleware dropped Content-Length: the gateway's size stands.
     const compressed = decodeDownload(
       new Response("bytes", {
@@ -1011,7 +1133,9 @@ describe("download edge paths", () => {
       }),
       "k"
     );
+
     expect(compressed.size).toBe(12);
+
     // ...and wins over a rewritten (compressed) Content-Length.
     const rewritten = decodeDownload(
       new Response("bytes", {
@@ -1019,7 +1143,9 @@ describe("download edge paths", () => {
       }),
       "k"
     );
+
     expect(rewritten.size).toBe(12);
+
     // A 206 is a slice: its size is its own Content-Length.
     const slice = decodeDownload(
       new Response("by", {
@@ -1028,7 +1154,9 @@ describe("download edge paths", () => {
       }),
       "k"
     );
+
     expect(slice.size).toBe(2);
+
     // A garbled size or length is ignored rather than becoming NaN.
     const garbled = decodeDownload(
       new Response("bytes", {
@@ -1039,18 +1167,22 @@ describe("download edge paths", () => {
       }),
       "k"
     );
+
     expect(garbled.size).toBe(0);
   });
 
   test("decodeDownload falls back to Last-Modified on a redirected download", () => {
     const at = Date.UTC(2026, 9, 1, 12, 0, 0);
+
     const redirected = decodeDownload(
       new Response("bytes", {
         headers: { "last-modified": new Date(at).toUTCString() },
       }),
       "k"
     );
+
     expect(redirected.lastModified).toBe(at);
+
     // The meta header's value wins when present.
     const proxied = decodeDownload(
       new Response("bytes", {
@@ -1061,11 +1193,14 @@ describe("download edge paths", () => {
       }),
       "k"
     );
+
     expect(proxied.lastModified).toBe(5);
+
     const invalid = decodeDownload(
       new Response("bytes", { headers: { "last-modified": "not a date" } }),
       "k"
     );
+
     expect(invalid.lastModified).toBeUndefined();
     expect(decodeDownload(new Response("x"), "k").lastModified).toBeUndefined();
   });
@@ -1073,6 +1208,7 @@ describe("download edge paths", () => {
   test("decodeDownload buffers via arrayBuffer when Response.body is missing", async () => {
     // React Native's fetch never exposes `Response.body`.
     const data = new TextEncoder().encode("hello");
+
     const res = {
       arrayBuffer: () => Promise.resolve(data.buffer),
       body: null,
@@ -1081,6 +1217,7 @@ describe("download edge paths", () => {
         "content-type": "text/plain",
       }),
     } as unknown as Response;
+
     const file = decodeDownload(res, "k");
     expect(file.size).toBe(5);
     expect(await file.text()).toBe("hello");
@@ -1099,11 +1236,14 @@ describe("download edge paths", () => {
             "Creating blobs from 'ArrayBuffer' and 'ArrayBufferView' are not supported"
           );
         }
+
         super(parts, opts);
       }
     };
+
     try {
       const native = new RealBlob(["hello"], { type: "text/plain" });
+
       const res = {
         arrayBuffer: () => Promise.reject(new Error("already consumed")),
         blob: () => Promise.resolve(native),
@@ -1113,6 +1253,7 @@ describe("download edge paths", () => {
           "content-type": "text/plain",
         }),
       } as unknown as Response;
+
       const file = decodeDownload(res, "k");
       expect(await file.blob()).toBe(native);
       // Byte accessors afterwards read back through the Blob, not the Response.
@@ -1140,6 +1281,7 @@ describe("react-native fallbacks", () => {
             "Creating blobs from 'ArrayBuffer' and 'ArrayBufferView' are not supported"
           );
         }
+
         super(parts, opts);
       }
     };
@@ -1150,6 +1292,7 @@ describe("react-native fallbacks", () => {
     (req) => {
       onSend(req);
       req.onProgress?.(size, size);
+
       return Promise.resolve({
         status: 200,
         text: JSON.stringify({
@@ -1162,6 +1305,7 @@ describe("react-native fallbacks", () => {
     installByteRejectingBlob();
     let sent: SendRequest | undefined;
     const states: FileUploadState[] = [];
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
@@ -1169,10 +1313,12 @@ describe("react-native fallbacks", () => {
         sent = req;
       }, 3),
     });
+
     const out = await client.upload("k", new Uint8Array([1, 2, 3]), {
       contentType: "application/x-thing",
       onProgress: (_agg, perFile) => states.push(...perFile),
     });
+
     expect(out.key).toBe("k");
     expect(sent?.body).toBeInstanceOf(Uint8Array);
     expect(sent?.headers?.["content-type"]).toBe("application/x-thing");
@@ -1184,6 +1330,7 @@ describe("react-native fallbacks", () => {
   test("byte fallback without contentType defaults the header", async () => {
     installByteRejectingBlob();
     let sent: SendRequest | undefined;
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: okStub,
@@ -1191,6 +1338,7 @@ describe("react-native fallbacks", () => {
         sent = req;
       }, 2),
     });
+
     await client.upload("k", new ArrayBuffer(2));
     expect(sent?.body).toBeInstanceOf(Uint8Array);
     expect(sent?.headers?.["content-type"]).toBe("application/octet-stream");
@@ -1198,9 +1346,11 @@ describe("react-native fallbacks", () => {
 
   test("fetchTransport reports byte-body size", async () => {
     const totals: number[] = [];
+
     const transport = fetchTransport(
       fetchReturning(() => new Response("{}", { status: 200 }))
     );
+
     await transport({
       body: new Uint8Array(4),
       method: "PUT",
@@ -1212,6 +1362,7 @@ describe("react-native fallbacks", () => {
 
   test("presigned POST wraps a raw-byte body into a Blob form part", async () => {
     let sentBody: FormData | undefined;
+
     const Capture = class {
       private readonly handlers: Record<string, (() => void)[]> = {};
       upload = { addEventListener: () => {} };
@@ -1228,6 +1379,7 @@ describe("react-native fallbacks", () => {
       }
       send(body?: unknown) {
         sentBody = body as FormData;
+
         for (const handler of this.handlers.load ?? []) {
           handler();
         }
@@ -1236,7 +1388,9 @@ describe("react-native fallbacks", () => {
         /* noop */
       }
     };
+
     (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = Capture;
+
     try {
       const result = await xhrTransport({
         body: new Uint8Array([7]),
@@ -1244,6 +1398,7 @@ describe("react-native fallbacks", () => {
         method: "POST",
         url: "https://s/up",
       });
+
       expect(result.status).toBe(204);
       expect(sentBody?.get("file")).toBeInstanceOf(Blob);
       expect(sentBody?.get("key")).toBe("k");
@@ -1294,6 +1449,7 @@ describe("xhrTransport failure + abort", () => {
         this.dispatch("error");
       }
     };
+
     (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = Err;
     await expect(
       xhrTransport({ body: new Blob(["x"]), method: "PUT", url: "u" })
@@ -1306,20 +1462,24 @@ describe("xhrTransport failure + abort", () => {
         /* never resolves on its own */
       }
     };
+
     (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = Pending;
     const controller = new AbortController();
+
     const promise = xhrTransport({
       body: new Blob(["x"]),
       method: "PUT",
       signal: controller.signal,
       url: "u",
     });
+
     controller.abort(new Error("stop"));
     await expect(promise).rejects.toMatchObject({ aborted: true });
   });
 
   test("detaches from a long-lived signal once each request settles", async () => {
     const instances: { aborts: number }[] = [];
+
     const Settling = class extends baseXhr() {
       aborts = 0;
       constructor() {
@@ -1334,8 +1494,10 @@ describe("xhrTransport failure + abort", () => {
         this.dispatch(instances.length === 1 ? "load" : "error");
       }
     };
+
     (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = Settling;
     const controller = new AbortController();
+
     const send = () =>
       xhrTransport({
         body: new Blob(["x"]),
@@ -1343,6 +1505,7 @@ describe("xhrTransport failure + abort", () => {
         signal: controller.signal,
         url: "u",
       });
+
     await send();
     await expect(send()).rejects.toMatchObject({ code: "Provider" });
     // The shared signal outlives both requests; firing it later must not
@@ -1366,12 +1529,15 @@ describe("native file refs", () => {
           new Response(new Blob(["native bytes!"], { type: "image/png" }))
         );
       }
+
       const payload = JSON.parse(String(init?.body)) as { op: string };
       posts.push(payload);
+
       const body =
         payload.op === "presign"
           ? { uploads }
           : { files: [{ contentType: "image/png", key: "k", size: 13 }] };
+
       return Promise.resolve(Response.json(body, { status: 200 }));
     }) as unknown as typeof fetch;
 
@@ -1380,6 +1546,7 @@ describe("native file refs", () => {
     (req) => {
       capture(req);
       req.onProgress?.(0, 0);
+
       return Promise.resolve({ status: 200, text: "{}" });
     };
 
@@ -1394,7 +1561,9 @@ describe("native file refs", () => {
   test("keyless ref upload resolves to a Blob for a PUT target", async () => {
     const posts: { op: string; files?: { name: string; size: number }[] }[] =
       [];
+
     let sent: SendRequest | undefined;
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: refAwareFetch(
@@ -1405,6 +1574,7 @@ describe("native file refs", () => {
         sent = req;
       }),
     });
+
     const out = await client.upload({ type: "image/png", uri: REF_URI });
     expect(out.key).toBe("k");
     // The wire `contentType` surfaces as the outcome's `contentType`.
@@ -1423,7 +1593,9 @@ describe("native file refs", () => {
       type: "image/png",
       uri: REF_URI,
     };
+
     let sent: SendRequest | undefined;
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: refAwareFetch([
@@ -1441,6 +1613,7 @@ describe("native file refs", () => {
         sent = req;
       }),
     });
+
     const states: FileUploadState[] = [];
     await client.upload(ref, {
       onProgress: (_agg, perFile) => states.push(...perFile),
@@ -1453,11 +1626,13 @@ describe("native file refs", () => {
 
   test("explicit ref upload resolves bytes and uses the ref's type", async () => {
     let sent: SendRequest | undefined;
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: refAwareFetch([]),
       transport: (req) => {
         sent = req;
+
         return Promise.resolve({
           status: 200,
           text: JSON.stringify({
@@ -1466,6 +1641,7 @@ describe("native file refs", () => {
         });
       },
     });
+
     const out = await client.upload("k", { type: "image/png", uri: REF_URI });
     expect(out.size).toBe(13);
     expect(out.contentType).toBe("image/png");
@@ -1475,11 +1651,13 @@ describe("native file refs", () => {
 
   test("explicit contentType overrides the ref's type", async () => {
     let sent: SendRequest | undefined;
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: refAwareFetch([]),
       transport: (req) => {
         sent = req;
+
         return Promise.resolve({
           status: 200,
           text: JSON.stringify({
@@ -1488,6 +1666,7 @@ describe("native file refs", () => {
         });
       },
     });
+
     await client.upload(
       "k",
       { type: "image/png", uri: REF_URI },
@@ -1505,10 +1684,12 @@ describe("native file refs", () => {
           ? new Response(null, { status: 404 })
           : new Response("{}", { status: 200 })
       )) as unknown as typeof fetch;
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: failing,
     });
+
     await expect(
       client.upload("k", { uri: "file:///gone.png" })
     ).rejects.toThrow(/could not read upload source/u);
@@ -1529,6 +1710,7 @@ describe("native file refs", () => {
         parts.push([key, value]);
       }
     } as unknown as typeof FormData;
+
     try {
       const ref: NativeFileRef = { size: 5, uri: REF_URI };
       const totals: number[] = [];
@@ -1569,6 +1751,7 @@ describe("native file refs", () => {
       type: "image/png",
       uri: REF_URI,
     });
+
     expect(named.name).toBe("n.png");
     expect(named.size).toBe(7);
     expect(named.type).toBe("image/png");

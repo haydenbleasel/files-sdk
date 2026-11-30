@@ -14,11 +14,14 @@ export const isOriginAllowed = (
   if (origin === null || origin === "") {
     return true;
   }
+
   if (!allowed) {
     return origin === requestOrigin;
   }
+
   if (Array.isArray(allowed)) {
     return allowed.includes(origin);
   }
+
   return allowed(origin);
 };

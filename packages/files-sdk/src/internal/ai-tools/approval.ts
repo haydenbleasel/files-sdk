@@ -19,5 +19,6 @@ export const resolveApproval = (
   if (isBoolean(config)) {
     return config;
   }
+
   return config[toolName] ?? true;
 };

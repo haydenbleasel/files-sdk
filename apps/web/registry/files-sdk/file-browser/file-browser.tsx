@@ -51,11 +51,14 @@ const formatBytes = (bytes: number): string => {
   if (bytes === 0) {
     return "0 B";
   }
+
   const units = ["B", "KB", "MB", "GB", "TB"];
+
   const exponent = Math.min(
     Math.floor(Math.log(bytes) / Math.log(1024)),
     units.length - 1
   );
+
   return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 };
 
@@ -66,8 +69,10 @@ const crumbsOf = (
 ): { label: string; prefix: string }[] => {
   const parts = prefix.split(delimiter).filter(Boolean);
   let acc = "";
+
   return parts.map((label) => {
     acc += label + delimiter;
+
     return { label, prefix: acc };
   });
 };
@@ -79,6 +84,7 @@ const folderName = (
   delimiter: string
 ): string => {
   const name = folderPrefix.slice(parent.length);
+
   return name.endsWith(delimiter) ? name.slice(0, -delimiter.length) : name;
 };
 
@@ -143,21 +149,26 @@ export const FileBrowser = ({
 
   useEffect(() => {
     let cancelled = false;
+
     const resolve = async () => {
       // Capabilities unreachable (e.g. not authorized): try a delimited
       // listing anyway — if the adapter rejects it, that error is shown.
       let supported = true;
+
       try {
         const caps = await filesRef.current.capabilities();
         supported = caps.delimiter !== false;
       } catch {
         // Keep the default above.
       }
+
       if (!cancelled) {
         setCanDelimit(supported);
       }
     };
+
     void resolve();
+
     return () => {
       cancelled = true;
     };
@@ -168,10 +179,12 @@ export const FileBrowser = ({
       if (canDelimit === undefined) {
         return;
       }
+
       requestRef.current += 1;
       const request = requestRef.current;
       setIsLoading(true);
       setListError(undefined);
+
       try {
         // The client drops `undefined` options from the request, so an absent
         // cursor and an explicit `undefined` are the same first-page call.
@@ -181,9 +194,11 @@ export const FileBrowser = ({
           limit: pageSize,
           prefix: prefix || undefined,
         });
+
         if (request !== requestRef.current) {
           return;
         }
+
         setFolders((prev) =>
           next
             ? [...new Set([...prev, ...(result.prefixes ?? [])])]
@@ -225,12 +240,15 @@ export const FileBrowser = ({
   useEffect(() => {
     const settled = wasUploading.current && !files.isUploading;
     wasUploading.current = files.isUploading;
+
     if (!settled) {
       return;
     }
+
     const timer = setTimeout(() => {
       void load();
     }, 0);
+
     return () => clearTimeout(timer);
   }, [files.isUploading, load]);
 

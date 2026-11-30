@@ -17,8 +17,10 @@ const withStatus = async (
   let calls = 0;
   globalThis.fetch = (() => {
     calls += 1;
+
     return Promise.resolve(new Response(null, { status }));
   }) as unknown as typeof fetch;
+
   try {
     const driver = createOffsetHttpDriver({
       open: () =>
@@ -31,15 +33,28 @@ const withStatus = async (
       resume: () => SESSION,
       wrapErr: (error) => FilesError.wrap(error),
     });
+
     driver.adopt({ bucket: "b", key: "k", provider: "gcs", uri: SESSION });
     await run(driver);
   } finally {
     globalThis.fetch = originalFetch;
   }
+
   return calls;
 };
 
 const chunk = { data: new Uint8Array(4), offset: 0, total: 8 };
+
+const abortThrough = (driver: OffsetResumableDriver): Promise<void> =>
+  new Files({
+    adapter: { ...fakeAdapter(), resumableUpload: () => driver },
+    retries: { backoff: () => 0, max: 2 },
+  }).abortUpload("k", {
+    bucket: "b",
+    key: "k",
+    provider: "gcs",
+    uri: SESSION,
+  });
 
 // The offset-HTTP driver's per-provider behavior is exercised through the GCS,
 // Firebase, and Google Drive adapter suites. This covers the one path those
@@ -53,6 +68,7 @@ describe("offset-http driver", () => {
       resume: () => "uri",
       wrapErr: (error) => FilesError.wrap(error),
     });
+
     await expect(driver.discard()).resolves.toBeUndefined();
   });
 
@@ -61,8 +77,10 @@ describe("offset-http driver", () => {
     let calls = 0;
     globalThis.fetch = (() => {
       calls += 1;
+
       return Promise.resolve(new Response(null, { status: 200 }));
     }) as unknown as typeof fetch;
+
     try {
       const driver = createOffsetHttpDriver({
         open: () => Promise.reject(new Error("unused")),
@@ -71,6 +89,7 @@ describe("offset-http driver", () => {
         resume: () => "uri",
         wrapErr: (error) => FilesError.wrap(error),
       });
+
       await expect(driver.probe()).rejects.toMatchObject({
         code: "Provider",
         message: "resumable upload has no session.",
@@ -92,6 +111,7 @@ describe("offset-http driver", () => {
       Promise.resolve(
         new Response(null, { status: 308 })
       )) as unknown as typeof fetch;
+
     try {
       const driver = createOffsetHttpDriver({
         open: () => Promise.reject(new Error("unused")),
@@ -100,6 +120,7 @@ describe("offset-http driver", () => {
         resume: () => "https://upload.example.com/session/x",
         wrapErr: (error) => FilesError.wrap(error),
       });
+
       driver.adopt({
         bucket: "b",
         key: "k",
@@ -123,6 +144,7 @@ describe("offset-http driver", () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (() =>
       Promise.resolve(Response.json({ size: "8" }))) as unknown as typeof fetch;
+
     try {
       const driver = createOffsetHttpDriver({
         open: () => Promise.reject(new Error("unused")),
@@ -136,6 +158,7 @@ describe("offset-http driver", () => {
         resume: () => "https://upload.example.com/session/x",
         wrapErr: (error) => FilesError.wrap(error),
       });
+
       driver.adopt({
         bucket: "b",
         key: "k",
@@ -191,6 +214,7 @@ describe("offset-http driver", () => {
         ...fakeAdapter(),
         resumableUpload: () => driver,
       };
+
       const files = new Files({ adapter, retries: 3 });
       await expect(
         files.upload("k", new Uint8Array(8), {
@@ -199,6 +223,7 @@ describe("offset-http driver", () => {
         })
       ).rejects.toMatchObject({ code: "NotFound" });
     });
+
     // One chunk PUT, not retried against the dead session.
     expect(calls).toBe(1);
   });
@@ -209,10 +234,12 @@ describe("offset-http driver", () => {
         ...fakeAdapter(),
         resumableUpload: () => driver,
       };
+
       const files = new Files({
         adapter,
         retries: { backoff: () => 0, max: 2 },
       });
+
       await expect(
         files.upload("k", new Uint8Array(8), {
           control: new UploadControl(),
@@ -220,6 +247,7 @@ describe("offset-http driver", () => {
         })
       ).rejects.toMatchObject({ code: "Provider" });
     });
+
     expect(calls).toBe(3);
   });
 
@@ -229,6 +257,7 @@ describe("offset-http driver", () => {
       const calls = await withStatus(status, async (driver) => {
         await expect(driver.discard()).resolves.toBeUndefined();
       });
+
       expect(calls).toBe(1);
     }
   );
@@ -253,27 +282,20 @@ describe("offset-http driver", () => {
   );
 
   test("abortUpload retries a 5xx cancel and fails on a refused one", async () => {
-    const abortThrough = (driver: OffsetResumableDriver): Promise<void> =>
-      new Files({
-        adapter: { ...fakeAdapter(), resumableUpload: () => driver },
-        retries: { backoff: () => 0, max: 2 },
-      }).abortUpload("k", {
-        bucket: "b",
-        key: "k",
-        provider: "gcs",
-        uri: SESSION,
-      });
     const retried = await withStatus(503, async (driver) => {
       await expect(abortThrough(driver)).rejects.toMatchObject({
         code: "Provider",
       });
     });
+
     expect(retried).toBe(3);
+
     const refused = await withStatus(403, async (driver) => {
       await expect(abortThrough(driver)).rejects.toMatchObject({
         code: "Unauthorized",
       });
     });
+
     expect(refused).toBe(1);
     // GCS's 499 is its success reply to a cancel.
     await withStatus(499, async (driver) => {

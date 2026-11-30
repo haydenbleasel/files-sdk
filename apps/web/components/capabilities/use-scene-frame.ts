@@ -54,8 +54,10 @@ export const useSceneFrame = (
   useEffect(() => {
     if (reduced) {
       setFrame(totalFrames);
+
       return;
     }
+
     if (!inView) {
       // Rewind so a non-looping scene replays from the start next time it
       // scrolls back into view.
@@ -63,6 +65,7 @@ export const useSceneFrame = (
         // oxlint-disable-next-line react-doctor/no-adjust-state-on-prop-change -- rAF scene controller: frame is driven by scroll/motion state, not derivable during render.
         setFrame(0);
       }
+
       return;
     }
 
@@ -74,22 +77,26 @@ export const useSceneFrame = (
       if (!start) {
         start = now;
       }
+
       const elapsed = ((now - start) / 1000) * FPS;
 
       if (loop) {
         setFrame(Math.min(Math.floor(elapsed % cycle), totalFrames));
         raf = requestAnimationFrame(tick);
+
         return;
       }
 
       const next = Math.floor(elapsed);
       setFrame(Math.min(next, totalFrames));
+
       if (next < totalFrames) {
         raf = requestAnimationFrame(tick);
       }
     };
 
     raf = requestAnimationFrame(tick);
+
     return () => cancelAnimationFrame(raf);
   }, [inView, reduced, totalFrames, holdFrames, loop]);
 

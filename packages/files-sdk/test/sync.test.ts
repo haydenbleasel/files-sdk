@@ -8,6 +8,7 @@ const newFiles = (): Files => new Files({ adapter: fakeAdapter() });
 
 const textOf = async (files: Files, key: string): Promise<string> => {
   const file = await files.download(key);
+
   return file.text();
 };
 
@@ -203,6 +204,7 @@ describe("sync", () => {
   test("collects per-key upload failures without throwing", async () => {
     const sourceAdapter = fakeAdapter();
     const original = sourceAdapter.download;
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,
@@ -212,6 +214,7 @@ describe("sync", () => {
             : original(key),
       },
     });
+
     const dest = newFiles();
     await source.upload("a.txt", "alpha");
     await source.upload("bad.txt", "x");
@@ -230,11 +233,13 @@ describe("sync", () => {
     let cancelled = 0;
     const sourceAdapter = fakeAdapter();
     const original = sourceAdapter.download.bind(sourceAdapter);
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,
         async download(key: string, opts?: unknown): Promise<StoredFile> {
           const file = await original(key, opts as never);
+
           return {
             ...file,
             stream: () =>
@@ -250,13 +255,16 @@ describe("sync", () => {
         },
       },
     });
+
     const destAdapter = fakeAdapter();
+
     const dest = new Files({
       adapter: {
         ...destAdapter,
         upload: () => Promise.reject(new FilesError("Unauthorized", "denied")),
       },
     });
+
     await source.upload("a.txt", "alpha");
 
     const result = await sync(source, dest);
@@ -268,11 +276,13 @@ describe("sync", () => {
   test("a source stream whose cancel throws still reports the upload error", async () => {
     const sourceAdapter = fakeAdapter();
     const original = sourceAdapter.download.bind(sourceAdapter);
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,
         async download(key: string, opts?: unknown): Promise<StoredFile> {
           const file = await original(key, opts as never);
+
           return {
             ...file,
             stream: () =>
@@ -288,13 +298,16 @@ describe("sync", () => {
         },
       },
     });
+
     const destAdapter = fakeAdapter();
+
     const dest = new Files({
       adapter: {
         ...destAdapter,
         upload: () => Promise.reject(new FilesError("Unauthorized", "denied")),
       },
     });
+
     await source.upload("a.txt", "alpha");
 
     const result = await sync(source, dest);
@@ -321,6 +334,7 @@ describe("sync", () => {
   test("reports failed uploads and prunes too, so done reaches total", async () => {
     const sourceAdapter = fakeAdapter();
     const original = sourceAdapter.download;
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,
@@ -330,6 +344,7 @@ describe("sync", () => {
             : original(key),
       },
     });
+
     const dest = newFiles();
     await source.upload("a.txt", "alpha");
     await source.upload("bad.txt", "x");
@@ -338,6 +353,7 @@ describe("sync", () => {
     await dest.upload("ok/y", "bye");
 
     const events: SyncProgress[] = [];
+
     const result = await sync(source, dest, {
       concurrency: 1,
       onProgress: (event) => events.push(event),
@@ -357,6 +373,7 @@ describe("sync", () => {
   test("stopOnError bails at the first upload failure and skips the prune", async () => {
     const sourceAdapter = fakeAdapter();
     const original = sourceAdapter.download;
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,
@@ -366,6 +383,7 @@ describe("sync", () => {
             : original(key),
       },
     });
+
     const dest = newFiles();
     await source.upload("a.txt", "alpha");
     await source.upload("b.txt", "beta");
@@ -419,9 +437,11 @@ describe("sync", () => {
 
   test("drops metadata for a destination without metadata support", async () => {
     const source = newFiles();
+
     const dest = new Files({
       adapter: withCapabilities(fakeAdapter(), { metadata: false }),
     });
+
     await source.upload("a.txt", "alpha", {
       contentType: "text/plain",
       metadata: { user: "1" },
@@ -444,6 +464,7 @@ describe("sync", () => {
   test("honors an explicit concurrency and page-size limit", async () => {
     const source = newFiles();
     const dest = newFiles();
+
     for (const key of ["a", "b", "c", "d", "e"]) {
       // eslint-disable-next-line no-await-in-loop -- seeds keys in order to assert deterministic sync ordering
       await source.upload(key, key);
@@ -479,6 +500,7 @@ describe("sync", () => {
     const result = await sync(source, dest, {
       onProgress: (event) => {
         events.push(event);
+
         // The last upload settles, then the caller cancels before the prune.
         if (event.status === "uploaded") {
           controller.abort(new Error("user cancelled"));
@@ -509,10 +531,12 @@ describe("sync", () => {
     const destAdapter = fakeAdapter();
     const controller = new AbortController();
     const batches: number[] = [];
+
     // SAFETY: the fake always implements the native batch.
     const nativeBatch = destAdapter.deleteMany as NonNullable<
       typeof destAdapter.deleteMany
     >;
+
     const dest = new Files({
       adapter: {
         ...destAdapter,
@@ -520,14 +544,17 @@ describe("sync", () => {
           batches.push(keys.length);
           // The caller cancels while the first batch is in flight.
           controller.abort();
+
           return nativeBatch(keys, opts);
         },
       },
     });
+
     const stale = Array.from(
       { length: 150 },
       (_, index) => `stale-${String(index).padStart(3, "0")}`
     );
+
     await dest.upload(stale.map((key) => ({ body: key, key })));
 
     const result = await sync(newFiles(), dest, {
@@ -549,6 +576,7 @@ describe("sync", () => {
       { length: 150 },
       (_, index) => `k-${String(index).padStart(3, "0")}`
     );
+
     const { signal } = new AbortController();
 
     const dest = newFiles();
@@ -563,11 +591,13 @@ describe("sync", () => {
     await failing.upload(
       ["fail/x", ...keys].map((key) => ({ body: key, key }))
     );
+
     const bailed = await sync(newFiles(), failing, {
       prune: true,
       signal,
       stopOnError: true,
     });
+
     expect(bailed.deleted).toEqual([]);
     expect(bailed.errors?.map((e) => e.key)).toEqual(["fail/x"]);
     expect(await failing.exists("k-149")).toBe(true);
@@ -575,6 +605,7 @@ describe("sync", () => {
 
   test("a listing failure rejects the whole sync", async () => {
     const sourceAdapter = fakeAdapter();
+
     const source = new Files({
       adapter: {
         ...sourceAdapter,

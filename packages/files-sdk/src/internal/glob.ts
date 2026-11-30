@@ -14,6 +14,7 @@ export const globMatcher = (
   caseInsensitive: boolean
 ): ((key: string) => boolean) => {
   const isMatch = picomatch(glob, { dot: true, nocase: caseInsensitive });
+
   return (key) => isMatch(key);
 };
 
@@ -42,6 +43,7 @@ const literalHead = (base: string): string => {
       return base.slice(0, match.index);
     }
   }
+
   return base;
 };
 
@@ -61,6 +63,7 @@ const literalHead = (base: string): string => {
  */
 export const globPrefix = (glob: string): string => {
   const { base, negated } = picomatch.scan(glob);
+
   // The scanned base keeps the pattern's backslash escapes (`a\*b` for a
   // literal `a*b`); the keys it's matched against don't, so unescape before
   // handing it to the provider as a literal prefix.

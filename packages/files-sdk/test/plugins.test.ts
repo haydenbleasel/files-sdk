@@ -12,6 +12,7 @@ const tracer = (name: string, log: string[]): FilesPlugin => ({
     log.push(`${name}:before`);
     const result = await next(op);
     log.push(`${name}:after`);
+
     return result;
   },
 });
@@ -30,20 +31,24 @@ const usagePlugin: FilesPlugin<{ usage: () => number }> = {
 describe("plugin onion — wrap composition", () => {
   test("write ops run outermost-first, inner-last", async () => {
     const log: string[] = [];
+
     const files = new Files({
       adapter: fakeAdapter(),
       plugins: [tracer("a", log), tracer("b", log)],
     });
+
     await files.upload("k.txt", "v");
     expect(log).toEqual(["a:before", "b:before", "b:after", "a:after"]);
   });
 
   test("read ops self-order through the same onion", async () => {
     const log: string[] = [];
+
     const files = new Files({
       adapter: fakeAdapter(),
       plugins: [tracer("a", log), tracer("b", log)],
     });
+
     await files.upload("k.txt", "v");
     log.length = 0;
     await files.download("k.txt");
@@ -58,6 +63,7 @@ describe("plugin onion — wrap composition", () => {
           next({ ...op, body: (op.body as string).toUpperCase() }),
       }),
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [upper] });
     await files.upload("k.txt", "hello");
     const file = await files.download("k.txt");
@@ -75,6 +81,7 @@ describe("plugin onion — wrap composition", () => {
           }),
       }),
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [setType] });
     await files.upload("k.txt", "v");
     const meta = await files.head("k.txt");
@@ -85,6 +92,7 @@ describe("plugin onion — wrap composition", () => {
     const base = fakeAdapter();
     const upload = mock(base.upload);
     const adapter: Adapter = { ...base, upload };
+
     const guard: FilesPlugin = {
       name: "guard",
       wrap: handlers({
@@ -93,6 +101,7 @@ describe("plugin onion — wrap composition", () => {
         },
       }),
     };
+
     const files = new Files({ adapter, plugins: [guard] });
     await expect(files.upload("k.txt", "v")).rejects.toThrow("blocked");
     expect(upload).not.toHaveBeenCalled();
@@ -100,13 +109,16 @@ describe("plugin onion — wrap composition", () => {
 
   test("a raw wrap (not via handlers) sees every op kind", async () => {
     const kinds: string[] = [];
+
     const spy: FilesPlugin = {
       name: "spy",
       wrap: (op, next) => {
         kinds.push(op.kind);
+
         return next(op);
       },
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [spy] });
     await files.upload("k.txt", "v");
     await files.head("k.txt");
@@ -119,20 +131,24 @@ describe("plugin onion — wrap composition", () => {
     // core's own refusals (an invalid key here) must arrive as a rejection or
     // a `.finally()` cleanup is skipped.
     const settled: string[] = [];
+
     const chaining = (name: string): FilesPlugin => ({
       name,
       wrap: (op, next) => next(op).finally(() => settled.push(name)),
     });
+
     const files = new Files({
       adapter: fakeAdapter(),
       plugins: [chaining("outer"), chaining("inner")],
     });
+
     await expect(files.head("")).rejects.toMatchObject({ code: "Invalid" });
     expect(settled).toEqual(["inner", "outer"]);
   });
 
   test("next() rejects when an inner plugin throws synchronously", async () => {
     const settled: string[] = [];
+
     const files = new Files({
       adapter: fakeAdapter(),
       plugins: [
@@ -148,6 +164,7 @@ describe("plugin onion — wrap composition", () => {
         },
       ],
     });
+
     await expect(files.head("k.txt")).rejects.toThrow("vetoed");
     expect(settled).toEqual(["outer"]);
   });
@@ -163,13 +180,16 @@ describe("plugin onion — wrap composition", () => {
 describe("plugin onion — bulk ops", () => {
   test("every bulk item flows through the onion, marked bulk", async () => {
     const seen: { kind: string; bulk: boolean }[] = [];
+
     const spy: FilesPlugin = {
       name: "spy",
       wrap: (op, next) => {
         seen.push({ bulk: isBulk(op), kind: op.kind });
+
         return next(op);
       },
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [spy] });
 
     await files.upload([
@@ -184,12 +204,14 @@ describe("plugin onion — bulk ops", () => {
     await files.upload("c", "3");
 
     const byKind = (kind: string) => seen.filter((s) => s.kind === kind);
+
     for (const kind of ["download", "head", "exists", "delete"]) {
       expect(byKind(kind)).toEqual([
         { bulk: true, kind },
         { bulk: true, kind },
       ]);
     }
+
     // Two bulk uploads, then one single upload.
     expect(byKind("upload")).toEqual([
       { bulk: true, kind: "upload" },
@@ -204,6 +226,7 @@ describe("plugin onion — bulk ops", () => {
     // a foreign-kind sub-op misrouted (e.g. `body.getReader` on undefined);
     // they now delegate it to the single-op path.
     const probed: string[] = [];
+
     const probe: FilesPlugin = {
       name: "probe",
       wrap: async (op, next) => {
@@ -219,9 +242,11 @@ describe("plugin onion — bulk ops", () => {
           await next({ key: op.key, kind: "head" });
           probed.push("exists->head");
         }
+
         return next(op);
       },
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [probe] });
     await files.upload("a", "1");
     await files.upload("b", "2");
@@ -272,13 +297,16 @@ describe("plugin onion — bulk ops", () => {
     const del = mock(base.delete);
     const adapter: Adapter = { ...base, delete: del, deleteMany };
     const seen: string[] = [];
+
     const spy: FilesPlugin = {
       name: "spy",
       wrap: (op, next) => {
         seen.push(op.kind);
+
         return next(op);
       },
     };
+
     const files = new Files({ adapter, plugins: [spy] });
     await files.upload("a", "1");
     await files.upload("b", "2");
@@ -299,9 +327,11 @@ describe("plugin onion — bulk ops", () => {
         if (op.kind === "delete" && op.key === "bad") {
           throw new FilesError("Provider", "vetoed");
         }
+
         return next(op);
       },
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [veto] });
     await files.upload("ok1", "1");
     await files.upload("bad", "2");
@@ -322,6 +352,7 @@ describe("handlers() helper", () => {
         // `download` is omitted, so it hits the passthrough arm.
       }),
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [onlyUpload] });
     await files.upload("k.txt", "orig");
     const file = await files.download("k.txt");
@@ -335,6 +366,7 @@ describe("extend / createFiles", () => {
       adapter: fakeAdapter(),
       plugins: [usagePlugin],
     });
+
     expect(files.usage()).toBe(42);
     // An extend-only plugin adds no wrap, so ops still run via the short path.
     await files.upload("k.txt", "v");
@@ -347,12 +379,15 @@ describe("extend / createFiles", () => {
       adapter: fakeAdapter(),
       plugins: [usagePlugin],
     });
+
     expect(files.usage()).toBe(42);
+
     // Type-only: referenced but never called, so the bad access never runs.
     const assertMissing = () => {
       // @ts-expect-error `missing` is not contributed by any plugin
       files.missing();
     };
+
     expect(typeof assertMissing).toBe("function");
   });
 
@@ -361,6 +396,7 @@ describe("extend / createFiles", () => {
       name: "wrap-only",
       wrap: (op, next) => next(op),
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [wrapOnly] });
     await files.upload("k.txt", "v");
     const file = await files.download("k.txt");
@@ -372,6 +408,7 @@ describe("extend / createFiles", () => {
       extend: () => ({ upload: () => "nope" }),
       name: "bad",
     };
+
     expect(() => new Files({ adapter: fakeAdapter(), plugins: [bad] })).toThrow(
       /collides with an existing Files member/u
     );
@@ -389,10 +426,12 @@ describe("extend / createFiles", () => {
 describe("readonly() carries plugins", () => {
   test("the clone keeps the onion and surface, and blocks writes", async () => {
     const log: string[] = [];
+
     const files = createFiles({
       adapter: fakeAdapter(),
       plugins: [usagePlugin, tracer("t", log)],
     });
+
     await files.upload("k.txt", "v");
     const ro = files.readonly() as typeof files;
 
@@ -414,13 +453,16 @@ describe("readonly() carries plugins", () => {
 describe("file(key) handle", () => {
   test("handle methods route through plugins", async () => {
     const kinds: string[] = [];
+
     const spy: FilesPlugin = {
       name: "spy",
       wrap: (op, next) => {
         kinds.push(op.kind);
+
         return next(op);
       },
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [spy] });
     const handle = files.file("k.txt");
     await handle.upload("v");
@@ -444,6 +486,7 @@ describe("metadata-injecting plugins", () => {
           }),
       }),
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [iv] });
     await files.upload("k.txt", "v");
     const meta = await files.head("k.txt");
@@ -461,9 +504,11 @@ describe("metadata-injecting plugins", () => {
           }),
       }),
     };
+
     const noMeta: Adapter = withCapabilities(fakeAdapter(), {
       metadata: false,
     });
+
     const files = new Files({ adapter: noMeta, plugins: [iv] });
     await expect(files.upload("k.txt", "v")).rejects.toThrow(
       /`metadata` is not supported/u
@@ -475,13 +520,16 @@ describe("metadata-injecting plugins", () => {
       name: "thrower",
       wrap: () => Promise.reject(new Error("plain boom")),
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [thrower] });
     let caught: unknown;
+
     try {
       await files.head("k.txt");
     } catch (error) {
       caught = error;
     }
+
     expect(caught).toBeInstanceOf(FilesError);
     expect((caught as FilesError).message).toContain("plain boom");
   });

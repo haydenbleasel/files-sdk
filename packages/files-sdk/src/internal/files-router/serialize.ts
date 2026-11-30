@@ -17,15 +17,19 @@ export const fileInfoToWire = (
     key: unscope(file.key),
     size: file.size,
   };
+
   if (file.lastModified !== undefined) {
     wire.lastModified = file.lastModified;
   }
+
   if (file.etag !== undefined) {
     wire.etag = file.etag;
   }
+
   if (file.metadata !== undefined) {
     wire.metadata = file.metadata;
   }
+
   return wire;
 };
 
@@ -40,6 +44,7 @@ export const bulkErrorToWire = (
   unscope: (key: string) => string
 ): WireBulkError => {
   const clientKey = unscope(key);
+
   return {
     error: serializeFilesError(error, new Map([[key, clientKey]])),
     key: clientKey,

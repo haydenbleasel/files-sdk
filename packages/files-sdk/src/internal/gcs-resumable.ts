@@ -33,6 +33,7 @@ const parseResult = async (
   // finished object's JSON resource; every field read below is optional, so a
   // sparse body still parses.
   const meta = (await res.json()) as GcsObjectMetadata;
+
   return {
     contentType: meta.contentType ?? "application/octet-stream",
     ...(meta.etag && { etag: meta.etag }),
@@ -50,6 +51,7 @@ export const createGcsResumableDriver = (params: {
   wrapErr: (cause: unknown) => FilesError;
 }): OffsetResumableDriver => {
   const { file, bucket, key, opts, wrapErr } = params;
+
   return createOffsetHttpDriver({
     async open(meta) {
       const [uri] = await file.createResumableUpload({
@@ -59,11 +61,13 @@ export const createGcsResumableDriver = (params: {
           ...(opts.metadata && { metadata: opts.metadata }),
         },
       });
+
       const trustedUri = trustedHttpsSessionUrl(
         uri,
         "gcs resumable session URL",
         ["storage.googleapis.com"]
       );
+
       return {
         session: {
           bucket,
@@ -83,12 +87,14 @@ export const createGcsResumableDriver = (params: {
           `Cannot resume a ${session.provider} session on a GCS/Firebase adapter.`
         );
       }
+
       if (session.bucket !== bucket || session.key !== key) {
         throw new FilesError(
           "Invalid",
           "Resume token does not match this upload's bucket/key."
         );
       }
+
       return trustedHttpsSessionUrl(session.uri, "gcs resumable session URL", [
         "storage.googleapis.com",
       ]);

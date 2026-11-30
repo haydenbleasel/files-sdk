@@ -54,6 +54,7 @@ const NEON_DEFAULT_REGION = "us-east-1";
 
 export const neon = (opts: NeonAdapterOptions): NeonAdapter => {
   const endpoint = opts.endpoint ?? readEnv("AWS_ENDPOINT_URL_S3");
+
   if (!endpoint) {
     throw new FilesError(
       "Invalid",

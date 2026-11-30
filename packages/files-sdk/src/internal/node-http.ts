@@ -20,14 +20,18 @@ export type NodeLikeRequest = IncomingMessage & { originalUrl?: string };
 /** Best-effort scheme: trust `x-forwarded-proto`, else the socket's TLS flag. */
 const requestProtocol = (req: IncomingMessage): string => {
   const header = req.headers["x-forwarded-proto"];
+
   const forwarded = (Array.isArray(header) ? header[0] : header)
     ?.split(",")[0]
     ?.trim();
+
   if (forwarded) {
     return forwarded;
   }
+
   // `TLSSocket` sets `encrypted: true`; a plain `Socket` has no such field.
   const { socket } = req;
+
   return isObject(socket) && "encrypted" in socket && socket.encrypted === true
     ? "https"
     : "http";
@@ -38,7 +42,9 @@ const pathOf = (target: string, base: string): string => {
   if (target.startsWith("/")) {
     return target;
   }
+
   const { pathname, search } = new URL(target, base);
+
   return pathname + search;
 };
 
@@ -58,8 +64,10 @@ export const toWebRequest = (
   // HTTP/2 (`node:http2`'s compat API, Fastify's `http2: true`) carries the
   // host in the `:authority` pseudo-header and may send no `Host` at all.
   const authority = req.headers[":authority"];
+
   const host =
     req.headers.host ?? (isString(authority) ? authority : undefined);
+
   const base = `${requestProtocol(req)}://${host ?? "localhost"}`;
   // The request target is only ever a path on this host. Resolving it against
   // the base would let it name the host instead: Node hands over `//evil.test/x`
@@ -72,9 +80,11 @@ export const toWebRequest = (
   // `rawHeaders` is a flat [k, v, k, v, …] list — appending each pair preserves
   // duplicates without the string|string[] branching of `req.headers`.
   const headers = new Headers();
+
   for (let i = 0; i < req.rawHeaders.length; i += 2) {
     const name = req.rawHeaders[i];
     const value = req.rawHeaders[i + 1];
+
     // HTTP/2 pseudo-headers (`:method`, `:path`, `:authority`, `:scheme`)
     // aren't valid header names, so `Headers` would throw on them; what they
     // carry is already on the URL and method.
@@ -86,10 +96,12 @@ export const toWebRequest = (
   const method = req.method ?? "GET";
   const hasBody = method !== "GET" && method !== "HEAD";
   const init: RequestInit & { duplex?: "half" } = { headers, method, signal };
+
   if (hasBody && overrides.body !== null) {
     init.body = overrides.body ?? toWebStream(req);
     init.duplex = "half";
   }
+
   return new Request(url, init);
 };
 
@@ -99,9 +111,11 @@ export const sendWebResponse = async (
   response: Response
 ): Promise<void> => {
   res.statusCode = response.status;
+
   for (const [key, value] of response.headers) {
     res.setHeader(key, value);
   }
+
   if (response.body) {
     await pipeline(toNodeReadable(response.body), res);
   } else {
@@ -125,14 +139,17 @@ export const abortSignalForNodeRequest = (
 ): AbortSignal => {
   const controller = new AbortController();
   const { socket } = req;
+
   if (!(isObject(socket) && isFunction(socket.once))) {
     return controller.signal;
   }
+
   const listeners = {
     abortUnlessFinished: (): void => {
       if (!res.writableFinished) {
         controller.abort();
       }
+
       listeners.detach();
     },
     detach: (): void => {
@@ -141,10 +158,12 @@ export const abortSignalForNodeRequest = (
       res.removeListener("finish", listeners.detach);
     },
   };
+
   const { abortUnlessFinished, detach } = listeners;
   socket.once("close", abortUnlessFinished);
   res.once("close", abortUnlessFinished);
   res.once("finish", detach);
+
   return controller.signal;
 };
 
@@ -166,16 +185,20 @@ export const handleNodeRequest = async (
   // disconnect event that fires across Node and Bun; `writableFinished` guards
   // it so a normally-completed (or keep-alive) socket never aborts.
   const controller = new AbortController();
+
   const onClose = () => {
     if (!res.writableFinished) {
       controller.abort();
     }
   };
+
   req.socket?.once("close", onClose);
+
   try {
     const response = await router.handle(
       toWebRequest(req, controller.signal, overrides)
     );
+
     await sendWebResponse(res, response);
   } catch {
     // `router.handle` never throws (it returns an error Response), so this is a

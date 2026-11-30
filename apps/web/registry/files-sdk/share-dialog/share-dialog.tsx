@@ -65,14 +65,17 @@ const viewOf = (minted: Minted): MintedView => {
   if (minted.kind === "download") {
     return { copyText: minted.url, extras: [], url: minted.url };
   }
+
   const { target } = minted;
   const extras = Object.entries(targetExtras(target));
+
   // A bare URL is enough for a header-less PUT; a POST form or required
   // headers need the whole target, so copy it as JSON.
   const copyText =
     target.method === "POST" || extras.length > 0
       ? JSON.stringify(target, null, 2)
       : target.url;
+
   return { copyText, extras, method: target.method, url: target.url };
 };
 
@@ -80,11 +83,13 @@ const methodNote = (view: MintedView): string | undefined => {
   if (view.method === "POST") {
     return "Upload with a multipart/form-data POST to this URL, including these form fields before the file:";
   }
+
   if (view.method === "PUT") {
     return view.extras.length
       ? "Upload with an HTTP PUT to this URL, sending these headers:"
       : "Upload with an HTTP PUT to this URL.";
   }
+
   return undefined;
 };
 
@@ -98,10 +103,13 @@ const MintedLink = ({
   view: MintedView;
 }) => {
   let copyLabel = view.copyText === view.url ? "Copy" : "Copy details";
+
   if (copied) {
     copyLabel = "Copied";
   }
+
   const note = methodNote(view);
+
   return (
     <div className="flex flex-col gap-2">
       <div className="flex gap-2">
@@ -166,9 +174,11 @@ export const ShareDialog = ({
 }: ShareDialogProps) => {
   const [open, setOpen] = useState(false);
   const [expiresIn, setExpiresIn] = useState(defaultExpiresIn);
+
   const [disposition, setDisposition] = useState<"attachment" | "inline">(
     "attachment"
   );
+
   const [minted, setMinted] = useState<Minted>();
   const [isGenerating, setIsGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -201,10 +211,13 @@ export const ShareDialog = ({
     if (!open) {
       return;
     }
+
     let cancelled = false;
+
     const run = async () => {
       try {
         const result = await filesRef.current.capabilities();
+
         if (!cancelled) {
           setCaps(result);
           setCapsSettled(true);
@@ -218,7 +231,9 @@ export const ShareDialog = ({
         }
       }
     };
+
     void run();
+
     return () => {
       cancelled = true;
     };
@@ -229,7 +244,9 @@ export const ShareDialog = ({
     caps,
     capsSettled
   );
+
   const busy = isGenerating || awaitingCaps;
+
   const presets = EXPIRY_PRESETS.filter(
     (preset) => !maxExpiresIn || preset.seconds <= maxExpiresIn
   );
@@ -239,12 +256,15 @@ export const ShareDialog = ({
     clear();
     const generation = generationRef.current;
     const current = () => generation === generationRef.current;
+
     try {
       const ttl = maxExpiresIn ? Math.min(expiresIn, maxExpiresIn) : expiresIn;
+
       if (mode === "upload") {
         const target = await filesRef.current.signedUploadUrl(fileKey, {
           expiresIn: ttl,
         });
+
         if (current()) {
           setMinted({ kind: "upload", target });
         }
@@ -253,6 +273,7 @@ export const ShareDialog = ({
           ...(expires && { expiresIn: ttl }),
           responseContentDisposition: disposition,
         });
+
         if (current()) {
           setMinted({ kind: "download", url });
         }
@@ -261,6 +282,7 @@ export const ShareDialog = ({
       if (!current()) {
         return;
       }
+
       // Shown here as well as mirrored to `files.error` by the hook.
       setFeedback(
         `Couldn't create the link: ${error instanceof Error ? error.message : String(error)}`
@@ -277,6 +299,7 @@ export const ShareDialog = ({
     if (!copyText) {
       return;
     }
+
     try {
       await navigator.clipboard.writeText(copyText);
       setCopied(true);
@@ -292,6 +315,7 @@ export const ShareDialog = ({
     <Dialog
       onOpenChange={(next) => {
         setOpen(next);
+
         if (!next) {
           clear();
         }

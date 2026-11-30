@@ -14,11 +14,13 @@ const dirs: string[] = [];
 const fixture = (manifests: Record<string, unknown>): string => {
   const root = mkdtempSync(path.join(tmpdir(), "files-sdk-version-"));
   dirs.push(root);
+
   for (const [rel, manifest] of Object.entries(manifests)) {
     const file = path.join(root, rel);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify(manifest));
   }
+
   return root;
 };
 
@@ -39,6 +41,7 @@ test("finds the manifest from a chunk one level under the package root", () => {
   const root = fixture({
     "package.json": { name: "files-sdk", version: "9.8.7" },
   });
+
   expect(readPackageVersion(moduleUrl(root, "dist/chunk-abc.js"))).toBe(
     "9.8.7"
   );
@@ -48,6 +51,7 @@ test("finds the manifest from an entry two levels under the package root", () =>
   const root = fixture({
     "package.json": { name: "files-sdk", version: "9.8.7" },
   });
+
   expect(readPackageVersion(moduleUrl(root, "dist/cli/index.js"))).toBe(
     "9.8.7"
   );
@@ -58,6 +62,7 @@ test("skips a nearer manifest that belongs to another package", () => {
     "dist/package.json": { name: "something-else", version: "1.0.0" },
     "package.json": { name: "files-sdk", version: "9.8.7" },
   });
+
   expect(readPackageVersion(moduleUrl(root, "dist/cli/index.js"))).toBe(
     "9.8.7"
   );
@@ -68,6 +73,7 @@ test("skips a files-sdk manifest without a string version", () => {
     "dist/package.json": { name: "files-sdk", version: 3 },
     "package.json": { name: "files-sdk", version: "9.8.7" },
   });
+
   expect(readPackageVersion(moduleUrl(root, "dist/cli/index.js"))).toBe(
     "9.8.7"
   );
@@ -77,6 +83,7 @@ test("throws when no candidate is the files-sdk manifest", () => {
   const root = fixture({
     "package.json": { name: "something-else", version: "1.0.0" },
   });
+
   const from = moduleUrl(root, "dist/chunk-abc.js");
   expect(() => readPackageVersion(from)).toThrow(
     `files-sdk: no files-sdk package.json found from ${from}`

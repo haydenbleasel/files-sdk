@@ -38,6 +38,7 @@ import { createStoredFile } from "../internal/stored-file.js";
 import { compareKeys, paginateHierarchy } from "../internal/walk-paginate.js";
 
 export type CloudinaryResourceType = "image" | "video" | "raw";
+
 export type CloudinaryDeliveryType = "upload" | "private" | "authenticated";
 
 export interface CloudinaryAdapterOptions {
@@ -116,6 +117,7 @@ export const mapCloudinaryError = makeErrorMapper({
     if (!isObject(err)) {
       return {};
     }
+
     // Admin-API errors nest the payload under `error`; upload errors carry
     // `http_code`/`message` at the top level. Prefer the nested block and
     // fall back to the top level field by field.
@@ -126,6 +128,7 @@ export const mapCloudinaryError = makeErrorMapper({
     const innerMessage = "message" in inner ? inner.message : undefined;
     const outerMessage = "message" in err ? err.message : undefined;
     const message = [innerMessage, outerMessage].find(isString);
+
     return {
       ...(status !== undefined && { status }),
       ...(message && { message }),
@@ -150,9 +153,11 @@ const parseCloudinaryUrl = (url: string): CloudinaryCredentials => {
     /^cloudinary:\/\/(?<apiKey>[^:]+):(?<apiSecret>[^@]+)@(?<cloudName>.+)$/u.exec(
       url
     );
+
   if (!match) {
     return {};
   }
+
   return {
     apiKey: decodeURIComponent(match[1] ?? ""),
     apiSecret: decodeURIComponent(match[2] ?? ""),
@@ -165,18 +170,23 @@ const resolveConfig = (
 ): ResolvedCloudinaryConfig => {
   const envUrl = readEnv("CLOUDINARY_URL");
   const envParsed = envUrl ? parseCloudinaryUrl(envUrl) : {};
+
   const cloudName =
     opts.cloudName ?? readEnv("CLOUDINARY_CLOUD_NAME") ?? envParsed.cloudName;
+
   const apiKey =
     opts.apiKey ?? readEnv("CLOUDINARY_API_KEY") ?? envParsed.apiKey;
+
   const apiSecret =
     opts.apiSecret ?? readEnv("CLOUDINARY_API_SECRET") ?? envParsed.apiSecret;
+
   if (!cloudName) {
     throw new FilesError(
       "Invalid",
       "cloudinary: missing cloudName. Pass `cloudName` (and `apiKey`/`apiSecret` for non-public ops) or set CLOUDINARY_CLOUD_NAME or CLOUDINARY_URL."
     );
   }
+
   return {
     cloudName,
     ...(apiKey && { apiKey }),
@@ -197,7 +207,9 @@ const clientCanSign = (client: typeof cloudinary): boolean => {
   if (!isFunction(client.config)) {
     return false;
   }
+
   const config: unknown = client.config();
+
   return (
     isObject(config) &&
     "api_key" in config &&
@@ -209,10 +221,12 @@ const clientCanSign = (client: typeof cloudinary): boolean => {
 
 const toBuffer = async (body: Body): Promise<Buffer> => {
   const normalized = await normalizeBody(body);
+
   const bytes =
     normalized.data instanceof ReadableStream
       ? await collectStream(normalized.data)
       : normalized.data;
+
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 };
 
@@ -240,12 +254,15 @@ const resolveContentType = (
   if (hint) {
     return hint;
   }
+
   if (resource.resource_type === "image" && resource.format) {
     return `image/${resource.format}`;
   }
+
   if (resource.resource_type === "video" && resource.format) {
     return `video/${resource.format}`;
   }
+
   return "application/octet-stream";
 };
 
@@ -294,9 +311,11 @@ export const cloudinaryAdapter = (
   // honestly instead.
   const ownSigningCredentials =
     apiKey && apiSecret ? { apiKey, apiSecret } : undefined;
+
   const canSignUrls =
     ownSigningCredentials !== undefined ||
     (opts.client !== undefined && clientCanSign(opts.client));
+
   const assertCanSignUrls = (): void => {
     if (!canSignUrls) {
       throw new FilesError(
@@ -318,8 +337,10 @@ export const cloudinaryAdapter = (
       const stream = sdk.uploader.upload_stream(uploadOpts, (err, result) => {
         if (err) {
           reject(err);
+
           return;
         }
+
         if (!result) {
           reject(
             new FilesError(
@@ -327,10 +348,13 @@ export const cloudinaryAdapter = (
               "cloudinary: upload_stream returned no result"
             )
           );
+
           return;
         }
+
         resolve(result);
       });
+
       stream.end(buf);
     });
 
@@ -357,6 +381,7 @@ export const cloudinaryAdapter = (
         `cloudinary: cannot mint signed URL for "${key}" — resource has no format. Raw assets must store their extension in the public_id.`
       );
     }
+
     return sdk.utils.private_download_url(key, format, {
       // Sign with the adapter's own credentials when it has them, so a
       // pre-built `client` or another adapter's global `config()` can't
@@ -391,6 +416,7 @@ export const cloudinaryAdapter = (
       ...(signal && { signal }),
       ...(range && { headers: rangeRequestHeaders(range) }),
     });
+
     if (!res.ok) {
       // Standard status buckets: 404 → NotFound, 401/403 → Unauthorized,
       // 409/412 → Conflict, anything else → Provider.
@@ -400,9 +426,11 @@ export const cloudinaryAdapter = (
         res.statusText || undefined
       );
     }
+
     if (range) {
       assertRangeHonored(res.status, "cloudinary");
     }
+
     return new Uint8Array(await res.arrayBuffer());
   };
 
@@ -414,11 +442,14 @@ export const cloudinaryAdapter = (
     // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
     // before a resumable upload ever reaches here.
     const { apiKey: signingKey, apiSecret: signingSecret } = credentials;
+
     let session:
       | Extract<ResumableUploadSession, { provider: "cloudinary" }>
       | undefined;
+
     let finalResponse: CloudinaryResource | undefined;
     let contentType = "application/octet-stream";
+
     const requireSession = () => {
       if (!session) {
         throw new FilesError(
@@ -426,8 +457,10 @@ export const cloudinaryAdapter = (
           "cloudinary: resumable upload not started."
         );
       }
+
       return session;
     };
+
     return {
       adopt(adopted: ResumableUploadSession) {
         if (adopted.provider !== "cloudinary") {
@@ -436,12 +469,14 @@ export const cloudinaryAdapter = (
             `Cannot resume a ${adopted.provider} session on a cloudinary adapter.`
           );
         }
+
         if (adopted.key !== key) {
           throw new FilesError(
             "Invalid",
             "Resume token does not match this upload's key."
           );
         }
+
         session = adopted;
         ({ contentType } = adopted);
       },
@@ -456,6 +491,7 @@ export const cloudinaryAdapter = (
           // oxlint-disable-next-line sonarjs/pseudo-random -- non-crypto: just a unique-enough tag to correlate chunks of one upload.
           uploadId: `fls-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         };
+
         return Promise.resolve(session);
       },
       complete(): Promise<UploadResult> {
@@ -465,6 +501,7 @@ export const cloudinaryAdapter = (
             "cloudinary: upload did not finalize."
           );
         }
+
         return Promise.resolve({
           contentType: resolveContentType(finalResponse, contentType),
           ...(finalResponse.etag && { etag: finalResponse.etag }),
@@ -493,6 +530,7 @@ export const cloudinaryAdapter = (
       }> {
         const current = requireSession();
         const timestamp = Math.floor(Date.now() / 1000);
+
         // Cloudinary signs every param except file / api_key /
         // resource_type / cloud_name, so a non-default delivery `type` must
         // be both signed and sent — otherwise the asset lands as a public
@@ -508,6 +546,7 @@ export const cloudinaryAdapter = (
           },
           signingSecret
         );
+
         const form = new FormData();
         // SAFETY: `BlobPart` pins the view to `ArrayBuffer` backing (TS 5.7
         // widened typed arrays to `ArrayBufferLike`); the orchestrator
@@ -519,9 +558,11 @@ export const cloudinaryAdapter = (
         form.append("signature", signature);
         form.append("invalidate", "true");
         form.append("public_id", key);
+
         if (type !== "upload") {
           form.append("type", type);
         }
+
         // An empty body has no valid byte range (`bytes 0--1/0`), so it
         // goes up as a plain single-shot upload instead of a chunk.
         const chunkHeaders =
@@ -531,6 +572,7 @@ export const cloudinaryAdapter = (
                 "X-Unique-Upload-Id": current.uploadId,
               }
             : undefined;
+
         const res = await fetch(
           `${CLOUDINARY_API_ROOT}/${cloudName}/${resourceType}/upload`,
           {
@@ -540,6 +582,7 @@ export const cloudinaryAdapter = (
             ...(signal && { signal }),
           }
         );
+
         if (!res.ok) {
           // Classified by status like the other resumable drivers: a 401
           // (bad signature) is Unauthorized and isn't retried per chunk.
@@ -550,10 +593,12 @@ export const cloudinaryAdapter = (
             body.trim() || undefined
           );
         }
+
         // Cloudinary answers the final chunk with the full upload response
         // (earlier chunks get a partial one without `public_id`). Keep the
         // fields `complete()` reads, each checked as it is read.
         const json: JsonValue = await res.json();
+
         if (isJsonObject(json) && isString(json.public_id)) {
           finalResponse = {
             ...(isNumber(json.bytes) && { bytes: json.bytes }),
@@ -566,8 +611,10 @@ export const cloudinaryAdapter = (
             }),
           };
         }
+
         const nextOffset = offset + data.byteLength;
         current.offset = nextOffset;
+
         return { nextOffset };
       },
     };
@@ -638,16 +685,20 @@ export const cloudinaryAdapter = (
       if (type !== "upload") {
         assertCanSignUrls();
       }
+
       try {
         const range = downloadOpts?.range;
+
         const resourcePromise: Promise<CloudinaryResource> = sdk.api.resource(
           key,
           { resource_type: resourceType, type }
         );
+
         // Public assets fetch bytes and metadata in parallel; a signed read
         // needs the resource's format first.
         let resource: CloudinaryResource;
         let bytes: Uint8Array;
+
         if (type === "upload") {
           [resource, bytes] = await Promise.all([
             resourcePromise,
@@ -662,6 +713,7 @@ export const cloudinaryAdapter = (
             range
           );
         }
+
         return createStoredFile(
           {
             ...toFileInfo(resource, key),
@@ -693,6 +745,7 @@ export const cloudinaryAdapter = (
           resource_type: resourceType,
           type,
         });
+
         return toFileInfo(resource, key);
       } catch (error) {
         throw mapCloudinaryError(error);
@@ -702,6 +755,7 @@ export const cloudinaryAdapter = (
       try {
         const toItem = (resource: CloudinaryResource): FileInfo =>
           toFileInfo(resource, resource.public_id);
+
         // resources() lists every public_id under the prefix (recursively),
         // with no native folder mode that matches our API, so gather them all
         // and synthesize the common prefixes in memory. Nested so the flat
@@ -709,6 +763,7 @@ export const cloudinaryAdapter = (
         const listFolded = async (delimiter: string): Promise<ListResult> => {
           const byKey = new Map<string, CloudinaryResource>();
           let next: string | undefined;
+
           do {
             // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- pagination: each page uses the next_cursor from the previous response
             const resp: CloudinaryResourcesPage = await sdk.api.resources({
@@ -718,18 +773,23 @@ export const cloudinaryAdapter = (
               ...(listOpts?.prefix && { prefix: listOpts.prefix }),
               ...(next && { next_cursor: next }),
             });
+
             for (const r of resp.resources ?? []) {
               byKey.set(r.public_id, r);
             }
+
             next = resp.next_cursor;
           } while (next);
+
           const sortedKeys = [...byKey.keys()].toSorted(compareKeys);
+
           const page = paginateHierarchy(sortedKeys, {
             delimiter,
             ...(listOpts?.limit !== undefined && { limit: listOpts.limit }),
             ...(listOpts?.prefix !== undefined && { prefix: listOpts.prefix }),
             ...(listOpts?.cursor !== undefined && { cursor: listOpts.cursor }),
           });
+
           // SAFETY: `sortedKeys` is `byKey`'s own key set and
           // `paginateHierarchy` only returns keys drawn from its input, so
           // every lookup hits.
@@ -741,11 +801,14 @@ export const cloudinaryAdapter = (
             ...(page.prefixes.length && { prefixes: page.prefixes }),
           };
         };
+
         if (listOpts?.delimiter) {
           return await listFolded(listOpts.delimiter);
         }
+
         const requested = listOpts?.limit ?? DEFAULT_LIST_LIMIT;
         const limit = Math.min(requested, MAX_LIST_LIMIT);
+
         const response: CloudinaryResourcesPage = await sdk.api.resources({
           max_results: limit,
           resource_type: resourceType,
@@ -753,7 +816,9 @@ export const cloudinaryAdapter = (
           ...(listOpts?.prefix && { prefix: listOpts.prefix }),
           ...(listOpts?.cursor && { next_cursor: listOpts.cursor }),
         });
+
         const items: FileInfo[] = (response.resources ?? []).map(toItem);
+
         return {
           ...(response.next_cursor && { cursor: response.next_cursor }),
           items,
@@ -800,12 +865,14 @@ export const cloudinaryAdapter = (
           "cloudinary: signedUploadUrl requires both apiKey and apiSecret. Pass them at construction or set CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET / CLOUDINARY_URL."
         );
       }
+
       if (signOpts.maxSize !== undefined) {
         throw new FilesError(
           "Unsupported",
           "cloudinary: `maxSize` is not supported for signed upload URLs. Cloudinary upload signatures do not expose a server-enforced content-length-range policy; enforce the limit through your application gateway or omit `maxSize` and accept the unbounded signed upload."
         );
       }
+
       // `minSize: 0` (no minimum) holds trivially; a positive floor can't be
       // bound into the signature, so fail closed like `maxSize`.
       if (signOpts.minSize !== undefined && signOpts.minSize > 0) {
@@ -814,6 +881,7 @@ export const cloudinaryAdapter = (
           "cloudinary: `minSize` is not supported for signed upload URLs. Cloudinary upload signatures have no minimum-size constraint; pass `minSize: 0` or omit it, and reject small uploads at your application gateway."
         );
       }
+
       // Cloudinary upload params have no MIME-type field to bind (it detects
       // the format from the bytes), so a `contentType` would only be advisory.
       if (signOpts.contentType) {
@@ -822,19 +890,24 @@ export const cloudinaryAdapter = (
           "cloudinary: `contentType` is not supported for signed upload URLs. Cloudinary detects the format from the uploaded bytes and has no Content-Type field to bind into the upload signature; omit `contentType`, or restrict formats with an upload preset's `allowed_formats`."
         );
       }
+
       // Cloudinary signatures are computed over a sorted, ampersand-joined
       // parameter set excluding `file`, `cloud_name`, `resource_type`, and
       // `api_key`. The SDK helper handles the sort+hash for us. A non-default
       // delivery `type` is signed and sent so the asset lands as the type this
       // adapter reads.
       const timestamp = Math.floor(Date.now() / 1000);
+
       const typeParam: Record<string, string> =
         type === "upload" ? {} : { type };
+
       const signature = sdk.utils.api_sign_request(
         { public_id: key, timestamp, ...typeParam },
         apiSecret
       );
+
       const url = `${CLOUDINARY_API_ROOT}/${cloudName}/${resourceType}/upload`;
+
       return Promise.resolve({
         fields: {
           api_key: apiKey,
@@ -858,6 +931,7 @@ export const cloudinaryAdapter = (
       // cache-header or arbitrary-metadata field on asset content.
       try {
         const buf = await toBuffer(body);
+
         const response = await uploadBuffer(buf, {
           invalidate: true,
           overwrite: true,
@@ -865,6 +939,7 @@ export const cloudinaryAdapter = (
           resource_type: resourceType,
           type,
         });
+
         return {
           contentType: resolveContentType(response, uploadOpts?.contentType),
           ...(response.etag && { etag: response.etag }),
@@ -884,18 +959,22 @@ export const cloudinaryAdapter = (
           "cloudinary: `responseContentDisposition` is not supported. Cloudinary has no per-request Content-Disposition override — set the `attachment` flag on the asset URL via `raw` if you need it."
         );
       }
+
       try {
         if (type === "upload") {
           return buildDeliveryUrl(key);
         }
+
         assertCanSignUrls();
         // private / authenticated — sign with expiry. private_download_url
         // needs the asset format, so look the resource up to learn it.
         const expiresIn = urlOpts?.expiresIn ?? signedUrlExpiresIn;
+
         const resource: CloudinaryResource = await sdk.api.resource(key, {
           resource_type: resourceType,
           type,
         });
+
         return buildSignedDeliveryUrl(key, resource.format, expiresIn);
       } catch (error) {
         throw mapCloudinaryError(error);

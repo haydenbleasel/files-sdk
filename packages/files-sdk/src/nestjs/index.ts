@@ -161,6 +161,7 @@ export class FilesModule implements NestModule {
     ): void => {
       void handleNodeRequest(this.api, req, res);
     };
+
     consumer.apply(middleware).forRoutes({
       method: RequestMethod.ALL,
       path: this.options.path ?? DEFAULT_PATH,
@@ -173,5 +174,7 @@ export class FilesModule implements NestModule {
 // explicit `Inject` param metadata also removes the `emitDecoratorMetadata`
 // requirement consumers' compilers would otherwise need to satisfy.
 Module({})(FilesModule);
+
 Inject(FILES_MODULE_OPTIONS)(FilesModule, undefined, 0);
+
 Inject(FILES_API)(FilesModule, undefined, 1);

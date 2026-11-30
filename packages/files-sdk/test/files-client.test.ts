@@ -42,12 +42,15 @@ const clientFor = (adapter: Adapter, opts: { headers?: HeadersInit } = {}) => {
     ],
     secret: "client-secret",
   });
+
   const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
     router.handle(new Request(input, init))) as typeof fetch;
+
   const transport: Transport = async (req: SendRequest) => {
     const raw = req.body as Blob | Uint8Array<ArrayBuffer> | null;
     const total = raw instanceof Blob ? raw.size : (raw?.byteLength ?? 0);
     req.onProgress?.(total, total);
+
     const res = await router.handle(
       new Request(req.url, {
         body: raw,
@@ -55,8 +58,10 @@ const clientFor = (adapter: Adapter, opts: { headers?: HeadersInit } = {}) => {
         method: req.method,
       })
     );
+
     return { status: res.status, text: await res.text() };
   };
+
   return createFilesClient({
     endpoint: ENDPOINT,
     fetchImpl,
@@ -72,11 +77,13 @@ const drain = async (
 ) => {
   const keys: string[] = [];
   let step = await it.next();
+
   while (!step.done) {
     keys.push(step.value.key);
     // oxlint-disable-next-line no-await-in-loop -- drain the generator to read its return value
     step = await it.next();
   }
+
   return { keys, truncated: step.value.truncated };
 };
 
@@ -89,10 +96,12 @@ describe("createFilesClient — round-trip", () => {
   test("keyless upload → download → text/blob", async () => {
     const client = clientFor(adapter);
     const progress: number[] = [];
+
     const outcome = await client.upload(
       new File(["hello world"], "greeting.txt", { type: "text/plain" }),
       { onProgress: (p) => progress.push(p.fraction) }
     );
+
     expect(outcome.size).toBe(11);
     expect(progress.at(-1)).toBe(1);
 
@@ -103,9 +112,11 @@ describe("createFilesClient — round-trip", () => {
 
   test("explicit-key upload + head + url + exists + delete", async () => {
     const client = clientFor(adapter);
+
     const out = await client.upload("notes/a.txt", "alpha", {
       contentType: "text/plain",
     });
+
     expect(out.key).toBe("notes/a.txt");
 
     const head = await client.head("notes/a.txt");
@@ -137,9 +148,11 @@ describe("createFilesClient — round-trip", () => {
   test("download with range", async () => {
     const client = clientFor(adapter);
     await client.upload("r.txt", "hello world");
+
     const file = await client.download("r.txt", {
       range: { end: 4, start: 0 },
     });
+
     expect(await file.text()).toBe("hello");
   });
 
@@ -153,21 +166,27 @@ describe("createFilesClient — round-trip", () => {
     expect(page.items).toHaveLength(2);
 
     const all: string[] = [];
+
     for await (const f of client.listAll()) {
       all.push(f.key);
     }
+
     expect(all).toHaveLength(3);
 
     const found: string[] = [];
+
     for await (const f of client.search("docs/*")) {
       found.push(f.key);
     }
+
     expect(found.toSorted()).toEqual(["docs/a", "docs/b"]);
 
     const re: string[] = [];
+
     for await (const f of client.search(/other/u)) {
       re.push(f.key);
     }
+
     expect(re).toEqual(["other/c"]);
   });
 
@@ -199,6 +218,7 @@ describe("createFilesClient — round-trip", () => {
     const signer = clientFor(
       withCapabilities(fakeAdapter(), { signedUpload: { supported: true } })
     );
+
     const signed = await signer.signedUploadUrl("k", { expiresIn: 60 });
     expect(signed.method).toBe("PUT");
     const caps = await clientFor(adapter).capabilities();
@@ -239,6 +259,7 @@ describe("createFilesClient — round-trip", () => {
           )
         ),
     };
+
     const client = clientFor(refusing);
     await expect(client.head("bad")).rejects.toMatchObject({
       code: "Invalid",
@@ -267,6 +288,7 @@ describe("createFilesClient — round-trip", () => {
           )
         )) as unknown as typeof fetch,
     });
+
     await expect(client.head("k")).rejects.toMatchObject({
       code: "Provider",
       message: "new",
@@ -275,6 +297,7 @@ describe("createFilesClient — round-trip", () => {
 
   test("auth headers are sent (lazy)", async () => {
     let seen = "";
+
     const router = createFilesRouter({
       authorize: ({ req }) => {
         seen = req.headers.get("authorization") ?? "";
@@ -283,12 +306,14 @@ describe("createFilesClient — round-trip", () => {
       operations: ["exists"],
       secret: "s",
     });
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl: ((i: RequestInfo | URL, init?: RequestInit) =>
         router.handle(new Request(i, init))) as typeof fetch,
       headers: () => ({ authorization: "Bearer xyz" }),
     });
+
     await client.exists("k");
     expect(seen).toBe("Bearer xyz");
   });
@@ -298,6 +323,7 @@ describe("createFilesClient — picker refs of unknown size", () => {
   test("a NativeFileRef without a size presigns without one and uploads", async () => {
     const adapter = memory();
     const files = createFiles({ adapter });
+
     const router = createFilesRouter({
       allowedOrigins: () => true,
       files,
@@ -305,19 +331,25 @@ describe("createFilesClient — picker refs of unknown size", () => {
       operations: ["upload"],
       secret: "client-secret",
     });
+
     const presigned: unknown[] = [];
     const picked = "file:///cache/picked.txt";
+
     const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) => {
       // React Native's fetch reads a picker uri off disk.
       if (String(input) === picked) {
         return Promise.resolve(new Response("picked bytes"));
       }
+
       const payload = init?.body ? JSON.parse(String(init.body)) : undefined;
+
       if (payload?.op === "presign") {
         presigned.push(...payload.files);
       }
+
       return router.handle(new Request(input, init));
     }) as typeof fetch;
+
     const transport: Transport = async (req) => {
       const res = await router.handle(
         new Request(req.url, {
@@ -326,8 +358,10 @@ describe("createFilesClient — picker refs of unknown size", () => {
           method: req.method,
         })
       );
+
       return { status: res.status, text: await res.text() };
     };
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl,
@@ -339,6 +373,7 @@ describe("createFilesClient — picker refs of unknown size", () => {
       type: "text/plain",
       uri: picked,
     });
+
     // An unknown size is omitted — sending 0 would bind the token to 0 bytes.
     expect(presigned).toEqual([{ name: "picked.txt", type: "text/plain" }]);
     expect(out.size).toBe(12);
@@ -383,13 +418,16 @@ describe("createFilesClient — remaining options and responses", () => {
   test("url forwards responseContentDisposition", async () => {
     const base = fakeAdapter();
     const requested: (string | undefined)[] = [];
+
     const adapter: Adapter = {
       ...base,
       url: (key, opts) => {
         requested.push(opts?.responseContentDisposition);
+
         return base.url(key, opts);
       },
     };
+
     const client = clientFor(adapter);
     await client.upload("r.txt", "x");
     await client.url("r.txt", {
@@ -405,16 +443,20 @@ describe("createFilesClient — remaining options and responses", () => {
       operations: ["upload"],
       secret: "client-secret",
     });
+
     // The gateway answers every op normally except `complete`, which comes
     // back empty: no finished file and no per-file error to revive.
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const req = new Request(input, init);
       const body = (await req.clone().json()) as { op: string };
+
       if (body.op === "complete") {
         return Response.json({ files: [] });
       }
+
       return router.handle(req);
     }) as typeof fetch;
+
     const transport: Transport = async (req: SendRequest) => {
       const res = await router.handle(
         new Request(req.url, {
@@ -423,13 +465,16 @@ describe("createFilesClient — remaining options and responses", () => {
           method: req.method,
         })
       );
+
       return { status: res.status, text: await res.text() };
     };
+
     const client = createFilesClient({
       endpoint: ENDPOINT,
       fetchImpl,
       transport,
     });
+
     await expect(
       client.upload(new File(["x"], "k.txt", { type: "text/plain" }))
     ).rejects.toMatchObject({
@@ -439,70 +484,76 @@ describe("createFilesClient — remaining options and responses", () => {
   });
 });
 
-describe("transport seam", () => {
-  const okXhr = () => {
-    type Listener = (event: ProgressEvent) => void;
-    class FakeXHR {
-      static instances: FakeXHR[] = [];
-      /** Hold requests open (never dispatch load) so a signal can abort them. */
-      static holdOpen = false;
-      private readonly listeners: Record<string, Listener[]> = {};
-      private readonly uploadListeners: Record<string, Listener[]> = {};
-      upload = {
-        addEventListener: (type: string, handler: Listener) => {
-          (this.uploadListeners[type] ??= []).push(handler);
-        },
-      };
-      status = 200;
-      responseText = '{"ok":true}';
-      method = "";
-      url = "";
-      headers: Record<string, string> = {};
-      body: unknown;
-      sent = false;
-      constructor() {
-        FakeXHR.instances.push(this);
+const okXhr = () => {
+  type Listener = (event: ProgressEvent) => void;
+
+  class FakeXHR {
+    static instances: FakeXHR[] = [];
+    /** Hold requests open (never dispatch load) so a signal can abort them. */
+    static holdOpen = false;
+    private readonly listeners: Record<string, Listener[]> = {};
+    private readonly uploadListeners: Record<string, Listener[]> = {};
+    upload = {
+      addEventListener: (type: string, handler: Listener) => {
+        (this.uploadListeners[type] ??= []).push(handler);
+      },
+    };
+    status = 200;
+    responseText = '{"ok":true}';
+    method = "";
+    url = "";
+    headers: Record<string, string> = {};
+    body: unknown;
+    sent = false;
+    constructor() {
+      FakeXHR.instances.push(this);
+    }
+    addEventListener(type: string, handler: Listener) {
+      (this.listeners[type] ??= []).push(handler);
+    }
+    open(method: string, url: string) {
+      this.method = method;
+      this.url = url;
+    }
+    setRequestHeader(k: string, v: string) {
+      this.headers[k] = v;
+    }
+    send(body: unknown) {
+      this.sent = true;
+      this.body = body;
+
+      if (FakeXHR.holdOpen) {
+        return;
       }
-      addEventListener(type: string, handler: Listener) {
-        (this.listeners[type] ??= []).push(handler);
+
+      for (const handler of this.uploadListeners.progress ?? []) {
+        handler({
+          lengthComputable: true,
+          loaded: 5,
+          total: 5,
+        } as ProgressEvent);
       }
-      open(method: string, url: string) {
-        this.method = method;
-        this.url = url;
-      }
-      setRequestHeader(k: string, v: string) {
-        this.headers[k] = v;
-      }
-      send(body: unknown) {
-        this.sent = true;
-        this.body = body;
-        if (FakeXHR.holdOpen) {
-          return;
-        }
-        for (const handler of this.uploadListeners.progress ?? []) {
-          handler({
-            lengthComputable: true,
-            loaded: 5,
-            total: 5,
-          } as ProgressEvent);
-        }
-        for (const handler of this.listeners.load ?? []) {
-          handler({} as ProgressEvent);
-        }
-      }
-      abort() {
-        // Per spec, `abort()` before `send()` (OPENED state) fires no event.
-        if (!this.sent) {
-          return;
-        }
-        for (const handler of this.listeners.abort ?? []) {
-          handler({} as ProgressEvent);
-        }
+
+      for (const handler of this.listeners.load ?? []) {
+        handler({} as ProgressEvent);
       }
     }
-    return FakeXHR;
-  };
+    abort() {
+      // Per spec, `abort()` before `send()` (OPENED state) fires no event.
+      if (!this.sent) {
+        return;
+      }
 
+      for (const handler of this.listeners.abort ?? []) {
+        handler({} as ProgressEvent);
+      }
+    }
+  }
+
+  return FakeXHR;
+};
+
+describe("transport seam", () => {
   afterEach(() => {
     // @ts-expect-error -- test cleanup
     delete globalThis.XMLHttpRequest;
@@ -512,6 +563,7 @@ describe("transport seam", () => {
     const Fake = okXhr();
     (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = Fake;
     const seen: number[] = [];
+
     const result = await xhrTransport({
       body: new Blob(["hello"]),
       headers: { "content-type": "text/plain" },
@@ -519,6 +571,7 @@ describe("transport seam", () => {
       onProgress: (loaded) => seen.push(loaded),
       url: "https://x.test/put",
     });
+
     expect(result.status).toBe(200);
     expect(seen).toEqual([5]);
     expect(Fake.instances[0]?.headers["content-type"]).toBe("text/plain");
@@ -561,22 +614,27 @@ describe("transport seam", () => {
     Fake.holdOpen = true;
     (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = Fake;
     const controller = new AbortController();
+
     const promise = xhrTransport({
       body: new Blob(["x"]),
       method: "PUT",
       signal: controller.signal,
       url: "https://x.test/put",
     });
+
     controller.abort();
     await expect(promise).rejects.toMatchObject({ aborted: true });
   });
 
   test("fetchTransport falls back without progress (PUT + POST)", async () => {
     const calls: { url: string; method?: string }[] = [];
+
     const fakeFetch = ((url: string, init: RequestInit) => {
       calls.push({ method: init.method, url });
+
       return Promise.resolve(new Response('{"ok":true}', { status: 200 }));
     }) as unknown as typeof fetch;
+
     const transport = fetchTransport(fakeFetch);
     const ends: number[] = [];
     await transport({
@@ -611,36 +669,40 @@ describe("progress helpers", () => {
   });
 });
 
-describe("createFilesClient — plugin verbs", () => {
-  const pluginClientFor = (files: Files) => {
-    const router = createFilesRouter({
-      allowedOrigins: () => true,
-      files,
-      operations: [
-        "versions",
-        "restoreVersion",
-        "trashed",
-        "restoreTrashed",
-        "purge",
-        "delete",
-      ],
-      secret: "client-secret",
-    });
-    const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
-      router.handle(new Request(input, init))) as typeof fetch;
-    const transport: Transport = async (req: SendRequest) => {
-      const res = await router.handle(
-        new Request(req.url, {
-          body: req.body as Blob | Uint8Array<ArrayBuffer> | null,
-          headers: req.headers,
-          method: req.method,
-        })
-      );
-      return { status: res.status, text: await res.text() };
-    };
-    return createFilesClient({ endpoint: ENDPOINT, fetchImpl, transport });
+const pluginClientFor = (files: Files) => {
+  const router = createFilesRouter({
+    allowedOrigins: () => true,
+    files,
+    operations: [
+      "versions",
+      "restoreVersion",
+      "trashed",
+      "restoreTrashed",
+      "purge",
+      "delete",
+    ],
+    secret: "client-secret",
+  });
+
+  const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
+    router.handle(new Request(input, init))) as typeof fetch;
+
+  const transport: Transport = async (req: SendRequest) => {
+    const res = await router.handle(
+      new Request(req.url, {
+        body: req.body as Blob | Uint8Array<ArrayBuffer> | null,
+        headers: req.headers,
+        method: req.method,
+      })
+    );
+
+    return { status: res.status, text: await res.text() };
   };
 
+  return createFilesClient({ endpoint: ENDPOINT, fetchImpl, transport });
+};
+
+describe("createFilesClient — plugin verbs", () => {
   test("versions + restoreVersion (with and without an id)", async () => {
     const files = createFiles({ adapter: memory(), plugins: [versioning()] });
     await files.upload("n.txt", "v1");
@@ -650,9 +712,11 @@ describe("createFilesClient — plugin verbs", () => {
     const versions = await client.versions("n.txt");
     expect(versions).toHaveLength(1);
     const [version] = versions;
+
     if (!version) {
       throw new Error("expected a version");
     }
+
     expect((await client.restoreVersion("n.txt", version.versionId)).key).toBe(
       "n.txt"
     );

@@ -1781,21 +1781,27 @@ export const getProvider = (slug: string): Provider | undefined =>
  */
 export const listEnvVars = (slug: string): EnvVar[] => {
   const provider = getProvider(slug);
+
   if (!provider) {
     return [];
   }
+
   const { env } = provider;
+
   const all = [
     ...(env.required ?? []),
     ...(env.credentialModes ?? []).flatMap((mode) => mode.vars),
     ...(env.optional ?? []),
   ];
+
   const byKey = new Map<string, EnvVar>();
+
   for (const envVar of all) {
     if (!byKey.has(envVar.key)) {
       byKey.set(envVar.key, envVar);
     }
   }
+
   return [...byKey.values()];
 };
 

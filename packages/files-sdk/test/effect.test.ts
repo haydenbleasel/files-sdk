@@ -30,18 +30,23 @@ const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 const failure = async <A>(effect: Effect.Effect<A, FilesError>) => {
   const exit = await Effect.runPromiseExit(effect);
+
   if (Exit.isSuccess(exit)) {
     throw new Error("expected the effect to fail");
   }
+
   const error = exit.cause.reasons.find((reason) => reason._tag === "Fail");
+
   if (error?._tag !== "Fail") {
     throw new Error(`expected a typed failure, got ${String(exit.cause)}`);
   }
+
   return error.error;
 };
 
 const reasonOf = async <A>(effect: Effect.Effect<A, FilesError>) => {
   const error = await failure(effect);
+
   return error.reason;
 };
 
@@ -53,15 +58,20 @@ const hanging = () => {
   const base = memory();
   const seen: AbortSignal[] = [];
   const started = Promise.withResolvers<null>();
+
   const wait = (signal: AbortSignal | undefined) => {
     const hang = Promise.withResolvers<never>();
+
     if (signal) {
       seen.push(signal);
       signal.addEventListener("abort", () => hang.reject(signal.reason));
     }
+
     started.resolve(null);
+
     return hang.promise;
   };
+
   const adapter: Adapter = {
     ...base,
     head: (_key, opts) => wait(opts?.signal),
@@ -73,6 +83,7 @@ const hanging = () => {
             items: [{ contentType: "text/plain", key: "a.txt", size: 1 }],
           }),
   };
+
   return { adapter, seen, waiting: started.promise };
 };
 
@@ -82,6 +93,7 @@ const stalled = () => {
   const cancelled: unknown[] = [];
   const pulling = Promise.withResolvers<null>();
   const gate = Promise.withResolvers<string>();
+
   const body = () =>
     new ReadableStream<Uint8Array>({
       cancel: (reason) => {
@@ -93,6 +105,7 @@ const stalled = () => {
         controller.close();
       },
     });
+
   const adapter: Adapter = {
     ...memory(),
     download: (key) =>
@@ -103,6 +116,7 @@ const stalled = () => {
         )
       ),
   };
+
   return {
     adapter,
     cancelled,
@@ -130,8 +144,10 @@ const onSubscribe = (client: {
   client.events.on = ((...args: never[]) => {
     const off = original(...args);
     subscribed.resolve(null);
+
     return off;
   }) as typeof original;
+
   return subscribed.promise;
 };
 
@@ -140,9 +156,11 @@ const keysOf = (list: readonly FileInfo[]) => list.map((file) => file.key);
 describe("operations", () => {
   test("single-object operations return the SDK's results", async () => {
     const files = service();
+
     const uploaded = await run(
       files.upload("a.txt", "hello", { contentType: "text/plain" })
     );
+
     expect(uploaded).toMatchObject({ key: "a.txt", size: 5 });
     expect(await run(files.head("a.txt"))).toMatchObject({ size: 5 });
     expect(await run(files.exists("a.txt"))).toBe(true);
@@ -160,12 +178,14 @@ describe("operations", () => {
 
   test("bulk forms return the SDK's bulk results", async () => {
     const files = service();
+
     const uploaded = await run(
       files.upload([
         { body: "1", key: "a.txt" },
         { body: "22", key: "b.txt" },
       ])
     );
+
     expect(uploaded.results.map((r) => r.key)).toEqual(["a.txt", "b.txt"]);
     const heads = await run(files.head(["a.txt", "b.txt"]));
     expect(heads.results.map((r) => r.size)).toEqual([1, 2]);
@@ -214,16 +234,19 @@ describe("operations", () => {
 
   test("a stream-backed body reads once; a second run fails as Invalid", async () => {
     const base = memory();
+
     const adapter: Adapter = {
       ...base,
       download: async (key, opts) => {
         const file = await base.download(key, opts);
+
         return createStoredFile(file, {
           factory: () => new Blob(["hello"]).stream(),
           kind: "stream",
         });
       },
     };
+
     const files = make(new FilesClient({ adapter }));
     await run(files.upload("a.txt", "hello"));
     const file = await run(files.download("a.txt"));
@@ -236,10 +259,12 @@ describe("operations", () => {
 
   test("download leaves out FileInfo fields the object doesn't have", async () => {
     const base = memory();
+
     const adapter: Adapter = {
       ...base,
       download: async (key, opts) => {
         const file = await base.download(key, opts);
+
         return {
           ...file,
           etag: undefined,
@@ -248,6 +273,7 @@ describe("operations", () => {
         };
       },
     };
+
     const files = make(new FilesClient({ adapter }));
     await run(files.upload("a.txt", "x"));
     const file = await run(files.download("a.txt"));
@@ -293,13 +319,16 @@ describe("operations", () => {
     expect(files.client).toBeInstanceOf(FilesClient);
     await run(files.upload("a.txt", "x"));
     const signals: AbortSignal[] = [];
+
     const size = await run(
       files.tryPromise(async (client, signal) => {
         signals.push(signal);
         const info = await client.head("a.txt");
+
         return info.size;
       })
     );
+
     expect(size).toBe(1);
     expect(signals[0]).toBeInstanceOf(AbortSignal);
   });
@@ -324,6 +353,7 @@ describe("errors", () => {
         )
       )
     );
+
     expect(recovered).toBe("missing");
   });
 
@@ -339,30 +369,37 @@ describe("errors", () => {
 
   test("a reason keeps every flag; any other rejection becomes Provider", async () => {
     const files = service();
+
     const rejectWith = (cause: unknown) =>
       failure(files.tryPromise(() => Promise.reject(cause)));
+
     const applied = await rejectWith(
       SdkFilesError.applied(new SdkFilesError("Conflict", "lost"), '"e1"')
     );
+
     expect(applied.reason).toBeInstanceOf(Conflict);
     expect(applied.reason).toMatchObject({
       applied: true,
       appliedEtag: '"e1"',
       message: "lost",
     });
+
     const timedOut = await rejectWith(
       new SdkFilesError("Provider", "slow", undefined, {
         aborted: true,
         timedOut: true,
       })
     );
+
     expect(timedOut.reason).toMatchObject({ aborted: true, timedOut: true });
     const other = await rejectWith(new TypeError("boom"));
     expect(other.reason).toBeInstanceOf(Provider);
     expect(other.message).toBe("boom");
+
     const denied = await rejectWith(
       new SdkFilesError("Unauthorized", "denied")
     );
+
     expect(denied.reason).toBeInstanceOf(Unauthorized);
   });
 
@@ -392,9 +429,11 @@ describe("cancellation", () => {
     const { adapter, seen, waiting } = hanging();
     const files = make(new FilesClient({ adapter }));
     const controller = new AbortController();
+
     const pending = Effect.runPromiseExit(
       files.head("a.txt", { signal: controller.signal })
     );
+
     await waiting;
     controller.abort();
     const exit = await pending;
@@ -449,8 +488,10 @@ describe("layer", () => {
     const program = Effect.gen(function* program() {
       const files = yield* Files;
       yield* files.upload("a.txt", "hi");
+
       return yield* files.exists("a.txt");
     });
+
     expect(
       await run(
         Effect.provide(
@@ -470,6 +511,7 @@ describe("layer", () => {
         Effect.scoped
       )
     );
+
     expect(error.reason).toBeInstanceOf(Invalid);
   });
 });
@@ -520,6 +562,7 @@ describe("events", () => {
       adapter: memory(),
       plugins: [events({ onError: () => {} })],
     });
+
     const files = make(client);
     const scope = await run(Scope.make());
     await run(
@@ -539,6 +582,7 @@ describe("events", () => {
       adapter: memory(),
       plugins: [events({ onError: () => {} })],
     });
+
     const files = make(client);
     const scope = await run(Scope.make());
     const running = Promise.withResolvers<null>();
@@ -567,9 +611,11 @@ describe("events", () => {
         tiering({ cold: memory(), fallback: true, route: () => "hot" }),
       ],
     });
+
     const error = await failure(
       Effect.scoped(make(client).events.on("*", () => Effect.void))
     );
+
     expect(error.reason).toBeInstanceOf(Unsupported);
     expect(error.message).toContain("fallback: true");
   });
@@ -578,11 +624,13 @@ describe("events", () => {
     const client = createFiles({ adapter: memory(), plugins: [events()] });
     const files = make(client);
     const subscribed = onSubscribe(client);
+
     const fiber = Effect.runFork(
       Stream.runCollect(
         Stream.take(files.events.stream("created", "photos/**"), 2)
       )
     );
+
     await subscribed;
     await client.upload("b.txt", "x");
     await client.upload("photos/a.jpg", "x");
@@ -603,9 +651,11 @@ describe("events", () => {
       adapter: memory(),
       plugins: [events({ onError: () => {} })],
     });
+
     const files = make(client);
     const subscribed = onSubscribe(client);
     const consumed: string[] = [];
+
     // A consumer stuck on its first event: one more fits in the buffer.
     const fiber = Effect.runFork(
       Stream.runForEach(
@@ -617,13 +667,16 @@ describe("events", () => {
           )
       )
     );
+
     await subscribed;
     await client.events.emit(event("a.txt"));
     await client.events.emit(event("b.txt"));
     let settled = false;
+
     const waiting = client.events.emit(event("c.txt")).finally(() => {
       settled = true;
     });
+
     await Bun.sleep(10);
     expect(settled).toBe(false);
     expect(consumed).toEqual(["a.txt"]);
@@ -635,9 +688,11 @@ describe("events", () => {
     const client = createFiles({ adapter: memory(), plugins: [events()] });
     const files = make(client);
     const subscribed = onSubscribe(client);
+
     const fiber = Effect.runFork(
       Stream.runCollect(Stream.take(files.events.stream(), 2))
     );
+
     await subscribed;
     await client.events.emit([
       event("a.txt"),
@@ -652,7 +707,9 @@ describe("events", () => {
       adapter: memory(),
       plugins: [events({ format: "s3" })],
     });
+
     const files = make(client);
+
     const delivery = {
       Records: [
         {
@@ -662,9 +719,11 @@ describe("events", () => {
         },
       ],
     };
+
     const parsed = await run(files.events.parse(delivery));
     expect(parsed.map((e) => e.key)).toEqual(["a.txt"]);
     const seen: string[] = [];
+
     const dispatched = await run(
       Effect.scoped(
         Effect.andThen(
@@ -673,6 +732,7 @@ describe("events", () => {
         )
       )
     );
+
     expect(dispatched).toHaveLength(1);
     expect(seen).toEqual(["a.txt"]);
     const malformed = await failure(files.events.parse("{not json"));

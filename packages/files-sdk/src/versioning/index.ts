@@ -93,6 +93,7 @@ export interface VersioningOptions {
 
 /** Pad ms-epoch times to a fixed width so version ids sort chronologically. */
 const TIME_WIDTH = 16;
+
 /** Cap the etag portion of a version id; full content etags are far shorter. */
 const ETAG_WIDTH = 32;
 const RADIX = 10;
@@ -104,12 +105,14 @@ const RADIX = 10;
  */
 const normalizeDir = (prefix: string): string => {
   const normalized = prefix.replaceAll(/^\/+|(?<!\/)\/+$/gu, "");
+
   if (normalized.length === 0) {
     throw new FilesError(
       "Invalid",
       "versioning: prefix must not be empty or all slashes"
     );
   }
+
   return normalized;
 };
 
@@ -132,6 +135,7 @@ const versionId = (file: FileInfo, takenAt: number): string => {
   const tag =
     (file.etag ?? "").replaceAll(/[^a-zA-Z0-9]/gu, "").slice(0, ETAG_WIDTH) ||
     "x";
+
   return `${padTime(takenAt)}-${padTime(file.lastModified ?? takenAt)}-${tag}`;
 };
 
@@ -145,6 +149,7 @@ const versionId = (file: FileInfo, takenAt: number): string => {
  */
 const ownVersionId = (listedKey: string, dir: string): string | undefined => {
   const id = listedKey.slice(dir.length);
+
   return id.includes("/") ? undefined : id;
 };
 
@@ -182,6 +187,7 @@ const timeOf = (id: string): number => {
   const fields = id.split("-");
   const digits = (fields.length > 2 ? fields[1] : fields[0]) ?? "";
   const parsed = Number.parseInt(digits, RADIX);
+
   return Number.isNaN(parsed) ? 0 : parsed;
 };
 
@@ -251,6 +257,7 @@ export const versioning = (
   const versionDir = normalizeDir(options.prefix ?? ".versions");
   const ignoreDirs = (options.ignore ?? []).map(normalizeDir);
   const { limit } = options;
+
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
     throw new FilesError(
       "Invalid",
@@ -266,10 +273,13 @@ export const versioning = (
    * when they were taken.
    */
   let lastTakenAt = 0;
+
   const takenAt = (): number => {
     lastTakenAt = Math.max(Date.now(), lastTakenAt + 1);
+
     return lastTakenAt;
   };
+
   /**
    * Whether a key lives in the version store — those are never re-versioned —
    * or under an `ignore` prefix, which the caller has asked to leave alone.
@@ -289,25 +299,31 @@ export const versioning = (
     // configured limit unenforced.
     const own: string[] = [];
     let cursor: string | undefined;
+
     do {
       // eslint-disable-next-line no-await-in-loop -- pagination: each page's cursor comes from the previous response.
       const page = await next({
         kind: "list",
         options: { prefix: dir, ...(cursor !== undefined && { cursor }) },
       });
+
       for (const file of page.items) {
         if (ownVersionId(file.key, dir) !== undefined) {
           own.push(file.key);
         }
       }
+
       ({ cursor } = page);
     } while (cursor !== undefined);
+
     if (own.length <= max) {
       return;
     }
+
     // Version keys sort by snapshot time (padded-time prefix), so the front of
     // the sorted list is the oldest.
     const excess = own.toSorted().slice(0, own.length - max);
+
     for (const versionKey of excess) {
       // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- prune oldest-first sequentially; stops at the first delete failure.
       await next({ key: versionKey, kind: "delete" });
@@ -324,7 +340,9 @@ export const versioning = (
     if (isUnversioned(key)) {
       return false;
     }
+
     let current: FileInfo;
+
     try {
       current = await next({ key, kind: "head" });
     } catch (error) {
@@ -332,13 +350,16 @@ export const versioning = (
       if (error instanceof FilesError && error.code === "NotFound") {
         return false;
       }
+
       throw error;
     }
+
     await next({
       from: key,
       kind: "copy",
       to: `${versionsDirFor(key)}${versionId(current, takenAt())}`,
     });
+
     return true;
   };
 
@@ -364,23 +385,28 @@ export const versioning = (
     listOptions: ListOptions | undefined
   ): ListResult => {
     const requested = listOptions?.prefix;
+
     if (
       requested !== undefined &&
       (requested === versionDir || requested.startsWith(`${versionDir}/`))
     ) {
       return result;
     }
+
     const marker = `${versionDir}/`;
     const items = result.items.filter((file) => !file.key.startsWith(marker));
+
     const prefixes = result.prefixes?.filter(
       (entry) => !entry.startsWith(marker)
     );
+
     if (
       items.length === result.items.length &&
       (prefixes?.length ?? 0) === (result.prefixes?.length ?? 0)
     ) {
       return result;
     }
+
     return {
       items,
       ...(result.cursor !== undefined && { cursor: result.cursor }),
@@ -395,17 +421,21 @@ export const versioning = (
     const dir = versionsDirFor(key);
     const out: FileVersion[] = [];
     let cursor: string | undefined;
+
     do {
       // eslint-disable-next-line no-await-in-loop -- pagination: each page's cursor comes from the previous response.
       const { cursor: nextCursor, items } = await files.list({
         prefix: dir,
         ...(cursor !== undefined && { cursor }),
       });
+
       for (const item of items) {
         const id = ownVersionId(item.key, dir);
+
         if (id === undefined) {
           continue;
         }
+
         out.push({
           key: item.key,
           lastModified: timeOf(id),
@@ -414,8 +444,10 @@ export const versioning = (
           ...(item.etag !== undefined && { etag: item.etag }),
         });
       }
+
       cursor = nextCursor;
     } while (cursor !== undefined);
+
     // Newest first: version ids sort chronologically, so reverse the order.
     return out.toSorted((a, b) => b.versionId.localeCompare(a.versionId));
   };
@@ -426,6 +458,7 @@ export const versioning = (
     requested?: string
   ): Promise<FileInfo> => {
     let id = requested;
+
     if (id !== undefined && isUnsafeVersionId(id)) {
       // A separator would address into a nested key's version dir (a version
       // of "a/b" via restore("a", "b/<id>")), and `..\` climbs into another
@@ -436,27 +469,34 @@ export const versioning = (
         `versioning: invalid versionId ${JSON.stringify(id)} — version ids never contain "/", "\\", "..", or NUL, and are never empty or "."`
       );
     }
+
     if (id === undefined) {
       const all = await listVersions(files, key);
       const [newest] = all;
+
       if (!newest) {
         throw new FilesError(
           "NotFound",
           `versioning: no versions to restore for "${key}"`
         );
       }
+
       id = newest.versionId;
     }
+
     const versionKey = `${versionsDirFor(key)}${id}`;
+
     if (!(await files.exists(versionKey))) {
       throw new FilesError(
         "NotFound",
         `versioning: no version "${id}" for "${key}"`
       );
     }
+
     // Go through the public copy so the *current* bytes get snapshotted first
     // (the destination is `key`); the source is a version key, so it isn't.
     await files.copy(versionKey, key);
+
     return files.head(key);
   };
 
@@ -475,6 +515,7 @@ export const versioning = (
         "snapshot side effects cannot be coupled to the native compare-and-set"
       );
     }
+
     switch (op.kind) {
       case "upload":
       case "delete": {
@@ -485,8 +526,10 @@ export const versioning = (
         // version for nothing (with a `limit`, repeated failures would push
         // out every real version in favour of copies of the current bytes).
         await enforceLimit(op.key, next, taken);
+
         return result;
       }
+
       case "copy":
       case "move": {
         // Onto itself, nothing is clobbered: a move is a documented no-op and
@@ -495,6 +538,7 @@ export const versioning = (
         if (op.from === op.to) {
           return next(op);
         }
+
         const taken = await snapshot(op.to, next);
         const result = await next(op);
         // Prune only once the copy has landed. When the source is one of the
@@ -502,11 +546,14 @@ export const versioning = (
         // that very version past `limit` — pruning first would delete it before
         // it's copied, failing the restore and losing the version for good.
         await enforceLimit(op.to, next, taken);
+
         return result;
       }
+
       case "list": {
         return hideVersions(await next(op), op.options);
       }
+
       default: {
         return next(op);
       }
@@ -540,6 +587,7 @@ export const versioning = (
       // keys inside it, so history is reachable only through `versions()` /
       // `restoreVersion()`.
       reserveKeyPrefix(files, "versioning", versionDir);
+
       return {
         restoreVersion: (key, requested) => restore(files, key, requested),
         versions: (key) => listVersions(files, key),

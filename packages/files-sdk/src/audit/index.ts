@@ -18,12 +18,15 @@ const conditionalAction = (
   if (op.kind === "upload") {
     return op.mode;
   }
+
   if (op.kind === "download") {
     return "exact-read";
   }
+
   if (op.kind === "delete") {
     return "match-delete";
   }
+
   return "conditional-copy";
 };
 
@@ -150,15 +153,18 @@ const auditedKinds = (events: AuditOptions["events"]): Set<FilesActionType> => {
   if (events === "all") {
     return new Set(ALL_ACTIONS);
   }
+
   if (events === undefined || events === "writes") {
     return new Set(WRITE_ACTIONS);
   }
+
   return new Set(events);
 };
 
 /** Normalize whatever was thrown to a stable `{ code, message }`. */
 const errorInfo = (cause: unknown): AuditErrorInfo => {
   const error = FilesError.wrap(cause);
+
   return {
     code: error.code,
     message: error.message,
@@ -180,11 +186,13 @@ const buildRecord = (op: FilesOperation, ctx: RecordContext): AuditRecord => {
   const { actor, at, durationMs, status, result, failure } = ctx;
   // The locus differs per verb: copy/move name from/to, list names nothing.
   let locus: { key: string } | { from: string; to: string } | undefined;
+
   if (op.kind === "copy" || op.kind === "move") {
     locus = { from: op.from, to: op.to };
   } else if (op.kind !== "list") {
     locus = { key: op.key };
   }
+
   // Only a successful upload reports a stored size (its `UploadResult`).
   const size =
     status === "success" &&
@@ -194,11 +202,13 @@ const buildRecord = (op: FilesOperation, ctx: RecordContext): AuditRecord => {
     isNumber(result.size)
       ? result.size
       : undefined;
+
   const condition: ConditionalActionType | undefined = isConditionalOperation(
     op
   )
     ? conditionalAction(op)
     : undefined;
+
   return {
     action: op.kind,
     at,
@@ -286,9 +296,11 @@ export const audit = (options: AuditOptions): FilesPlugin => {
     if (!audited.has(op.kind)) {
       return next(op);
     }
+
     const at = clock();
     const who = actor?.(op);
     let result: OperationResult<FilesOperation>;
+
     try {
       result = await next(op);
     } catch (error) {
@@ -307,8 +319,10 @@ export const audit = (options: AuditOptions): FilesPlugin => {
       } catch {
         // suppressed — the operation's own error below is the one that matters
       }
+
       throw error;
     }
+
     // Success: the audit write is part of the contract, so a rejecting sink
     // fails the call rather than silently dropping the record.
     await sink(
@@ -320,6 +334,7 @@ export const audit = (options: AuditOptions): FilesPlugin => {
         status: "success",
       })
     );
+
     return result;
   }) as NonNullable<FilesPlugin["wrap"]>;
 

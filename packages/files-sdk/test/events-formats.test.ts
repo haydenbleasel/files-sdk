@@ -28,6 +28,7 @@ const fixture = (name: string): unknown =>
 const headersOf = (name: string): Headers => {
   // SAFETY: the `.headers.json` fixtures are flat string maps.
   const raw = fixture(name) as Record<string, string>;
+
   return new Headers(raw);
 };
 
@@ -65,8 +66,10 @@ const lambdaRecord = (eventName: string, versionId?: string | null) => {
   const { Records } = fixture("s3/lambda-put.json") as {
     Records: { s3: { object: Record<string, unknown> } }[];
   };
+
   const record = Records[0] as { s3: { object: Record<string, unknown> } };
   const { versionId: _v, ...object } = record.s3.object;
+
   return {
     Records: [
       {
@@ -146,6 +149,7 @@ describe("adapters declare their notification format", () => {
         )
       ).toEqual({ format: "s3" });
     }
+
     expect(
       declaredFormat(wasabi({ bucket: "b", region: "us-east-1", ...creds }))
     ).toEqual({ format: "s3" });
@@ -166,11 +170,13 @@ describe("adapters declare their notification format", () => {
     expect(declaredFormat(tigris({ bucket: "b", ...creds }))).toEqual({
       format: "tigris",
     });
+
     for (const client of ["aws-sdk", "fetch"] as const) {
       expect(
         declaredFormat(r2({ accountId: "a", bucket: "b", client, ...creds }))
       ).toEqual({ format: "r2" });
     }
+
     expect(declaredFormat(r2({ binding: {} as never }))).toEqual({
       format: "r2",
     });
@@ -203,11 +209,14 @@ describe("s3", () => {
       "s3",
       fixture("s3/lambda-put-encoded-key-plus.json")
     );
+
     expect(plus?.key).toBe("photos/my summer(2024).jpg");
+
     const [encoded] = await parse(
       "s3",
       fixture("s3/lambda-put-encoded-key.json")
     );
+
     expect(encoded?.key).toBe("test/key");
   });
 
@@ -276,16 +285,19 @@ describe("s3", () => {
     const [deleted] = await parse("s3", fixture("s3/eventbridge-deleted.json"));
     expect(deleted).toMatchObject({ key: "example-key", type: "deleted" });
     expect(deleted?.size).toBeUndefined();
+
     const [expired] = await parse(
       "s3",
       fixture("s3/eventbridge-deleted-lifecycle.json")
     );
+
     expect(expired?.type).toBe("deleted");
 
     const plus = {
       ...(fixture("s3/eventbridge-created.json") as object),
       detail: { object: { key: "plus+test (2).jpg" } },
     };
+
     const [unencoded] = await parse("s3", plus);
     expect(unencoded?.key).toBe("plus+test (2).jpg");
   });
@@ -295,6 +307,7 @@ describe("s3", () => {
       ...(fixture("s3/eventbridge-created.json") as object),
       "detail-type": "Object Restore Completed",
     };
+
     expect(await parse("s3", restore)).toEqual([]);
   });
 
@@ -311,15 +324,19 @@ describe("s3", () => {
         versionId: undefined,
       },
     ]);
+
     const [encoded] = await parse(
       "minio",
       fixture("s3/minio-webhook-put-encoded-key.json")
     );
+
     expect(encoded?.key).toBe("photos/my summer(2024).jpg");
+
     const [deleted] = await parse(
       "minio",
       fixture("s3/minio-webhook-delete.json")
     );
+
     expect(deleted?.type).toBe("deleted");
   });
 
@@ -328,6 +345,7 @@ describe("s3", () => {
       "rustfs",
       fixture("s3-compatible/rustfs-webhook.json")
     );
+
     expect(fromRustfs).toMatchObject({
       key: "uploads/hello.dat",
       type: "created",
@@ -339,22 +357,26 @@ describe("s3", () => {
       size: 9061,
       type: "created",
     });
+
     const viaSns = await parse("wasabi", {
       Message: JSON.stringify(wasabiMessage),
       TopicArn: "arn:aws:sns:us-east-1:123456789012:wasabi",
       Type: "Notification",
     });
+
     expect(viaSns.map((e) => e.key)).toEqual(["heart.jpg"]);
   });
 
   describe("Storj, through Google Pub/Sub", () => {
     const storjEvent = fixture("s3-compatible/storj-event.json");
     const data = btoa(JSON.stringify(storjEvent));
+
     const message = {
       data,
       messageId: "2070443601311540",
       publishTime: "2025-01-17T10:30:01.000Z",
     };
+
     const expected = {
       contentType: undefined,
       etag: undefined,
@@ -389,10 +411,12 @@ describe("s3", () => {
 
     test("the Node client's message, whose data is a Buffer", async () => {
       const files = filesAs("storj");
+
       const nodeMessage = {
         ...message,
         data: new TextEncoder().encode(JSON.stringify(storjEvent)),
       };
+
       expect(pick(await files.events.parse(nodeMessage))).toEqual([expected]);
     });
 
@@ -401,14 +425,18 @@ describe("s3", () => {
       const encoded = structuredClone(storjEvent) as {
         Records: { s3: { object: { key: string } } }[];
       };
+
       const [record] = encoded.Records;
+
       if (record) {
         record.s3.object.key = "dir/my+file%2Btest+%281%29.txt";
       }
+
       const [event] = await parse("storj", {
         ...message,
         data: btoa(JSON.stringify(encoded)),
       });
+
       expect(event?.key).toBe("dir/my file+test (1).txt");
     });
 
@@ -456,6 +484,7 @@ describe("s3", () => {
   test("a permanent delete of one version is skipped; a delete marker is a delete", async () => {
     const types = async (eventName: string, versionId?: string | null) =>
       typesOf(await parse("s3", lambdaRecord(eventName, versionId)));
+
     // `DELETE ?versionId=`, NoncurrentVersionExpiration, an expired delete
     // marker's cleanup: the key may still have a live version.
     expect(await types("ObjectRemoved:Delete", "3HL4kqtJlcpXroDTDmJ")).toEqual(
@@ -485,8 +514,10 @@ describe("s3", () => {
     const deleted = fixture("s3/eventbridge-deleted.json") as {
       detail: { object: Record<string, unknown> } & Record<string, unknown>;
     };
+
     const withDetail = (extra: Record<string, unknown>, versionId?: string) => {
       const { "version-id": _v, ...object } = deleted.detail.object;
+
       return {
         ...deleted,
         detail: {
@@ -499,6 +530,7 @@ describe("s3", () => {
         },
       };
     };
+
     const permanently = { "deletion-type": "Permanently Deleted" };
     expect(await parse("s3", withDetail(permanently, "v1"))).toEqual([]);
     const unversioned = await parse("s3", withDetail(permanently));
@@ -516,13 +548,17 @@ describe("s3", () => {
     const base = fixture("s3/lambda-put.json") as {
       Records: { s3: { object: Record<string, unknown> } }[];
     };
+
     const record = base.Records[0] as { s3: { object: object } };
+
     const { sequencer: _s, ...noSequencer } = record.s3.object as {
       sequencer: string;
     };
+
     const parsed = await parse("s3", {
       Records: [{ ...record, s3: { ...record.s3, object: noSequencer } }],
     });
+
     expect(parsed[0]?.id).toBe(
       "created:amzn-s3-demo-bucket/HappyFace.jpg@096fKKXTRTtl3on89fVO.nfljtsv6qko#1970-01-01T00:00:00.000Z#d41d8cd98f00b204e9800998ecf8427e"
     );
@@ -536,11 +572,14 @@ describe("s3", () => {
       /^created:my-bucket\/uploads\/hello\.dat@h:[0-9a-f]{16}$/u
     );
     expect(again?.id).toBe(first?.id as string);
+
     // Key order doesn't change the hash (a string, so it stays reversed).
     const reordered =
       '{"Records":[{"s3":{"object":{"key":"uploads%2Fhello.dat"},"bucket":{"name":"my-bucket"}},"eventName":"s3:ObjectCreated:Put"}]}';
+
     const [fromReordered] = await parse("rustfs", reordered);
     expect(fromReordered?.id).toBe(first?.id as string);
+
     const other = await parse("rustfs", {
       Records: [
         {
@@ -553,11 +592,13 @@ describe("s3", () => {
         },
       ],
     });
+
     expect(other[0]?.id).not.toBe(first?.id as string);
   });
 
   test("a Lambda subscribed to the SNS topic", async () => {
     const message = JSON.stringify(fixture("s3/lambda-put.json"));
+
     const lambdaSns = {
       Records: [
         {
@@ -578,6 +619,7 @@ describe("s3", () => {
         },
       ],
     };
+
     const viaSns = await parse("s3", lambdaSns);
     expect(viaSns.map((e) => e.key)).toEqual(["HappyFace.jpg"]);
     await expect(
@@ -629,9 +671,11 @@ describe("s3", () => {
       "expected an object"
     );
     const before = Date.now();
+
     const [event] = await parse("s3", {
       Records: [{ ...s3RecordOf("a"), eventTime: "yesterday" }],
     });
+
     expect(event?.time).toBeGreaterThanOrEqual(before);
   });
 
@@ -708,6 +752,7 @@ describe("gcs", () => {
       "gcs",
       fixture("gcs/pubsub-pull-finalize.json")
     );
+
     expect(event).toMatchObject({
       contentType: "text/plain",
       etag: "CNHZkbuF/ugCEAE=",
@@ -725,11 +770,14 @@ describe("gcs", () => {
       "gcs",
       fixture("gcs/pubsub-pull-delete.json")
     );
+
     expect(deleted?.type).toBe("deleted");
+
     const [archived] = await parse(
       "gcs",
       fixture("gcs/pubsub-pull-archive.json")
     );
+
     expect(archived?.type).toBe("deleted");
     expect(
       await parse("gcs", fixture("gcs/pubsub-pull-delete-overwritten.json"))
@@ -744,8 +792,10 @@ describe("gcs", () => {
       attributes: Record<string, string>;
       data: string;
     };
+
     const resource = JSON.parse(atob(message.data)) as Record<string, unknown>;
     const deletedAt = Date.parse(resource.timeDeleted as string);
+
     const at = async (eventTime: number, eventType = "OBJECT_DELETE") =>
       typesOf(
         await parse("gcs", {
@@ -757,6 +807,7 @@ describe("gcs", () => {
           },
         })
       );
+
     // A lifecycle `numNewerVersions` cleanup, days after the generation
     // stopped being live: the key's live generation is untouched.
     expect(await at(deletedAt + 3 * 86_400_000)).toEqual([]);
@@ -769,11 +820,14 @@ describe("gcs", () => {
     ]);
     // Without a payload, there's no telling: reported.
     const { data: _d, ...noData } = message;
+
     const bare = await parse("gcs", {
       ...noData,
       attributes: { ...message.attributes, eventTime: "2030-01-01T00:00:00Z" },
     });
+
     expect(typesOf(bare)).toEqual(["deleted"]);
+
     // Eventarc: the same check against the CloudEvent's time.
     const ce = {
       ...(fixture("gcs/eventarc-cloudevent-finalize-structured.json") as {
@@ -781,6 +835,7 @@ describe("gcs", () => {
       }),
       type: "google.cloud.storage.object.v1.deleted",
     };
+
     const ceAt = async (time: string) =>
       typesOf(
         await parse("gcs", {
@@ -789,6 +844,7 @@ describe("gcs", () => {
           time,
         })
       );
+
     expect(await ceAt("2020-10-29T11:32:00.000Z")).toEqual([]);
     expect(await ceAt("2020-09-29T11:32:00.000Z")).toEqual(["deleted"]);
   });
@@ -797,6 +853,7 @@ describe("gcs", () => {
     const expected = pick(
       await parse("gcs", fixture("gcs/pubsub-pull-finalize.json"))
     );
+
     expect(
       pick(await parse("gcs", fixture("gcs/pubsub-push-finalize.json")))
     ).toEqual(expected);
@@ -809,13 +866,16 @@ describe("gcs", () => {
         })
       )
     ).toEqual(expected);
+
     const message = fixture("gcs/pubsub-pull-finalize.json") as {
       data: string;
     };
+
     const buffer = Uint8Array.from(
       atob(message.data),
       (c) => c.codePointAt(0) ?? 0
     );
+
     const files = filesAs("gcs");
     // The Node client library hands `data` over as a Buffer.
     expect(
@@ -827,6 +887,7 @@ describe("gcs", () => {
     const { data: _data, ...noData } = fixture(
       "gcs/pubsub-pull-finalize.json"
     ) as { data: string };
+
     const [event] = await parse("gcs", noData);
     expect(event).toMatchObject({ key: "folder/Test.cs", type: "created" });
     expect(event?.size).toBeUndefined();
@@ -838,6 +899,7 @@ describe("gcs", () => {
       headers: headersOf("gcs/eventarc-cloudevent-finalize.headers.json"),
       method: "POST",
     });
+
     const [binary] = await parse("gcs", req);
     expect(binary).toMatchObject({
       contentType: "text/plain",
@@ -845,10 +907,12 @@ describe("gcs", () => {
       size: 352,
       type: "created",
     });
+
     const [structured] = await parse(
       "gcs",
       fixture("gcs/eventarc-cloudevent-finalize-structured.json")
     );
+
     expect(structured).toMatchObject({
       key: "folder/Test.cs",
       type: "created",
@@ -859,6 +923,7 @@ describe("gcs", () => {
       headers: headersOf("gcs/eventarc-cloudevent-deleted.headers.json"),
       method: "POST",
     });
+
     const [fromHeaders] = await parse("gcs", deleted);
     expect(fromHeaders?.type).toBe("deleted");
   });
@@ -872,6 +937,7 @@ describe("gcs", () => {
       time: "2020-09-29T11:32:00.123Z",
       type: "google.cloud.storage.object.v1.deleted",
     });
+
     expect(event).toMatchObject({ key: "a/b.txt", type: "deleted" });
   });
 
@@ -884,6 +950,7 @@ describe("gcs", () => {
         ) as object),
         type: `google.cloud.storage.object.v1.${suffix}`,
       });
+
       expect(list).toEqual([]);
     }
   });
@@ -925,6 +992,7 @@ describe("azure", () => {
       "azure",
       fixture("azure/eventgrid-created.json")
     );
+
     expect(created).toMatchObject({
       contentType: "text/plain",
       etag: "0x8D4BCC2E4835CD0",
@@ -934,10 +1002,12 @@ describe("azure", () => {
       time: Date.parse("2017-06-26T18:41:00.958Z"),
       type: "created",
     });
+
     const [deleted] = await parse(
       "azure",
       fixture("azure/eventgrid-deleted.json")
     );
+
     expect(deleted?.type).toBe("deleted");
   });
 
@@ -947,10 +1017,12 @@ describe("azure", () => {
     ).toEqual(
       pick(await parse("azure", fixture("azure/eventgrid-created.json")))
     );
+
     const [deleted] = await parse(
       "azure",
       fixture("azure/cloudevents-deleted.json")
     );
+
     expect(deleted).toMatchObject({
       key: "file-to-delete.txt",
       type: "deleted",
@@ -998,6 +1070,7 @@ describe("azure", () => {
       eventType: "Microsoft.Storage.BlobDeleted",
       subject: "blobServices/default/containers/c/blobs/a/b.txt",
     })) as FileEvent[];
+
     expect(event?.id).toBe("deleted:c/a/b.txt@0001");
     expect(event?.key).toBe("a/b.txt");
   });
@@ -1045,6 +1118,7 @@ describe("memory", () => {
       time: 5,
       type: "created",
     });
+
     expect(event).toMatchObject({
       id: "created:a.txt#7",
       key: "a.txt",
@@ -1086,6 +1160,7 @@ const blobDeleted = (container: string) => ({
 describe("bucket and prefix mapping", () => {
   test("an instance prefix is stripped; keys outside it are dropped", async () => {
     const files = filesAs("s3", { prefix: "tenant-a" });
+
     const inside = await files.events.parse({
       Records: [
         {
@@ -1095,7 +1170,9 @@ describe("bucket and prefix mapping", () => {
         },
       ],
     });
+
     expect(inside.map((e) => e.key)).toEqual(["a.txt"]);
+
     const outside = await files.events.parse({
       Records: [
         {
@@ -1110,6 +1187,7 @@ describe("bucket and prefix mapping", () => {
         },
       ],
     });
+
     expect(outside).toEqual([]);
   });
 
@@ -1118,46 +1196,57 @@ describe("bucket and prefix mapping", () => {
       adapter: providerAdapter("supabase", { bucket: "avatars" }),
       plugins: [events()],
     });
+
     expect(await avatars.events.parse(supabaseDelete("originals"))).toEqual([]);
     const own = await avatars.events.parse(supabaseDelete("avatars"));
     expect(own.map((e) => e.key)).toEqual(["user-1/profile.png"]);
+
     const azure = createFiles({
       adapter: providerAdapter("azure", { bucket: "c1" }),
       plugins: [events()],
     });
+
     expect(await azure.events.parse(blobDeleted("other"))).toEqual([]);
     expect(await azure.events.parse(blobDeleted("c1"))).toHaveLength(1);
+
     // A delivery that names no bucket always passes.
     const s3Files = createFiles({
       adapter: providerAdapter("s3", { bucket: "uploads" }),
       plugins: [events()],
     });
+
     expect(await s3Files.events.parse(fixture("s3/lambda-put.json"))).toEqual(
       []
     );
     expect(
       await s3Files.events.parse({ Records: [s3RecordOf("no-bucket")] })
     ).toHaveLength(1);
+
     // Opt out, or name another bucket explicitly.
     const anyBucket = createFiles({
       adapter: providerAdapter("s3", { bucket: "uploads" }),
       plugins: [events({ bucket: false })],
     });
+
     expect(
       await anyBucket.events.parse(fixture("s3/lambda-put.json"))
     ).toHaveLength(1);
+
     const named = createFiles({
       adapter: providerAdapter("s3", { bucket: "uploads" }),
       plugins: [events({ bucket: "amzn-s3-demo-bucket" })],
     });
+
     expect(
       await named.events.parse(fixture("s3/lambda-put.json"))
     ).toHaveLength(1);
+
     // An empty or non-string `bucket` on the adapter isn't a filter.
     const blank = createFiles({
       adapter: providerAdapter("s3", { bucket: "" }),
       plugins: [events()],
     });
+
     expect(
       await blank.events.parse(fixture("s3/lambda-put.json"))
     ).toHaveLength(1);
@@ -1168,6 +1257,7 @@ describe("bucket and prefix mapping", () => {
       adapter: providerAdapter("s3"),
       plugins: [events({ bucket: "amzn-s3-demo-bucket" })],
     });
+
     expect(
       await files.events.parse(fixture("s3/lambda-put.json"))
     ).toHaveLength(1);
@@ -1195,20 +1285,22 @@ const r2Put = (eventTime: string) => ({
   object: { eTag: "abc", key: "a.txt", size: 3 },
 });
 
-describe("event ids never come from the clock", () => {
-  const twice = async (
-    name: string,
-    input: unknown
-  ): Promise<[string | undefined, string | undefined]> => {
-    const [first] = await parse(name, input);
-    await Bun.sleep(2);
-    const [again] = await parse(name, structuredClone(input));
-    return [first?.id, again?.id];
-  };
+const parseTwice = async (
+  name: string,
+  input: unknown
+): Promise<[string | undefined, string | undefined]> => {
+  const [first] = await parse(name, input);
+  await Bun.sleep(2);
+  const [again] = await parse(name, structuredClone(input));
 
+  return [first?.id, again?.id];
+};
+
+describe("event ids never come from the clock", () => {
   test("r2: a re-upload of the same bytes after a delete keeps its own id", async () => {
     const seen = new Set<string>();
     const handled: string[] = [];
+
     const files = createFiles({
       adapter: providerAdapter("r2"),
       plugins: [
@@ -1222,15 +1314,18 @@ describe("event ids never come from the clock", () => {
         }),
       ],
     });
+
     files.events.on("*", (e) => {
       handled.push(`${e.type}:${e.key}`);
     });
+
     const del = {
       action: "DeleteObject",
       bucket: "b",
       eventTime: "2026-01-01T00:01:00Z",
       object: { key: "a.txt" },
     };
+
     await files.events.dispatch(r2Put("2026-01-01T00:00:00Z"));
     await files.events.dispatch(del);
     await files.events.dispatch(r2Put("2026-01-01T00:02:00Z"));
@@ -1242,10 +1337,12 @@ describe("event ids never come from the clock", () => {
       "created:a.txt",
     ]);
     expect([...seen][0]).toBe("created:b/a.txt@2026-01-01T00:00:00Z#abc");
-    const [first, again] = await twice("r2", {
+
+    const [first, again] = await parseTwice("r2", {
       action: "DeleteObject",
       object: { key: "a.txt" },
     });
+
     expect(first).toMatch(/^deleted:a\.txt@h:[0-9a-f]{16}$/u);
     expect(again).toBe(first as string);
   });
@@ -1255,15 +1352,18 @@ describe("event ids never come from the clock", () => {
       string,
       unknown
     >;
+
     const { id: _id, ...noId } = event;
-    const [first, again] = await twice("s3", noId);
+    const [first, again] = await parseTwice("s3", noId);
     expect(first).toStartWith("created:example-key@");
     expect(again).toBe(first as string);
     const detail = noId.detail as { object: Record<string, unknown> };
+
     const [sequenced] = await parse("s3", {
       ...noId,
       detail: { ...detail, object: { ...detail.object, sequencer: "00ab" } },
     });
+
     expect(sequenced?.id).toBe("created:example-key@00ab");
   });
 
@@ -1271,38 +1371,47 @@ describe("event ids never come from the clock", () => {
     const message = fixture("gcs/pubsub-pull-finalize.json") as {
       attributes: Record<string, string>;
     };
+
     const { objectGeneration: _g, ...attributes } = message.attributes;
     const [timed] = await parse("gcs", { ...message, attributes });
     expect(timed?.id).toBe(
       `OBJECT_FINALIZE:sample-bucket/folder/Test.cs#${attributes.eventTime}`
     );
     const { eventTime: _t, ...bare } = attributes;
-    const [first, again] = await twice("gcs", {
+
+    const [first, again] = await parseTwice("gcs", {
       attributes: bare,
       messageId: "1",
     });
+
     expect(first).toMatch(/#h:[0-9a-f]{16}$/u);
+
     // A duplicate Pub/Sub message (new message id) for the same change.
     const [duplicate] = await parse("gcs", {
       attributes: bare,
       messageId: "2",
     });
+
     expect(duplicate?.id).toBe(first as string);
     expect(again).toBe(first as string);
-    const [ce1, ce2] = await twice("gcs", {
+
+    const [ce1, ce2] = await parseTwice("gcs", {
       source: "//storage.googleapis.com/projects/_/buckets/b",
       specversion: "1.0",
       subject: "objects/a.txt",
       type: "google.cloud.storage.object.v1.deleted",
     });
+
     expect(ce1).toMatch(/^deleted:b\/a\.txt#h:/u);
     expect(ce2).toBe(ce1 as string);
+
     // No source: the identity hashed has an absent field.
     const [sourceless] = await parse("gcs", {
       specversion: "1.0",
       subject: "objects/a.txt",
       type: "google.cloud.storage.object.v1.deleted",
     });
+
     expect(sourceless?.id).toMatch(/^deleted:\/a\.txt#h:/u);
   });
 
@@ -1311,22 +1420,26 @@ describe("event ids never come from the clock", () => {
       eventType: "Microsoft.Storage.BlobDeleted",
       subject: "/blobServices/default/containers/c/blobs/a.txt",
     };
+
     const [timed] = await parse("azure", {
       ...deleted,
       eventTime: "2026-01-01T00:00:00.1234567Z",
     });
+
     expect(timed?.id).toBe("deleted:c/a.txt@2026-01-01T00:00:00.1234567Z");
-    const [first, again] = await twice("azure", deleted);
+    const [first, again] = await parseTwice("azure", deleted);
     expect(first).toMatch(/^deleted:c\/a\.txt@h:/u);
     expect(again).toBe(first as string);
   });
 
   test("b2, tigris and cloudinary records without ids", async () => {
-    const [b2First, b2Again] = await twice("backblaze-b2", {
+    const [b2First, b2Again] = await parseTwice("backblaze-b2", {
       events: [{ eventType: "b2:ObjectCreated:Upload", objectName: "a.txt" }],
     });
+
     expect(b2First).toMatch(/^b2:ObjectCreated:Upload:a\.txt@h:/u);
     expect(b2Again).toBe(b2First as string);
+
     const [b2Stamped] = await parse("backblaze-b2", {
       events: [
         {
@@ -1337,22 +1450,28 @@ describe("event ids never come from the clock", () => {
         },
       ],
     });
+
     expect(b2Stamped?.id).toBe(
       "b2:ObjectCreated:Upload:a.txt@v1#1700000000000"
     );
-    const [tigrisFirst, tigrisAgain] = await twice("tigris", {
+
+    const [tigrisFirst, tigrisAgain] = await parseTwice("tigris", {
       events: [{ eventName: "OBJECT_DELETED", object: { key: "a.txt" } }],
     });
+
     expect(tigrisFirst).toMatch(/^OBJECT_DELETED:\/a\.txt@h:/u);
     expect(tigrisAgain).toBe(tigrisFirst as string);
-    const [upload1, upload2] = await twice("cloudinary", {
+
+    const [upload1, upload2] = await parseTwice("cloudinary", {
       asset_id: "x",
       notification_type: "upload",
       public_id: "a",
       resource_type: "raw",
     });
+
     expect(upload1).toMatch(/^upload:x@h:/u);
     expect(upload2).toBe(upload1 as string);
+
     const [renamed] = await parse("cloudinary", {
       asset_id: "x",
       from_public_id: "a",
@@ -1360,6 +1479,7 @@ describe("event ids never come from the clock", () => {
       notification_type: "rename",
       to_public_id: "b",
     });
+
     expect(renamed?.id).toBe("rename:x@2026-01-01T00:00:00.123456Z:from");
   });
 });

@@ -16,12 +16,14 @@ import { PROVIDER_NAMES } from "../src/cli/registry.js";
 // only `startMcpServer` is replaced, keeping the loader's type honest.
 let mcpStartCalls = 0;
 const mcpStartArgs: unknown[] = [];
+
 const loadStubMcp = (): Promise<typeof realMcp> =>
   Promise.resolve({
     ...realMcp,
     startMcpServer: (opts: unknown) => {
       mcpStartCalls += 1;
       mcpStartArgs.push(opts);
+
       return Promise.resolve();
     },
   });
@@ -32,6 +34,7 @@ const loadStubMcp = (): Promise<typeof realMcp> =>
 // CLI plumbing (argv → opts → action) is wired correctly.
 
 type WriteFn = typeof process.stdout.write;
+
 type ExitFn = typeof process.exit;
 
 interface Capture {
@@ -56,16 +59,19 @@ const capture = (): Capture => {
   const origExitCode = process.exitCode;
   (process.stdout as { write: WriteFn }).write = ((chunk: unknown) => {
     stdout.push(toStr(chunk));
+
     return true;
   }) as WriteFn;
   (process.stderr as { write: WriteFn }).write = ((chunk: unknown) => {
     stderr.push(toStr(chunk));
+
     return true;
   }) as WriteFn;
   (process as { exit: ExitFn }).exit = ((code?: number): never => {
     exits.push(code ?? 0);
     throw new Error(`__exit:${code ?? 0}`);
   }) as ExitFn;
+
   return {
     exits,
     restore() {
@@ -84,6 +90,7 @@ const capture = (): Capture => {
 
 const lastJson = (chunks: string[]): Record<string, unknown> => {
   const lines = chunks.join("").trim().split("\n");
+
   return JSON.parse(lines.at(-1) ?? "") as Record<string, unknown>;
 };
 
@@ -399,6 +406,7 @@ describe("cli/program parseAsync (fs end-to-end)", () => {
   test("missing provider routes through fail() with exit 2", async () => {
     const prev = process.env.FILES_SDK_PROVIDER;
     delete process.env.FILES_SDK_PROVIDER;
+
     try {
       await expect(run("head", "k")).rejects.toThrow("__exit:2");
       expect(cap.exits).toEqual([2]);
@@ -620,6 +628,7 @@ describe("cli/program parseAsync (fs end-to-end)", () => {
     const notFound = Object.assign(new Error("nope"), {
       code: "ERR_MODULE_NOT_FOUND",
     });
+
     await expect(
       buildProgram(() => Promise.reject(notFound)).parseAsync([
         "bun",
@@ -664,6 +673,7 @@ describe("cli/program parseAsync (fs end-to-end)", () => {
     const dest = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-syncdst-")
     );
+
     tmpDirs.push(dest);
     await fsp.mkdir(path.join(root, "data"), { recursive: true });
     await fsp.writeFile(path.join(root, "data/a.txt"), "alpha");

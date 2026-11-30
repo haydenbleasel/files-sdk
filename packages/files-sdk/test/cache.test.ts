@@ -33,29 +33,36 @@ const counting = (inner: Adapter = fakeAdapter()) => {
     upload: [] as string[],
     url: [] as string[],
   };
+
   const adapter: Adapter = {
     ...inner,
     delete: (key: string, opts?: OperationOptions) => {
       calls.delete.push(key);
+
       return inner.delete(key, opts);
     },
     download: (key: string, opts?: DownloadOptions) => {
       calls.download.push(key);
+
       return inner.download(key, opts);
     },
     head: (key: string, opts?: OperationOptions) => {
       calls.head.push(key);
+
       return inner.head(key, opts);
     },
     upload: (key: string, body, opts?: UploadOptions) => {
       calls.upload.push(key);
+
       return inner.upload(key, body, opts);
     },
     url: (key: string, opts?: UrlOptions) => {
       calls.url.push(key);
+
       return inner.url(key, opts);
     },
   };
+
   return { adapter, calls };
 };
 
@@ -70,11 +77,13 @@ const bodyOf = async (
   opts?: DownloadOptions
 ): Promise<string> => {
   const file = await files.download(key, opts);
+
   return file.text();
 };
 
 const sizeOf = async (files: Files, key: string): Promise<number> => {
   const head = await files.head(key);
+
   return head.size;
 };
 
@@ -170,6 +179,7 @@ describe("cache plugin — url", () => {
         signedUrl: { contentType: true, disposition: true, supported: true },
       })
     );
+
     const files = withCache({}, adapter);
     await files.upload("a.pdf", "hello");
 
@@ -215,11 +225,13 @@ describe("cache plugin — url", () => {
   test("the assumed default signature lifetime is configurable", async () => {
     let now = 1000;
     const { adapter, calls } = counting();
+
     // The adapter is configured to sign 10s URLs by default — tell the cache.
     const files = withCache(
       { clock: () => now, defaultUrlExpiresIn: 10, ttl: 60_000 },
       adapter
     );
+
     await files.upload("a.txt", "hello");
 
     await files.url("a.txt");
@@ -230,21 +242,23 @@ describe("cache plugin — url", () => {
   });
 });
 
-describe("cache plugin — url signed lifetime", () => {
-  // An adapter whose URLs state their own lifetime the way S3/GCS presigned
-  // URLs do.
-  const selfDescribing = (param: string, base = "https://bucket.local/") => {
-    const inner = fakeAdapter();
-    return counting({
-      ...inner,
-      url: (key: string, opts?: UrlOptions) =>
-        Promise.resolve(`${base}${key}?${param}=${opts?.expiresIn ?? 3600}`),
-    });
-  };
+// An adapter whose URLs state their own lifetime the way S3/GCS presigned
+// URLs do.
+const selfDescribing = (param: string, base = "https://bucket.local/") => {
+  const inner = fakeAdapter();
 
+  return counting({
+    ...inner,
+    url: (key: string, opts?: UrlOptions) =>
+      Promise.resolve(`${base}${key}?${param}=${opts?.expiresIn ?? 3600}`),
+  });
+};
+
+describe("cache plugin — url signed lifetime", () => {
   test("caps an entry at the lifetime an inner signedUrlPolicy() applied", async () => {
     let now = 1000;
     const { adapter, calls } = selfDescribing("X-Amz-Expires");
+
     // cache() outside the policy never sees the clamped expiresIn, but the
     // URL itself says it was signed for 60s.
     const files = createFiles({
@@ -254,6 +268,7 @@ describe("cache plugin — url signed lifetime", () => {
         signedUrlPolicy({ maxExpiresIn: 60 }),
       ],
     });
+
     await files.upload("a.txt", "hello");
 
     const first = await files.url("a.txt", { expiresIn: 3600 });
@@ -281,11 +296,13 @@ describe("cache plugin — url signed lifetime", () => {
   test("a longer stated lifetime never extends the requested cap", async () => {
     let now = 1000;
     const inner = fakeAdapter();
+
     const { adapter, calls } = counting({
       ...inner,
       url: (key: string) =>
         Promise.resolve(`https://bucket.local/${key}?X-Amz-Expires=99999`),
     });
+
     const files = withCache({ clock: () => now, ttl: 0 }, adapter);
     await files.upload("a.txt", "hello");
 
@@ -306,11 +323,13 @@ describe("cache plugin — url signed lifetime", () => {
     expect(bad.calls.url).toHaveLength(1);
 
     const inner = fakeAdapter();
+
     const odd = counting({
       ...inner,
       url: (key: string) =>
         Promise.resolve(`https://bucket.local/${key}?X-Amz-Expires=soon`),
     });
+
     const other = withCache({ clock: () => now, ttl: 0 }, odd.adapter);
     await other.upload("a.txt", "hello");
     await other.url("a.txt", { expiresIn: 10 });
@@ -326,6 +345,7 @@ const firstChunk = async (file: StoredFile): Promise<Uint8Array> => {
   const reader = file.stream().getReader();
   const { value } = await reader.read();
   reader.releaseLock();
+
   return value ?? new Uint8Array(0);
 };
 
@@ -357,6 +377,7 @@ describe("cache plugin — isolation between reads", () => {
       { operations: ["head", "download"] },
       memoryAdapter()
     );
+
     await files.upload("a.txt", "hello", { metadata: { tag: "x" } });
 
     const populating = await files.head("a.txt");
@@ -427,13 +448,17 @@ describe("cache plugin — download", () => {
   test("never serves or populates an exact read from the ordinary cache", async () => {
     const plugin = cache({ operations: ["download"] });
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("cache wrap missing");
     }
+
     let nextCalls = 0;
+
     const next = (() => {
       nextCalls += 1;
       const body = `version-${nextCalls}`;
+
       return Promise.resolve(
         createStoredFile(
           {
@@ -446,6 +471,7 @@ describe("cache plugin — download", () => {
         )
       );
     }) as PluginNext;
+
     const operation: Extract<ConditionalFilesOperation, { kind: "download" }> =
       {
         etag: "etag-1",
@@ -467,6 +493,7 @@ describe("cache plugin — invalidation", () => {
   test("a failed write still invalidates, so a stale ETag cannot poison a CAS retry loop", async () => {
     const inner = fakeAdapter();
     let generation = 0;
+
     const conditional: Adapter = {
       ...inner,
       conditional: {
@@ -479,13 +506,16 @@ describe("cache plugin — invalidation", () => {
       head: async (key, opts) => {
         generation += 1;
         const meta = await inner.head(key, opts);
+
         return { ...meta, etag: `gen-${generation}` };
       },
     };
+
     const files = createFiles({
       adapter: conditional,
       plugins: [cache({ ttl: 60_000 })],
     });
+
     await files.upload("doc.txt", "v1");
     const first = await files.head("doc.txt");
     // Served from the cache.
@@ -507,6 +537,7 @@ describe("cache plugin — invalidation", () => {
   test("a rejected exact read invalidates the cached record too", async () => {
     const inner = fakeAdapter();
     let generation = 0;
+
     const conditional: Adapter = {
       ...inner,
       conditional: {
@@ -516,13 +547,16 @@ describe("cache plugin — invalidation", () => {
       head: async (key, opts) => {
         generation += 1;
         const meta = await inner.head(key, opts);
+
         return { ...meta, etag: `gen-${generation}` };
       },
     };
+
     const files = createFiles({
       adapter: conditional,
       plugins: [cache({ ttl: 60_000 })],
     });
+
     await files.upload("doc.txt", "v1");
     const first = await files.head("doc.txt");
     await expect(
@@ -535,6 +569,7 @@ describe("cache plugin — invalidation", () => {
   test("a conditional copy that conflicts on its source invalidates the cached source", async () => {
     const inner = fakeAdapter();
     let generation = 0;
+
     const conditional: Adapter = {
       ...inner,
       conditional: {
@@ -550,13 +585,16 @@ describe("cache plugin — invalidation", () => {
       head: async (key, opts) => {
         generation += 1;
         const meta = await inner.head(key, opts);
+
         return { ...meta, etag: `gen-${generation}` };
       },
     };
+
     const files = createFiles({
       adapter: conditional,
       plugins: [cache({ ttl: 60_000 })],
     });
+
     await files.upload("src.txt", "v1");
     const source = await files.head("src.txt");
     await expect(
@@ -574,6 +612,7 @@ describe("cache plugin — invalidation", () => {
 
   test("a store failure while invalidating after a conflict never masks the conflict", async () => {
     const inner = fakeAdapter();
+
     const conditional: Adapter = {
       ...inner,
       conditional: {
@@ -581,24 +620,30 @@ describe("cache plugin — invalidation", () => {
           Promise.reject(new FilesError("Conflict", "precondition failed")),
       },
     };
+
     const deletes: string[] = [];
     const memory = new Map<string, CacheRecord>();
+
     const store: CacheStore = {
       clear: () => memory.clear(),
       delete: (key) => {
         deletes.push(key);
+
         return Promise.reject(new Error("redis: connection reset"));
       },
       get: (key) => Promise.resolve(memory.get(key)),
       set: (key, entry) => {
         memory.set(key, entry);
+
         return Promise.resolve();
       },
     };
+
     const files = createFiles({
       adapter: conditional,
       plugins: [cache({ namespace: "test", store })],
     });
+
     await expect(files.upload("doc.txt", "v1")).rejects.toThrow(
       /connection reset/u
     );
@@ -619,30 +664,38 @@ describe("cache plugin — invalidation", () => {
 
   test("a plain failed write still invalidates, since it may have landed", async () => {
     const inner = fakeAdapter();
+
     const flaky: Adapter = {
       ...inner,
       delete: () => Promise.reject(new Error("delete boom")),
     };
+
     const deletes: string[] = [];
     const memory = new Map<string, CacheRecord>();
+
     const store: CacheStore = {
       clear: () => memory.clear(),
       delete: (key) => {
         deletes.push(key);
         memory.delete(key);
+
         return Promise.resolve();
       },
       get: (key) => Promise.resolve(memory.get(key)),
       set: (key, entry) => {
         memory.set(key, entry);
+
         return Promise.resolve();
       },
     };
+
     const { adapter, calls } = counting(flaky);
+
     const files = createFiles({
       adapter,
       plugins: [cache({ namespace: "test", store })],
     });
+
     await files.upload("a.txt", "hello");
     await files.head("a.txt");
     deletes.length = 0;
@@ -657,14 +710,18 @@ describe("cache plugin — invalidation", () => {
   test("a store failure before the write never blocks it", async () => {
     const memory = new Map<string, CacheRecord>();
     let failDeletes = false;
+
     const store: CacheStore = {
       clear: () => memory.clear(),
       delete: (key) => {
         if (failDeletes) {
           failDeletes = false;
+
           return Promise.reject(new Error("redis: connection reset"));
         }
+
         memory.delete(key);
+
         return Promise.resolve();
       },
       get: (key) => memory.get(key),
@@ -672,11 +729,14 @@ describe("cache plugin — invalidation", () => {
         memory.set(key, entry);
       },
     };
+
     const { adapter, calls } = counting();
+
     const files = createFiles({
       adapter,
       plugins: [cache({ namespace: "test", store })],
     });
+
     await files.upload("a.txt", "hello");
     await files.head("a.txt");
     // Only the first (pre-write) drop fails; the write and the second drop
@@ -740,15 +800,19 @@ const gated = (inner: Adapter = fakeAdapter()) => {
   let holding: GatedVerb | undefined;
   let held = Promise.withResolvers<undefined>();
   let reached = Promise.withResolvers<undefined>();
+
   const wait = async <T>(verb: GatedVerb, value: T): Promise<T> => {
     if (holding !== verb) {
       return value;
     }
+
     holding = undefined;
     reached.resolve();
     await held.promise;
+
     return value;
   };
+
   const adapter: Adapter = {
     ...inner,
     download: async (key, opts) =>
@@ -756,6 +820,7 @@ const gated = (inner: Adapter = fakeAdapter()) => {
     head: async (key, opts) => wait("head", await inner.head(key, opts)),
     url: async (key, opts) => wait("url", await inner.url(key, opts)),
   };
+
   return {
     adapter,
     /** Hold the next `verb` read; resolves once it's in flight, holding. */
@@ -763,6 +828,7 @@ const gated = (inner: Adapter = fakeAdapter()) => {
       holding = verb;
       held = Promise.withResolvers<undefined>();
       reached = Promise.withResolvers<undefined>();
+
       return reached.promise;
     },
     release: () => held.resolve(),
@@ -772,10 +838,12 @@ const gated = (inner: Adapter = fakeAdapter()) => {
 describe("cache plugin — reads racing writes", () => {
   test("a read that fetched before a write landed never caches the old bytes", async () => {
     const gate = gated();
+
     const files = createFiles({
       adapter: gate.adapter,
       plugins: [cache({ operations: ["download"] })],
     });
+
     await files.upload("k", "v1");
     const holding = gate.hold("download");
     const slowRead = files.download("k");
@@ -791,10 +859,12 @@ describe("cache plugin — reads racing writes", () => {
 
   test("a head miss overlapping a write isn't cached either", async () => {
     const gate = gated();
+
     const files = createFiles({
       adapter: gate.adapter,
       plugins: [cache()],
     });
+
     await files.upload("k", "one");
     const holding = gate.hold("head");
     const slowHead = files.head("k");
@@ -826,6 +896,7 @@ describe("cache plugin — reads racing writes", () => {
   test("a write racing the store round-trip has the record dropped again", async () => {
     const memory = new Map<string, CacheRecord>();
     let onSet: (() => Promise<void>) | undefined;
+
     const store: CacheStore = {
       clear: () => memory.clear(),
       delete: (key) => {
@@ -840,15 +911,19 @@ describe("cache plugin — reads racing writes", () => {
         memory.set(key, entry);
       },
     };
+
     const { adapter, calls } = counting();
+
     const files = createFiles({
       adapter,
       plugins: [cache({ namespace: "test", store })],
     });
+
     await files.upload("k", "one");
     onSet = async () => {
       await files.upload("k", "three");
     };
+
     const raced = await files.head("k");
     expect(raced.size).toBe(3);
     expect(memory.has("test//k")).toBe(false);
@@ -978,6 +1053,7 @@ describe("cache plugin — custom store", () => {
   test("routes through a provided store", async () => {
     const map = new Map<string, CacheRecord>();
     const seen = { cleared: false, deleted: 0, gets: 0, sets: 0 };
+
     const store: CacheStore = {
       clear: () => {
         seen.cleared = true;
@@ -989,6 +1065,7 @@ describe("cache plugin — custom store", () => {
       },
       get: (key) => {
         seen.gets += 1;
+
         return Promise.resolve(map.get(key));
       },
       set: (key, record) => {
@@ -996,6 +1073,7 @@ describe("cache plugin — custom store", () => {
         map.set(key, record);
       },
     };
+
     const { adapter, calls } = counting();
     const files = withCache({ namespace: "test", store }, adapter);
     await files.upload("a.txt", "hello");
@@ -1015,6 +1093,7 @@ describe("cache plugin — custom store", () => {
 /** A Map-backed custom store, exposing the map to inspect its keys. */
 const mapStore = (): CacheStore & { map: Map<string, CacheRecord> } => {
   const map = new Map<string, CacheRecord>();
+
   return {
     clear: () => map.clear(),
     delete: (key) => {
@@ -1049,6 +1128,7 @@ describe("cache plugin — scoping", () => {
   test("tenants that differ by prefix never read each other's entries through a shared store", async () => {
     const adapter = memoryAdapter();
     const store = mapStore();
+
     const tenant = (prefix: string) =>
       createFiles({
         adapter,
@@ -1057,6 +1137,7 @@ describe("cache plugin — scoping", () => {
         ],
         prefix,
       });
+
     const a = tenant("tenants/a");
     const b = tenant("tenants/b");
     await a.upload("secret.txt", "A's secret");
@@ -1077,12 +1158,14 @@ describe("cache plugin — scoping", () => {
   test("instances sharing a store, namespace, and prefix share entries", async () => {
     const { adapter, calls } = counting();
     const store = mapStore();
+
     const make = () =>
       createFiles({
         adapter,
         plugins: [cache({ namespace: "uploads", store })],
         prefix: "p",
       });
+
     const first = make();
     const second = make();
     await first.upload("a.txt", "hello");
@@ -1100,11 +1183,13 @@ describe("cache plugin — scoping", () => {
 
   test("different namespaces keep two buckets with the same keys apart", async () => {
     const store = mapStore();
+
     const bucket = (namespace: string) =>
       createFiles({
         adapter: fakeAdapter(),
         plugins: [cache({ namespace, operations: ALL_READS, store })],
       });
+
     const one = bucket("one");
     const two = bucket("two");
     await one.upload("a.txt", "from one");
@@ -1156,11 +1241,13 @@ const providerEvent = (key: string): FileEvent => ({
 describe("cache plugin — provider events", () => {
   test("a provider event drops the key's cached reads and passes through unchanged", async () => {
     const { adapter, calls } = counting();
+
     const files = createFiles({
       adapter,
       plugins: [cache({ operations: ["head", "download"], ttl: 0 })],
       prefix: "p",
     });
+
     await files.upload("a.txt", "v1");
     await files.head("a.txt");
     await files.download("a.txt");
@@ -1180,13 +1267,16 @@ describe("cache plugin — provider events", () => {
 
   test("a store failure while dropping never breaks event delivery", async () => {
     const failures: string[] = [];
+
     const rejecting: CacheStore = {
       ...mapStore(),
       delete: (key) => {
         failures.push(key);
+
         return Promise.reject(new Error("redis: connection reset"));
       },
     };
+
     const throwing: CacheStore = {
       ...mapStore(),
       delete: (key) => {
@@ -1194,36 +1284,40 @@ describe("cache plugin — provider events", () => {
         throw new Error("store exploded");
       },
     };
+
     for (const store of [rejecting, throwing]) {
       const files = createFiles({
         adapter: fakeAdapter(),
         plugins: [cache({ namespace: "ns", store })],
       });
+
       expect(files[FOLD_PROVIDER_EVENT](providerEvent("a.txt"))).toEqual(
         providerEvent("a.txt")
       );
     }
+
     // Let the rejected delete settle: it must not surface as unhandled.
     await Promise.resolve();
     expect(failures).toEqual(["ns//a.txt", "ns//a.txt"]);
   });
 });
 
-describe("cache plugin — reads racing an out-of-band invalidation", () => {
-  /** A head of "k" held mid-flight with the pre-change answer already read. */
-  const heldHead = async () => {
-    const inner = fakeAdapter();
-    const gate = gated(inner);
-    const files = createFiles({ adapter: gate.adapter, plugins: [cache()] });
-    await files.upload("k", "one");
-    const holding = gate.hold("head");
-    const slowHead = files.head("k");
-    await holding;
-    // A change the plugin can't see: written straight to the provider.
-    await inner.upload("k", "three");
-    return { files, release: gate.release, slowHead };
-  };
+/** A head of "k" held mid-flight with the pre-change answer already read. */
+const heldHead = async () => {
+  const inner = fakeAdapter();
+  const gate = gated(inner);
+  const files = createFiles({ adapter: gate.adapter, plugins: [cache()] });
+  await files.upload("k", "one");
+  const holding = gate.hold("head");
+  const slowHead = files.head("k");
+  await holding;
+  // A change the plugin can't see: written straight to the provider.
+  await inner.upload("k", "three");
 
+  return { files, release: gate.release, slowHead };
+};
+
+describe("cache plugin — reads racing an out-of-band invalidation", () => {
   test("invalidateCache(key) keeps an overlapping miss from re-caching stale data", async () => {
     const { files, release, slowHead } = await heldHead();
     await files.invalidateCache("k");

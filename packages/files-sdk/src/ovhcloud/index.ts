@@ -64,6 +64,7 @@ export type OvhcloudAdapter = Adapter<S3Client>;
 
 export const ovhcloud = (opts: OvhcloudAdapterOptions): OvhcloudAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("OVH_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("OVH_SECRET_ACCESS_KEY");
 
@@ -73,6 +74,7 @@ export const ovhcloud = (opts: OvhcloudAdapterOptions): OvhcloudAdapter => {
       'ovhcloud adapter: missing region. Pass `region` (e.g. "gra").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

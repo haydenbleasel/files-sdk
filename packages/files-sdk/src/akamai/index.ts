@@ -57,6 +57,7 @@ export type AkamaiAdapter = Adapter<S3Client>;
 
 export const akamai = (opts: AkamaiAdapterOptions): AkamaiAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("AKAMAI_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("AKAMAI_SECRET_ACCESS_KEY");
 
@@ -66,6 +67,7 @@ export const akamai = (opts: AkamaiAdapterOptions): AkamaiAdapter => {
       'akamai adapter: missing region. Pass `region` (e.g. "us-iad-1").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

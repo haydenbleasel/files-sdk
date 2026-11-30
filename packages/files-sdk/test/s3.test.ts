@@ -38,12 +38,14 @@ const s3Mock = mockClient(S3Client);
 // pulled in when an upload needs progress, multipart, or an unsized stream. The
 // static fields let tests assert how the adapter constructed the Upload.
 type ProgressListener = (p: { loaded?: number; total?: number }) => void;
+
 interface UploadOpts {
   client?: S3Client;
   params?: { Body?: unknown };
   partSize?: number;
   queueSize?: number;
 }
+
 class FakeUpload {
   static instances = 0;
   static lastOptions: UploadOpts | undefined;
@@ -67,18 +69,22 @@ class FakeUpload {
   }
   done(): Promise<{ ETag: string }> {
     FakeUpload.completed += 1;
+
     for (const notify of this.#listeners) {
       notify({ loaded: 5, total: 10 });
       notify({ loaded: 10, total: 10 });
     }
+
     return Promise.resolve({ ETag: '"progress-etag"' });
   }
   abort(): Promise<void> {
     FakeUpload.aborted += 1;
     this.#listeners = [];
+
     return Promise.resolve();
   }
 }
+
 mock.module("@aws-sdk/lib-storage", () => ({ Upload: FakeUpload }));
 
 beforeEach(() => {
@@ -95,14 +101,17 @@ const streamBody = (bytes: Uint8Array | string) => {
     typeof bytes === "string"
       ? Buffer.from(bytes, "utf-8")
       : Buffer.from(bytes);
+
   return sdkStreamMixin(Readable.from(buf));
 };
 
 const firstCall = <T extends { args: unknown[] }>(calls: T[]): T => {
   const [first] = calls;
+
   if (!first) {
     throw new Error("expected at least one call");
   }
+
   return first;
 };
 
@@ -115,6 +124,7 @@ const requireNativeConditional = (
   adapter: S3Adapter
 ): Required<NonNullable<S3Adapter["conditional"]>> => {
   const { conditional } = adapter;
+
   const {
     copy,
     create,
@@ -122,9 +132,11 @@ const requireNativeConditional = (
     exactRead,
     replace,
   } = conditional ?? {};
+
   if (!copy || !create || !remove || !exactRead || !replace) {
     throw new Error("expected the native AWS S3 conditional primitives");
   }
+
   return {
     copy,
     create,
@@ -145,14 +157,17 @@ const failPresigner = (adapter: S3Adapter): void => {
 describe("s3 adapter", () => {
   test("upload sends PutObjectCommand with bucket/key/contentType/metadata", async () => {
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"abc"' });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     const result = await files.upload("a.txt", "hello", {
       cacheControl: "public, max-age=60",
       contentType: "text/plain",
       metadata: { x: "y" },
     });
+
     expect(result.key).toBe("a.txt");
     expect(result.contentType).toBe("text/plain");
     expect(result.etag).toBe("abc");
@@ -171,7 +186,9 @@ describe("s3 adapter", () => {
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     const events: { loaded: number; total?: number }[] = [];
+
     const result = await files.upload("big.bin", "hello", {
       onProgress: (p) => events.push(p),
     });
@@ -189,6 +206,7 @@ describe("s3 adapter", () => {
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     const result = await files.upload("big.bin", "hello", { multipart: true });
 
     expect(FakeUpload.instances).toBe(1);
@@ -202,6 +220,7 @@ describe("s3 adapter", () => {
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     await files.upload("big.bin", "hello", {
       multipart: { concurrency: 8, partSize: 5 * 1024 * 1024 },
     });
@@ -214,6 +233,7 @@ describe("s3 adapter", () => {
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     await files.upload("big.bin", "hello", { multipart: true });
 
     expect(FakeUpload.lastOptions?.queueSize).toBe(4);
@@ -225,15 +245,18 @@ describe("s3 adapter", () => {
       ContentLength: 11,
       LastModified: new Date(1000),
     });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode("hello world"));
         controller.close();
       },
     });
+
     const result = await files.upload("stream.bin", stream);
 
     expect(FakeUpload.instances).toBe(1);
@@ -246,9 +269,11 @@ describe("s3 adapter", () => {
 
   test("plain sized upload still uses PutObject (Upload not loaded)", async () => {
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"plain"' });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     await files.upload("a.txt", "hello");
 
     expect(s3Mock.commandCalls(PutObjectCommand)).toHaveLength(1);
@@ -262,9 +287,11 @@ describe("s3 adapter", () => {
       ContentType: "text/plain",
       ETag: '"e"',
     });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     const got = await files.download("a.txt");
     expect(got.key).toBe("a.txt");
     expect(await got.text()).toBe("hello");
@@ -279,9 +306,11 @@ describe("s3 adapter", () => {
       ContentLength: 3,
       ContentType: "text/plain",
     });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     const got = await files.download("a.txt", { range: { end: 4, start: 2 } });
     expect(await got.text()).toBe("234");
     expect(got.size).toBe(3);
@@ -310,9 +339,11 @@ describe("s3 adapter", () => {
       ETag: '"h"',
       Metadata: { foo: "bar" },
     });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     const info = await files.head("a.json");
     expect(info.size).toBe(7);
     expect(info.contentType).toBe("application/json");
@@ -326,6 +357,7 @@ describe("s3 adapter", () => {
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     s3Mock.on(HeadObjectCommand).resolves({});
     await expect(files.exists("a.txt")).resolves.toBe(true);
 
@@ -343,6 +375,7 @@ describe("s3 adapter", () => {
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     // What the SDK throws for a HEAD 404: there is no XML body, so it names
     // the error NotFound and sets the placeholder message "UnknownError".
     s3Mock.on(HeadObjectCommand).rejects(
@@ -358,9 +391,11 @@ describe("s3 adapter", () => {
       })
     );
     const headError = await files.head("missing.txt").catch((error) => error);
+
     const downloadError = await files
       .download("missing.txt")
       .catch((error) => error);
+
     expect(headError).toBeInstanceOf(FilesError);
     expect(headError.code).toBe("NotFound");
     expect(headError.message).toBe("The specified key does not exist.");
@@ -393,9 +428,11 @@ describe("s3 adapter", () => {
 
   test("delete sends DeleteObjectCommand", async () => {
     s3Mock.on(DeleteObjectCommand).resolves({});
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     await files.delete("a.txt");
     const calls = s3Mock.commandCalls(DeleteObjectCommand);
     expect(calls).toHaveLength(1);
@@ -409,6 +446,7 @@ describe("s3 adapter", () => {
       Deleted: [{ Key: "a.txt" }, { Key: "c.txt" }],
       Errors: [{ Code: "AccessDenied", Key: "b.txt", Message: "denied" }],
     });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
@@ -438,6 +476,7 @@ describe("s3 adapter", () => {
           name: "AccessDenied",
         })
       );
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
@@ -481,6 +520,7 @@ describe("s3 adapter", () => {
       .on(DeleteObjectsCommand)
       .resolvesOnce({ Deleted: keys.slice(0, 1000).map((Key) => ({ Key })) })
       .resolvesOnce({ Deleted: keys.slice(1000).map((Key) => ({ Key })) });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
@@ -504,10 +544,12 @@ describe("s3 adapter", () => {
     await adapter.deleteMany?.(["a.txt"]);
 
     const calls = s3Mock.commandCalls(DeleteObjectsCommand);
+
     const sendOptions = calls.map(
       (call) =>
         (call.args as [DeleteObjectsCommand, { abortSignal?: AbortSignal }?])[1]
     );
+
     expect(sendOptions).toEqual([
       { abortSignal: controller.signal },
       undefined,
@@ -516,9 +558,11 @@ describe("s3 adapter", () => {
 
   test("copy sends CopyObjectCommand with encoded source", async () => {
     s3Mock.on(CopyObjectCommand).resolves({});
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     await files.copy("foo bar.txt", "to.txt");
     const calls = s3Mock.commandCalls(CopyObjectCommand);
     expect(calls).toHaveLength(1);
@@ -541,6 +585,7 @@ describe("s3 adapter", () => {
       endpoint: "https://storage.example.test",
       region: "us-east-1",
     });
+
     expect(compatible.conditional).toBeUndefined();
     expect(s3Mock.calls()).toHaveLength(0);
   });
@@ -550,8 +595,10 @@ describe("s3 adapter", () => {
       base: process.env.AWS_ENDPOINT_URL,
       s3: process.env.AWS_ENDPOINT_URL_S3,
     };
+
     delete process.env.AWS_ENDPOINT_URL;
     delete process.env.AWS_ENDPOINT_URL_S3;
+
     try {
       // S3Client honors these on its own, so an env-redirected client is an
       // S3-compatible service as far as conditional-header support goes.
@@ -578,10 +625,12 @@ describe("s3 adapter", () => {
           region: "us-east-1",
         }).conditional
       ).toBeDefined();
+
       // And an explicit opt-out disables them on a canonical bucket.
       const optedOut = new Files({
         adapter: s3({ bucket: "b", conditional: false, region: "us-east-1" }),
       });
+
       expect(optedOut.capabilities.conditional.create).toBe(false);
     } finally {
       if (saved.base === undefined) {
@@ -589,12 +638,14 @@ describe("s3 adapter", () => {
       } else {
         process.env.AWS_ENDPOINT_URL = saved.base;
       }
+
       if (saved.s3 === undefined) {
         delete process.env.AWS_ENDPOINT_URL_S3;
       } else {
         process.env.AWS_ENDPOINT_URL_S3 = saved.s3;
       }
     }
+
     expect(s3Mock.calls()).toHaveLength(0);
   });
 
@@ -657,6 +708,7 @@ describe("s3 adapter", () => {
         })
       )
       .resolvesOnce({ ETag: '"created-etag"' });
+
     const files = new Files({
       adapter: s3({ bucket: "b", region: "us-east-1" }),
       prefix: "tenant/workspace",
@@ -674,6 +726,7 @@ describe("s3 adapter", () => {
       exactRead: true,
       replace: true,
     });
+
     const result = await files.upload("record.txt", "body", {
       condition: { type: "create" },
       retries: { backoff: () => 0, max: 1 },
@@ -682,19 +735,23 @@ describe("s3 adapter", () => {
     expect(result.etag).toBe("created-etag");
     const calls = s3Mock.commandCalls(PutObjectCommand);
     expect(calls).toHaveLength(2);
+
     for (const call of calls) {
       const [{ input }] = call.args;
       expect(input.Key).toBe("tenant/workspace/record.txt");
       expect(input.IfNoneMatch).toBe("*");
     }
+
     expect(s3Mock.commandCalls(HeadObjectCommand)).toHaveLength(0);
   });
 
   test("conditional create uses one PutObject with If-None-Match and preserves upload options", async () => {
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"created-etag"' });
+
     const conditional = requireNativeConditional(
       s3({ bucket: "test-bucket", region: "us-east-1" })
     );
+
     const { signal } = new AbortController();
     const progress: { loaded: number; total?: number }[] = [];
 
@@ -718,10 +775,12 @@ describe("s3 adapter", () => {
     ]);
     const calls = s3Mock.commandCalls(PutObjectCommand);
     expect(calls).toHaveLength(1);
+
     const [{ input }, sendOptions] = firstCall(calls).args as [
       PutObjectCommand,
       { abortSignal?: AbortSignal }?,
     ];
+
     expect(input).toMatchObject({
       Bucket: "test-bucket",
       CacheControl: "private, max-age=60",
@@ -738,6 +797,7 @@ describe("s3 adapter", () => {
 
   test("conditional replace quotes one canonical ETag and returns the new bare ETag", async () => {
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"new-etag"' });
+
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
@@ -760,6 +820,7 @@ describe("s3 adapter", () => {
 
   test("conditional writes accept an unquoted response ETag from a compatible endpoint", async () => {
     s3Mock.on(PutObjectCommand).resolves({ ETag: "bare-etag" });
+
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
@@ -777,9 +838,11 @@ describe("s3 adapter", () => {
       ETag: '"exact-etag"',
       Metadata: { protected: "true" },
     });
+
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
+
     const { signal } = new AbortController();
 
     const got = await conditional.exactRead("record.txt", "exact-etag", {
@@ -792,10 +855,12 @@ describe("s3 adapter", () => {
     expect(got.metadata).toEqual({ protected: "true" });
     const calls = s3Mock.commandCalls(GetObjectCommand);
     expect(calls).toHaveLength(1);
+
     const [{ input }, sendOptions] = firstCall(calls).args as [
       GetObjectCommand,
       { abortSignal?: AbortSignal }?,
     ];
+
     expect(input).toMatchObject({
       Bucket: "b",
       IfMatch: '"exact-etag"',
@@ -811,6 +876,7 @@ describe("s3 adapter", () => {
       Body: streamBody("body") as unknown as undefined,
       ContentLength: 4,
     });
+
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
@@ -825,6 +891,7 @@ describe("s3 adapter", () => {
       ContentLength: 0,
       ETag: '"exact-etag"',
     });
+
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
@@ -844,6 +911,7 @@ describe("s3 adapter", () => {
       ContentLength: 4,
       ETag: '"different-etag"',
     });
+
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
@@ -857,19 +925,23 @@ describe("s3 adapter", () => {
 
   test("conditional delete uses one DeleteObject with If-Match and signal", async () => {
     s3Mock.on(DeleteObjectCommand).resolves({});
+
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
+
     const { signal } = new AbortController();
 
     await conditional.delete("record.txt", "delete-etag", { signal });
 
     const calls = s3Mock.commandCalls(DeleteObjectCommand);
     expect(calls).toHaveLength(1);
+
     const [{ input }, sendOptions] = firstCall(calls).args as [
       DeleteObjectCommand,
       { abortSignal?: AbortSignal }?,
     ];
+
     expect(input).toMatchObject({
       Bucket: "b",
       IfMatch: '"delete-etag"',
@@ -881,9 +953,11 @@ describe("s3 adapter", () => {
 
   test("conditional copy enforces source and destination predicates in the same command", async () => {
     s3Mock.on(CopyObjectCommand).resolves({});
+
     const conditional = requireNativeConditional(
       s3({ bucket: "test-bucket", region: "us-east-1" })
     );
+
     const { signal } = new AbortController();
 
     await conditional.copy.run(
@@ -902,10 +976,12 @@ describe("s3 adapter", () => {
 
     const calls = s3Mock.commandCalls(CopyObjectCommand);
     expect(calls).toHaveLength(2);
+
     const [createCommand, createSendOptions] = firstCall(calls).args as [
       CopyObjectCommand,
       { abortSignal?: AbortSignal }?,
     ];
+
     const { input: createInput } = createCommand;
     expect(createInput).toMatchObject({
       Bucket: "test-bucket",
@@ -921,6 +997,7 @@ describe("s3 adapter", () => {
       CopyObjectCommand,
       { abortSignal?: AbortSignal }?,
     ];
+
     const { input: replaceInput } = replaceCommand;
     expect(replaceInput).toMatchObject({
       CopySourceIfMatch: '"source-etag-2"',
@@ -937,6 +1014,7 @@ describe("s3 adapter", () => {
     s3Mock
       .on(CopyObjectCommand)
       .rejects(Object.assign(new Error("denied"), { name: "AccessDenied" }));
+
     const conditional = requireNativeConditional(
       s3({ bucket: "test-bucket", region: "us-east-1" })
     );
@@ -958,12 +1036,15 @@ describe("s3 adapter", () => {
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
+
     const multipart = {
       multipart: true,
     } as unknown as AdapterUploadOptions;
+
     const controlled = {
       control: new UploadControl(),
     } as unknown as AdapterUploadOptions;
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array([1]));
@@ -1009,6 +1090,7 @@ describe("s3 adapter", () => {
 
   test("conditional create and replace fail permanently when S3 omits the committed ETag", async () => {
     s3Mock.on(PutObjectCommand).resolves({});
+
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
@@ -1028,6 +1110,7 @@ describe("s3 adapter", () => {
       .on(PutObjectCommand)
       .resolvesOnce({ ETag: '"bad,etag"' })
       .resolvesOnce({ ETag: '"good-etag"' });
+
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
@@ -1048,6 +1131,7 @@ describe("s3 adapter", () => {
   test("operation signals are forwarded to the AWS client", async () => {
     const { signal } = new AbortController();
     s3Mock.on(HeadObjectCommand).resolves({});
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
@@ -1055,10 +1139,12 @@ describe("s3 adapter", () => {
     await files.head("a.txt", { signal });
 
     const call = firstCall(s3Mock.commandCalls(HeadObjectCommand));
+
     const [, options] = call.args as [
       HeadObjectCommand,
       { abortSignal?: AbortSignal }?,
     ];
+
     expect(options).toEqual({ abortSignal: signal });
   });
 
@@ -1071,9 +1157,11 @@ describe("s3 adapter", () => {
       IsTruncated: true,
       NextContinuationToken: "next",
     });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     const out = await files.list({ limit: 10, prefix: "a/" });
     expect(out.items.map((i) => i.key)).toEqual(["a/1.txt", "a/2.txt"]);
     expect(out.cursor).toBe("next");
@@ -1092,9 +1180,11 @@ describe("s3 adapter", () => {
       ],
       IsTruncated: false,
     });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     const out = await files.list({ prefix: "a/" });
     expect(out.items.map((i) => i.contentType)).toEqual([
       "text/csv; charset=utf-8",
@@ -1112,9 +1202,11 @@ describe("s3 adapter", () => {
       ],
       IsTruncated: false,
     });
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     const out = await files.list({ delimiter: "/", prefix: "a/" });
     expect(out.items.map((i) => i.key)).toEqual(["a/1.txt"]);
     expect(out.prefixes).toEqual(["a/b/", "a/c/"]);
@@ -1129,6 +1221,7 @@ describe("s3 adapter", () => {
       credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
       region: "us-east-1",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -1142,6 +1235,7 @@ describe("s3 adapter", () => {
       credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
       region: "us-east-1",
     });
+
     const url = await adapter.url("a.txt", { expiresIn: 120 });
     expect(url).toContain("X-Amz-Expires=120");
   });
@@ -1153,6 +1247,7 @@ describe("s3 adapter", () => {
       defaultUrlExpiresIn: 300,
       region: "us-east-1",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Expires=300");
   });
@@ -1164,6 +1259,7 @@ describe("s3 adapter", () => {
       publicBaseUrl: "https://cdn.example.com",
       region: "us-east-1",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toBe("https://cdn.example.com/a.txt");
     // No signature querystring when we route around signing.
@@ -1177,6 +1273,7 @@ describe("s3 adapter", () => {
       publicBaseUrl: "https://cdn.example.com/",
       region: "us-east-1",
     });
+
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
   });
 
@@ -1187,6 +1284,7 @@ describe("s3 adapter", () => {
       publicBaseUrl: "https://cdn.example.com",
       region: "us-east-1",
     });
+
     const url = await adapter.url("foo bar?baz#qux/a&b");
     expect(url).toBe("https://cdn.example.com/foo%20bar%3Fbaz%23qux/a%26b");
   });
@@ -1198,9 +1296,11 @@ describe("s3 adapter", () => {
         name: "NoSuchKey",
       })
     );
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     try {
       await files.download("missing");
       throw new Error("should have thrown");
@@ -1217,9 +1317,11 @@ describe("s3 adapter", () => {
         name: "AccessDenied",
       })
     );
+
     const files = new Files({
       adapter: s3({ bucket: "test-bucket", region: "us-east-1" }),
     });
+
     try {
       await files.download("a.txt");
       throw new Error("should have thrown");
@@ -1273,12 +1375,14 @@ describe("s3 adapter", () => {
       LastModified: new Date(1_700_000_000_000),
     });
     const adapter = s3({ bucket: "b", region: "us-east-1" });
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new Uint8Array([1, 2]));
         c.close();
       },
     });
+
     const result = await adapter.upload("k", stream);
     // Unknown-length streams can't be sent in a single PutObject, so they
     // auto-route to lib-storage's Upload, which streams the body part-by-part.
@@ -1293,12 +1397,14 @@ describe("s3 adapter", () => {
     s3Mock.on(PutObjectCommand).resolves({});
     s3Mock.on(HeadObjectCommand).rejects(new Error("transient"));
     const adapter = s3({ bucket: "b", region: "us-east-1" });
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new Uint8Array([1, 2]));
         c.close();
       },
     });
+
     const result = await adapter.upload("k", stream);
     expect(result.size).toBe(0);
     expect(result.lastModified).toBeUndefined();
@@ -1314,16 +1420,20 @@ describe("s3 adapter", () => {
     const got = await adapter.download("a.txt", { as: "stream" });
     const reader = got.stream().getReader();
     const chunks: Uint8Array[] = [];
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
       const { value, done } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         chunks.push(value);
       }
     }
+
     const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
     expect(total).toBe(8);
   });
@@ -1372,10 +1482,12 @@ describe("s3 adapter", () => {
       credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
       region: "us-east-1",
     });
+
     const url = await adapter.url("k.txt", {
       expiresIn: 60,
       responseContentDisposition: "attachment",
     });
+
     // S3 surfaces the override as `response-content-disposition` in the
     // querystring — without this the browser would render uploaded HTML
     // inline at the bucket's domain.
@@ -1390,14 +1502,17 @@ describe("s3 adapter", () => {
       publicBaseUrl: "https://cdn.example.com",
       region: "us-east-1",
     });
+
     // Without the override, publicBaseUrl wins.
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
+
     // With the override, signing wins because permanent CDN URLs can't
     // carry a Content-Disposition override — silently dropping it would
     // be a security regression.
     const signed = await adapter.url("a.txt", {
       responseContentDisposition: "attachment",
     });
+
     expect(signed).toContain("X-Amz-Signature=");
     expect(signed).toContain("response-content-disposition=attachment");
     expect(signed).not.toContain("cdn.example.com");
@@ -1410,9 +1525,11 @@ describe("s3 adapter", () => {
       publicBaseUrl: "https://cdn.example.com",
       region: "us-east-1",
     });
+
     const signed = new URL(
       await adapter.url("a.pdf", { responseContentType: "application/pdf" })
     );
+
     expect(signed.searchParams.get("response-content-type")).toBe(
       "application/pdf"
     );
@@ -1430,6 +1547,7 @@ describe("s3 adapter", () => {
         region: "us-east-1",
       }),
     });
+
     // Without expiresIn, publicBaseUrl wins.
     expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     // With it, the caller asked for a link that expires — a permanent CDN
@@ -1446,11 +1564,14 @@ describe("s3 adapter", () => {
       credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
       region: "us-east-1",
     });
+
     const out = await adapter.signedUploadUrl("k.txt", {
       contentType: "text/plain",
       expiresIn: 60,
     });
+
     expect(out.method).toBe("PUT");
+
     if (out.method === "PUT") {
       expect(out.url).toContain("X-Amz-Signature=");
       expect(out.headers).toEqual({ "Content-Type": "text/plain" });
@@ -1463,10 +1584,12 @@ describe("s3 adapter", () => {
       credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
       region: "us-east-1",
     });
+
     const typed = await adapter.signedUploadUrl("k.txt", {
       contentType: "image/png",
       expiresIn: 60,
     });
+
     // The presigner marks content-type unsignable by default, which would
     // leave the returned header advisory; it must be in the signed set.
     expect(
@@ -1486,12 +1609,15 @@ describe("s3 adapter", () => {
       credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
       region: "us-east-1",
     });
+
     const out = await adapter.signedUploadUrl("k.txt", {
       contentType: "image/png",
       expiresIn: 60,
       maxSize: 1024,
     });
+
     expect(out.method).toBe("POST");
+
     if (out.method === "POST") {
       expect(typeof out.url).toBe("string");
       expect(out.fields).toBeDefined();
@@ -1505,19 +1631,24 @@ describe("s3 adapter", () => {
       credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
       region: "us-east-1",
     });
+
     const out = await adapter.signedUploadUrl("k.txt", {
       expiresIn: 60,
       maxSize: 1024,
     });
+
     expect(out.method).toBe("POST");
+
     if (out.method === "POST") {
       const policyJson = JSON.parse(
         Buffer.from(out.fields.Policy ?? "", "base64").toString("utf-8")
       );
+
       const range = (policyJson.conditions as unknown[]).find(
         (c): c is [string, number, number] =>
           Array.isArray(c) && c[0] === "content-length-range"
       );
+
       expect(range).toEqual(["content-length-range", 1, 1024]);
     }
   });
@@ -1528,19 +1659,23 @@ describe("s3 adapter", () => {
       credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
       region: "us-east-1",
     });
+
     const out = await adapter.signedUploadUrl("k.txt", {
       expiresIn: 60,
       maxSize: 1024,
       minSize: 0,
     });
+
     if (out.method === "POST") {
       const policyJson = JSON.parse(
         Buffer.from(out.fields.Policy ?? "", "base64").toString("utf-8")
       );
+
       const range = (policyJson.conditions as unknown[]).find(
         (c): c is [string, number, number] =>
           Array.isArray(c) && c[0] === "content-length-range"
       );
+
       expect(range).toEqual(["content-length-range", 0, 1024]);
     }
   });
@@ -1553,6 +1688,7 @@ describe("s3 adapter", () => {
       })
     );
     const adapter = s3({ bucket: "b", region: "us-east-1" });
+
     try {
       await adapter.delete("k");
       throw new Error("should have thrown");
@@ -1582,6 +1718,7 @@ describe("s3 adapter", () => {
       })
     );
     const adapter = s3({ bucket: "b", region: "us-east-1" });
+
     try {
       await adapter.upload("k", "x");
       throw new Error("should have thrown");
@@ -1599,6 +1736,7 @@ describe("s3 adapter", () => {
       })
     );
     const adapter = s3({ bucket: "b", region: "us-east-1" });
+
     try {
       await adapter.copy("a", "b");
       throw new Error("should have thrown");
@@ -1615,6 +1753,7 @@ describe("s3 adapter", () => {
       })
     );
     const adapter = s3({ bucket: "b", region: "us-east-1" });
+
     try {
       await adapter.head("missing");
       throw new Error("should have thrown");
@@ -1630,6 +1769,7 @@ describe("s3 adapter", () => {
       })
     );
     const adapter = s3({ bucket: "b", region: "us-east-1" });
+
     try {
       await adapter.list();
       throw new Error("should have thrown");
@@ -1668,6 +1808,7 @@ describe("s3 adapter", () => {
       credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
       region: "us-east-1",
     });
+
     failPresigner(adapter);
     await expect(adapter.url("k.txt")).rejects.toMatchObject({
       code: "Provider",
@@ -1681,6 +1822,7 @@ describe("s3 adapter", () => {
       credentials: { accessKeyId: "AKID", secretAccessKey: "SECRET" },
       region: "us-east-1",
     });
+
     failPresigner(adapter);
     await expect(
       adapter.signedUploadUrl("k.txt", { expiresIn: 60 })
@@ -1694,11 +1836,14 @@ describe("s3 adapter", () => {
       defaultProviderMessage: "Wasabi error",
       region: "us-east-1",
     });
+
     const eightDays = 8 * 24 * 60 * 60;
-    const urlError = await adapter.url("k.txt", { expiresIn: eightDays }).then(
-      () => null,
-      (error: unknown) => error
-    );
+
+    const urlError = await adapter
+      .url("k.txt", { expiresIn: eightDays })
+      .then(() => null)
+      .catch((error: unknown) => error);
+
     expect(urlError).toBeInstanceOf(FilesError);
     expect((urlError as FilesError).code).toBe("Invalid");
     expect((urlError as FilesError).permanent).toBe(true);
@@ -1712,6 +1857,7 @@ describe("s3 adapter", () => {
     expect(await adapter.url("k.txt", { expiresIn: 604_800 })).toContain(
       "X-Amz-Expires=604800"
     );
+
     // An explicit expiresIn signs even with a publicBaseUrl, so the cap
     // applies there too.
     const pub = s3({
@@ -1720,6 +1866,7 @@ describe("s3 adapter", () => {
       publicBaseUrl: "https://cdn.example.com",
       region: "us-east-1",
     });
+
     await expect(
       pub.url("k.txt", { expiresIn: eightDays })
     ).rejects.toMatchObject({ code: "Invalid" });
@@ -1730,8 +1877,10 @@ describe("s3 adapter", () => {
       req: process.env.AWS_REQUEST_CHECKSUM_CALCULATION,
       res: process.env.AWS_RESPONSE_CHECKSUM_VALIDATION,
     };
+
     delete process.env.AWS_REQUEST_CHECKSUM_CALCULATION;
     delete process.env.AWS_RESPONSE_CHECKSUM_VALIDATION;
+
     try {
       // S3-compatible services (B2 and others) reject the
       // x-amz-checksum-crc32 header newer SDKs send on every PutObject.
@@ -1740,6 +1889,7 @@ describe("s3 adapter", () => {
         endpoint: "https://s3.us-west-004.backblazeb2.com",
         region: "us-west-004",
       }).raw.config;
+
       expect(await compatible.requestChecksumCalculation()).toBe(
         "WHEN_REQUIRED"
       );
@@ -1752,11 +1902,13 @@ describe("s3 adapter", () => {
       // The standard env vars still override the endpoint default.
       process.env.AWS_REQUEST_CHECKSUM_CALCULATION = "WHEN_SUPPORTED";
       process.env.AWS_RESPONSE_CHECKSUM_VALIDATION = "WHEN_SUPPORTED";
+
       const overridden = s3({
         bucket: "b",
         endpoint: "https://s3.us-west-004.backblazeb2.com",
         region: "us-west-004",
       }).raw.config;
+
       expect(await overridden.requestChecksumCalculation()).toBe(
         "WHEN_SUPPORTED"
       );
@@ -1782,6 +1934,7 @@ describe("s3 adapter", () => {
     const files = new Files({
       adapter: s3({ bucket: "b", region: "us-east-1" }),
     });
+
     expect(files.capabilities).toMatchObject({
       cacheControl: true,
       delimiter: "any",
@@ -1802,6 +1955,7 @@ describe("s3 adapter", () => {
         region: "us-east-1",
       }),
     });
+
     expect(pub.capabilities.publicUrl).toBe(true);
     // A public instance can still sign, so expiring URLs stay available.
     expect(pub.capabilities.signedUrl.supported).toBe(true);
@@ -1811,6 +1965,7 @@ describe("s3 adapter", () => {
     const files = new Files({
       adapter: s3({ bucket: "b", region: "us-east-1" }),
     });
+
     expect(files.capabilities.signedUrl).toEqual({
       contentType: true,
       disposition: true,
@@ -1824,6 +1979,7 @@ describe("s3 adapter", () => {
     const files = new Files({
       adapter: s3({ bucket: "b", region: "us-east-1" }),
     });
+
     expect(files.capabilities.signedUpload).toEqual({
       contentType: true,
       maxExpiresIn: 604_800,
@@ -1837,19 +1993,23 @@ describe("s3 adapter", () => {
     const oldDefault = process.env.AWS_DEFAULT_REGION;
     delete process.env.AWS_REGION;
     delete process.env.AWS_DEFAULT_REGION;
+
     try {
       expect(() => s3({ bucket: "x" })).toThrow(/region/u);
       let thrown: unknown;
+
       try {
         s3({ bucket: "x" });
       } catch (error) {
         thrown = error;
       }
+
       expect(thrown).toMatchObject({ code: "Invalid", permanent: true });
     } finally {
       if (oldRegion) {
         process.env.AWS_REGION = oldRegion;
       }
+
       if (oldDefault) {
         process.env.AWS_DEFAULT_REGION = oldDefault;
       }
@@ -1867,9 +2027,11 @@ describe("s3 adapter", () => {
   test("deleteMany with stopOnError returns all keys when every delete succeeds", async () => {
     s3Mock.on(DeleteObjectCommand).resolves({});
     const adapter = s3({ bucket: "b", region: "us-east-1" });
+
     const result = await adapter.deleteMany?.(["a.txt", "b.txt", "c.txt"], {
       stopOnError: true,
     });
+
     expect(result?.results).toEqual(["a.txt", "b.txt", "c.txt"]);
     expect(result?.errors).toBeUndefined();
     // stopOnError takes the per-key path, never the bulk DeleteObjects.
@@ -1899,12 +2061,14 @@ describe("s3 adapter", () => {
 
   test("mapS3Error 2-arg form returns the same FilesError instance when given one", () => {
     const original = new FilesError("NotFound", "gone");
+
     const mapped = mapS3Error(original, {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "R2 error",
       Unauthorized: "Unauthorized",
     });
+
     expect(mapped).toBe(original);
   });
 
@@ -1921,6 +2085,7 @@ describe("s3 adapter", () => {
         Unauthorized: "Unauthorized",
       }
     );
+
     // Code is re-derived from the SDK error (403/AccessDenied -> Unauthorized).
     expect(mapped.code).toBe("Unauthorized");
     // The original message wins over the per-code fallback table.
@@ -1937,6 +2102,7 @@ describe("s3 adapter", () => {
         Unauthorized: "Unauthorized",
       }
     );
+
     expect(mapped.code).toBe("Provider");
     expect(mapped.message).toBe("R2 error");
   });
@@ -1946,6 +2112,7 @@ describe("s3 adapter", () => {
       $metadata: { httpStatusCode: 404 },
       name: "NotFound",
     });
+
     expect(mapS3Error(headMiss).message).toBe(
       "The specified key does not exist."
     );
@@ -1995,9 +2162,11 @@ describe("s3 adapter", () => {
     const adapter = s3({ bucket: "b", region: "us-east-1" });
     await adapter.upload("big.bin", "hello", { multipart: true, signal });
     const client = FakeUpload.lastOptions?.client;
+
     if (!client) {
       throw new Error("expected the Upload to be given a client");
     }
+
     const target = { Bucket: "b", Key: "big.bin" };
     await client.send(new PutObjectCommand({ ...target, Body: "hello" }));
     await client.send(
@@ -2064,6 +2233,7 @@ describe("s3 adapter", () => {
       new Error("Cannot find package '@aws-sdk/lib-storage'"),
       { code: "ERR_MODULE_NOT_FOUND" }
     );
+
     await expect(
       loadLibStorage(() => Promise.reject(missing))
     ).rejects.toMatchObject({
@@ -2114,6 +2284,7 @@ describe("s3 resumable uploads", () => {
     mockSession();
     const files = new Files({ adapter: adapter() });
     const control = new UploadControl();
+
     const result = await files.upload(
       "big.bin",
       new Uint8Array(FIVE_MIB + 10),
@@ -2122,40 +2293,50 @@ describe("s3 resumable uploads", () => {
         multipart: { partSize: FIVE_MIB },
       }
     );
+
     expect(result.size).toBe(FIVE_MIB + 10);
     expect(result.etag).toBe("final");
     expect(control.status).toBe("completed");
     expect(s3Mock.commandCalls(CreateMultipartUploadCommand)).toHaveLength(1);
     expect(s3Mock.commandCalls(UploadPartCommand)).toHaveLength(2);
     const [complete] = s3Mock.commandCalls(CompleteMultipartUploadCommand);
+
     const completeInput = complete?.args[0]?.input as {
       MultipartUpload?: { Parts?: unknown[] };
     };
+
     expect(completeInput.MultipartUpload?.Parts).toHaveLength(2);
     expect(control.session?.provider).toBe("s3");
   });
 
+  const begin = async (total: number, partSize?: number) => {
+    const driver = adapter().resumableUpload?.("big.bin", {
+      ...(partSize !== undefined && { multipart: { partSize } }),
+    });
+
+    if (!driver) {
+      throw new Error("expected a resumable driver");
+    }
+
+    const session = await driver.begin({
+      contentType: "application/octet-stream",
+      total,
+    });
+
+    if (session.provider !== "s3") {
+      throw new Error("expected an s3 session");
+    }
+
+    // The token pins the same part size the runner slices by.
+    expect(session.partSize).toBe(driver.partSize);
+
+    return driver.partSize;
+  };
+
   test("begin() grows partSize so the body fits in S3's 10,000-part limit", async () => {
     s3Mock.on(CreateMultipartUploadCommand).resolves({ UploadId: "u1" });
     const GIB = 1024 * 1024 * 1024;
-    const begin = async (total: number, partSize?: number) => {
-      const driver = adapter().resumableUpload?.("big.bin", {
-        ...(partSize !== undefined && { multipart: { partSize } }),
-      });
-      if (!driver) {
-        throw new Error("expected a resumable driver");
-      }
-      const session = await driver.begin({
-        contentType: "application/octet-stream",
-        total,
-      });
-      if (session.provider !== "s3") {
-        throw new Error("expected an s3 session");
-      }
-      // The token pins the same part size the runner slices by.
-      expect(session.partSize).toBe(driver.partSize);
-      return driver.partSize;
-    };
+
     // Small bodies keep the 5 MiB default and an explicit larger partSize.
     expect(await begin(FIVE_MIB * 3)).toBe(FIVE_MIB);
     expect(await begin(FIVE_MIB * 3, 2 * FIVE_MIB)).toBe(2 * FIVE_MIB);
@@ -2176,6 +2357,7 @@ describe("s3 resumable uploads", () => {
     s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
     s3Mock.on(HeadObjectCommand).resolves({ ContentLength: FIVE_MIB + 10 });
     const files = new Files({ adapter: adapter() });
+
     const token: ResumableUploadSession = {
       bucket: "rb",
       key: "big.bin",
@@ -2183,11 +2365,13 @@ describe("s3 resumable uploads", () => {
       provider: "s3",
       uploadId: "u1",
     };
+
     const result = await files.upload(
       "big.bin",
       new Uint8Array(FIVE_MIB + 10),
       { control: UploadControl.from(token), multipart: { partSize: FIVE_MIB } }
     );
+
     expect(result.size).toBe(FIVE_MIB + 10);
     expect(s3Mock.commandCalls(CreateMultipartUploadCommand)).toHaveLength(0);
     expect(s3Mock.commandCalls(UploadPartCommand)).toHaveLength(1);
@@ -2208,6 +2392,7 @@ describe("s3 resumable uploads", () => {
     s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
     s3Mock.on(HeadObjectCommand).resolves({ ContentLength: FIVE_MIB + 10 });
     const files = new Files({ adapter: adapter() });
+
     const token: ResumableUploadSession = {
       bucket: "rb",
       key: "big.bin",
@@ -2215,12 +2400,14 @@ describe("s3 resumable uploads", () => {
       provider: "s3",
       uploadId: "u1",
     };
+
     // Both parts already present → no new UploadPart calls.
     const result = await files.upload(
       "big.bin",
       new Uint8Array(FIVE_MIB + 10),
       { control: UploadControl.from(token), multipart: { partSize: FIVE_MIB } }
     );
+
     expect(result.size).toBe(FIVE_MIB + 10);
     expect(s3Mock.commandCalls(UploadPartCommand)).toHaveLength(0);
     expect(s3Mock.commandCalls(ListPartsCommand)).toHaveLength(2);
@@ -2233,6 +2420,7 @@ describe("s3 resumable uploads", () => {
     const files = new Files({ adapter: adapter() });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("big.bin", new Uint8Array(FIVE_MIB + 10), {
       control,
       multipart: { concurrency: 1, partSize: FIVE_MIB },
@@ -2242,6 +2430,7 @@ describe("s3 resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(s3Mock.commandCalls(AbortMultipartUploadCommand)).toHaveLength(1);
@@ -2342,12 +2531,14 @@ describe("s3 resumable uploads", () => {
 
   test("resuming a token from another provider throws", async () => {
     const files = new Files({ adapter: adapter() });
+
     const token = {
       bucket: "rb",
       key: "big.bin",
       provider: "gcs",
       uri: "x",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("big.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toThrow(/Cannot resume a gcs/u);
@@ -2355,6 +2546,7 @@ describe("s3 resumable uploads", () => {
 
   test("resuming a token for a different key throws", async () => {
     const files = new Files({ adapter: adapter() });
+
     const token: ResumableUploadSession = {
       bucket: "rb",
       key: "other.bin",
@@ -2362,6 +2554,7 @@ describe("s3 resumable uploads", () => {
       provider: "s3",
       uploadId: "u1",
     };
+
     await expect(
       files.upload("big.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toThrow(/does not match/u);
@@ -2371,6 +2564,7 @@ describe("s3 resumable uploads", () => {
 const checksumParams = (url: string): string[] =>
   [...new URL(url).searchParams.keys()].filter((name) => {
     const lower = name.toLowerCase();
+
     return (
       lower.startsWith("x-amz-checksum-") ||
       lower === "x-amz-sdk-checksum-algorithm"
@@ -2394,7 +2588,9 @@ const withEnv = (
   const saved = Object.fromEntries(
     Object.keys(vars).map((name) => [name, process.env[name]])
   );
+
   assignEnv(vars);
+
   try {
     run();
   } finally {
@@ -2411,6 +2607,7 @@ describe("s3 presigned uploads", () => {
       credentials: creds,
       region: "us-east-1",
     });
+
     // The SDK default is WHEN_SUPPORTED on AWS, which would sign the empty
     // presign body's CRC32 (AAAAAA==) into the URL and fail every real PUT.
     for (const signOpts of [
@@ -2422,6 +2619,7 @@ describe("s3 presigned uploads", () => {
       expect(out.method).toBe("PUT");
       expect(checksumParams(out.url)).toEqual([]);
     }
+
     // Only the one presign command is touched: the shared client keeps the
     // SDK's checksum behavior for ordinary uploads.
     expect(
@@ -2434,6 +2632,7 @@ describe("s3 presigned uploads", () => {
   test("a presigned PUT drops the checksum even when the env opts back into WHEN_SUPPORTED", async () => {
     const saved = process.env.AWS_REQUEST_CHECKSUM_CALCULATION;
     process.env.AWS_REQUEST_CHECKSUM_CALCULATION = "WHEN_SUPPORTED";
+
     try {
       const adapter = s3({
         bucket: "b",
@@ -2441,6 +2640,7 @@ describe("s3 presigned uploads", () => {
         endpoint: "https://storage.example.test",
         region: "us-east-1",
       });
+
       const out = await adapter.signedUploadUrl("k.txt", { expiresIn: 60 });
       expect(checksumParams(out.url)).toEqual([]);
     } finally {
@@ -2459,28 +2659,32 @@ describe("s3 presigned uploads", () => {
       defaultProviderMessage: "Wasabi error",
       region: "us-east-1",
     });
+
     const rejection = await adapter
       .signedUploadUrl("k.txt", { expiresIn: 60, minSize: 10 })
-      .then(
-        () => null,
-        (error: unknown) => error
-      );
+      .then(() => null)
+      .catch((error: unknown) => error);
+
     expect(rejection).toBeInstanceOf(FilesError);
     expect((rejection as FilesError).code).toBe("Unsupported");
     expect((rejection as FilesError).message).toMatch(
       /^Wasabi error: `minSize` is enforced only by the presigned POST policy/u
     );
+
     const put = await adapter.signedUploadUrl("k.txt", {
       expiresIn: 60,
       minSize: 0,
     });
+
     expect(put.method).toBe("PUT");
+
     // With maxSize the floor rides on the POST policy as before.
     const post = await adapter.signedUploadUrl("k.txt", {
       expiresIn: 60,
       maxSize: 100,
       minSize: 10,
     });
+
     expect(post.method).toBe("POST");
   });
 
@@ -2490,20 +2694,22 @@ describe("s3 presigned uploads", () => {
       credentials: creds,
       region: "us-east-1",
     });
+
     const rejection = await adapter
       .signedUploadUrl("k.txt", { expiresIn: 30 * 86_400, maxSize: 100 })
-      .then(
-        () => null,
-        (error: unknown) => error
-      );
+      .then(() => null)
+      .catch((error: unknown) => error);
+
     expect(rejection).toBeInstanceOf(FilesError);
     expect((rejection as FilesError).code).toBe("Invalid");
     expect((rejection as FilesError).message).toMatch(/604800 seconds/u);
+
     // Exactly one week still signs.
     const post = await adapter.signedUploadUrl("k.txt", {
       expiresIn: 604_800,
       maxSize: 100,
     });
+
     expect(post.method).toBe("POST");
   });
 });
@@ -2521,6 +2727,7 @@ describe("s3 endpoint classification", () => {
           const files = new Files({
             adapter: s3({ bucket: "b", endpoint, region: "us-east-1" }),
           });
+
           expect(files.capabilities.events).toEqual({ format: "s3" });
           expect(files.capabilities.conditional.create).toBe(true);
         }
@@ -2565,22 +2772,23 @@ describe("s3 local refusals are Invalid, not retried Provider errors", () => {
       adapter: s3({ bucket: "b", region: "us-east-1" }),
       retries: 2,
     });
+
     // Latin-1 included: Node sends "é" as one byte while the SigV4 signer
     // hashes it as two (UTF-8), so S3 answers SignatureDoesNotMatch.
     for (const title of ["日本", "café"]) {
       // oxlint-disable-next-line no-await-in-loop -- one refusal per value, in order
       const rejection = await files
         .upload("k.txt", "hi", { metadata: { title } })
-        .then(
-          () => null,
-          (error: unknown) => error
-        );
+        .then(() => null)
+        .catch((error: unknown) => error);
+
       expect(rejection).toBeInstanceOf(FilesError);
       expect((rejection as FilesError).code).toBe("Invalid");
       expect((rejection as FilesError).message).toMatch(
         /metadata key "title" can't be sent as an HTTP header.*printable ASCII.*encodeURIComponent/u
       );
     }
+
     expect(s3Mock.calls()).toHaveLength(0);
     // Printable ASCII (and an encoded value) still goes out.
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"e"' });
@@ -2594,6 +2802,7 @@ describe("s3 local refusals are Invalid, not retried Provider errors", () => {
     // Straight to the adapter: the refusal is its own, before any request,
     // whatever `Files` checks first.
     const adapter = s3({ bucket: "b", region: "us-east-1" });
+
     for (const options of [
       { contentType: "text/plain\r\nx-evil: 1" },
       { contentType: "text/é" },
@@ -2601,10 +2810,11 @@ describe("s3 local refusals are Invalid, not retried Provider errors", () => {
       { cacheControl: "max-age=1\n" },
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- one refusal per option, in order
-      const error = await adapter.upload("k.txt", "hi", options).then(
-        () => null,
-        (error_: unknown) => error_
-      );
+      const error = await adapter
+        .upload("k.txt", "hi", options)
+        .then(() => null)
+        .catch((error_: unknown) => error_);
+
       expect(error).toMatchObject({
         code: "Invalid",
         message: expect.stringMatching(
@@ -2612,13 +2822,16 @@ describe("s3 local refusals are Invalid, not retried Provider errors", () => {
         ),
       });
     }
+
     const conditional = requireNativeConditional(adapter);
     await expect(
       conditional.create("k.txt", "hi", { contentType: "text/é" })
     ).rejects.toMatchObject({ code: "Invalid" });
+
     const driver = adapter.resumableUpload?.("big.bin", {
       cacheControl: "max-age=1\r\n",
     });
+
     await expect(
       driver?.begin({ contentType: "application/octet-stream", total: 10 })
     ).rejects.toMatchObject({ code: "Invalid" });
@@ -2655,9 +2868,11 @@ describe("s3 local refusals are Invalid, not retried Provider errors", () => {
     await expect(
       conditional.create("k.txt", "hi", { metadata: { title: "日本" } })
     ).rejects.toMatchObject({ code: "Invalid" });
+
     const driver = adapter.resumableUpload?.("big.bin", {
       metadata: { title: "日本" },
     });
+
     await expect(
       driver?.begin({ contentType: "application/octet-stream", total: 10 })
     ).rejects.toMatchObject({ code: "Invalid" });
@@ -2666,9 +2881,11 @@ describe("s3 local refusals are Invalid, not retried Provider errors", () => {
 
   test("driving a resumable driver before begin() or adopt() is Invalid", async () => {
     const driver = rbAdapter().resumableUpload?.("big.bin", {});
+
     if (!driver || driver.mode !== "parts") {
       throw new Error("expected a parts-mode resumable driver");
     }
+
     await expect(driver.probe()).rejects.toMatchObject({
       code: "Invalid",
       message: expect.stringMatching(/has no session/u),
@@ -2683,9 +2900,11 @@ describe("s3 local refusals are Invalid, not retried Provider errors", () => {
 
   test("begin() carries cacheControl onto CreateMultipartUpload", async () => {
     s3Mock.on(CreateMultipartUploadCommand).resolves({ UploadId: "u1" });
+
     const driver = rbAdapter().resumableUpload?.("big.bin", {
       cacheControl: "max-age=60",
     });
+
     await driver?.begin({ contentType: "video/mp4", total: 10 });
     const [create] = s3Mock.commandCalls(CreateMultipartUploadCommand);
     expect(create?.args[0].input).toMatchObject({
@@ -2726,6 +2945,7 @@ describe("s3 multipart part sizing", () => {
     const files = new Files({
       adapter: s3({ bucket: "b", region: "us-east-1" }),
     });
+
     await files.upload("k.bin", new Uint8Array(3 * MIB), {
       multipart: { partSize: MIB },
     });
@@ -2779,11 +2999,13 @@ describe("s3 resumable complete() after the object committed", () => {
     s3Mock.on(HeadObjectCommand).rejects(headDenied());
     const files = new Files({ adapter: rbAdapter() });
     const control = new UploadControl();
+
     const result = await files.upload(
       "big.bin",
       new Blob([new Uint8Array(FIVE_MIB + 10)], { type: "video/webm" }),
       { control, multipart: { partSize: FIVE_MIB } }
     );
+
     expect(result).toMatchObject({
       contentType: "video/webm",
       etag: "final",
@@ -2798,9 +3020,11 @@ describe("s3 resumable complete() after the object committed", () => {
     s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
     s3Mock.on(HeadObjectCommand).rejects(headDenied());
     const driver = rbAdapter().resumableUpload?.("clip.mp4", {});
+
     if (!driver || driver.mode !== "parts") {
       throw new Error("expected a parts-mode resumable driver");
     }
+
     driver.adopt({
       bucket: "rb",
       key: "clip.mp4",
@@ -2864,10 +3088,12 @@ describe("s3 error classification", () => {
           name,
         })
       );
+
       const files = new Files({
         adapter: s3({ bucket: "b", region: "us-east-1" }),
         retries: 3,
       });
+
       // oxlint-disable-next-line no-await-in-loop -- one code at a time
       await expect(files.list()).rejects.toMatchObject({
         code: "Unauthorized",
@@ -2883,10 +3109,12 @@ describe("s3 error classification", () => {
         name: "InvalidRange",
       })
     );
+
     const files = new Files({
       adapter: s3({ bucket: "b", region: "us-east-1" }),
       retries: 3,
     });
+
     await expect(
       files.download("small.txt", { range: { start: 10 } })
     ).rejects.toMatchObject({
@@ -2916,6 +3144,7 @@ describe("s3 presigned URL lifetimes", () => {
   test("a zero, negative, fractional, or NaN expiresIn is refused, per call or as the default", async () => {
     const credentials = { accessKeyId: "AKID", secretAccessKey: "SECRET" };
     const adapter = s3({ bucket: "b", credentials, region: "us-east-1" });
+
     for (const expiresIn of [0, -5, 1.5, Number.NaN]) {
       const invalid = {
         code: "Invalid",
@@ -2923,6 +3152,7 @@ describe("s3 presigned URL lifetimes", () => {
           /^S3 error: a presigned URL's expiry must be a whole number of seconds, at least 1/u
         ),
       };
+
       // oxlint-disable-next-line no-await-in-loop -- one value at a time
       await expect(adapter.url("k.txt", { expiresIn })).rejects.toMatchObject(
         invalid
@@ -2941,6 +3171,7 @@ describe("s3 presigned URL lifetimes", () => {
         adapter.signedUploadUrl("k.txt", { expiresIn })
       ).rejects.toMatchObject(invalid);
     }
+
     expect(await adapter.url("k.txt", { expiresIn: 1 })).toContain(
       "X-Amz-Expires=1&"
     );
@@ -2950,6 +3181,7 @@ describe("s3 presigned URL lifetimes", () => {
 describe("s3 copies over CopyObject's 5 GiB ceiling", () => {
   const GIB = 1024 * 1024 * 1024;
   const PART = 512 * 1024 * 1024;
+
   const source = {
     CacheControl: "max-age=60",
     ContentDisposition: 'attachment; filename="v.mp4"',
@@ -2961,6 +3193,7 @@ describe("s3 copies over CopyObject's 5 GiB ceiling", () => {
     Expires: new Date(0),
     Metadata: { owner: "ana" },
   };
+
   const mockMultipartCopy = () => {
     s3Mock.on(CopyObjectCommand).rejects(copySourceTooLarge());
     s3Mock.on(HeadObjectCommand).resolves(source);
@@ -2976,9 +3209,11 @@ describe("s3 copies over CopyObject's 5 GiB ceiling", () => {
 
   test("copy() falls back to a server-side multipart copy that carries the source's headers", async () => {
     mockMultipartCopy();
+
     const files = new Files({
       adapter: s3({ bucket: "b", region: "us-east-1" }),
     });
+
     await files.copy("big video.mp4", "copy.mp4");
 
     const [create] = s3Mock.commandCalls(CreateMultipartUploadCommand);
@@ -2993,9 +3228,11 @@ describe("s3 copies over CopyObject's 5 GiB ceiling", () => {
       Key: "copy.mp4",
       Metadata: { owner: "ana" },
     });
+
     const parts = s3Mock
       .commandCalls(UploadPartCopyCommand)
       .map((call) => call.args[0].input);
+
     // 6 GiB + 1 byte in 512 MiB parts: 12 full parts and a 1-byte tail.
     expect(parts).toHaveLength(13);
     expect(parts[0]).toEqual({
@@ -3020,12 +3257,14 @@ describe("s3 copies over CopyObject's 5 GiB ceiling", () => {
   test("an S3-compatible endpoint copies without the ETag pin, and a bare source sends no headers", async () => {
     mockMultipartCopy();
     s3Mock.on(HeadObjectCommand).resolves({ ContentLength: 5 * GIB + 1 });
+
     const adapter = s3({
       bucket: "b",
       endpoint: "https://storage.example.test",
       forcePathStyle: true,
       region: "us-east-1",
     });
+
     await adapter.copy("a", "b");
     expect(
       s3Mock.commandCalls(CreateMultipartUploadCommand)[0]?.args[0].input
@@ -3092,9 +3331,11 @@ describe("s3 copies over CopyObject's 5 GiB ceiling", () => {
 
   test("a conditional copy of an oversized source is Unsupported, not retried", async () => {
     mockMultipartCopy();
+
     const conditional = requireNativeConditional(
       s3({ bucket: "b", region: "us-east-1" })
     );
+
     await expect(
       conditional.copy.run("big.mp4", "copy.mp4", {
         destination: { type: "create" },

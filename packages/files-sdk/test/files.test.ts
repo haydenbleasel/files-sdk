@@ -30,6 +30,7 @@ const streamOf = (chunks: Uint8Array[]): ReadableStream<Uint8Array> =>
       for (const chunk of chunks) {
         controller.enqueue(chunk);
       }
+
       controller.close();
     },
   });
@@ -37,10 +38,12 @@ const streamOf = (chunks: Uint8Array[]): ReadableStream<Uint8Array> =>
 describe("Files class", () => {
   test("upload + download round-trip", async () => {
     const files = new Files({ adapter: fakeAdapter() });
+
     const result = await files.upload("a.txt", "hello", {
       contentType: "text/plain",
       metadata: { user: "1" },
     });
+
     expect(result.key).toBe("a.txt");
     expect(result.size).toBe(5);
     expect(result.contentType).toBe("text/plain");
@@ -69,16 +72,20 @@ describe("Files class", () => {
     const got = await files.download("s.txt");
     const reader = got.stream().getReader();
     const chunks: Uint8Array[] = [];
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- stream reader pulls are inherently sequential
       const { value, done } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         chunks.push(value);
       }
     }
+
     expect(chunks.length).toBeGreaterThan(0);
   });
 
@@ -220,27 +227,34 @@ describe("Files class", () => {
       name: "passthrough",
       wrap: (op, next) => next(op),
     };
+
     for (const plugins of [[], [passthrough]]) {
       const base = fakeAdapter();
       let batches = 0;
+
       // The fake always has a native batch; the `Adapter` type marks it optional.
       const nativeBatch = base.deleteMany as NonNullable<
         typeof base.deleteMany
       >;
+
       const adapter: Adapter = {
         ...base,
         deleteMany: (keys, opts) => {
           batches += 1;
+
           return nativeBatch(keys, opts);
         },
       };
+
       const files = new Files({ adapter, plugins });
       // eslint-disable-next-line no-await-in-loop -- each setup is checked on its own
       await files.upload(["a.txt", "b.txt"].map((key) => ({ body: key, key })));
+
       // eslint-disable-next-line no-await-in-loop -- each setup is checked on its own
       const result = await files.delete(["a.txt", "fail/x", "b.txt"], {
         stopOnError: true,
       });
+
       expect(result).toEqual({
         errors: [{ error: expect.any(FilesError), key: "fail/x" }],
         results: ["a.txt"],
@@ -255,15 +269,18 @@ describe("Files class", () => {
       name: "passthrough",
       wrap: (op, next) => next(op),
     };
+
     for (const plugins of [[], [passthrough]]) {
       const adapter = fakeAdapter();
       const files = new Files({ adapter, plugins });
       // eslint-disable-next-line no-await-in-loop -- each setup is checked on its own
       await files.upload(["a.txt", "b.txt"].map((key) => ({ body: key, key })));
+
       // eslint-disable-next-line no-await-in-loop -- each setup is checked on its own
       const result = await files.delete(["a.txt", "", "b.txt"], {
         stopOnError: true,
       });
+
       // Keys are validated in turn, so the key ahead of the invalid one is
       // deleted and the run stops there — not before any delete.
       expect(result.results).toEqual(["a.txt"]);
@@ -307,16 +324,20 @@ describe("Files class", () => {
     // Drop the native bulk path so delete([...]) uses the fallback.
     const { deleteMany: _omitted, ...rest } = base;
     const attempted: string[] = [];
+
     const adapter: Adapter = {
       ...rest,
       delete(key: string) {
         attempted.push(key);
+
         if (key.startsWith("fail/")) {
           return Promise.reject(new FilesError("Provider", `nope: ${key}`));
         }
+
         return base.delete(key);
       },
     };
+
     const files = new Files({ adapter });
 
     const result = await files.delete(["ok-1.txt", "fail/x.txt", "ok-2.txt"], {
@@ -335,6 +356,7 @@ describe("Files class", () => {
     const { deleteMany: _omitted, ...rest } = base;
     let inFlight = 0;
     let maxInFlight = 0;
+
     const adapter: Adapter = {
       ...rest,
       async delete(key: string) {
@@ -344,13 +366,17 @@ describe("Files class", () => {
         await Promise.resolve();
         await Promise.resolve();
         inFlight -= 1;
+
         if (key.startsWith("fail/")) {
           throw new FilesError("Provider", `nope: ${key}`);
         }
+
         await base.delete(key);
       },
     };
+
     const files = new Files({ adapter });
+
     const keys = [
       "a.txt",
       "fail/b.txt",
@@ -446,13 +472,16 @@ describe("Files class", () => {
   test("upload (array) forwards per-item multipart to the adapter", async () => {
     const base = fakeAdapter();
     const seen: { key: string; multipart: unknown }[] = [];
+
     const adapter: Adapter = {
       ...base,
       upload(key, body, opts) {
         seen.push({ key, multipart: opts?.multipart });
+
         return base.upload(key, body, opts);
       },
     };
+
     const files = new Files({ adapter });
 
     await files.upload([
@@ -471,16 +500,20 @@ describe("Files class", () => {
   test("upload (array) stops on the first error when stopOnError is true", async () => {
     const base = fakeAdapter();
     const attempted: string[] = [];
+
     const adapter: Adapter = {
       ...base,
       upload(key: string, body, opts) {
         attempted.push(key);
+
         if (key.startsWith("fail/")) {
           return Promise.reject(new FilesError("Provider", `nope: ${key}`));
         }
+
         return base.upload(key, body, opts);
       },
     };
+
     const files = new Files({ adapter });
 
     const result = await files.upload(
@@ -526,6 +559,7 @@ describe("Files class", () => {
     const base = fakeAdapter();
     let inFlight = 0;
     let maxInFlight = 0;
+
     const adapter: Adapter = {
       ...base,
       async download(key: string, opts) {
@@ -534,9 +568,11 @@ describe("Files class", () => {
         await Promise.resolve();
         await Promise.resolve();
         inFlight -= 1;
+
         return base.download(key, opts);
       },
     };
+
     const files = new Files({ adapter });
     const keys = ["a", "b", "c", "d", "e", "f"];
     await Promise.all(keys.map((key) => files.upload(key, key)));
@@ -577,15 +613,18 @@ describe("Files class", () => {
 
   test("exists (array) collects hard errors separately from missing", async () => {
     const base = fakeAdapter();
+
     const adapter: Adapter = {
       ...base,
       exists(key: string, opts) {
         if (key.startsWith("fail/")) {
           return Promise.reject(new FilesError("Unauthorized", `nope: ${key}`));
         }
+
         return base.exists(key, opts);
       },
     };
+
     const files = new Files({ adapter });
     await files.upload("a.txt", "a");
 
@@ -738,6 +777,7 @@ describe("Files class", () => {
     );
 
     const keys: string[] = [];
+
     // A page size below the total forces listAll to follow the cursor.
     for await (const file of files.listAll({ limit: 2 })) {
       keys.push(file.key);
@@ -760,6 +800,7 @@ describe("Files class", () => {
     await files.upload("docs/1.txt", "doc");
 
     const keys: string[] = [];
+
     for await (const file of files.listAll({ limit: 1, prefix: "avatars/" })) {
       keys.push(file.key);
     }
@@ -780,13 +821,16 @@ describe("Files class", () => {
     const files = new Files({
       adapter: fakeAdapter({ supportsDelimiter: true }),
     });
+
     await files.upload("a/1.txt", "1");
     await files.upload("a/b/2.txt", "2");
     await files.upload("a/c/3.txt", "3");
+
     const { items, prefixes } = await files.list({
       delimiter: "/",
       prefix: "a/",
     });
+
     expect(items.map((i) => i.key)).toEqual(["a/1.txt"]);
     expect(prefixes).toEqual(["a/b/", "a/c/"]);
   });
@@ -796,12 +840,15 @@ describe("Files class", () => {
       adapter: fakeAdapter({ supportsDelimiter: true }),
       prefix: "users",
     });
+
     await files.upload("avatars/1.png", "one");
     await files.upload("avatars/thumbs/2.png", "two");
+
     const { items, prefixes } = await files.list({
       delimiter: "/",
       prefix: "avatars/",
     });
+
     expect(items.map((i) => i.key)).toEqual(["avatars/1.png"]);
     expect(prefixes).toEqual(["avatars/thumbs/"]);
   });
@@ -818,6 +865,7 @@ describe("Files class", () => {
     const files = new Files({
       adapter: fakeAdapter({ supportsDelimiter: true }),
     });
+
     await expect(files.list({ delimiter: "" })).rejects.toMatchObject({
       code: "Invalid",
     });
@@ -827,27 +875,33 @@ describe("Files class", () => {
     const files = new Files({
       adapter: fakeAdapter({ supportsDelimiter: true }),
     });
+
     await files.upload("a/1.txt", "1");
     await files.upload("a/b/2.txt", "2");
     await files.upload("a/c/3.txt", "3");
     const keys: string[] = [];
+
     for await (const file of files.listAll({ delimiter: "/", prefix: "a/" })) {
       keys.push(file.key);
     }
+
     expect(keys.toSorted()).toEqual(["a/1.txt", "a/b/2.txt", "a/c/3.txt"]);
   });
 
   test("constructor retries Provider failures", async () => {
     const adapter = fakeAdapter();
     let attempts = 0;
+
     const files = new Files({
       adapter: {
         ...adapter,
         head(key: string, opts?: OperationOptions) {
           attempts += 1;
+
           if (attempts < 3) {
             throw new TypeError("temporary");
           }
+
           return adapter.head(key, opts);
         },
       },
@@ -865,20 +919,24 @@ describe("Files class", () => {
     const adapter = fakeAdapter();
     const backoffCalls: { attempt: number; message: string }[] = [];
     let attempts = 0;
+
     const files = new Files({
       adapter: {
         ...adapter,
         exists(key: string, opts?: OperationOptions) {
           attempts += 1;
+
           if (attempts === 1) {
             throw new Error("network");
           }
+
           return adapter.exists(key, opts);
         },
       },
       retries: {
         backoff: ({ attempt, error }) => {
           backoffCalls.push({ attempt, message: error.message });
+
           return 0;
         },
         max: 1,
@@ -894,14 +952,17 @@ describe("Files class", () => {
   test("per-call retries override constructor retries", async () => {
     const adapter = fakeAdapter();
     let attempts = 0;
+
     const files = new Files({
       adapter: {
         ...adapter,
         head(key: string, opts?: OperationOptions) {
           attempts += 1;
+
           if (attempts === 1) {
             throw new Error("temporary");
           }
+
           return adapter.head(key, opts);
         },
       },
@@ -917,6 +978,7 @@ describe("Files class", () => {
   test("NotFound errors are not retried", async () => {
     const adapter = fakeAdapter();
     let attempts = 0;
+
     const files = new Files({
       adapter: {
         ...adapter,
@@ -940,6 +1002,7 @@ describe("Files class", () => {
   test("Unauthorized and Conflict errors are not retried", async () => {
     for (const code of ["Unauthorized", "Conflict"] as const) {
       let attempts = 0;
+
       const files = new Files({
         adapter: {
           ...fakeAdapter(),
@@ -964,6 +1027,7 @@ describe("Files class", () => {
 
   test("retries stop at the configured max", async () => {
     let attempts = 0;
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
@@ -986,6 +1050,7 @@ describe("Files class", () => {
 
   test("ReadableStream uploads are not retried", async () => {
     let attempts = 0;
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
@@ -996,6 +1061,7 @@ describe("Files class", () => {
       },
       retries: { backoff: () => 0, max: 3 },
     });
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode("payload"));
@@ -1015,12 +1081,14 @@ describe("Files class", () => {
   test("timeout aborts an operation, passes signal to the adapter, and is not retried", async () => {
     let attempts = 0;
     let seenSignal: AbortSignal | undefined;
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         head(_key: string, opts?: OperationOptions): Promise<never> {
           attempts += 1;
           seenSignal = opts?.signal;
+
           // oxlint-disable-next-line promise/avoid-new -- test needs a pending adapter call.
           return new Promise((_resolve, reject) => {
             opts?.signal?.addEventListener("abort", () => {
@@ -1051,11 +1119,13 @@ describe("Files class", () => {
     let attempts = 0;
     const controller = new AbortController();
     controller.abort(new Error("stop"));
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         exists() {
           attempts += 1;
+
           return Promise.resolve(true);
         },
       },
@@ -1073,6 +1143,7 @@ describe("Files class", () => {
 
   test("constructor signal aborts a pending operation", async () => {
     const controller = new AbortController();
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
@@ -1103,6 +1174,7 @@ describe("Files class", () => {
 
   test("bulk reads honor the constructor signal", async () => {
     const controller = new AbortController();
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
@@ -1124,6 +1196,7 @@ describe("Files class", () => {
     const result = await pending;
     expect(result.results).toHaveLength(0);
     expect(result.errors).toHaveLength(2);
+
     for (const entry of result.errors ?? []) {
       expect(entry.error.aborted).toBe(true);
     }
@@ -1150,6 +1223,7 @@ describe("Files class", () => {
     const result = await files.delete(["slow-1", "slow-2"]);
     expect(result.results).toHaveLength(0);
     expect(result.errors).toHaveLength(2);
+
     for (const entry of result.errors ?? []) {
       expect(entry.error.timedOut).toBe(true);
     }
@@ -1158,11 +1232,13 @@ describe("Files class", () => {
   test("a native bulk delete stops at the first 1000-key slice that outlives the constructor timeout", async () => {
     const keys = Array.from({ length: 2500 }, (_, i) => `k${i}`);
     const slices: string[][] = [];
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         deleteMany(sliceKeys: string[]) {
           slices.push(sliceKeys);
+
           // The second slice hangs past the timeout; the first settles.
           return slices.length === 2
             ? // oxlint-disable-next-line promise/avoid-new -- test needs a pending adapter call.
@@ -1178,6 +1254,7 @@ describe("Files class", () => {
     expect(slices.map((slice) => slice.length)).toEqual([1000, 1000]);
     expect(result.results).toEqual(keys.slice(0, 1000));
     expect(result.errors?.map((entry) => entry.key)).toEqual(keys.slice(1000));
+
     for (const entry of result.errors ?? []) {
       expect(entry.error.timedOut).toBe(true);
     }
@@ -1187,16 +1264,20 @@ describe("Files class", () => {
     const controller = new AbortController();
     const keys = Array.from({ length: 2500 }, (_, i) => `k${i}`);
     let calls = 0;
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         deleteMany(sliceKeys: string[]) {
           calls += 1;
+
           if (calls === 2) {
             controller.abort(new Error("stop"));
+
             // oxlint-disable-next-line promise/avoid-new -- test needs a pending adapter call.
             return new Promise<never>(() => {});
           }
+
           return Promise.resolve({ results: sliceKeys });
         },
       },
@@ -1207,6 +1288,7 @@ describe("Files class", () => {
     expect(calls).toBe(2);
     expect(result.results).toEqual(keys.slice(0, 1000));
     expect(result.errors?.map((entry) => entry.key)).toEqual(keys.slice(1000));
+
     for (const entry of result.errors ?? []) {
       expect(entry.error.aborted).toBe(true);
     }
@@ -1226,6 +1308,7 @@ describe("Files class", () => {
       },
       timeout: 1000,
     });
+
     await expect(offline.delete(["a.txt"])).rejects.toMatchObject({
       message: "bucket offline",
     });
@@ -1234,11 +1317,13 @@ describe("Files class", () => {
   test("a native bulk delete reports a later slice that fails outright and sends the next one", async () => {
     const keys = Array.from({ length: 2500 }, (_, i) => `k${i}`);
     let calls = 0;
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         deleteMany(sliceKeys: string[]) {
           calls += 1;
+
           return calls === 2
             ? Promise.reject(new Error("bucket offline"))
             : Promise.resolve({ results: sliceKeys });
@@ -1257,6 +1342,7 @@ describe("Files class", () => {
     expect(result.errors?.map((entry) => entry.key)).toEqual(
       keys.slice(1000, 2000)
     );
+
     for (const entry of result.errors ?? []) {
       expect(entry.error).toBeInstanceOf(FilesError);
       expect(entry.error.message).toBe("bucket offline");
@@ -1266,11 +1352,13 @@ describe("Files class", () => {
   test("a native bulk delete whose first slice times out reports every key instead of rejecting", async () => {
     const keys = Array.from({ length: 1500 }, (_, i) => `k${i}`);
     let calls = 0;
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         deleteMany() {
           calls += 1;
+
           // oxlint-disable-next-line promise/avoid-new -- test needs a pending adapter call.
           return new Promise<never>(() => {});
         },
@@ -1282,6 +1370,7 @@ describe("Files class", () => {
     expect(calls).toBe(1);
     expect(result.results).toEqual([]);
     expect(result.errors?.map((entry) => entry.key)).toEqual(keys);
+
     for (const entry of result.errors ?? []) {
       expect(entry.error.timedOut).toBe(true);
     }
@@ -1291,11 +1380,13 @@ describe("Files class", () => {
     const controller = new AbortController();
     controller.abort(new Error("stop"));
     let calls = 0;
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         deleteMany(sliceKeys: string[]) {
           calls += 1;
+
           return Promise.resolve({ results: sliceKeys });
         },
       },
@@ -1309,6 +1400,7 @@ describe("Files class", () => {
       "a.txt",
       "b.txt",
     ]);
+
     for (const entry of result.errors ?? []) {
       expect(entry.error.aborted).toBe(true);
     }
@@ -1317,11 +1409,13 @@ describe("Files class", () => {
   test("a native bulk delete hands each slice the signal its timeout aborts", async () => {
     const keys = Array.from({ length: 2500 }, (_, i) => `k${i}`);
     const calls: (AdapterDeleteManyOptions | undefined)[] = [];
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         deleteMany(sliceKeys: string[], opts?: AdapterDeleteManyOptions) {
           calls.push(opts);
+
           // The second slice hangs past the timeout; the first settles.
           return calls.length === 2
             ? // oxlint-disable-next-line promise/avoid-new -- test needs a pending adapter call.
@@ -1353,10 +1447,12 @@ describe("Files class", () => {
     const widened = { concurrency: 4, signal: foreign.signal };
     const opts: DeleteManyOptions = widened;
     const seen: (AdapterDeleteManyOptions | undefined)[] = [];
+
     const adapter = {
       ...fakeAdapter(),
       deleteMany(sliceKeys: string[], adapterOpts?: AdapterDeleteManyOptions) {
         seen.push(adapterOpts);
+
         return Promise.resolve({ results: sliceKeys });
       },
     };
@@ -1373,11 +1469,13 @@ describe("Files class", () => {
   test("a native bulk delete with no constructor signal or timeout is one adapter call", async () => {
     const keys = Array.from({ length: 2500 }, (_, i) => `k${i}`);
     const calls: number[] = [];
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         deleteMany(sliceKeys: string[]) {
           calls.push(sliceKeys.length);
+
           return Promise.resolve({ results: sliceKeys });
         },
       },
@@ -1392,11 +1490,13 @@ describe("Files class", () => {
     const constructorController = new AbortController();
     const callController = new AbortController();
     let seenSignal: AbortSignal | undefined;
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         head(_key: string, opts?: OperationOptions): Promise<never> {
           seenSignal = opts?.signal;
+
           // oxlint-disable-next-line promise/avoid-new -- test needs a pending adapter call.
           return new Promise((_resolve, reject) => {
             opts?.signal?.addEventListener("abort", () => {
@@ -1411,6 +1511,7 @@ describe("Files class", () => {
     const pending = files.head("call-abort.txt", {
       signal: callController.signal,
     });
+
     callController.abort(new Error("call stop"));
 
     try {
@@ -1428,11 +1529,13 @@ describe("Files class", () => {
 
   test("per-call timeout overrides the constructor timeout", async () => {
     let attempts = 0;
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
         head(_key: string, opts?: OperationOptions): Promise<never> {
           attempts += 1;
+
           // oxlint-disable-next-line promise/avoid-new -- test needs a pending adapter call.
           return new Promise((_resolve, reject) => {
             opts?.signal?.addEventListener("abort", () => {
@@ -1460,11 +1563,13 @@ describe("Files class", () => {
     const controller = new AbortController();
     let seenSignal: AbortSignal | undefined;
     const adapter = fakeAdapter();
+
     const files = new Files({
       adapter: {
         ...adapter,
         delete(key: string, opts?: OperationOptions) {
           seenSignal = opts?.signal;
+
           return adapter.delete(key, opts);
         },
       },
@@ -1531,6 +1636,7 @@ describe("Files class", () => {
     expect(items.map((item) => item.key).toSorted()).toEqual(["123", "456"]);
 
     const [firstItem] = items;
+
     if (!firstItem) {
       throw new Error("expected a listed item");
     }
@@ -1542,13 +1648,16 @@ describe("Files class", () => {
   test("constructor prefix scopes list queries and strips listed item keys", async () => {
     const base = fakeAdapter();
     let seenPrefix: string | undefined;
+
     const adapter = {
       ...base,
       list(opts?: ListOptions) {
         seenPrefix = opts?.prefix;
+
         return base.list(opts);
       },
     };
+
     const files = new Files({ adapter, prefix: "users" });
 
     await files.upload("avatars/1.png", "one");
@@ -1564,6 +1673,7 @@ describe("Files class", () => {
       limit: 1,
       prefix: "avatars",
     });
+
     expect(second.items.map((item) => item.key)).toEqual(["avatars/2.png"]);
   });
 
@@ -1630,11 +1740,13 @@ describe("Files class", () => {
   test("constructor prefix only strips exact path prefixes from adapter keys", async () => {
     const base = fakeAdapter();
     await base.upload("users/123", "avatar");
+
     const files = new Files({
       adapter: {
         ...base,
         async head(key) {
           const file = await base.head(key);
+
           return { ...file, key: "users-archive/123" };
         },
       },
@@ -1647,6 +1759,7 @@ describe("Files class", () => {
 
   test("error normalization wraps adapter errors as FilesError with code", async () => {
     const files = new Files({ adapter: fakeAdapter() });
+
     try {
       await files.download("missing");
       throw new Error("should have thrown");
@@ -1658,13 +1771,16 @@ describe("Files class", () => {
 
   test("non-FilesError thrown by adapter is wrapped as Provider", async () => {
     const adapter = fakeAdapter();
+
     const broken = {
       ...adapter,
       upload() {
         throw new TypeError("kaboom");
       },
     };
+
     const files = new Files({ adapter: broken });
+
     try {
       await files.upload("x", "y");
       throw new Error("should have thrown");
@@ -1728,12 +1844,14 @@ describe("Files class", () => {
     const files = new Files({
       adapter: fakeAdapter({ supportsDelimiter: true, supportsRange: true }),
     });
+
     expect(files.capabilities.rangeRead).toBe(true);
     expect(files.capabilities.delimiter).toBe("any");
   });
 
   test("capabilities surfaces resumable, progress, copy, and signing declarations", () => {
     const base = fakeAdapter();
+
     const adapter: Adapter = {
       ...base,
       capabilities: {
@@ -1747,6 +1865,7 @@ describe("Files class", () => {
         throw new Error("unused");
       },
     };
+
     const files = new Files({ adapter });
     expect(files.capabilities).toEqual({
       cacheControl: true,
@@ -1799,6 +1918,7 @@ describe("Files class", () => {
 
   test("empty key is rejected at the SDK boundary", async () => {
     const files = new Files({ adapter: fakeAdapter() });
+
     try {
       await files.upload("", "x");
       throw new Error("should have thrown");
@@ -1810,6 +1930,7 @@ describe("Files class", () => {
 
   test("null bytes in keys are rejected at the SDK boundary", async () => {
     const files = new Files({ adapter: fakeAdapter() });
+
     try {
       await files.download("foo\0bar");
       throw new Error("should have thrown");
@@ -1821,6 +1942,7 @@ describe("Files class", () => {
 
   test("copy validates both source and destination keys", async () => {
     const files = new Files({ adapter: fakeAdapter() });
+
     try {
       await files.copy("a.txt", "");
       throw new Error("should have thrown");
@@ -1831,6 +1953,7 @@ describe("Files class", () => {
 
   test("exists validates the key at the SDK boundary", async () => {
     const files = new Files({ adapter: fakeAdapter() });
+
     try {
       await files.exists("");
       throw new Error("should have thrown");
@@ -1892,6 +2015,7 @@ describe("upload progress", () => {
     const adapter: Adapter = {
       ...fakeAdapter(),
     };
+
     const files = new Files({ adapter });
     const result = await files.upload("a.txt", "hello");
     expect(result.size).toBe(5);
@@ -1899,15 +2023,18 @@ describe("upload progress", () => {
 
   test("defers entirely to a self-reporting adapter", async () => {
     const base = fakeAdapter();
+
     const adapter: Adapter = {
       ...base,
       capabilities: { ...base.capabilities, uploadProgress: true },
       upload(key, body, opts) {
         opts?.onProgress?.({ loaded: 10, total: 20 });
         opts?.onProgress?.({ loaded: 20, total: 20 });
+
         return base.upload(key, body, opts);
       },
     };
+
     const files = new Files({ adapter });
     const events: UploadProgress[] = [];
 
@@ -1953,13 +2080,16 @@ describe("upload progress", () => {
   test("a throwing onProgress neither fails the upload nor retries it", async () => {
     const base = fakeAdapter();
     let uploads = 0;
+
     const adapter: Adapter = {
       ...base,
       upload(key, body, opts) {
         uploads += 1;
+
         return base.upload(key, body, opts);
       },
     };
+
     const files = new Files({ adapter });
 
     // With retries configured, a post-upload `onProgress` throw treated as a
@@ -1980,6 +2110,7 @@ describe("upload progress", () => {
   test("a throwing onProgress can't fail or retry a self-reporting adapter's upload", async () => {
     const base = fakeAdapter();
     let uploads = 0;
+
     const adapter: Adapter = {
       ...base,
       capabilities: { ...base.capabilities, uploadProgress: true },
@@ -1988,9 +2119,11 @@ describe("upload progress", () => {
         // The adapter reports from inside its own upload, so an unguarded
         // throw here would reject the attempt and `retries` would re-send it.
         opts?.onProgress?.({ loaded: 5, total: 5 });
+
         return base.upload(key, body, opts);
       },
     };
+
     const files = new Files({ adapter });
     let reports = 0;
 
@@ -2024,6 +2157,7 @@ describe("upload progress", () => {
 
   test("countingStream cancel propagates to the source reader", async () => {
     let cancelledWith: unknown;
+
     const source = new ReadableStream<Uint8Array>({
       cancel(reason) {
         cancelledWith = reason;
@@ -2032,9 +2166,11 @@ describe("upload progress", () => {
         controller.enqueue(new Uint8Array([1]));
       },
     });
+
     const counted = countingStream(source, () => {
       // ignore progress
     });
+
     const reader = counted.getReader();
     await reader.read();
     await reader.cancel("stop");
@@ -2068,9 +2204,11 @@ const searchCollect = async (
   gen: AsyncGenerator<{ key: string }, void>
 ): Promise<string[]> => {
   const keys: string[] = [];
+
   for await (const file of gen) {
     keys.push(file.key);
   }
+
   return keys;
 };
 
@@ -2089,8 +2227,10 @@ const listSpy = (): {
   const baseList = adapter.list.bind(adapter);
   adapter.list = (opts) => {
     prefixes.push(opts?.prefix);
+
     return baseList(opts);
   };
+
   return { adapter, prefixes };
 };
 
@@ -2303,6 +2443,7 @@ describe("Files.search", () => {
     const hits = await searchCollect(
       files.search("m/*.txt", { limit: 1, maxResults: 2 })
     );
+
     expect(hits).toHaveLength(2);
     // One page per match, then it returns — no further pages are fetched.
     expect(prefixes).toHaveLength(2);
@@ -2332,6 +2473,7 @@ describe("Files.search", () => {
     const keys = await searchCollect(
       files.search("Uploads/*.pdf", { caseInsensitive: true })
     );
+
     expect(keys.toSorted()).toEqual(["Uploads/a.pdf", "uploads/b.pdf"]);
     expect(prefixes).toEqual([undefined]);
   });
@@ -2363,22 +2505,27 @@ describe("Files.search", () => {
 // pull waits `chunkDelay` ms, and rejects as soon as the signal aborts.
 const signalAwareAdapter = (chunkDelay: number): Adapter => {
   const base = fakeAdapter();
+
   return {
     ...base,
     download(key: string, opts?: DownloadOptions) {
       const signal = opts?.signal;
+
       const body = new ReadableStream<Uint8Array>({
         pull(controller) {
           // oxlint-disable-next-line promise/avoid-new -- AbortSignal + timer need callback interop.
           return new Promise<void>((resolve, reject) => {
             if (signal?.aborted) {
               reject(signal.reason);
+
               return;
             }
+
             const timer = setTimeout(() => {
               controller.enqueue(new Uint8Array([1]));
               resolve();
             }, chunkDelay);
+
             signal?.addEventListener(
               "abort",
               () => {
@@ -2390,6 +2537,7 @@ const signalAwareAdapter = (chunkDelay: number): Adapter => {
           });
         },
       });
+
       return Promise.resolve(
         createStoredFile(
           { contentType: "application/octet-stream", key, size: 1 },
@@ -2406,6 +2554,7 @@ describe("signals and timeouts around streamed bodies", () => {
       adapter: signalAwareAdapter(30),
       timeout: 10_000,
     });
+
     const controller = new AbortController();
     const file = await files.download("k", { signal: controller.signal });
     const reader = file.stream().getReader();
@@ -2427,6 +2576,7 @@ describe("signals and timeouts around streamed bodies", () => {
       adapter: fakeAdapter(),
       timeout: Number.POSITIVE_INFINITY,
     });
+
     await files.upload("a.txt", "hello");
     // A clamped-to-1ms timer would abort this before the adapter answers.
     await expect(
@@ -2440,14 +2590,17 @@ describe("bulk upload retry policy", () => {
     let attempts = 0;
     let retryEvents = 0;
     const base = fakeAdapter();
+
     const files = new Files({
       adapter: {
         ...base,
         upload(key: string, body: Body, opts?: UploadOptions) {
           attempts += 1;
+
           if (attempts === 1) {
             return Promise.reject(new Error("transient"));
           }
+
           return base.upload(key, body, opts);
         },
       },
@@ -2474,6 +2627,7 @@ describe("bulk upload retry policy", () => {
 describe("failed stream uploads release the caller's body", () => {
   test("a stream body is left unlocked and its source cancelled when the adapter fails before reading", async () => {
     let cancelledWith: unknown;
+
     const body = new ReadableStream<Uint8Array>({
       cancel(reason) {
         cancelledWith = reason;
@@ -2482,6 +2636,7 @@ describe("failed stream uploads release the caller's body", () => {
         controller.enqueue(new Uint8Array([1]));
       },
     });
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
@@ -2502,6 +2657,7 @@ describe("failed stream uploads release the caller's body", () => {
 
   test("an adapter that fails while still holding the wrapper's reader does not mask the upload error", async () => {
     const body = streamOf([new Uint8Array([1, 2]), new Uint8Array([3])]);
+
     const files = new Files({
       adapter: {
         ...fakeAdapter(),
@@ -2526,14 +2682,17 @@ describe("failed stream uploads release the caller's body", () => {
 
   test("countingStream cancelled before any pull cancels the source directly", async () => {
     let cancelledWith: unknown;
+
     const source = new ReadableStream<Uint8Array>({
       cancel(reason) {
         cancelledWith = reason;
       },
     });
+
     const counted = countingStream(source, () => {
       // ignore progress
     });
+
     expect(source.locked).toBe(false);
     await counted.cancel("early");
     expect(cancelledWith).toBe("early");
@@ -2544,6 +2703,7 @@ describe("failed stream uploads release the caller's body", () => {
 const narrowing = (name: string, seen: string[]): FilesPlugin => ({
   capabilities: (caps: AdapterCapabilities): AdapterCapabilities => {
     seen.push(name);
+
     return {
       ...caps,
       rangeRead: false,
@@ -2570,6 +2730,7 @@ const recording = (seen: string[]): FilesPlugin => ({
   name: "recording",
   wrap: (op, next) => {
     seen.push(op.kind);
+
     return next(op);
   },
 });
@@ -2577,6 +2738,7 @@ const recording = (seen: string[]): FilesPlugin => ({
 describe("capability gates run before plugins", () => {
   test("an option the adapter lacks is refused before any wrap runs", async () => {
     const seen: string[] = [];
+
     const files = new Files({
       adapter: withCapabilities(fakeAdapter(), {
         cacheControl: false,
@@ -2584,6 +2746,7 @@ describe("capability gates run before plugins", () => {
       }),
       plugins: [recording(seen)],
     });
+
     await expect(
       files.upload("a.txt", "x", { metadata: { a: "1" } })
     ).rejects.toThrow("fake: `metadata` is not supported by this adapter");
@@ -2611,19 +2774,24 @@ describe("capability gates run before plugins", () => {
 
   test("an option a plugin turns off is refused before any wrap, naming the plugin", async () => {
     const seen: string[] = [];
+
     const noRanges: FilesPlugin = {
       capabilities: (caps) => ({ ...caps, rangeRead: false }),
       name: "no-ranges",
     };
+
     const files = new Files({
       adapter: fakeAdapter({ supportsRange: true }),
       plugins: [recording(seen), noRanges],
     });
+
     await files.upload("a.txt", "0123456789");
     seen.length = 0;
+
     const failure = await files
       .download("a.txt", { range: { start: 0 } })
       .catch((error: unknown) => error);
+
     expect(failure).toMatchObject({ code: "Unsupported", permanent: true });
     expect((failure as Error).message).toBe(
       'range downloads are not supported by the "no-ranges" plugin'
@@ -2649,6 +2817,7 @@ describe("capability gates run before plugins", () => {
       }),
       name: "narrow-all",
     };
+
     const adapter = {
       ...fakeAdapter({ supportsDelimiter: true, supportsRange: true }),
       // Declares resumable uploads; the gate refuses before one is built.
@@ -2656,6 +2825,7 @@ describe("capability gates run before plugins", () => {
         throw new Error("unreachable");
       },
     };
+
     await adapter.upload("a.txt", "0123456789");
     const files = new Files({ adapter, plugins: [narrowAll] });
     await expect(
@@ -2686,11 +2856,13 @@ describe("capability gates run before plugins", () => {
     await expect(files.url("a.txt", { expiresIn: 60 })).rejects.toMatchObject(
       refusedByNarrowAll("an expiring url() (`expiresIn`) is not supported by")
     );
+
     // A bulk item is gated on its own; nothing refused reached the adapter.
     const bulk = await files.upload([
       { body: "1", key: "ok.txt" },
       { body: "2", key: "meta.txt", metadata: { a: "1" } },
     ]);
+
     expect(bulk.results.map((item) => item.key)).toEqual(["ok.txt"]);
     expect(bulk.errors?.[0]?.key).toBe("meta.txt");
     expect(adapter.has("b.txt")).toBe(false);
@@ -2698,11 +2870,13 @@ describe("capability gates run before plugins", () => {
     // Calls the narrowing leaves alone still go through.
     const whole = await files.download("a.txt");
     expect(await whole.text()).toBe("0123456789");
+
     // A plugin that only extends adds no gate of its own.
     const extendOnly = new Files({
       adapter,
       plugins: [{ extend: () => ({ hello: () => "hi" }), name: "extend-only" }],
     });
+
     await expect(
       extendOnly.download("a.txt", { range: { end: 1, start: 0 } })
     ).resolves.toMatchObject({ size: 2 });
@@ -2712,6 +2886,7 @@ describe("capability gates run before plugins", () => {
     const adapter = withCapabilities(fakeAdapter(), { delimiter: "slash" });
     const bare = new Files({ adapter });
     const wrapped = new Files({ adapter, plugins: [recording([])] });
+
     for (const files of [bare, wrapped]) {
       // eslint-disable-next-line no-await-in-loop -- each instance is checked on its own
       await expect(files.list({ delimiter: "|" })).rejects.toThrow(
@@ -2722,6 +2897,7 @@ describe("capability gates run before plugins", () => {
         items: [],
       });
     }
+
     // An empty delimiter is a usage error, reported by the inner gate.
     await expect(wrapped.list({ delimiter: "" })).rejects.toThrow(
       "delimiter must be a non-empty string"
@@ -2733,6 +2909,7 @@ describe("capability gates run before plugins", () => {
       publicUrl: true,
       signedUrl: { supported: false },
     });
+
     const files = new Files({ adapter: permanent });
     await files.upload("a.txt", "x");
     // A plain url() is fine: the permanent link is what this adapter has.
@@ -2742,6 +2919,7 @@ describe("capability gates run before plugins", () => {
       message:
         "fake: an expiring url() (`expiresIn`) is not supported by this adapter",
     });
+
     // An expiry a plugin injects on the way in is caught too.
     const injecting: FilesPlugin = {
       name: "injecting",
@@ -2750,12 +2928,14 @@ describe("capability gates run before plugins", () => {
           next({ ...op, options: { ...op.options, expiresIn: 30 } }),
       }),
     };
+
     const injected = new Files({ adapter: permanent, plugins: [injecting] });
     await expect(injected.url("a.txt")).rejects.toMatchObject({
       code: "Unsupported",
     });
     // A plugin that turns signing off is named, before any wrap runs.
     const seen: string[] = [];
+
     const noSigning: FilesPlugin = {
       capabilities: (caps) => ({
         ...caps,
@@ -2768,10 +2948,12 @@ describe("capability gates run before plugins", () => {
       }),
       name: "no-signing",
     };
+
     const narrowed = new Files({
       adapter: fakeAdapter(),
       plugins: [recording(seen), noSigning],
     });
+
     await expect(
       narrowed.url("a.txt", { expiresIn: 60 })
     ).rejects.toMatchObject({
@@ -2785,6 +2967,7 @@ describe("capability gates run before plugins", () => {
     const seen: string[] = [];
     const plain = fakeAdapter();
     await plain.upload("a.pdf", "x");
+
     // The fake signs and binds a disposition, but declares no content type.
     for (const files of [
       new Files({ adapter: plain }),
@@ -2800,7 +2983,9 @@ describe("capability gates run before plugins", () => {
         permanent: true,
       });
     }
+
     expect(seen).toEqual([]);
+
     // One a plugin injects on the way in is caught by the inner gate.
     const injecting: FilesPlugin = {
       name: "injecting",
@@ -2812,26 +2997,32 @@ describe("capability gates run before plugins", () => {
           }),
       }),
     };
+
     await expect(
       new Files({ adapter: plain, plugins: [injecting] }).url("a.pdf")
     ).rejects.toMatchObject({ code: "Unsupported" });
 
     // Declared: the override reaches the adapter untouched.
     const received: unknown[] = [];
+
     const binding = withCapabilities(plain, {
       signedUrl: { contentType: true, disposition: true, supported: true },
     });
+
     const capable: Adapter = {
       ...binding,
       url: (key, opts) => {
         received.push(opts?.responseContentType);
+
         return binding.url(key, opts);
       },
     };
+
     await new Files({ adapter: capable }).url("a.pdf", {
       responseContentType: "application/pdf",
     });
     expect(received).toEqual(["application/pdf"]);
+
     // A plugin that narrows it away is named.
     const noType: FilesPlugin = {
       capabilities: (caps) => ({
@@ -2840,6 +3031,7 @@ describe("capability gates run before plugins", () => {
       }),
       name: "no-type",
     };
+
     await expect(
       new Files({ adapter: capable, plugins: [noType] }).url("a.pdf", {
         responseContentType: "application/pdf",
@@ -2848,6 +3040,7 @@ describe("capability gates run before plugins", () => {
       message:
         '`responseContentType` (a Content-Type override bound into a signed URL) is not supported by the "no-type" plugin',
     });
+
     // A hook that hand-builds `signedUrl` without the field fails closed.
     const omitsType: FilesPlugin = {
       capabilities: (caps) => ({
@@ -2856,6 +3049,7 @@ describe("capability gates run before plugins", () => {
       }),
       name: "omits-type",
     };
+
     await expect(
       new Files({ adapter: capable, plugins: [omitsType] }).url("a.pdf", {
         responseContentType: "application/pdf",
@@ -2865,6 +3059,7 @@ describe("capability gates run before plugins", () => {
       message:
         '`responseContentType` (a Content-Type override bound into a signed URL) is not supported by the "omits-type" plugin',
     });
+
     // So does one that turns signing off but spreads the rest of `signedUrl`.
     const noSigning: FilesPlugin = {
       capabilities: (caps) => ({
@@ -2873,6 +3068,7 @@ describe("capability gates run before plugins", () => {
       }),
       name: "no-signing",
     };
+
     received.length = 0;
     await expect(
       new Files({ adapter: capable, plugins: [noSigning] }).url("a.pdf", {
@@ -2890,15 +3086,19 @@ describe("capability gates run before plugins", () => {
     const noSigning = withCapabilities(fakeAdapter(), {
       signedUrl: { supported: false },
     });
+
     const both = { expiresIn: 60, responseContentType: "application/pdf" };
     let folds = 0;
+
     const counting: FilesPlugin = {
       capabilities: (caps) => {
         folds += 1;
+
         return caps;
       },
       name: "counting",
     };
+
     // Without plugins the inner gate decides; with one, the gate before them.
     for (const files of [
       new Files({ adapter: noSigning }),
@@ -2911,11 +3111,14 @@ describe("capability gates run before plugins", () => {
           "fake: `responseContentType` (a Content-Type override bound into a signed URL) is not supported by this adapter",
       });
     }
+
     // The adapter's own snapshot refused it, so no hook ran.
     expect(folds).toBe(0);
+
     const capable = withCapabilities(fakeAdapter(), {
       signedUrl: { contentType: true, disposition: true, supported: true },
     });
+
     await capable.upload("a.pdf", "x");
     await new Files({ adapter: capable, plugins: [counting] }).url(
       "a.pdf",
@@ -2930,6 +3133,7 @@ describe("capability gates run before plugins", () => {
         signedUrl: { contentType: true, supported: true },
       }),
     });
+
     for (const bad of [
       "",
       "pdf",
@@ -2950,14 +3154,17 @@ describe("capability gates run before plugins", () => {
 
   test("a bulk item gated before plugins fails on its own", async () => {
     const seen: string[] = [];
+
     const files = new Files({
       adapter: withCapabilities(fakeAdapter(), { metadata: false }),
       plugins: [recording(seen)],
     });
+
     const result = await files.upload([
       { body: "1", key: "ok.txt" },
       { body: "2", key: "meta.txt", metadata: { a: "1" } },
     ]);
+
     expect(result.results.map((u) => u.key)).toEqual(["ok.txt"]);
     expect(result.errors?.[0]?.key).toBe("meta.txt");
     expect(seen).toEqual(["upload"]);
@@ -2967,8 +3174,10 @@ describe("capability gates run before plugins", () => {
 describe("capability declarations", () => {
   test("fill in conservative defaults for what an adapter leaves out", () => {
     const base = fakeAdapter();
+
     const caps = (declared?: Adapter["capabilities"]) =>
       new Files({ adapter: { ...base, capabilities: declared } }).capabilities;
+
     expect(caps()).toMatchObject({
       cacheControl: false,
       delimiter: false,
@@ -3027,6 +3236,7 @@ describe("capability declarations", () => {
 describe("plugin capability hooks", () => {
   test("folds every plugin's hook over the adapter snapshot, in order", () => {
     const base = fakeAdapter({ supportsRange: true });
+
     const adapter: Adapter = {
       ...base,
       capabilities: {
@@ -3034,20 +3244,25 @@ describe("plugin capability hooks", () => {
         signedUrl: { maxExpiresIn: 60, supported: true },
       },
     };
+
     const seen: string[] = [];
+
     const tagging: FilesPlugin = {
       capabilities: (caps) => {
         seen.push("tagging");
         // Sees the earlier plugin's narrowing, not the raw adapter flags.
         expect(caps.rangeRead).toBe(false);
+
         return { ...caps, delimiter: false };
       },
       name: "tagging",
     };
+
     const files = new Files({
       adapter,
       plugins: [narrowing("first", seen), { name: "no-hook" }, tagging],
     });
+
     const caps = files.capabilities;
     expect(seen).toEqual(["first", "tagging"]);
     expect(caps.rangeRead).toBe(false);
@@ -3068,17 +3283,21 @@ describe("plugin capability hooks", () => {
 
   test("a hook can't mutate the adapter's signedUrl declaration", () => {
     const base = fakeAdapter();
+
     const adapter: Adapter = {
       ...base,
       capabilities: { ...base.capabilities, signedUrl: { supported: true } },
     };
+
     const mutating: FilesPlugin = {
       capabilities: (caps) => {
         caps.signedUrl.supported = false;
+
         return caps;
       },
       name: "mutating",
     };
+
     const files = new Files({ adapter, plugins: [mutating] });
     expect(files.capabilities.signedUrl.supported).toBe(false);
     expect(adapter.capabilities?.signedUrl).toEqual({ supported: true });
@@ -3086,11 +3305,13 @@ describe("plugin capability hooks", () => {
 
   test("read-only and prefixed instances keep the plugins' narrowing", () => {
     const seen: string[] = [];
+
     const files = new Files({
       adapter: fakeAdapter({ supportsRange: true }),
       plugins: [narrowing("narrow", seen)],
       prefix: "users",
     });
+
     expect(files.capabilities.rangeRead).toBe(false);
     expect(files.readonly().capabilities.rangeRead).toBe(false);
     expect(files.readonly().capabilities.signedUrl.supported).toBe(false);
@@ -3108,6 +3329,7 @@ describe("symbol-keyed plugin extensions", () => {
         >,
       name: "sneaky",
     };
+
     expect(
       () =>
         new Files({ adapter: fakeAdapter(), plugins: [sneaky], prefix: "a" })
@@ -3120,15 +3342,18 @@ describe("symbol-keyed plugin extensions", () => {
     );
 
     const tag = Symbol("tag");
+
     const tagging = (name: string): FilesPlugin => ({
       extend: () => ({ [tag]: name }) as Record<string, unknown>,
       name,
     });
+
     // A symbol no member uses is grafted on like a named extension.
     const files = new Files({
       adapter: fakeAdapter(),
       plugins: [tagging("a")],
     });
+
     expect((files as unknown as Record<symbol, unknown>)[tag]).toBe("a");
     expect(
       () =>
@@ -3164,38 +3389,47 @@ const spiedAdapter = (): {
 } => {
   const base = fakeAdapter();
   const calls: string[] = [];
+
   const adapter: Adapter = {
     ...base,
     list: (opts) => {
       calls.push("list");
+
       return base.list(opts);
     },
     signedUploadUrl: (key, opts) => {
       calls.push("signedUploadUrl");
+
       return base.signedUploadUrl(key, opts);
     },
     upload: (key, body, opts) => {
       calls.push("upload");
+
       return base.upload(key, body, opts);
     },
     url: (key, opts) => {
       calls.push("url");
+
       return base.url(key, opts);
     },
   };
+
   return { adapter, calls };
 };
+
 const BAD_COUNTS = [-1, 0, 0.5, Number.NaN, Number.POSITIVE_INFINITY];
 
 describe("SDK-side gates", () => {
   test("capability and key rejections are permanent FilesErrors", async () => {
     const files = new Files({ adapter: fakeAdapter() });
+
     const bare = new Files({
       adapter: withCapabilities(fakeAdapter(), {
         cacheControl: false,
         metadata: false,
       }),
     });
+
     await files.upload("r.txt", "0123456789");
     // A capability the adapter lacks is `Unsupported`; a malformed call is
     // `Invalid`. Both are permanent, so neither is retried.
@@ -3246,6 +3480,7 @@ describe("SDK-side gates", () => {
   test("a plugin-injected range is gated on bulk downloads too", async () => {
     const adapter = fakeAdapter();
     await adapter.upload("a", "hello world");
+
     const firstFive: FilesPlugin = {
       name: "first-five",
       wrap: handlers({
@@ -3256,6 +3491,7 @@ describe("SDK-side gates", () => {
           }),
       }),
     };
+
     const files = new Files({ adapter, plugins: [firstFive] });
     await expect(files.download("a")).rejects.toThrow(
       /range downloads are not supported/u
@@ -3274,6 +3510,7 @@ describe("SDK-side gates", () => {
           next({ ...op, options: { ...op.options, range: { start: -5 } } }),
       }),
     };
+
     const ranged = fakeAdapter({ supportsRange: true });
     await ranged.upload("a", "hello world");
     const bad = new Files({ adapter: ranged, plugins: [invalid] });
@@ -3286,6 +3523,7 @@ describe("SDK-side gates", () => {
   test("a plugin-injected range still works on bulk downloads when supported", async () => {
     const adapter = fakeAdapter({ supportsRange: true });
     await adapter.upload("a", "hello world");
+
     const firstFive: FilesPlugin = {
       name: "first-five",
       wrap: handlers({
@@ -3296,6 +3534,7 @@ describe("SDK-side gates", () => {
           }),
       }),
     };
+
     const files = new Files({ adapter, plugins: [firstFive] });
     const many = await files.download(["a"]);
     expect(await many.results[0]?.text()).toBe("hello");
@@ -3306,12 +3545,14 @@ describe("SDK-side gates", () => {
     // their own pages, and `0`/`NaN` walked nothing.
     const { adapter, calls } = spiedAdapter();
     const files = new Files({ adapter });
+
     for (const limit of BAD_COUNTS) {
       const expected = {
         code: "Invalid",
         message: `limit must be a positive integer; got ${String(limit)}`,
         permanent: true,
       };
+
       // eslint-disable-next-line no-await-in-loop -- one bad value at a time
       await expect(files.list({ limit })).rejects.toMatchObject(expected);
       // eslint-disable-next-line no-await-in-loop -- one bad value at a time
@@ -3323,6 +3564,7 @@ describe("SDK-side gates", () => {
         Array.fromAsync(files.search("*", { limit }))
       ).rejects.toMatchObject(expected);
     }
+
     expect(calls).toEqual([]);
     await files.upload("a", "x");
     const page = await files.list({ limit: 1 });
@@ -3333,6 +3575,7 @@ describe("SDK-side gates", () => {
     const files = new Files({ adapter: fakeAdapter() });
     await files.upload("a.txt", "x");
     await files.upload("b.txt", "x");
+
     for (const maxResults of [-1, 0.5, Number.NaN]) {
       // eslint-disable-next-line no-await-in-loop -- one bad value at a time
       await expect(
@@ -3342,6 +3585,7 @@ describe("SDK-side gates", () => {
         message: `maxResults must be a non-negative integer; got ${String(maxResults)}`,
       });
     }
+
     // `0` still means "no matches wanted".
     expect(
       await Array.fromAsync(files.search("*.txt", { maxResults: 0 }))
@@ -3356,12 +3600,14 @@ describe("SDK-side gates", () => {
     // URLs that never work.
     const { adapter, calls } = spiedAdapter();
     const files = new Files({ adapter });
+
     for (const expiresIn of BAD_COUNTS) {
       const expected = {
         code: "Invalid",
         message: `expiresIn must be a positive integer number of seconds; got ${String(expiresIn)}`,
         permanent: true,
       };
+
       // eslint-disable-next-line no-await-in-loop -- one bad value at a time
       await expect(files.url("a", { expiresIn })).rejects.toMatchObject(
         expected
@@ -3371,13 +3617,16 @@ describe("SDK-side gates", () => {
         files.signedUploadUrl("a", { expiresIn })
       ).rejects.toMatchObject(expected);
     }
+
     expect(calls).toEqual([]);
+
     // Invalid wins over Unsupported on an adapter that can't sign at all.
     const permanent = new Files({
       adapter: withCapabilities(fakeAdapter(), {
         signedUrl: { supported: false },
       }),
     });
+
     await expect(permanent.url("a", { expiresIn: 0 })).rejects.toMatchObject({
       code: "Invalid",
     });
@@ -3388,6 +3637,7 @@ describe("SDK-side gates", () => {
   test("multipart partSize and concurrency must be positive integers on every upload path", async () => {
     const { adapter, calls } = spiedAdapter();
     const files = new Files({ adapter });
+
     const cases: [UploadOptions["multipart"], string][] = [
       [
         { partSize: 0.5 },
@@ -3410,19 +3660,23 @@ describe("SDK-side gates", () => {
         "multipart.concurrency must be a positive integer; got NaN",
       ],
     ];
+
     for (const [multipart, message] of cases) {
       const expected = { code: "Invalid", message, permanent: true };
       // eslint-disable-next-line no-await-in-loop -- one bad value at a time
       await expect(
         files.upload("big.bin", "x", { multipart })
       ).rejects.toMatchObject(expected);
+
       // The bulk form reports it per item instead of throwing.
       // eslint-disable-next-line no-await-in-loop -- one bad value at a time
       const bulk = await files.upload([
         { body: "x", key: "big.bin", multipart },
       ]);
+
       expect(bulk.errors?.[0]?.error).toMatchObject(expected);
     }
+
     expect(calls).toEqual([]);
     // `true`, `false`, and in-range values pass through.
     await files.upload("ok.bin", "x", { multipart: true });
@@ -3435,13 +3689,16 @@ describe("SDK-side gates", () => {
 
   test("a malformed numeric option is refused before any plugin runs", async () => {
     const seen: string[] = [];
+
     const spy: FilesPlugin = {
       name: "spy",
       wrap: (op, next) => {
         seen.push(op.kind);
+
         return next(op);
       },
     };
+
     const files = new Files({ adapter: fakeAdapter(), plugins: [spy] });
     await expect(files.list({ limit: 0 })).rejects.toMatchObject({
       code: "Invalid",
@@ -3457,6 +3714,7 @@ describe("SDK-side gates", () => {
 
   test("a malformed numeric option a plugin injects is still refused", async () => {
     const { adapter, calls } = spiedAdapter();
+
     const inject: FilesPlugin = {
       name: "inject",
       wrap: handlers({
@@ -3470,12 +3728,14 @@ describe("SDK-side gates", () => {
             ...op.options,
             multipart: { concurrency: 0.5 },
           };
+
           return next({ ...op, options } as typeof op);
         },
         url: (op, next) =>
           next({ ...op, options: { ...op.options, expiresIn: 0.5 } }),
       }),
     };
+
     const files = new Files({ adapter, plugins: [inject] });
     const invalid = { code: "Invalid", permanent: true };
     await expect(files.list()).rejects.toMatchObject(invalid);
@@ -3510,6 +3770,7 @@ describe("metadata results", () => {
   test("head, list, listAll, and search return plain FileInfo with no body", async () => {
     const files = new Files({ adapter: fakeAdapter(), prefix: "p" });
     await files.upload("a.txt", "hi", { contentType: "text/plain" });
+
     const expected = {
       contentType: "text/plain",
       etag: expect.any(String),
@@ -3517,16 +3778,19 @@ describe("metadata results", () => {
       lastModified: expect.any(Number),
       size: 2,
     };
+
     const info = await files.head("a.txt");
     expect(info).toEqual(expected);
     const { items } = await files.list();
     const [item] = items;
     expect(item).toEqual(expected);
+
     for (const result of [info, item]) {
       expect(result).not.toHaveProperty("text");
       expect(result).not.toHaveProperty("stream");
       expect(result).not.toHaveProperty("name");
     }
+
     expect(await Array.fromAsync(files.listAll())).toEqual([expected]);
     expect(await Array.fromAsync(files.search("*.txt"))).toEqual([expected]);
     // The body is always an explicit download, which keeps the File-like aliases.

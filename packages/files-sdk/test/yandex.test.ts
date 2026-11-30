@@ -13,6 +13,7 @@ describe("yandex adapter", () => {
       bucket: "uploads",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("yandex");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("ru-central1");
@@ -29,6 +30,7 @@ describe("yandex adapter", () => {
       region: "ru-central2",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("ru-central2");
     // Endpoint stays the same — region doesn't drive the host on Yandex.
@@ -43,6 +45,7 @@ describe("yandex adapter", () => {
       endpoint: "https://custom.example.com:8443",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("custom.example.com");
@@ -56,6 +59,7 @@ describe("yandex adapter", () => {
       forcePathStyle: true,
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.forcePathStyle).toBe(true);
   });
@@ -65,12 +69,14 @@ describe("yandex adapter", () => {
     const oldSecret = process.env.YANDEX_SECRET_ACCESS_KEY;
     delete process.env.YANDEX_ACCESS_KEY_ID;
     delete process.env.YANDEX_SECRET_ACCESS_KEY;
+
     try {
       expect(() => yandex({ bucket: "uploads" })).toThrow(/credentials/u);
     } finally {
       if (oldKey) {
         process.env.YANDEX_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret) {
         process.env.YANDEX_SECRET_ACCESS_KEY = oldSecret;
       }
@@ -82,6 +88,7 @@ describe("yandex adapter", () => {
     const oldSecret = process.env.YANDEX_SECRET_ACCESS_KEY;
     process.env.YANDEX_ACCESS_KEY_ID = "ENV_KEY";
     process.env.YANDEX_SECRET_ACCESS_KEY = "ENV_SECRET";
+
     try {
       const adapter = yandex({ bucket: "uploads" });
       const client = adapter.raw as S3Client;
@@ -94,6 +101,7 @@ describe("yandex adapter", () => {
       } else {
         process.env.YANDEX_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret === undefined) {
         delete process.env.YANDEX_SECRET_ACCESS_KEY;
       } else {
@@ -108,6 +116,7 @@ describe("yandex adapter", () => {
       bucket: "uploads",
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -122,6 +131,7 @@ describe("yandex adapter", () => {
       defaultUrlExpiresIn: 600,
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -132,6 +142,7 @@ describe("yandex adapter", () => {
       publicBaseUrl: "https://uploads.storage.yandexcloud.net",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe(
       "https://uploads.storage.yandexcloud.net/a.txt"
     );
@@ -142,6 +153,7 @@ describe("yandex adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: yandex({
         accessKeyId: "AKID",
@@ -149,6 +161,7 @@ describe("yandex adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -158,6 +171,7 @@ describe("yandex adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: yandex({
         accessKeyId: "AKID",
@@ -181,16 +195,19 @@ describe("yandex adapter", () => {
 
   test("default error messages from the inner s3 adapter are relabeled as 'Yandex Cloud error'", async () => {
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const yandexMessages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "Yandex Cloud error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error(
       { $metadata: { httpStatusCode: 500 } },
       yandexMessages
     );
+
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("Yandex Cloud error");
   });

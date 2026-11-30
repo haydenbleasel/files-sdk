@@ -193,10 +193,17 @@ export const WRITE_TOOL_NAMES: ReadonlySet<FileWriteToolName> = new Set([
 ]);
 
 export type ListFilesInput = z.infer<typeof listFilesInput>;
+
 export type GetFileMetadataInput = z.infer<typeof getFileMetadataInput>;
+
 export type DownloadFileInput = z.infer<typeof downloadFileInput>;
+
 export type GetFileUrlInput = z.infer<typeof getFileUrlInput>;
+
 export type UploadFileInput = z.infer<typeof uploadFileInput>;
+
 export type DeleteFileInput = z.infer<typeof deleteFileInput>;
+
 export type CopyFileInput = z.infer<typeof copyFileInput>;
+
 export type SignUploadUrlInput = z.infer<typeof signUploadUrlInput>;

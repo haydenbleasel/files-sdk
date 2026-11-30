@@ -16,12 +16,15 @@ import FinalCta from "@/components/home/final-cta.astro";
 import Footer from "@/components/home/footer.astro";
 
 type NavNode = (typeof data.navigation.sidebar)[number];
+
 type NavGroup = Extract<NavNode, { kind: "group" }>;
 
 const { config } = data;
 const route = "/guides";
+
 // Custom pages get no site-title suffix, so it's spelled out like the docs'.
 const pageTitle = "Guides - Files SDK";
+
 const pageDescription =
   "Complete storage workflows with Files SDK: browser uploads to R2 and S3, private downloads, AI attachments and agent tools, provider setup, and migrations.";
 
@@ -34,21 +37,26 @@ const findGuides = (nodes: NavNode[]): NavGroup | undefined => {
       if (node.path === route && node.children.every(isGroup)) {
         return node;
       }
+
       const found = findGuides(node.children);
+
       if (found) {
         return found;
       }
     }
   }
+
   return undefined;
 };
 
 const routes = new Map(data.routes.map((entry) => [entry.path, entry]));
+
 const sections = (findGuides(data.navigation.sidebar)?.children ?? [])
   .filter(isGroup)
   .map((section) => ({
     guides: section.children.flatMap((node) => {
       const entry = node.kind === "page" ? routes.get(node.route) : undefined;
+
       return entry
         ? [
             {
@@ -65,6 +73,7 @@ const sections = (findGuides(data.navigation.sidebar)?.children ?? [])
   .filter((section) => section.guides.length > 0);
 
 const guides = sections.flatMap((section) => section.guides);
+
 const itemList = JSON.stringify({
   "@context": "https://schema.org",
   "@type": "ItemList",

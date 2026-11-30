@@ -14,23 +14,29 @@ const drainStream = async (
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+
   while (true) {
     // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
     const { value, done } = await reader.read();
+
     if (done) {
       break;
     }
+
     if (value) {
       chunks.push(value);
       total += value.byteLength;
     }
   }
+
   const out = new Uint8Array(total);
   let offset = 0;
+
   for (const c of chunks) {
     out.set(c, offset);
     offset += c.byteLength;
   }
+
   return out;
 };
 
@@ -46,11 +52,13 @@ const streamOf = (bytes: Uint8Array): ReadableStream<Uint8Array> =>
 // never access a member directly off an `await` expression.
 const textOf = async (adapter: Adapter, key: string): Promise<string> => {
   const file = await adapter.download(key);
+
   return file.text();
 };
 
 const bytesOf = async (adapter: Adapter, key: string): Promise<Uint8Array> => {
   const file = await adapter.download(key);
+
   return new Uint8Array(await file.arrayBuffer());
 };
 
@@ -81,6 +89,7 @@ describe("memory adapter", () => {
             "text.txt": "hi",
           },
         });
+
         expect(adapter.raw.size).toBe(2);
         const text = await adapter.download("text.txt");
         expect(await text.text()).toBe("hi");
@@ -96,9 +105,11 @@ describe("memory adapter", () => {
         // A view that is not a Uint8Array exercises the else-branch.
         const { buffer } = new Uint8Array([9, 8, 7]);
         const view = new Int8Array([1, 2]);
+
         const adapter = memory({
           initial: { "buf.bin": buffer, "view.bin": view },
         });
+
         expect(await bytesOf(adapter, "buf.bin")).toEqual(
           new Uint8Array([9, 8, 7])
         );
@@ -118,6 +129,7 @@ describe("memory adapter", () => {
             },
           },
         });
+
         const head = await adapter.head("report.csv");
         expect(head.contentType).toBe("text/csv");
         expect(head.metadata).toEqual({ owner: "alice" });
@@ -148,9 +160,11 @@ describe("memory adapter", () => {
 
     test("explicit contentType wins over inference", async () => {
       const adapter = memory();
+
       const res = await adapter.upload("a.json", "{}", {
         contentType: "application/json",
       });
+
       expect(res.contentType).toBe("application/json");
     });
 
@@ -310,9 +324,11 @@ describe("memory adapter", () => {
     test("range returns an inclusive slice with the slice length as size", async () => {
       const adapter = memory();
       await adapter.upload("a.txt", "0123456789");
+
       const file = await adapter.download("a.txt", {
         range: { end: 4, start: 2 },
       });
+
       expect(await file.text()).toBe("234");
       expect(file.size).toBe(3);
       // Object identity (etag) is the full object's, like an HTTP 206.
@@ -335,15 +351,19 @@ describe("memory adapter", () => {
       // touching the etag.
       const first = await adapter.download("a.bin");
       const { value } = await first.stream().getReader().read();
+
       if (!value) {
         throw new Error("expected a chunk");
       }
+
       value[0] = 99;
       const ranged = await adapter.download("a.bin", { range: { start: 1 } });
       const { value: tail } = await ranged.stream().getReader().read();
+
       if (!tail) {
         throw new Error("expected a ranged chunk");
       }
+
       tail[0] = 77;
 
       const again = await adapter.download("a.bin");
@@ -450,9 +470,11 @@ describe("memory adapter", () => {
       const adapter = memory();
       await adapter.upload("a.txt", "hello", { metadata: { k: "v" } });
       const head = await adapter.head("a.txt");
+
       if (head.metadata) {
         head.metadata.k = "mutated";
       }
+
       const again = await adapter.head("a.txt");
       expect(again.metadata).toEqual({ k: "v" });
     });
@@ -465,17 +487,21 @@ describe("memory adapter", () => {
       const dest = adapter.raw.get("b.txt");
       // Distinct objects with equal contents — mutating one can't reach the other.
       expect(dest?.metadata).not.toBe(source?.metadata);
+
       if (dest?.metadata) {
         dest.metadata.k = "changed";
       }
+
       expect(source?.metadata).toEqual({ k: "v" });
     });
 
     test("initial seed copies the metadata object in", async () => {
       const meta = { owner: "alice" };
+
       const adapter = memory({
         initial: { "a.txt": { body: "hi", metadata: meta } },
       });
+
       meta.owner = "bob";
       const head = await adapter.head("a.txt");
       expect(head.metadata).toEqual({ owner: "alice" });
@@ -546,10 +572,12 @@ describe("memory adapter", () => {
       await adapter.upload("a/1.txt", "1");
       await adapter.upload("a/b/2.txt", "2");
       await adapter.upload("a/c/3.txt", "3");
+
       const { items, prefixes } = await adapter.list({
         delimiter: "/",
         prefix: "a/",
       });
+
       expect(items.map((i) => i.key)).toEqual(["a/1.txt"]);
       expect(prefixes).toEqual(["a/b/", "a/c/"]);
     });
@@ -558,19 +586,23 @@ describe("memory adapter", () => {
       const adapter = memory();
       await adapter.upload("a/1.txt", "1");
       await adapter.upload("a/b/2.txt", "2");
+
       const page1 = await adapter.list({
         delimiter: "/",
         limit: 1,
         prefix: "a/",
       });
+
       expect(page1.items.map((i) => i.key)).toEqual(["a/1.txt"]);
       expect(page1.cursor).toBe("a/1.txt");
+
       const page2 = await adapter.list({
         cursor: page1.cursor,
         delimiter: "/",
         limit: 1,
         prefix: "a/",
       });
+
       expect(page2.prefixes).toEqual(["a/b/"]);
     });
   });
@@ -603,9 +635,11 @@ describe("memory adapter", () => {
     test("reflects responseContentDisposition when passed", async () => {
       const adapter = memory();
       await adapter.upload("a.txt", "x");
+
       const withDisposition = await adapter.url("a.txt", {
         responseContentDisposition: "attachment",
       });
+
       expect(withDisposition).toBe(
         "memory://a.txt?response-content-disposition=attachment"
       );
@@ -625,11 +659,14 @@ describe("memory adapter", () => {
 
     test("binds Content-Type when provided", async () => {
       const adapter = memory();
+
       const signed = await adapter.signedUploadUrl("a.txt", {
         contentType: "text/plain",
         expiresIn: 60,
       });
+
       expect(signed.method).toBe("PUT");
+
       if (signed.method === "PUT") {
         expect(signed.headers).toEqual({ "Content-Type": "text/plain" });
       }
@@ -703,6 +740,7 @@ describe("memory adapter", () => {
 const settledOutcome = async (upload: Promise<unknown>): Promise<unknown> => {
   try {
     await upload;
+
     return "stored";
   } catch (error) {
     return error;
@@ -715,6 +753,7 @@ describe("memory upload abort", () => {
     const controller = new AbortController();
     let release: (() => void) | undefined;
     let cancelled = false;
+
     const body = new ReadableStream<Uint8Array>({
       cancel() {
         cancelled = true;
@@ -728,9 +767,11 @@ describe("memory upload abort", () => {
         streamController.close();
       },
     });
+
     const upload = adapter.upload("late.txt", body, {
       signal: controller.signal,
     });
+
     // Settled into a value up front: the upload can't finish until the test
     // releases the body below.
     const outcome = settledOutcome(upload);
@@ -752,8 +793,10 @@ describe("memory upload abort", () => {
     body.arrayBuffer = async () => {
       const bytes = await readBody();
       controller.abort();
+
       return bytes;
     };
+
     await expect(
       adapter.upload("late.txt", body, { signal: controller.signal })
     ).rejects.toMatchObject({ aborted: true });
@@ -765,10 +808,12 @@ describe("memory resumable uploads (in-process)", () => {
   test("fresh upload completes and stores the bytes", async () => {
     const files = new Files({ adapter: memory() });
     const control = new UploadControl();
+
     const result = await files.upload("doc.txt", "abcdefghijkl", {
       control,
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     expect(control.status).toBe("completed");
     const got = await files.download("doc.txt");
@@ -780,6 +825,7 @@ describe("memory resumable uploads (in-process)", () => {
     const files = new Files({ adapter: memory() });
     const control = new UploadControl();
     let paused = false;
+
     const promise = files.upload("p.bin", new Uint8Array(12).fill(7), {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -790,6 +836,7 @@ describe("memory resumable uploads (in-process)", () => {
         }
       },
     });
+
     await delay(0);
     await delay(0);
     expect(control.status).toBe("paused");
@@ -803,6 +850,7 @@ describe("memory resumable uploads (in-process)", () => {
     const files = new Files({ adapter });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("a.bin", new Uint8Array(12).fill(9), {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -812,6 +860,7 @@ describe("memory resumable uploads (in-process)", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(control.status).toBe("aborted");
@@ -820,12 +869,14 @@ describe("memory resumable uploads (in-process)", () => {
 
   test("a token can't be resumed in a different instance (in-process only)", async () => {
     const files = new Files({ adapter: memory() });
+
     const token: ResumableUploadSession = {
       contentType: "text/plain",
       key: "x.bin",
       provider: "memory",
       uploadId: "mem-1",
     };
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -836,12 +887,14 @@ describe("memory resumable uploads (in-process)", () => {
 
   test("resuming a memory token for a different key throws", async () => {
     const files = new Files({ adapter: memory() });
+
     const token: ResumableUploadSession = {
       contentType: "text/plain",
       key: "other.bin",
       provider: "memory",
       uploadId: "mem-1",
     };
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -852,12 +905,14 @@ describe("memory resumable uploads (in-process)", () => {
 
   test("resuming a non-memory token throws", async () => {
     const files = new Files({ adapter: memory() });
+
     const token = {
       bucket: "b",
       key: "x.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({

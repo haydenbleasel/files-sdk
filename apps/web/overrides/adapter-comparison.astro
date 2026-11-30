@@ -10,6 +10,7 @@ import { RECOMMENDED_PROVIDERS } from "@/lib/recommended";
 // by packages/files-sdk/test/adapter-capabilities.test.ts (which fails when
 // the JSON falls behind the adapters).
 const BY_SLUG = new Map(Object.entries(CAPABILITIES));
+
 type Capabilities = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
 
 // Recommended adapters first, then alphabetical by display name.
@@ -20,6 +21,7 @@ const rows = ADAPTERS.toSorted(
     a.name.localeCompare(b.name, "en", { sensitivity: "base" })
 ).flatMap((adapter) => {
   const caps = BY_SLUG.get(adapter.slug);
+
   return caps ? [{ adapter, caps }] : [];
 });
 
@@ -43,16 +45,21 @@ const signedUrlLabel = (signedUrl: Capabilities["signedUrl"]): string | null => 
   if (!signedUrl) {
     return null;
   }
+
   if (signedUrl.expiry === "provider") {
     return "Provider-set";
   }
+
   const max = signedUrl.maxExpiresIn;
+
   if (max === null) {
     return "Yes";
   }
+
   if (max % DAY === 0) {
     return `${max / DAY} day${max === DAY ? "" : "s"}`;
   }
+
   return `${Math.round(max / HOUR)} hours`;
 };
 
@@ -64,6 +71,7 @@ const signedUploadLabel = (
   if (!signedUpload) {
     return null;
   }
+
   return signedUpload.maxSize ? "Size-capped" : "Yes";
 };
 

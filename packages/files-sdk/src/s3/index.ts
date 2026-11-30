@@ -50,4 +50,5 @@ export const s3 = (opts: S3AdapterOptions): S3Adapter =>
   createS3Adapter(sdk, opts);
 
 export { mapS3Error } from "./core.js";
+
 export type { S3Adapter, S3AdapterOptions, S3Sdk } from "./core.js";

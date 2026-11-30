@@ -45,6 +45,7 @@ export const resolveS3Engine = (explicit?: S3Engine): S3Engine => {
   if (explicit) {
     return explicit;
   }
+
   // SAFETY: the host global's members depend on the runtime, which the
   // static `typeof globalThis` cannot know; this view declares the three
   // probed globals as optional so each read below is a checked existence
@@ -54,10 +55,13 @@ export const resolveS3Engine = (explicit?: S3Engine): S3Engine => {
     WebSocketPair?: unknown;
     navigator?: { userAgent?: string };
   };
+
   const onWorkerd = g.navigator
     ? g.navigator.userAgent === "Cloudflare-Workers"
     : isFunction(g.WebSocketPair);
+
   const awsSdkCanParseXml = isFunction(g.DOMParser);
+
   return onWorkerd && !awsSdkCanParseXml ? "fetch" : "aws-sdk";
 };
 
@@ -95,7 +99,9 @@ export const loadS3Sdk = async (
       `${name} adapter: client "aws-sdk" requires the optional peer dependencies @aws-sdk/client-s3, @aws-sdk/s3-presigned-post, and @aws-sdk/s3-request-presigner. Install them, or pass client: "fetch", which needs no @aws-sdk/* package.`,
       cause
     );
+
   let sdk: S3Sdk;
+
   try {
     sdk = importSdk
       ? await importSdk()
@@ -107,13 +113,16 @@ export const loadS3Sdk = async (
   } catch (error) {
     throw missingPeers(error);
   }
+
   const loaded =
     isFunction(sdk.clientS3.S3Client) &&
     isFunction(sdk.presignedPost.createPresignedPost) &&
     isFunction(sdk.requestPresigner.getSignedUrl);
+
   if (!loaded) {
     throw missingPeers();
   }
+
   return sdk;
 };
 
@@ -132,6 +141,7 @@ const lazyS3 = (
   name: string
 ): (() => Promise<S3Adapter>) => {
   let promise: Promise<S3Adapter> | null = null;
+
   // oxlint-disable-next-line react/function-component-definition -- not a React component; the rule misreads this returned thunk as one.
   return () => {
     if (!promise) {
@@ -140,9 +150,11 @@ const lazyS3 = (
           import("../s3/core.js"),
           loadS3Sdk(name),
         ]);
+
         return core.createS3Adapter(sdk, config);
       })();
     }
+
     return promise;
   };
 };
@@ -163,9 +175,11 @@ export const lazyS3Adapter = (
   const getInner = lazyS3(config, name);
 
   let cachedRaw: S3Client | undefined;
+
   const ensure = async (): Promise<S3Adapter> => {
     const inner = await getInner();
     cachedRaw ??= inner.raw;
+
     return inner;
   };
 
@@ -209,14 +223,17 @@ export const lazyS3Adapter = (
     },
     async copy(from, to, operationOpts) {
       const adapter = await ensure();
+
       return adapter.copy(from, to, operationOpts);
     },
     async delete(key, operationOpts) {
       const adapter = await ensure();
+
       return adapter.delete(key, operationOpts);
     },
     async deleteMany(keys, deleteOpts) {
       const adapter = await ensure();
+
       // SAFETY: `createS3Adapter` always defines `deleteMany` (batched
       // DeleteObjects); the `Adapter` type leaves it optional only for the
       // adapters that lack it.
@@ -226,18 +243,22 @@ export const lazyS3Adapter = (
     },
     async download(key, downloadOpts) {
       const adapter = await ensure();
+
       return adapter.download(key, downloadOpts);
     },
     async exists(key, operationOpts) {
       const adapter = await ensure();
+
       return adapter.exists(key, operationOpts);
     },
     async head(key, operationOpts) {
       const adapter = await ensure();
+
       return adapter.head(key, operationOpts);
     },
     async list(listOpts) {
       const adapter = await ensure();
+
       return adapter.list(listOpts);
     },
     name,
@@ -260,6 +281,7 @@ export const lazyS3Adapter = (
       let inner: PartsResumableDriver | undefined;
       let stored: ResumableUploadSession | undefined;
       let partSize = 5 * 1024 * 1024;
+
       const build = async (): Promise<PartsResumableDriver> => {
         if (!inner) {
           const adapter = await ensure();
@@ -272,26 +294,33 @@ export const lazyS3Adapter = (
               typeof adapter.resumableUpload
             >
           )(key, resumableOpts) as PartsResumableDriver;
+
           if (stored) {
             inner.adopt(stored);
           }
+
           ({ partSize } = inner);
         }
+
         return inner;
       };
+
       return {
         adopt(session) {
           stored = session;
+
           if (session.provider === "s3") {
             ({ partSize } = session);
           }
         },
         begin: async (meta) => {
           const driver = await build();
+
           return driver.begin(meta);
         },
         complete: async (parts) => {
           const driver = await build();
+
           return driver.complete(parts);
         },
         discard: async () => {
@@ -306,24 +335,29 @@ export const lazyS3Adapter = (
         },
         probe: async () => {
           const driver = await build();
+
           return driver.probe();
         },
         uploadPart: async (part) => {
           const driver = await build();
+
           return driver.uploadPart(part);
         },
       };
     },
     async signedUploadUrl(key, signOpts) {
       const adapter = await ensure();
+
       return adapter.signedUploadUrl(key, signOpts);
     },
     async upload(key, body, uploadOpts) {
       const adapter = await ensure();
+
       return adapter.upload(key, body, uploadOpts);
     },
     async url(key, urlOpts) {
       const adapter = await ensure();
+
       return adapter.url(key, urlOpts);
     },
   };

@@ -42,6 +42,7 @@ describe("railway adapter", () => {
 
   beforeEach(() => {
     saved = {};
+
     for (const key of RAILWAY_ENV_KEYS) {
       saved[key] = process.env[key];
       Reflect.deleteProperty(process.env, key);
@@ -92,6 +93,7 @@ describe("railway adapter", () => {
 
   test("explicit options win over the injected variables", async () => {
     injectRailwayEnv();
+
     const adapter = railway({
       accessKeyId: "OPT_KEY",
       bucket: "other-bucket",
@@ -100,6 +102,7 @@ describe("railway adapter", () => {
       region: "us-east-1",
       secretAccessKey: "OPT_SECRET",
     });
+
     expect(adapter.bucket).toBe("other-bucket");
     const client = adapter.raw;
     expect(await client.config.region()).toBe("us-east-1");
@@ -140,11 +143,13 @@ describe("railway adapter", () => {
   test("an unknown AWS_S3_URL_STYLE throws Invalid at construction", () => {
     process.env.AWS_S3_URL_STYLE = "dns";
     let thrown: unknown;
+
     try {
       railway({ bucket: BUCKET, ...KEYS });
     } catch (error) {
       thrown = error;
     }
+
     expect(thrown).toBeInstanceOf(FilesError);
     expect((thrown as FilesError).code).toBe("Invalid");
     expect((thrown as FilesError).message).toContain('got "dns"');
@@ -180,6 +185,7 @@ describe("railway adapter", () => {
       defaultUrlExpiresIn: 600,
       ...KEYS,
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -189,6 +195,7 @@ describe("railway adapter", () => {
       publicBaseUrl: "https://assets.example.com",
       ...KEYS,
     });
+
     expect(await adapter.url("a.txt")).toBe("https://assets.example.com/a.txt");
   });
 
@@ -244,10 +251,12 @@ describe("railway adapter", () => {
         name: "Unknown",
       })
     );
+
     const files = new Files({
       adapter: railway({ bucket: BUCKET, ...KEYS }),
       retries: 0,
     });
+
     const thrown = await files.head("a.txt").catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(FilesError);
     expect((thrown as FilesError).code).toBe("Provider");

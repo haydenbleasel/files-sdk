@@ -64,6 +64,7 @@ export const digitaloceanSpaces = (
       'digitalocean-spaces adapter: missing region. Pass `region` (e.g. "nyc3").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

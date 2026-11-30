@@ -31,6 +31,7 @@ export const providerAdapter = (
 ): Adapter => {
   const base = memory();
   const format = FORMATS[name];
+
   return {
     ...base,
     capabilities: {

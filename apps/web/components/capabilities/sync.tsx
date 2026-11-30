@@ -47,6 +47,7 @@ const OUTCOME: Record<Outcome, { dot: string; label: string; pill: string }> = {
 
 const Pill = ({ outcome }: { outcome: Outcome }) => {
   const style = OUTCOME[outcome];
+
   return (
     <span
       className={cn(

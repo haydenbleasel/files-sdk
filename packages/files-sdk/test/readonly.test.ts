@@ -54,6 +54,7 @@ const createHookRecorder = (): HookRecorder => {
 };
 
 type ExitFn = typeof process.exit;
+
 type WriteFn = typeof process.stderr.write;
 
 interface Capture {
@@ -94,6 +95,7 @@ describe("readonly feature", () => {
     const del = mock(base.delete);
     const copy = mock(base.copy);
     const signedUploadUrl = mock(base.signedUploadUrl);
+
     const files = new Files({
       adapter: { ...base, copy, delete: del, signedUploadUrl, upload },
       readonly: true,
@@ -186,11 +188,13 @@ describe("readonly feature", () => {
 
   test("a blocked write on a read-only instance still emits onError and an error action", async () => {
     const recorder = createHookRecorder();
+
     const writer = new Files({
       adapter: fakeAdapter(),
       hooks: recorder.hooks,
       prefix: "nested",
     });
+
     const files = writer.readonly();
 
     await expect(files.upload("blocked.txt", "payload")).rejects.toMatchObject({

@@ -58,6 +58,7 @@ export type FilebaseAdapter = Adapter<S3Client>;
 
 export const filebase = (opts: FilebaseAdapterOptions): FilebaseAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("FILEBASE_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("FILEBASE_SECRET_ACCESS_KEY");
 

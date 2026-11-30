@@ -14,6 +14,7 @@ describe("scaleway adapter", () => {
       region: "fr-par",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("scaleway");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("fr-par");
@@ -30,6 +31,7 @@ describe("scaleway adapter", () => {
       region: "nl-ams",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("nl-ams");
     const endpoint = await client.config.endpoint?.();
@@ -44,6 +46,7 @@ describe("scaleway adapter", () => {
       region: "fr-par",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("custom.example.com");
@@ -58,6 +61,7 @@ describe("scaleway adapter", () => {
       region: "fr-par",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.forcePathStyle).toBe(true);
   });
@@ -78,6 +82,7 @@ describe("scaleway adapter", () => {
     const oldSecret = process.env.SCW_SECRET_KEY;
     delete process.env.SCW_ACCESS_KEY;
     delete process.env.SCW_SECRET_KEY;
+
     try {
       expect(() => scaleway({ bucket: "uploads", region: "fr-par" })).toThrow(
         /credentials/u
@@ -86,6 +91,7 @@ describe("scaleway adapter", () => {
       if (oldKey) {
         process.env.SCW_ACCESS_KEY = oldKey;
       }
+
       if (oldSecret) {
         process.env.SCW_SECRET_KEY = oldSecret;
       }
@@ -97,11 +103,13 @@ describe("scaleway adapter", () => {
     const oldSecret = process.env.SCW_SECRET_KEY;
     process.env.SCW_ACCESS_KEY = "ENV_KEY";
     process.env.SCW_SECRET_KEY = "ENV_SECRET";
+
     try {
       const adapter = scaleway({
         bucket: "uploads",
         region: "fr-par",
       });
+
       const client = adapter.raw as S3Client;
       const creds = await client.config.credentials();
       expect(creds.accessKeyId).toBe("ENV_KEY");
@@ -112,6 +120,7 @@ describe("scaleway adapter", () => {
       } else {
         process.env.SCW_ACCESS_KEY = oldKey;
       }
+
       if (oldSecret === undefined) {
         delete process.env.SCW_SECRET_KEY;
       } else {
@@ -127,6 +136,7 @@ describe("scaleway adapter", () => {
       region: "fr-par",
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -142,6 +152,7 @@ describe("scaleway adapter", () => {
       region: "fr-par",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -153,6 +164,7 @@ describe("scaleway adapter", () => {
       region: "fr-par",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
   });
 
@@ -161,6 +173,7 @@ describe("scaleway adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: scaleway({
         accessKeyId: "AKID",
@@ -169,6 +182,7 @@ describe("scaleway adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -178,6 +192,7 @@ describe("scaleway adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: scaleway({
         accessKeyId: "AKID",
@@ -202,16 +217,19 @@ describe("scaleway adapter", () => {
 
   test("default error messages from the inner s3 adapter are relabeled as 'Scaleway error'", async () => {
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const scalewayMessages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "Scaleway error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error(
       { $metadata: { httpStatusCode: 500 } },
       scalewayMessages
     );
+
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("Scaleway error");
   });

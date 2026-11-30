@@ -94,6 +94,8 @@ Linting is [Ultracite](https://www.ultracite.ai/)'s oxlint ruleset plus its "ant
 - Branch on the predicates in `src/internal/is.ts` (`isString`, `isObject`, …) rather than raw `typeof` checks.
 - Every type assertion in `src/` needs a `// SAFETY: …` comment saying why it holds.
 - `catch (error)` is the required binding name. If it shadows an outer `error`, rename the outer one.
+- A helper that uses nothing from the function it's declared in has to move out of it. That includes a helper inside a `describe` callback: declare it at the top of the test file instead.
+- Blank lines around multi-line declarations, control flow and `return` are enforced. `bun run fix` adds them for you.
 - If a rule genuinely doesn't fit, suppress it inline and say why: `// oxlint-disable-next-line <rule> -- <reason>`. Keep suppressions visible at the call site rather than widening the config.
 - `oxfmt` formats Markdown/MDX too. It's patched (`patches/`) so `:::` callout fences stay on their own lines; if you bump oxfmt, re-port the patch or the next `bun run fix` will flatten every docs callout.
 

@@ -10,9 +10,9 @@ import { isDispositionUnsupported } from "../src/internal/errors.js";
 export const expectDispositionRefusal = async (
   pending: Promise<unknown>
 ): Promise<void> => {
-  const outcome = await pending.then(
-    () => "resolved",
-    (error: unknown) => error
-  );
+  const outcome = await pending
+    .then(() => "resolved")
+    .catch((error: unknown) => error);
+
   expect(isDispositionUnsupported(outcome)).toBe(true);
 };

@@ -95,6 +95,7 @@ const PDF_SIGNATURE = "%PDF-";
 const extensionOf = (key: string): string => {
   const name = key.slice(key.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
+
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 };
 
@@ -109,9 +110,11 @@ const storedTypeOf = (file: FileInfo): string =>
  */
 const previewTypeOf = (file: FileInfo): string => {
   const type = storedTypeOf(file);
+
   if (!GENERIC_TYPES.has(type)) {
     return type;
   }
+
   return TYPES_BY_EXTENSION.get(extensionOf(file.key)) ?? type;
 };
 
@@ -145,6 +148,7 @@ const hasPdfSignature = async (
     const head = await files.download(key, {
       range: { end: PDF_SIGNATURE.length - 1, start: 0 },
     });
+
     return (await head.text()) === PDF_SIGNATURE;
   } catch {
     return false;
@@ -162,10 +166,13 @@ const resolvePreviewType = async (
   capabilities: () => Promise<AdapterCapabilities | undefined>
 ): Promise<string> => {
   const type = previewTypeOf(file);
+
   if (!GENERIC_TYPES.has(type) || file.size < PDF_SIGNATURE.length) {
     return type;
   }
+
   const caps = await capabilities();
+
   return caps?.rangeRead && (await hasPdfSignature(files, file.key))
     ? "application/pdf"
     : type;
@@ -188,9 +195,11 @@ const canSign = (
   if (!caps.signedUrl.supported) {
     return false;
   }
+
   if (type !== "application/pdf") {
     return true;
   }
+
   return (
     caps.signedUrl.disposition &&
     (storedType === type || caps.signedUrl.contentType === true)
@@ -214,9 +223,11 @@ const resolveSrc = async (
 ): Promise<string> => {
   const proxy = `${endpoint}${endpoint.includes("?") ? "&" : "?"}op=download&key=${encodeURIComponent(key)}`;
   const caps = await capabilities();
+
   if (!(caps && canSign(caps, types.preview, types.stored)) || signal.aborted) {
     return proxy;
   }
+
   try {
     return await files.url(key);
   } catch {
@@ -228,11 +239,14 @@ const formatBytes = (bytes: number): string => {
   if (bytes === 0) {
     return "0 B";
   }
+
   const units = ["B", "KB", "MB", "GB", "TB"];
+
   const exponent = Math.min(
     Math.floor(Math.log(bytes) / Math.log(1024)),
     units.length - 1
   );
+
   return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 };
 
@@ -256,9 +270,11 @@ const Body = ({
       <Loader2Icon className="text-muted-foreground size-6 animate-spin" />
     );
   }
+
   if (error) {
     return <p className="text-destructive text-sm">{error}</p>;
   }
+
   if (src && type === "application/pdf") {
     return (
       <object
@@ -273,6 +289,7 @@ const Body = ({
       </object>
     );
   }
+
   if (src) {
     // Portable <img> rather than next/image so the component drops into any app.
     return (
@@ -284,6 +301,7 @@ const Body = ({
       />
     );
   }
+
   if (text !== undefined) {
     return (
       <pre
@@ -296,6 +314,7 @@ const Body = ({
       </pre>
     );
   }
+
   return (
     <span className="text-muted-foreground flex flex-col items-center gap-1 text-sm">
       <FileIcon className="size-6" />
@@ -323,9 +342,11 @@ export const FilePreview = ({
   previewClassName,
 }: FilePreviewProps) => {
   const key = isKey(file) ? file : file.key;
+
   const [meta, setMeta] = useState<FileInfo | undefined>(
     isKey(file) ? undefined : file
   );
+
   const [type, setType] = useState<string>();
   const [src, setSrc] = useState<string>();
   const [text, setText] = useState<string>();
@@ -357,20 +378,26 @@ export const FilePreview = ({
       // One `capabilities` lookup per load, shared by the signature check and
       // the URL choice, and only made when one of them needs it.
       let caps: Promise<AdapterCapabilities | undefined> | undefined;
+
       const capabilities = () => {
         caps ??= capabilitiesOf(filesRef.current);
+
         return caps;
       };
+
       try {
         const resolved = isKey(file) ? await filesRef.current.head(key) : file;
+
         const resolvedType = await resolvePreviewType(
           filesRef.current,
           resolved,
           capabilities
         );
+
         if (controller.signal.aborted) {
           return;
         }
+
         setMeta(resolved);
         setType(resolvedType);
 
@@ -380,6 +407,7 @@ export const FilePreview = ({
         ) {
           const downloaded = await filesRef.current.download(key);
           const body = await downloaded.text();
+
           if (!controller.signal.aborted) {
             setText(body);
           }
@@ -394,6 +422,7 @@ export const FilePreview = ({
           // keeping the response's filename for the viewer.)
           const downloaded = await filesRef.current.download(key);
           const blob = await downloaded.blob();
+
           if (!controller.signal.aborted) {
             objectUrl = URL.createObjectURL(
               blob.type === "application/pdf"
@@ -415,6 +444,7 @@ export const FilePreview = ({
             capabilities,
             controller.signal
           );
+
           if (!controller.signal.aborted) {
             setSrc(resolvedSrc);
           }
@@ -433,8 +463,10 @@ export const FilePreview = ({
     };
 
     void run();
+
     return () => {
       controller.abort();
+
       if (objectUrl) {
         URL.revokeObjectURL(objectUrl);
       }

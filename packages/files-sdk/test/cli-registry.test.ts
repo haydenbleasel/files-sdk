@@ -253,6 +253,7 @@ describe("cli/registry option merging", () => {
       region: "us-east-1",
       secretAccessKey: "secret",
     });
+
     // S3 adapter exposes `bucket` directly so we can verify which value won.
     const adapter = result.files.adapter as unknown as { bucket: string };
     expect(adapter.bucket).toBe("typed-bucket");
@@ -271,6 +272,7 @@ describe("cli/registry option merging", () => {
       region: "us-east-1",
       secretAccessKey: "secret",
     });
+
     // Construction succeeded — that's the wiring signal. The S3 adapter
     // doesn't surface defaultProviderMessage on its public type, but the
     // error-mapper would use it if a call failed.
@@ -285,6 +287,7 @@ describe("cli/registry option merging", () => {
       provider: "s3",
       region: "us-east-1",
     });
+
     expect(result.files.adapter.name).toBe("s3");
   });
 
@@ -297,6 +300,7 @@ describe("cli/registry option merging", () => {
     // threads both forms.
     const prev = process.env.VULTR_ACCESS_KEY_ID;
     delete process.env.VULTR_ACCESS_KEY_ID;
+
     try {
       const result = await loadFiles({
         accessKeyId: "AKIATEST",
@@ -305,6 +309,7 @@ describe("cli/registry option merging", () => {
         region: "ewr1",
         secretAccessKey: "secret",
       });
+
       expect(result.files.adapter.name).toBe("vultr");
     } finally {
       if (prev !== undefined) {
@@ -321,6 +326,7 @@ describe("cli/registry option merging", () => {
     const prevKey = process.env.B2_APPLICATION_KEY;
     delete process.env.B2_APPLICATION_KEY_ID;
     delete process.env.B2_APPLICATION_KEY;
+
     try {
       const result = await loadFiles({
         applicationKey: "secret",
@@ -329,11 +335,13 @@ describe("cli/registry option merging", () => {
         provider: "backblaze-b2",
         region: "us-west-002",
       });
+
       expect(result.files.adapter.name).toBe("backblaze-b2");
     } finally {
       if (prevId !== undefined) {
         process.env.B2_APPLICATION_KEY_ID = prevId;
       }
+
       if (prevKey !== undefined) {
         process.env.B2_APPLICATION_KEY = prevKey;
       }
@@ -345,6 +353,7 @@ describe("cli/registry option merging", () => {
     // jurisdiction buckets / MinIO stand-ins were unreachable from the CLI.
     const prev = process.env.R2_ACCOUNT_ID;
     delete process.env.R2_ACCOUNT_ID;
+
     try {
       const result = await loadFiles({
         accessKeyId: "AKIATEST",
@@ -353,6 +362,7 @@ describe("cli/registry option merging", () => {
         provider: "r2",
         secretAccessKey: "secret",
       });
+
       expect(result.files.adapter.name).toBe("r2-http");
     } finally {
       if (prev !== undefined) {
@@ -369,8 +379,10 @@ describe("cli/registry option merging", () => {
       def: process.env.AWS_DEFAULT_REGION,
       region: process.env.AWS_REGION,
     };
+
     delete process.env.AWS_REGION;
     delete process.env.AWS_DEFAULT_REGION;
+
     try {
       await expect(
         loadFiles({
@@ -384,6 +396,7 @@ describe("cli/registry option merging", () => {
       if (prev.region !== undefined) {
         process.env.AWS_REGION = prev.region;
       }
+
       if (prev.def !== undefined) {
         process.env.AWS_DEFAULT_REGION = prev.def;
       }
@@ -400,6 +413,7 @@ describe("cli/registry option merging", () => {
       serviceRoleKey: "service-role",
       url: "https://project.supabase.co",
     });
+
     expect(await result.files.url("a/b.txt")).toBe(
       "https://cdn.example.test/a/b.txt"
     );
@@ -422,6 +436,7 @@ describe("cli/registry option merging", () => {
         ...opts,
         publicBaseUrl: "https://cdn.example.test",
       });
+
       // eslint-disable-next-line no-await-in-loop -- see above
       expect(await result.files.url("a/b.txt")).toBe(
         "https://cdn.example.test/a/b.txt"
@@ -442,15 +457,18 @@ describe("cli/registry option merging", () => {
       provider: "uploadthing",
       token: uploadthingToken,
     });
+
     const utapi = result.files.raw as {
       generateSignedURL: (
         key: string,
         opts: { expiresIn: number }
       ) => Promise<{ ufsUrl: string }>;
     };
+
     const sign = spyOn(utapi, "generateSignedURL").mockResolvedValue({
       ufsUrl: "https://signed.example/a.txt",
     });
+
     await result.files.url("a.txt");
     expect(sign.mock.calls[0]?.[1]).toMatchObject({ expiresIn: 60 });
   });
@@ -469,11 +487,13 @@ describe("cli/registry option merging", () => {
     // adapter's message with the hint. This is the path that explains to
     // a user calling `--provider box` (no auth) where to plug credentials.
     let caught: unknown;
+
     try {
       await loadFiles({ configJson: {}, provider: "box" });
     } catch (error) {
       caught = error;
     }
+
     const message = (caught as Error | undefined)?.message ?? "";
     // The adapter's own missing-auth message …
     expect(message).toMatch(/missing auth/iu);
@@ -517,11 +537,13 @@ describe("cli/registry metadata", () => {
     expect(PROVIDERS.s3?.required).toContain("--bucket");
     expect(PROVIDERS.minio?.required).toContain("--endpoint");
     expect(PROVIDERS.scaleway?.required).toContain("--region");
+
     // akamai and ibm-cos derive the endpoint from the region; --endpoint is
     // only an override.
     for (const name of ["akamai", "ibm-cos", "oracle-cloud"]) {
       expect(PROVIDERS[name]?.required).toEqual(["--bucket", "--region"]);
     }
+
     // The b2 adapter has no env fallback for region, so it's required too.
     expect(PROVIDERS["backblaze-b2"]?.required).toEqual([
       "--bucket",

@@ -174,6 +174,7 @@ export class UploadControl {
   static from(session: ResumableUploadSession): UploadControl {
     const control = new UploadControl();
     stateOf(control).session = session;
+
     return control;
   }
 
@@ -209,10 +210,13 @@ export class UploadControl {
    */
   pause(): void {
     const state = stateOf(this);
+
     if (state.status === "completed" || state.status === "aborted") {
       return;
     }
+
     state.paused = true;
+
     if (state.status === "uploading") {
       state.status = "paused";
     }
@@ -221,15 +225,20 @@ export class UploadControl {
   /** Continue a paused upload. */
   resume(): void {
     const state = stateOf(this);
+
     if (!state.paused) {
       return;
     }
+
     state.paused = false;
+
     if (state.status === "paused") {
       state.status = "uploading";
     }
+
     const waiters = state.resumeWaiters;
     state.resumeWaiters = [];
+
     for (const wake of waiters) {
       wake();
     }
@@ -251,17 +260,22 @@ export class UploadControl {
    */
   async abort(cause?: unknown): Promise<void> {
     const state = stateOf(this);
+
     if (state.status === "completed" || state.status === "aborted") {
       return;
     }
+
     state.status = "aborted";
     state.paused = false;
     const waiters = state.resumeWaiters;
     state.resumeWaiters = [];
+
     for (const wake of waiters) {
       wake();
     }
+
     state.abortController.abort(abortError(cause));
+
     if (state.discard) {
       try {
         await state.discard();
@@ -269,6 +283,7 @@ export class UploadControl {
         // Best-effort cleanup — the upload is already cancelled.
       }
     }
+
     // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined clears the session slot; null would not match the optional session field
     state.session = undefined;
   }
@@ -383,17 +398,21 @@ export const toByteSource = (body: Body): ByteSource => {
   if (isString(body)) {
     return bufferSource(new TextEncoder().encode(body));
   }
+
   if (body instanceof Uint8Array) {
     return bufferSource(body);
   }
+
   if (body instanceof ArrayBuffer) {
     return bufferSource(new Uint8Array(body));
   }
+
   if (ArrayBuffer.isView(body)) {
     return bufferSource(
       new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
     );
   }
+
   if (body instanceof Blob) {
     return {
       size: body.size,
@@ -402,6 +421,7 @@ export const toByteSource = (body: Body): ByteSource => {
       },
     };
   }
+
   throw new FilesError("Invalid", STREAM_BODY_MESSAGE);
 };
 
@@ -409,12 +429,15 @@ const inferContentType = (body: Body, hint?: string): string => {
   if (hint) {
     return hint;
   }
+
   if (isString(body)) {
     return "text/plain; charset=utf-8";
   }
+
   if (body instanceof Blob && body.type) {
     return body.type;
   }
+
   return "application/octet-stream";
 };
 
@@ -447,6 +470,7 @@ const resolveConcurrency = (
   multipart: boolean | MultipartOptions | undefined
 ): number => {
   const concurrency = isObject(multipart) ? multipart.concurrency : undefined;
+
   return isPositiveInteger(concurrency) ? concurrency : DEFAULT_CONCURRENCY;
 };
 
@@ -478,6 +502,7 @@ export const reportProgress = (
   if (!onProgress) {
     return;
   }
+
   try {
     onProgress(progress);
   } catch {
@@ -500,9 +525,12 @@ const parkUntilWoken = (
       for (const signal of signals) {
         signal.removeEventListener("abort", wake);
       }
+
       resolve();
     };
+
     state.resumeWaiters.push(wake);
+
     for (const signal of signals) {
       signal.addEventListener("abort", wake, { once: true });
     }
@@ -525,8 +553,10 @@ const pauseGate = async (
   runSignal?: AbortSignal
 ): Promise<void> => {
   const wakeOn = runSignal ? [...signals, runSignal] : signals;
+
   const abortedSignal = (): AbortSignal | undefined =>
     signals.find((signal) => signal.aborted);
+
   while (
     state.paused &&
     state.status !== "aborted" &&
@@ -538,16 +568,21 @@ const pauseGate = async (
     // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- blocks until resume()/abort()/a signal wakes it, so the await must stay in the loop.
     await parkUntilWoken(state, wakeOn);
   }
+
   if (state.status === "aborted") {
     throw abortError(state.abortController.signal.reason);
   }
+
   if (runSignal?.aborted) {
     return;
   }
+
   const aborted = abortedSignal();
+
   if (aborted) {
     throw abortError(aborted.reason);
   }
+
   state.status = "uploading";
 };
 
@@ -570,9 +605,11 @@ const attempt = async <T>(
   signals: AbortSignal[]
 ): Promise<T> => {
   const max = maxRetries(opts.retries, true);
+
   // oxlint-disable-next-line eslint/no-unreachable-loop -- retry loop: the catch branch falls through to the next attempt, which the rule's CFG can't see
   for (let n = 0; ; n += 1) {
     const runtime = mergeSignals(signals, opts.timeout);
+
     try {
       // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- retry loop: each attempt must resolve before deciding to retry
       return await runWithSignal(runtime.signal, () => fn(runtime.signal));
@@ -580,10 +617,13 @@ const attempt = async <T>(
       const wrapped = runtime.signal?.aborted
         ? abortError(runtime.signal.reason)
         : FilesError.wrap(error);
+
       if (!canRetry(wrapped, n, max)) {
         throw wrapped;
       }
+
       const wait = mergeSignals(signals);
+
       try {
         // eslint-disable-next-line no-await-in-loop -- sequential backoff between retry attempts.
         await sleep(retryBackoff(opts.retries, n + 1, wrapped), wait.signal);
@@ -627,10 +667,12 @@ const beginSession = async (
   signals: AbortSignal[]
 ): Promise<ResumableUploadSession> => {
   const latest: BeginAttempt = {};
+
   try {
     return await attempt(
       (signal) => {
         latest.begun = driver.begin({ ...meta, ...(signal && { signal }) });
+
         return latest.begun;
       },
       opts,
@@ -638,6 +680,7 @@ const beginSession = async (
     );
   } catch (error) {
     const { begun } = latest;
+
     if (begun && error instanceof FilesError && error.aborted) {
       void (async () => {
         try {
@@ -649,6 +692,7 @@ const beginSession = async (
         }
       })();
     }
+
     throw error;
   }
 };
@@ -670,12 +714,14 @@ const finalize = (
   signals: AbortSignal[]
 ): Promise<UploadResult> => {
   let firstFailure: FilesError | undefined;
+
   return attempt(
     async (signal) => {
       try {
         return await driver.complete(parts, callOptions(signal));
       } catch (error) {
         const wrapped = FilesError.wrap(error);
+
         if (firstFailure === undefined) {
           firstFailure = wrapped;
         } else if (wrapped.code === "NotFound") {
@@ -686,6 +732,7 @@ const finalize = (
             { permanent: true }
           );
         }
+
         throw wrapped;
       }
     },
@@ -705,6 +752,7 @@ const runParts = async (
   const { partSize } = driver;
   const total = source.size;
   const numParts = Math.max(1, Math.ceil(total / partSize));
+
   // Trust a probed part only if it is one this body's slicing produces, at
   // the size it produces. Anything else can't belong to this upload: Azure's
   // uncommitted-block list also returns blocks an abandoned upload to the
@@ -713,6 +761,7 @@ const runParts = async (
   // that fails the check is simply uploaded again.
   const expectedSize = (partNumber: number): number =>
     Math.min(partSize, total - (partNumber - 1) * partSize);
+
   const usable = committed.filter(
     (p) =>
       Number.isInteger(p.partNumber) &&
@@ -720,6 +769,7 @@ const runParts = async (
       p.partNumber <= numParts &&
       p.size === expectedSize(p.partNumber)
   );
+
   const committedByNumber = new Map(usable.map((p) => [p.partNumber, p]));
   const results: PartMeta[] = [...committedByNumber.values()];
 
@@ -736,22 +786,28 @@ const runParts = async (
   let failure: FilesError | undefined;
   const runAbort = new AbortController();
   const workerSignals = [...signals, runAbort.signal];
+
   const worker = async (): Promise<void> => {
     for (;;) {
       let partNumber: number | undefined;
+
       while (next <= numParts) {
         const candidate = next;
         next += 1;
+
         if (!committedByNumber.has(candidate)) {
           partNumber = candidate;
           break;
         }
       }
+
       if (partNumber === undefined) {
         return;
       }
+
       // A `const` copy so the narrowing survives into the `attempt` closure.
       const part = partNumber;
+
       try {
         // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-defer-await -- pauseGate is a synchronization barrier that must block before the failure check; concurrency comes from multiple workers
         await pauseGate(state, signals, runAbort.signal);
@@ -760,18 +816,23 @@ const runParts = async (
         // part failure, so sibling workers stop rather than keep uploading.
         failure ??= FilesError.wrap(error);
         runAbort.abort();
+
         return;
       }
+
       if (failure !== undefined) {
         return;
       }
+
       const start = (part - 1) * partSize;
+
       try {
         // eslint-disable-next-line no-await-in-loop -- slice each part before uploading it, within this worker's serial loop.
         const data = await source.slice(
           start,
           Math.min(start + partSize, total)
         );
+
         // eslint-disable-next-line no-await-in-loop -- upload each part before advancing this worker to the next.
         const meta = await attempt(
           (signal) =>
@@ -783,6 +844,7 @@ const runParts = async (
           opts,
           workerSignals
         );
+
         results.push(meta);
         loaded += data.byteLength;
         state.loaded = loaded;
@@ -790,6 +852,7 @@ const runParts = async (
       } catch (error) {
         failure ??= FilesError.wrap(error);
         runAbort.abort();
+
         return;
       }
     }
@@ -802,11 +865,14 @@ const runParts = async (
       worker
     )
   );
+
   if (failure !== undefined) {
     // oxlint-disable-next-line eslint/no-throw-literal -- always a FilesError, wrapped in the worker catch.
     throw failure;
   }
+
   results.sort((a, b) => a.partNumber - b.partNumber);
+
   // Commit only a part list that rebuilds this exact body: every part number
   // from 1 to `numParts` once, each at the size the slicing gives it. A gap
   // or a short part would otherwise finalize a truncated object as success
@@ -818,6 +884,7 @@ const runParts = async (
         part.partNumber === index + 1 &&
         part.size === expectedSize(part.partNumber)
     );
+
   if (!covers) {
     const landed = results.reduce((sum, p) => sum + p.size, 0);
     throw new FilesError(
@@ -827,6 +894,7 @@ const runParts = async (
       { permanent: true }
     );
   }
+
   return finalize(driver, results, opts, signals);
 };
 
@@ -855,6 +923,7 @@ const runOffset = async (
       opts,
       signals
     );
+
     return finalize(driver, [], opts, signals);
   }
 
@@ -864,6 +933,7 @@ const runOffset = async (
   let offset = Math.min(startOffset, total);
   state.loaded = offset;
   reportProgress(opts.onProgress, { loaded: offset, total });
+
   while (offset < total) {
     // eslint-disable-next-line no-await-in-loop -- chunks are offset-chained; each depends on the prior nextOffset.
     await pauseGate(state, signals);
@@ -872,6 +942,7 @@ const runOffset = async (
     const data = await source.slice(offset, end);
     const isLast = end >= total;
     const current = offset;
+
     // eslint-disable-next-line no-await-in-loop -- sequential offset upload; nextOffset drives the next iteration.
     const { nextOffset } = await attempt(
       async (signal) => {
@@ -882,6 +953,7 @@ const runOffset = async (
           total,
           ...(signal && { signal }),
         });
+
         // A chunk the server reports as moving the offset nowhere (or
         // backwards, or to `NaN`) means none of it was persisted. Looping
         // on it would re-send forever, so fail the attempt instead: the
@@ -893,15 +965,18 @@ const runOffset = async (
             `resumable upload made no progress: a ${data.byteLength}-byte chunk at offset ${current} was acknowledged with next offset ${String(acknowledged.nextOffset)}.`
           );
         }
+
         return acknowledged;
       },
       opts,
       signals
     );
+
     offset = nextOffset;
     state.loaded = offset;
     reportProgress(opts.onProgress, { loaded: offset, total });
   }
+
   return finalize(driver, [], opts, signals);
 };
 
@@ -915,13 +990,16 @@ export const runResumableUpload = async (
   opts: RunResumableOptions
 ): Promise<UploadResult> => {
   const state = stateOf(opts.control);
+
   if (state.consumed) {
     throw new FilesError(
       "Invalid",
       "This UploadControl has already driven an upload. Use a fresh UploadControl (or UploadControl.from(token)) per upload."
     );
   }
+
   state.consumed = true;
+
   if (state.status === "aborted") {
     throw abortError(state.abortController.signal.reason);
   }
@@ -936,9 +1014,11 @@ export const runResumableUpload = async (
   // The control's own signal plus the caller's: `begin()`, `probe()`, every
   // chunk, and `complete()` all run under them (and the per-attempt timeout).
   const signals = [state.abortController.signal, ...opts.signals];
+
   try {
     if (state.session) {
       driver.adopt(state.session);
+
       // Each branch calls `probe()` separately on purpose: its return type is
       // discriminated by `driver.mode`, so hoisting the call would widen it to
       // a union and lose the narrowing.
@@ -949,6 +1029,7 @@ export const runResumableUpload = async (
           opts,
           signals
         );
+
         ({ committedParts } = probed);
       } else {
         const probed = await attempt(
@@ -956,6 +1037,7 @@ export const runResumableUpload = async (
           opts,
           signals
         );
+
         ({ nextOffset } = probed);
       }
     } else {
@@ -971,6 +1053,7 @@ export const runResumableUpload = async (
     }
 
     state.discard = () => driver.discard();
+
     // `abort()` may have raced `begin()`/`probe()`: it found no `state.discard`
     // installed yet (so nothing was cleaned up) and cleared the session — and
     // the assignments above just re-populated both on an aborted control,
@@ -984,12 +1067,14 @@ export const runResumableUpload = async (
       } catch {
         // Best-effort cleanup — the upload is already cancelled.
       }
+
       // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined clears the discard/session slots; null would not match their optional fields
       state.discard = undefined;
       // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined clears the discard/session slots; null would not match their optional fields
       state.session = undefined;
       throw abortError(state.abortController.signal.reason);
     }
+
     // `begin()`/`adopt()`/`probe()` have settled, so the part size is final
     // (some drivers can't report it any earlier).
     assertPartSize(driver.partSize);
@@ -1006,6 +1091,7 @@ export const runResumableUpload = async (
     state.status = "completed";
     state.loaded = total;
     reportProgress(opts.onProgress, { loaded: total, total });
+
     return result;
   } catch (error) {
     // `control.abort()` aborts this controller and already set status to
@@ -1016,6 +1102,7 @@ export const runResumableUpload = async (
     if (state.abortController.signal.aborted) {
       throw abortError(state.abortController.signal.reason);
     }
+
     state.status = "error";
     throw FilesError.wrap(error);
   }

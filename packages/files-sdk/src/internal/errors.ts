@@ -45,6 +45,7 @@ export class FilesError extends Error {
     if (this !== FilesError) {
       return Function.prototype[Symbol.hasInstance].call(this, value);
     }
+
     return isObject(value) && FILES_ERROR_BRAND in value;
   }
 
@@ -108,9 +109,11 @@ export class FilesError extends Error {
     this.timedOut = opts?.timedOut === true;
     this.permanent = opts?.permanent === true || DETERMINISTIC_CODES.has(code);
     this.applied = opts?.applied === true;
+
     if (opts?.appliedEtag !== undefined) {
       this.appliedEtag = opts.appliedEtag;
     }
+
     this.cause = cause;
   }
 
@@ -122,6 +125,7 @@ export class FilesError extends Error {
    */
   static applied(cause: unknown, appliedEtag?: string): FilesError {
     const wrapped = FilesError.wrap(cause);
+
     return new FilesError(wrapped.code, wrapped.message, cause, {
       aborted: wrapped.aborted,
       applied: true,
@@ -138,7 +142,9 @@ export class FilesError extends Error {
     if (cause instanceof FilesError) {
       return cause;
     }
+
     const message = cause instanceof Error ? cause.message : String(cause);
+
     return new FilesError(fallbackCode, message, cause);
   }
 }
@@ -169,6 +175,7 @@ export const dispositionUnsupported = (message: string): FilesError => {
   const error = new FilesError("Unsupported", message);
   // Non-enumerable, like the class brand, so it stays off the wire.
   Object.defineProperty(error, DISPOSITION_UNSUPPORTED_BRAND, { value: true });
+
   return error;
 };
 
@@ -192,6 +199,7 @@ const CONTENT_TYPE_UNSUPPORTED_BRAND = /* @__PURE__ */ Symbol.for(
 export const contentTypeUnsupported = (message: string): FilesError => {
   const error = new FilesError("Unsupported", message);
   Object.defineProperty(error, CONTENT_TYPE_UNSUPPORTED_BRAND, { value: true });
+
   return error;
 };
 

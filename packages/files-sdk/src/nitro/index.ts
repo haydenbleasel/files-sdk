@@ -79,23 +79,29 @@ const inProcessBody = (
   requestBody: BodyInit | undefined
 ): BodyInit | null => {
   let raw: unknown = requestBody;
+
   if (raw === undefined && "rawBody" in req) {
     raw = req.rawBody;
   }
+
   if (raw === undefined && "body" in req) {
     raw = req.body;
   }
+
   if (raw === undefined || raw === null) {
     return null;
   }
+
   if (isBodyInit(raw)) {
     return raw;
   }
+
   if (isObject(raw) && "pipe" in raw && isFunction(raw.pipe)) {
     // SAFETY: an object with a `pipe` method on a Node request is a Node
     // `Readable` (a body a middleware re-attached as a stream).
     return toWebStream(raw as Parameters<typeof toWebStream>[0]);
   }
+
   return isObject(raw) ? JSON.stringify(raw) : String(raw);
 };
 
@@ -118,11 +124,15 @@ export const createRouteHandler =
     if (isWebRequest(event.req)) {
       return router.handle(event.req);
     }
+
     const webRequest = event.web?.request;
+
     if (webRequest) {
       return router.handle(webRequest);
     }
+
     const { node } = event;
+
     if (!(node && isObject(node.req) && isObject(node.res))) {
       return Promise.reject(
         new FilesError(
@@ -131,6 +141,7 @@ export const createRouteHandler =
         )
       );
     }
+
     // SAFETY: with no Web Request on the event this is h3 1, whose
     // `event.node` is always the IncomingMessage / ServerResponse pair.
     const req = node.req as NodeLikeRequest;
@@ -138,6 +149,7 @@ export const createRouteHandler =
     const res = node.res as ServerResponse;
     const signal = abortSignalForNodeRequest(req, res);
     const requestBody = event._requestBody;
+
     return router.handle(
       isInProcess(req, requestBody)
         ? toWebRequest(req, signal, {

@@ -125,19 +125,23 @@ const asRecord = (value: JsonValue | undefined): JsonObject =>
 
 const str = (record: JsonObject, field: string): string => {
   const value = record[field];
+
   return isString(value) ? value : fail(`expected string: ${field}`);
 };
 
 const num = (record: JsonObject, field: string): number => {
   const value = record[field];
+
   return isNumber(value) ? value : fail(`expected number: ${field}`);
 };
 
 const strArray = (record: JsonObject, field: string): string[] => {
   const value = record[field];
+
   if (!isJsonArray(value) || !value.every(isString)) {
     return fail(`expected string[]: ${field}`);
   }
+
   return value;
 };
 
@@ -149,9 +153,11 @@ const optNum = (record: JsonObject, field: string): number | undefined =>
 
 const optBool = (record: JsonObject, field: string): boolean | undefined => {
   const value = record[field];
+
   if (value === undefined) {
     return undefined;
   }
+
   return isBoolean(value) ? value : fail(`expected boolean: ${field}`);
 };
 
@@ -162,6 +168,7 @@ const routerUrlDisposition = (
   if (serverDisposition) {
     return serverDisposition;
   }
+
   return isAttachmentDisposition(requested) ? requested : "attachment";
 };
 
@@ -193,6 +200,7 @@ const capBatch = (ctx: HandlerContext, field: string, length: number): void => {
 const keyBatch = (ctx: HandlerContext, record: JsonObject): string[] => {
   const keys = strArray(record, "keys");
   capBatch(ctx, "keys", keys.length);
+
   return keys;
 };
 
@@ -202,6 +210,7 @@ const bulkConcurrency = (
   record: JsonObject
 ): number | undefined => {
   const requested = optNum(record, "concurrency");
+
   return requested === undefined
     ? undefined
     : Math.max(1, Math.min(Math.floor(requested), ctx.maxConcurrency));
@@ -231,9 +240,11 @@ const assertMediaType = (contentType: string | null | undefined): void => {
 // the client doesn't know it.
 const optSize = (record: JsonObject): number | undefined => {
   const size = optNum(record, "size");
+
   if (size !== undefined && !(Number.isSafeInteger(size) && size >= 0)) {
     return fail("expected a non-negative integer: size");
   }
+
   return size;
 };
 
@@ -241,26 +252,32 @@ const optSize = (record: JsonObject): number | undefined => {
 // `expiresIn` must be, or absent to take the router's default.
 const optExpiresIn = (record: JsonObject): number | undefined => {
   const expiresIn = optNum(record, "expiresIn");
+
   if (
     expiresIn !== undefined &&
     !(Number.isSafeInteger(expiresIn) && expiresIn > 0)
   ) {
     return fail("expected a positive integer: expiresIn");
   }
+
   return expiresIn;
 };
 
 const fileInfos = (ctx: HandlerContext, body: JsonObject): ClientFileInfo[] => {
   const value = body.files;
+
   if (!isJsonArray(value) || value.length === 0) {
     return fail("expected a non-empty files[]");
   }
+
   capBatch(ctx, "files", value.length);
+
   return value.map((item) => {
     const r = asRecord(item);
     const size = optSize(r);
     const type = str(r, "type");
     assertMediaType(type);
+
     return { name: str(r, "name"), type, ...(size !== undefined && { size }) };
   });
 };
@@ -270,12 +287,16 @@ const completions = (
   body: JsonObject
 ): { id: string; key: string }[] => {
   const value = body.completions;
+
   if (!isJsonArray(value)) {
     return fail("expected completions[]");
   }
+
   capBatch(ctx, "completions", value.length);
+
   return value.map((item) => {
     const r = asRecord(item);
+
     return { id: str(r, "id"), key: str(r, "key") };
   });
 };
@@ -304,6 +325,7 @@ const bulkErrors = (
         if (isReportedError(e.error)) {
           ctx.reportError(e.error);
         }
+
         return bulkErrorToWire(e.error, e.key, unscope);
       })
     : undefined;
@@ -367,6 +389,7 @@ const searchWalk = (
     isString(q.pattern) && q.match === "glob" && !q.caseInsensitive
       ? globPrefix(q.pattern)
       : "";
+
   // A head that isn't a safe prefix (`../other/*`, `/etc/*`) is never pushed
   // down: joined to the scope it would name a path outside it. No key the
   // gateway serves matches such a pattern, so the scope's own walk finds none.
@@ -374,6 +397,7 @@ const searchWalk = (
     q.clientPrefix || globHead === "" || isUnsafePath(globHead)
       ? q.searchPrefix
       : scope.prefix + globHead;
+
   // Always the largest page the router allows: `maxSearchScan` counts keys,
   // so a small client page size would only multiply the provider calls one
   // request makes (one `list()` per key at `limit: 1`).
@@ -388,14 +412,17 @@ const searchWalk = (
 // parse or could backtrack catastrophically.
 const searchRegex = (source: string, flags: string): RegExp => {
   let regexp: RegExp;
+
   try {
     regexp = new RegExp(source, flags);
   } catch {
     throw new RouterError("Validation", "invalid search regex");
   }
+
   if (!isSafeSearchRegex(regexp)) {
     throw new RouterError("Validation", "search pattern is too complex");
   }
+
   return regexp;
 };
 
@@ -421,6 +448,7 @@ const authorizeOp = (
 const scoped = (ctx: HandlerContext, scope: Scope, key: string): string => {
   const storageKey = scopeKey(scope.prefix, key, ctx.reserved);
   ctx.redactions.set(storageKey, key);
+
   return storageKey;
 };
 
@@ -432,14 +460,17 @@ const scopedPrefix = (
 ): string => {
   assertSafePrefix(clientPrefix);
   const storagePrefix = scope.prefix + clientPrefix;
+
   // Listing inside a reserved prefix is exactly how the plugins read their
   // own storage — they stop hiding it there — so a client never may.
   if (isReservedKey(storagePrefix, ctx.reserved)) {
     throw outsideScope();
   }
+
   if (storagePrefix !== "") {
     ctx.redactions.set(storagePrefix, clientPrefix);
   }
+
   return storagePrefix;
 };
 
@@ -482,6 +513,7 @@ const bulkOptions = (
   if (signal.aborted) {
     throw abortError(signal.reason);
   }
+
   return {
     concurrency: bulkConcurrency(ctx, body),
     signal,
@@ -498,13 +530,17 @@ const clampExpiry = (
   kind: "signedUpload" | "signedUrl"
 ): number => {
   let value = requested;
+
   if (scope.maxExpiresIn !== undefined) {
     value = Math.min(value, scope.maxExpiresIn);
   }
+
   const capMax = ctx.files.capabilities[kind].maxExpiresIn;
+
   if (capMax !== undefined) {
     value = Math.min(value, capMax);
   }
+
   return value;
 };
 
@@ -597,12 +633,15 @@ const visibleTrash = async (
   scope: Scope
 ): Promise<{ storageKey: string; entry: WireTrashedFile }[]> => {
   const all = await trashed(scope.prefix ? { prefix: scope.prefix } : {});
+
   return all.flatMap((t) => {
     // Still checked: a plugin that ignores `prefix` returns the whole trash.
     if (!t.key.startsWith(scope.prefix)) {
       return [];
     }
+
     const entry = toWireTrashed({ ...t, key: unscopeKey(scope.prefix, t.key) });
+
     return scope.filterKeys && !scope.filterKeys(entry.key)
       ? []
       : [{ entry, storageKey: t.key }];
@@ -624,123 +663,160 @@ const dispatchJson = async (
   switch (op) {
     case "head": {
       const key = str(body, "key");
+
       const scope = await authorizeOp(ctx, {
         key,
         operation: "head",
         params: {},
       });
+
       const file = await ctx.files.head(scoped(ctx, scope, key), { signal });
+
       return json({ file: fileInfoToWire(file, unscoper(scope)) });
     }
+
     case "head-many": {
       const keys = keyBatch(ctx, body);
+
       const scope = await authorizeOp(ctx, {
         keys,
         operation: "head",
         params: {},
       });
+
       const unscope = unscoper(scope);
+
       const result = await ctx.files.head(
         scopedBatch(ctx, scope, keys),
         bulkOptions(ctx, body, signal)
       );
+
       const errors = bulkErrors(ctx, result.errors, unscope);
+
       return json({
         results: result.results.map((f) => fileInfoToWire(f, unscope)),
         ...(errors && { errors }),
       });
     }
+
     case "exists": {
       const key = str(body, "key");
+
       const scope = await authorizeOp(ctx, {
         key,
         operation: "exists",
         params: {},
       });
+
       const exists = await ctx.files.exists(scoped(ctx, scope, key), {
         signal,
       });
+
       return json({ exists });
     }
+
     case "exists-many": {
       const keys = keyBatch(ctx, body);
+
       const scope = await authorizeOp(ctx, {
         keys,
         operation: "exists",
         params: {},
       });
+
       const unscope = unscoper(scope);
+
       const result = await ctx.files.exists(
         scopedBatch(ctx, scope, keys),
         bulkOptions(ctx, body, signal)
       );
+
       const errors = bulkErrors(ctx, result.errors, unscope);
+
       return json({
         existing: result.existing.map(unscope),
         missing: result.missing.map(unscope),
         ...(errors && { errors }),
       });
     }
+
     case "delete": {
       requireOrigin(ctx, parsed);
       const key = str(body, "key");
+
       const scope = await authorizeOp(ctx, {
         key,
         operation: "delete",
         params: {},
       });
+
       await ctx.files.delete(scoped(ctx, scope, key), { signal });
+
       return json({ ok: true });
     }
+
     case "delete-many": {
       requireOrigin(ctx, parsed);
       const keys = keyBatch(ctx, body);
+
       const scope = await authorizeOp(ctx, {
         keys,
         operation: "delete",
         params: {},
       });
+
       const unscope = unscoper(scope);
+
       const result = await ctx.files.delete(
         scopedBatch(ctx, scope, keys),
         bulkOptions(ctx, body, signal)
       );
+
       const errors = bulkErrors(ctx, result.errors, unscope);
+
       return json({
         results: result.results.map(unscope),
         ...(errors && { errors }),
       });
     }
+
     case "copy":
     case "move": {
       requireOrigin(ctx, parsed);
       const from = str(body, "from");
       const to = str(body, "to");
+
       const scope = await authorizeOp(ctx, {
         from,
         operation: op,
         params: {},
         to,
       });
+
       const storageFrom = scoped(ctx, scope, from);
       const storageTo = scoped(ctx, scope, to);
       await (op === "copy"
         ? ctx.files.copy(storageFrom, storageTo, { signal })
         : ctx.files.move(storageFrom, storageTo, { signal }));
+
       return json({ ok: true });
     }
+
     case "url": {
       const key = str(body, "key");
       const expiresIn = optNum(body, "expiresIn");
+
       const scope = await authorizeOp(ctx, {
         key,
         operation: "url",
         params: { expiresIn },
       });
+
       const disposition = routerUrlDisposition(
         optStr(body, "responseContentDisposition"),
         scope.disposition
       );
+
       // The link always carries a disposition, so it's signed whenever the
       // adapter can sign (with the default expiry unless the client asked for
       // one). An adapter that only hands out permanent links gets no
@@ -751,6 +827,7 @@ const dispatchJson = async (
         expiresIn !== undefined ||
         scope.maxExpiresIn !== undefined ||
         ctx.files.capabilities.signedUrl.supported;
+
       try {
         const url = await urlWithDisposition(
           ctx.files,
@@ -772,26 +849,33 @@ const dispatchJson = async (
           disposition,
           scope.disposition
         );
+
         return json({ url });
       } catch (error) {
         if (isDispositionUnsupported(error)) {
           throw new FilesError("Unsupported", URL_DISPOSITION_REFUSED, error);
         }
+
         if (isContentTypeUnsupported(error)) {
           throw new FilesError("Unsupported", URL_CONTENT_TYPE_REFUSED, error);
         }
+
         throw error;
       }
     }
+
     case "list": {
       const scope = await authorizeOp(ctx, { operation: "list", params: {} });
       const listPrefix = scopedPrefix(ctx, scope, optStr(body, "prefix") ?? "");
+
       const limit = Math.min(
         optNum(body, "limit") ?? ctx.maxListLimit,
         scope.maxResults ?? ctx.maxListLimit,
         ctx.maxListLimit
       );
+
       const unscope = unscoper(scope);
+
       const result = await ctx.files.list({
         limit,
         signal,
@@ -801,27 +885,32 @@ const dispatchJson = async (
           delimiter: str(body, "delimiter"),
         }),
       });
+
       return json({
         items: result.items.map((f) => fileInfoToWire(f, unscope)),
         ...(result.prefixes && { prefixes: result.prefixes.map(unscope) }),
         ...(result.cursor && { cursor: result.cursor }),
       });
     }
+
     case "search": {
       const scope = await authorizeOp(ctx, { operation: "search", params: {} });
       const clientPrefix = optStr(body, "prefix") ?? "";
       const searchPrefix = scopedPrefix(ctx, scope, clientPrefix);
       const match = optStr(body, "match") ?? "glob";
+
       if (!isSearchMatch(match)) {
         return fail(
           `expected one of ${SEARCH_MATCHES.map((m) => `"${m}"`).join(" | ")}: match`
         );
       }
+
       const caseInsensitive = optBool(body, "caseInsensitive") ?? false;
       // `limit` is the SDK's page-size hint, not a result cap (`maxResults`
       // is); the walk pages at the router's own size, so it's only checked.
       optNum(body, "limit");
       let pattern: string | RegExp;
+
       if (optBool(body, "isRegex")) {
         pattern = searchRegex(
           str(body, "pattern"),
@@ -829,6 +918,7 @@ const dispatchJson = async (
         );
       } else {
         pattern = str(body, "pattern");
+
         if (match === "regex") {
           // Compile it here, with the flags `files.search()` would use, so a
           // bad pattern is the same 422 as the `isRegex` form rather than a
@@ -836,20 +926,24 @@ const dispatchJson = async (
           searchRegex(pattern, caseInsensitive ? "iu" : "u");
         }
       }
+
       const problem = searchPatternProblem(
         pattern,
         match,
         caseInsensitive,
         ctx.searchPatternLimits
       );
+
       if (problem) {
         throw new RouterError("Validation", problem);
       }
+
       const cap = Math.min(
         optNum(body, "maxResults") ?? ctx.maxSearchResults,
         scope.maxResults ?? ctx.maxSearchResults,
         ctx.maxSearchResults
       );
+
       const unscope = unscoper(scope);
       const isMatch = buildSearchMatcher(pattern, match, caseInsensitive);
       const matches: WireFileInfo[] = [];
@@ -859,6 +953,7 @@ const dispatchJson = async (
       // `truncated` once a further key proves the walk wasn't finished.
       let scanned = 0;
       let truncated = false;
+
       for await (const file of searchWalk(ctx, scope, {
         caseInsensitive,
         clientPrefix,
@@ -871,7 +966,9 @@ const dispatchJson = async (
           truncated = true;
           break;
         }
+
         scanned += 1;
+
         // A glob head can push the walk into plugin storage (`.versions/**`),
         // which the plugins only hide from listings outside it.
         if (
@@ -880,18 +977,24 @@ const dispatchJson = async (
         ) {
           continue;
         }
+
         if (matches.length >= cap) {
           truncated = true;
           break;
         }
+
         matches.push(fileInfoToWire(file, unscope));
       }
+
       return json({ matches, truncated });
     }
+
     case "capabilities": {
       await authorizeOp(ctx, { operation: "capabilities", params: {} });
+
       return json({ capabilities: ctx.files.capabilities });
     }
+
     case "signed-upload-url": {
       requireOrigin(ctx, parsed);
       const key = str(body, "key");
@@ -900,6 +1003,7 @@ const dispatchJson = async (
       const minSize = optNum(body, "minSize");
       const contentType = optStr(body, "contentType");
       assertMediaType(contentType);
+
       const scope = await authorizeOp(ctx, {
         key,
         operation: "signedUploadUrl",
@@ -909,6 +1013,7 @@ const dispatchJson = async (
           ...(minSize !== undefined && { minSize }),
         },
       });
+
       const signed = await ctx.files.signedUploadUrl(scoped(ctx, scope, key), {
         expiresIn: clampExpiry(ctx, expiresIn, scope, "signedUpload"),
         signal,
@@ -916,12 +1021,15 @@ const dispatchJson = async (
         ...(maxSize !== undefined && { maxSize }),
         ...(minSize !== undefined && { minSize }),
       });
+
       return json({ signed });
     }
+
     case "presign": {
       requireOrigin(ctx, parsed);
       const files = fileInfos(ctx, body);
       const expiresIn = optExpiresIn(body);
+
       // What the client declared, for a per-user quota or type gate. The
       // upload token then binds the declared size, so the proxy PUT and
       // `complete` hold the real bytes to what was approved here.
@@ -932,6 +1040,7 @@ const dispatchJson = async (
           ...(expiresIn !== undefined && { expiresIn }),
         },
       });
+
       return handlePresign(
         uploadCfg(ctx, parsed),
         files,
@@ -940,10 +1049,12 @@ const dispatchJson = async (
         unscoper(scope)
       );
     }
+
     case "complete": {
       requireOrigin(ctx, parsed);
       const items = completions(ctx, body);
       const scope = await authorizeOp(ctx, { operation: "upload", params: {} });
+
       return handleComplete(
         uploadCfg(ctx, parsed, scope),
         items,
@@ -951,82 +1062,111 @@ const dispatchJson = async (
         unscoper(scope)
       );
     }
+
     case "versions": {
       const key = str(body, "key");
+
       const scope = await authorizeOp(ctx, {
         key,
         operation: "versions",
         params: {},
       });
+
       const plugin = pluginMethods(ctx);
+
       if (!isFunction(plugin.versions)) {
         return notConfigured("versioning");
       }
+
       assertVisible(scope, key);
       const versions = await plugin.versions(scoped(ctx, scope, key));
+
       return json({ versions: versions.map(toWireVersion) });
     }
+
     case "restore-version": {
       requireOrigin(ctx, parsed);
       const key = str(body, "key");
       const versionId = optStr(body, "versionId");
       assertVersionId(versionId);
+
       const scope = await authorizeOp(ctx, {
         key,
         operation: "restoreVersion",
         params: { versionId },
       });
+
       const plugin = pluginMethods(ctx);
+
       if (!isFunction(plugin.restoreVersion)) {
         return notConfigured("versioning");
       }
+
       assertVisible(scope, key);
+
       const file = await plugin.restoreVersion(
         scoped(ctx, scope, key),
         versionId
       );
+
       return json({ file: fileInfoToWire(file, unscoper(scope)) });
     }
+
     case "trashed": {
       const scope = await authorizeOp(ctx, {
         operation: "trashed",
         params: {},
       });
+
       const plugin = pluginMethods(ctx);
+
       if (!isFunction(plugin.trashed)) {
         return notConfigured("softDelete");
       }
+
       const visible = await visibleTrash(plugin.trashed, scope);
+
       return json({ trashed: visible.map((t) => t.entry) });
     }
+
     case "restore-trashed": {
       requireOrigin(ctx, parsed);
       const key = str(body, "key");
+
       const scope = await authorizeOp(ctx, {
         key,
         operation: "restoreTrashed",
         params: {},
       });
+
       const plugin = pluginMethods(ctx);
+
       if (!isFunction(plugin.restoreTrashed)) {
         return notConfigured("softDelete");
       }
+
       assertVisible(scope, key);
       const file = await plugin.restoreTrashed(scoped(ctx, scope, key));
+
       return json({ file: fileInfoToWire(file, unscoper(scope)) });
     }
+
     case "purge": {
       requireOrigin(ctx, parsed);
       const key = optStr(body, "key");
+
       const scope = await authorizeOp(ctx, {
         ...(key !== undefined && { key }),
         operation: "purge",
         params: {},
       });
+
       const plugin = pluginMethods(ctx);
+
       if (!isFunction(plugin.purge)) {
         return notConfigured("softDelete");
       }
+
       if (key !== undefined) {
         assertVisible(scope, key);
         await plugin.purge(scoped(ctx, scope, key));
@@ -1037,7 +1177,9 @@ const dispatchJson = async (
         if (!isFunction(plugin.trashed)) {
           return notConfigured("softDelete");
         }
+
         const mine = await visibleTrash(plugin.trashed, scope);
+
         for (const t of mine) {
           // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- purge scoped trash entries sequentially; stops on the first failure
           await plugin.purge(t.storageKey);
@@ -1045,8 +1187,10 @@ const dispatchJson = async (
       } else {
         await plugin.purge();
       }
+
       return json({ ok: true });
     }
+
     default: {
       return fail(`unknown op: ${op}`);
     }
@@ -1059,16 +1203,20 @@ export const dispatch = async (
 ): Promise<ResultModel> => {
   // HEAD is GET without the body: the same headers, no bytes read.
   const isRead = parsed.method === "GET" || parsed.method === "HEAD";
+
   if (isRead && parsed.action === "download") {
     const key = parsed.query.get("key");
+
     if (!key) {
       throw new RouterError("Validation", "download requires a key", "key");
     }
+
     const scope = await authorizeOp(ctx, {
       key,
       operation: "download",
       params: {},
     });
+
     return handleDownload(
       downloadCfg(ctx),
       scoped(ctx, scope, key),
@@ -1086,10 +1234,13 @@ export const dispatch = async (
   if (parsed.method === "PUT" && parsed.action === "upload") {
     requireOrigin(ctx, parsed);
     const key = parsed.query.get("key");
+
     if (!key) {
       throw new RouterError("Validation", "upload requires a key", "key");
     }
+
     assertMediaType(parsed.contentType);
+
     const scope = await authorizeOp(ctx, {
       key,
       operation: "upload",
@@ -1101,6 +1252,7 @@ export const dispatch = async (
         }),
       },
     });
+
     return handleExplicitUpload(
       uploadCfg(ctx, parsed, scope),
       scoped(ctx, scope, key),
@@ -1113,6 +1265,7 @@ export const dispatch = async (
 
   if (parsed.method === "PUT" && parsed.action === "proxy") {
     requireOrigin(ctx, parsed);
+
     return handleProxyUpload(
       uploadCfg(ctx, parsed),
       parsed.query.get("token"),

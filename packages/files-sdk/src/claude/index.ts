@@ -33,6 +33,7 @@ type SdkToolDefinition = NonNullable<
 >[number];
 
 export type { ApprovalConfig } from "../internal/ai-tools/approval.js";
+
 export type {
   FileReadToolName,
   FileToolName,
@@ -216,6 +217,7 @@ export const createClaudeFileTools = ({
         // SAFETY: `allTools` is a closed record keyed by exactly the
         // FileToolName union, so the `in` check above proves membership.
         const key = name as FileToolName;
+
         // An explicit `undefined` means "not overridden": spreading it would
         // strip the tool's description or its read-only/destructive hints.
         const defined = Object.fromEntries(
@@ -223,6 +225,7 @@ export const createClaudeFileTools = ({
             ([, value]) => value !== undefined
           )
         );
+
         allTools[key] = { ...allTools[key], ...defined };
       }
     }
@@ -235,6 +238,7 @@ export const createClaudeFileTools = ({
   ).filter(([name]) => !(readOnly && isWriteTool(name)));
 
   const prefix = `mcp__${serverName}__`;
+
   const stripPrefix = (name: string): string =>
     name.startsWith(prefix) ? name.slice(prefix.length) : name;
 
@@ -244,12 +248,15 @@ export const createClaudeFileTools = ({
 
   const needsApproval = (toolName: string): boolean => {
     const bare = stripPrefix(toolName);
+
     if (!includedSet.has(bare)) {
       return false;
     }
+
     if (!isWriteTool(bare)) {
       return false;
     }
+
     return resolveApproval(bare, requireApproval);
   };
 
@@ -268,6 +275,7 @@ export const createClaudeFileTools = ({
         message: `Tool "${toolName}" is not a files-sdk tool. The files-sdk canUseTool only authorizes tools on the "${serverName}" MCP server; compose it with your own canUseTool to allow other tools.`,
       });
     }
+
     return Promise.resolve(
       needsApproval(toolName)
         ? {
@@ -309,5 +317,7 @@ export {
   claudeSignUploadUrl,
   claudeUploadFile,
 } from "./tools.js";
+
 export type { ClaudeWriteToolOptions } from "./tools.js";
+
 export type { ClaudeToolOverrides, ToolAnnotations } from "./types.js";

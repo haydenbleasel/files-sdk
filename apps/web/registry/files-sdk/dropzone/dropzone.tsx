@@ -54,11 +54,14 @@ const formatBytes = (bytes: number): string => {
   if (bytes === 0) {
     return "0 B";
   }
+
   const units = ["B", "KB", "MB", "GB", "TB"];
+
   const exponent = Math.min(
     Math.floor(Math.log(bytes) / Math.log(1024)),
     units.length - 1
   );
+
   return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 };
 
@@ -72,18 +75,23 @@ const matchesAccept = (file: File, accept: string | undefined): boolean => {
     .split(",")
     .map((token) => token.trim().toLowerCase())
     .filter(Boolean);
+
   if (!tokens.length) {
     return true;
   }
+
   const name = file.name.toLowerCase();
   const type = file.type.toLowerCase();
+
   return tokens.some((token) => {
     if (token.startsWith(".")) {
       return name.endsWith(token);
     }
+
     if (token.endsWith("/*")) {
       return type.startsWith(token.slice(0, -1));
     }
+
     return type === token;
   });
 };
@@ -92,9 +100,11 @@ const DropzoneContext = createContext<DropzoneContextValue | null>(null);
 
 const useDropzoneContext = (): DropzoneContextValue => {
   const ctx = useContext(DropzoneContext);
+
   if (!ctx) {
     throw new Error("Dropzone components must be used inside <Dropzone>.");
   }
+
   return ctx;
 };
 
@@ -105,16 +115,20 @@ const readAllEntries = (
   // oxlint-disable-next-line promise/avoid-new -- readEntries is callback-only; there is no promise API to reuse
   new Promise((resolve, reject) => {
     const entries: FileSystemEntry[] = [];
+
     const drain = (): void => {
       reader.readEntries((batch) => {
         if (batch.length === 0) {
           resolve(entries);
+
           return;
         }
+
         entries.push(...batch);
         drain();
       }, reject);
     };
+
     drain();
   });
 
@@ -128,6 +142,7 @@ const entryFile = (entry: FileSystemFileEntry): Promise<File> =>
 // only types them as plain booleans, so name the narrowing here.
 const isFileEntry = (entry: FileSystemEntry): entry is FileSystemFileEntry =>
   entry.isFile;
+
 const isDirectoryEntry = (
   entry: FileSystemEntry
 ): entry is FileSystemDirectoryEntry => entry.isDirectory;
@@ -137,15 +152,19 @@ const traverseEntry = async (
 ): Promise<PendingFile[]> => {
   if (isFileEntry(entry)) {
     const file = await entryFile(entry);
+
     // fullPath is absolute (`/folder/sub/file.txt`) — strip the leading slash so
     // keys mirror webkitRelativePath and include the dropped folder's name.
     return [{ file, path: entry.fullPath.slice(1) }];
   }
+
   if (isDirectoryEntry(entry)) {
     const children = await readAllEntries(entry.createReader());
     const nested = await Promise.all(children.map(traverseEntry));
+
     return nested.flat();
   }
+
   return [];
 };
 
@@ -160,24 +179,32 @@ const collectDropped = async (
 ): Promise<PendingFile[]> => {
   const flat: PendingFile[] = [];
   const directories: FileSystemEntry[] = [];
+
   for (const item of dataTransfer.items) {
     if (item.kind !== "file") {
       continue;
     }
+
     const entry = item.webkitGetAsEntry?.();
+
     if (entry?.isDirectory) {
       directories.push(entry);
       continue;
     }
+
     const file = item.getAsFile();
+
     if (file) {
       flat.push({ file, path: "" });
     }
   }
+
   if (flat.length === 0 && directories.length === 0) {
     return [...dataTransfer.files].map((file) => ({ file, path: "" }));
   }
+
   const nested = await Promise.all(directories.map(traverseEntry));
+
   return [...flat, ...nested.flat()];
 };
 
@@ -234,12 +261,14 @@ export const Dropzone = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragActive, setIsDragActive] = useState(false);
   const [uploaded, setUploaded] = useState<UploadedEntry[]>([]);
+
   // `attempt` numbers each batch so the live region re-announces a repeated
   // message (two oversize drops in a row) instead of skipping it.
   const [failure, setFailure] = useState<{
     attempt: number;
     message: string;
   }>();
+
   const attemptRef = useRef(0);
   const contentId = useId();
   const statusId = useId();
@@ -256,6 +285,7 @@ export const Dropzone = ({
     if (files.isUploading && !wasUploading.current) {
       setFailure(undefined);
     }
+
     wasUploading.current = files.isUploading;
   }, [files.isUploading]);
 
@@ -264,42 +294,53 @@ export const Dropzone = ({
       if (!pending.length) {
         return;
       }
+
       attemptRef.current += 1;
       const attempt = attemptRef.current;
       setFailure(undefined);
       const failures: string[] = [];
+
       const fail = (name: string, file: File, cause: Error): void => {
         failures.push(`${name} (${cause.message})`);
         onError?.(cause, file);
       };
+
       const batch = pending.slice(0, maxFiles);
+
       for (const { file, path } of batch) {
         const name = path || file.name;
+
         if (!matchesAccept(file, accept)) {
           fail(name, file, new Error(`not an accepted file type (${accept})`));
           continue;
         }
+
         if (maxSize && file.size > maxSize) {
           fail(name, file, new Error(`larger than ${formatBytes(maxSize)}`));
           continue;
         }
+
         let key: string | undefined;
+
         if (path) {
           key = `${prefix}${path}`;
         } else if (prefix) {
           key = `${prefix}${file.name}`;
         }
+
         try {
           const result = key
             ? // eslint-disable-next-line no-await-in-loop -- uploads run sequentially to avoid firing an unbounded burst of parallel requests at the server
               await files.upload(key, file, { contentType: file.type })
             : // eslint-disable-next-line no-await-in-loop -- uploads run sequentially to avoid firing an unbounded burst of parallel requests at the server
               await files.upload(file);
+
           const entry: UploadedEntry = {
             key: result.key,
             name,
             ...(result.data !== undefined && { data: result.data }),
           };
+
           setUploaded((prev) => [...prev, entry]);
           onUploaded?.(entry);
         } catch (error) {
@@ -310,12 +351,14 @@ export const Dropzone = ({
           );
         }
       }
+
       if (pending.length > batch.length) {
         const skipped = pending.length - batch.length;
         failures.push(
           `${skipped} file${skipped === 1 ? "" : "s"} over the ${maxFiles}-file limit`
         );
       }
+
       if (failures.length) {
         setFailure({
           attempt,
@@ -382,10 +425,12 @@ export const Dropzone = ({
   // mirrored into a polite live region beside the button, so it's announced
   // when it appears rather than only when the zone is next focused.
   const busy = files.isUploading;
+
   const describedBy =
     [uploaded.length ? contentId : "", errorMessage ? statusId : ""]
       .filter(Boolean)
       .join(" ") || undefined;
+
   return (
     <DropzoneContext.Provider value={contextValue}>
       <Button
@@ -410,6 +455,7 @@ export const Dropzone = ({
         onDrop={(event) => {
           event.preventDefault();
           setIsDragActive(false);
+
           if (!busy) {
             void handleDrop(event.dataTransfer);
           }
@@ -429,6 +475,7 @@ export const Dropzone = ({
             file,
             path: file.webkitRelativePath || "",
           }));
+
           void upload(picked);
           event.currentTarget.value = "";
         }}
@@ -467,6 +514,7 @@ export const DropzoneEmptyState = ({
   }
 
   let countLabel = "1 file";
+
   if (directory) {
     countLabel = Number.isFinite(maxFiles)
       ? `folder · up to ${maxFiles} files`

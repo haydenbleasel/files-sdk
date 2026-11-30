@@ -44,15 +44,19 @@ const buildMultipart = (opts: {
   multipartConcurrency?: number;
 }): boolean | MultipartOptions | undefined => {
   const tuning: MultipartOptions = {};
+
   if (opts.partSize !== undefined) {
     tuning.partSize = opts.partSize;
   }
+
   if (opts.multipartConcurrency !== undefined) {
     tuning.concurrency = opts.multipartConcurrency;
   }
+
   if (Object.keys(tuning).length > 0) {
     return tuning;
   }
+
   return opts.multipart ? true : undefined;
 };
 
@@ -62,12 +66,15 @@ const buildBulkOptions = (opts: {
   stopOnError?: boolean;
 }): BulkOptions | undefined => {
   const bulk: BulkOptions = {};
+
   if (opts.concurrency !== undefined) {
     bulk.concurrency = opts.concurrency;
   }
+
   if (opts.stopOnError) {
     bulk.stopOnError = true;
   }
+
   return Object.keys(bulk).length > 0 ? bulk : undefined;
 };
 
@@ -130,9 +137,11 @@ const buildUploadCondition = (opts: {
       "--if-match and --if-none-match are mutually exclusive"
     );
   }
+
   if (opts.ifNoneMatch) {
     return { type: "create" };
   }
+
   return opts.ifMatch === undefined
     ? undefined
     : { etag: opts.ifMatch, type: "replace" };
@@ -152,21 +161,25 @@ const buildCopyCondition = (opts: {
   const { destIfMatch, ifMatch } = opts;
   const hasCreate = opts.ifNoneMatch === true;
   const hasReplace = destIfMatch !== undefined;
+
   if (!(ifMatch !== undefined || hasCreate || hasReplace)) {
     return;
   }
+
   if (hasCreate && hasReplace) {
     throw new FilesError(
       "Invalid",
       "--if-none-match and --dest-if-match are mutually exclusive"
     );
   }
+
   if (ifMatch === undefined || !(hasCreate || hasReplace)) {
     throw new FilesError(
       "Invalid",
       "a conditional copy needs --if-match <source etag> and either --if-none-match or --dest-if-match <etag>"
     );
   }
+
   // Past the two guards exactly one of create/replace is set, so an absent
   // --dest-if-match means --if-none-match (create).
   return {
@@ -192,14 +205,17 @@ const runUploadDir = async (
   if (opts.ifMatch !== undefined || opts.ifNoneMatch) {
     throw SINGLE_KEY_CONDITION("--if-match / --if-none-match", "upload");
   }
+
   if (opts.dryRun) {
     // Local-only preview — don't walk the tree, matching the single-upload
     // dry-run which doesn't stat its --file either.
     return dryRun("upload", { dir, multipart }, opts);
   }
+
   const metadata = parseKeyValuePairs(opts.metadata);
   const { files } = await loadFiles(opts.global);
   const walked = await walkDir(dir);
+
   // Content type is inferred per-file from the key's extension unless the
   // caller pins one for the whole batch. The body is a lazily-opened stream
   // so the open-fd count stays bounded by upload concurrency, not file count.
@@ -211,6 +227,7 @@ const runUploadDir = async (
     ...(metadata !== undefined && { metadata }),
     ...(multipart !== undefined && { multipart }),
   }));
+
   const result = await files.upload(items, buildBulkOptions(opts));
   emit(
     {
@@ -219,6 +236,7 @@ const runUploadDir = async (
     },
     opts
   );
+
   if (result.errors?.length) {
     // Set the exit code rather than exiting: process.exit() right after a
     // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
@@ -240,6 +258,7 @@ export const runUpload = async (opts: UploadCmdOpts): Promise<void> => {
         "--dir cannot be combined with a <key>, --file, or --stdin"
       );
     }
+
     return runUploadDir(opts, opts.dir, multipart);
   }
 
@@ -249,6 +268,7 @@ export const runUpload = async (opts: UploadCmdOpts): Promise<void> => {
       "expected a <key> (or --dir to upload a directory)"
     );
   }
+
   const { key } = opts;
   // The body is always a stream here, which adapters store as
   // application/octet-stream when no type is given. Infer from the key's
@@ -270,11 +290,14 @@ export const runUpload = async (opts: UploadCmdOpts): Promise<void> => {
       opts
     );
   }
+
   const { files } = await loadFiles(opts.global);
+
   const { body: streamed } = await readBody({
     file: opts.file,
     stdin: opts.stdin,
   });
+
   // A conditional PutObject needs its Content-Length up front and has no
   // multipart fallback, so the adapters reject stream bodies; the CLI always
   // reads a stream, so buffer it when a predicate is set. Unconditional
@@ -283,6 +306,7 @@ export const runUpload = async (opts: UploadCmdOpts): Promise<void> => {
     condition === undefined
       ? streamed
       : new Uint8Array(await new Response(streamed).arrayBuffer());
+
   const result = await files.upload(key, body, {
     cacheControl: opts.cacheControl,
     contentType,
@@ -290,6 +314,7 @@ export const runUpload = async (opts: UploadCmdOpts): Promise<void> => {
     ...(multipart !== undefined && { multipart }),
     ...(condition !== undefined && { condition }),
   });
+
   emit(result, opts);
 };
 
@@ -316,29 +341,36 @@ const runDownloadMany = async (
       "--out / --stdout download a single key; use --out-dir for many"
     );
   }
+
   if (range !== undefined) {
     throw new FilesError(
       "Invalid",
       "--range is only supported when downloading a single key"
     );
   }
+
   if (opts.outDir === undefined) {
     throw new FilesError(
       "Invalid",
       "expected --out-dir <dir> when downloading multiple keys"
     );
   }
+
   const { files } = await loadFiles(opts.global);
+
   const result = await files.download(opts.keys, {
     as: "stream",
     ...buildBulkOptions(opts),
   });
+
   const downloaded: { key: string; path: string }[] = [];
+
   for (const file of result.results) {
     // eslint-disable-next-line no-await-in-loop -- stream each downloaded body to disk sequentially to bound open fds/memory.
     const dest = await writeBodyToDir(file, opts.outDir);
     downloaded.push({ key: file.key, path: dest });
   }
+
   emit(
     {
       results: downloaded,
@@ -346,6 +378,7 @@ const runDownloadMany = async (
     },
     opts
   );
+
   if (result.errors?.length) {
     // Set the exit code rather than exiting: process.exit() right after a
     // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
@@ -356,11 +389,14 @@ const runDownloadMany = async (
 
 export const runDownload = async (opts: DownloadCmdOpts): Promise<void> => {
   const range = parseRange(opts.range);
+
   const condition =
     opts.ifMatch === undefined ? undefined : { etag: opts.ifMatch };
+
   // Many keys (or an explicit --out-dir) take the bulk path: each body is
   // written under the directory at the path its key implies.
   const many = opts.keys.length > 1 || opts.outDir !== undefined;
+
   if (many && condition !== undefined) {
     throw SINGLE_KEY_CONDITION("--if-match", "download");
   }
@@ -373,6 +409,7 @@ export const runDownload = async (opts: DownloadCmdOpts): Promise<void> => {
         opts
       );
     }
+
     return dryRun(
       "download",
       {
@@ -391,12 +428,15 @@ export const runDownload = async (opts: DownloadCmdOpts): Promise<void> => {
 
   const [key] = opts.keys;
   const { files } = await loadFiles(opts.global);
+
   const file = await files.download(key, {
     as: "stream",
     range,
     ...(condition !== undefined && { condition }),
   });
+
   await writeBody(file, { out: opts.out, stdout: opts.stdout });
+
   if (!opts.stdout) {
     // body went to a file; emit status to stdout in the user's chosen format
     emit(fileInfoToJson(file), opts);
@@ -406,10 +446,12 @@ export const runDownload = async (opts: DownloadCmdOpts): Promise<void> => {
     // --pretty as it would on stdout, and --no-json always pretty-prints it
     // (as emit() does for humans).
     const meta = fileInfoToJson(file);
+
     if (opts.json) {
       const text = opts.pretty
         ? JSON.stringify(meta, null, 2)
         : JSON.stringify(meta);
+
       process.stderr.write(`${text}\n`);
     } else {
       process.stderr.write(`${JSON.stringify(meta, null, 2)}\n`);
@@ -427,12 +469,14 @@ export const runHead = async (opts: HeadCmdOpts): Promise<void> => {
   if (opts.dryRun) {
     return dryRun("head", { keys: opts.keys }, opts);
   }
+
   const { files } = await loadFiles(opts.global);
 
   // One key keeps the original throw-on-failure contract and output shape.
   if (opts.keys.length === 1) {
     const file = await files.head(opts.keys[0]);
     emit(fileInfoToJson(file), opts);
+
     return;
   }
 
@@ -447,6 +491,7 @@ export const runHead = async (opts: HeadCmdOpts): Promise<void> => {
     },
     opts
   );
+
   if (result.errors?.length) {
     // Set the exit code rather than exiting: process.exit() right after a
     // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
@@ -465,6 +510,7 @@ export const runExists = async (opts: ExistsCmdOpts): Promise<void> => {
   if (opts.dryRun) {
     return dryRun("exists", { keys: opts.keys }, opts);
   }
+
   const { files } = await loadFiles(opts.global);
 
   // One key keeps the original { exists, key } shape and `test -e` exit code.
@@ -472,11 +518,13 @@ export const runExists = async (opts: ExistsCmdOpts): Promise<void> => {
     const [key] = opts.keys;
     const exists = await files.exists(key);
     emit({ exists, key }, opts);
+
     if (!exists) {
       // exit 1 = missing, matches `test -e` convention. Set the code rather
       // than exiting so stdout drains first.
       process.exitCode = 1;
     }
+
     return;
   }
 
@@ -485,12 +533,14 @@ export const runExists = async (opts: ExistsCmdOpts): Promise<void> => {
   // scaling the single-key `test -e` convention to "all keys must exist".
   const result = await files.exists(opts.keys, buildBulkOptions(opts));
   emit(result, opts);
+
   // Set the exit code rather than exiting: process.exit() right after a
   // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
   // are asynchronous). The process ends once stdout drains.
   if (result.missing.length) {
     process.exitCode = 1;
   }
+
   // A hard error outranks "missing": an auth or transport failure must not
   // be reported as exit 1 just because another key happened to be absent.
   if (result.errors?.length) {
@@ -508,12 +558,15 @@ export interface DeleteCmdOpts extends CommonRunOpts {
 export const runDelete = async (opts: DeleteCmdOpts): Promise<void> => {
   const condition =
     opts.ifMatch === undefined ? undefined : { etag: opts.ifMatch };
+
   if (condition !== undefined && opts.keys.length !== 1) {
     throw SINGLE_KEY_CONDITION("--if-match", "delete");
   }
+
   if (opts.dryRun) {
     return dryRun("delete", { condition, keys: opts.keys }, opts);
   }
+
   const { files } = await loadFiles(opts.global);
 
   // One key keeps the original throw-on-failure contract and output shape.
@@ -521,6 +574,7 @@ export const runDelete = async (opts: DeleteCmdOpts): Promise<void> => {
     const [key] = opts.keys;
     await files.delete(key, condition ? { condition } : undefined);
     emit({ deleted: true, key }, opts);
+
     return;
   }
 
@@ -529,6 +583,7 @@ export const runDelete = async (opts: DeleteCmdOpts): Promise<void> => {
   // mapped from the first error like the single-key path does.
   const result = await files.delete(opts.keys, buildBulkOptions(opts));
   emit(result, opts);
+
   if (result.errors?.length) {
     // Set the exit code rather than exiting: process.exit() right after a
     // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
@@ -547,9 +602,11 @@ export interface CopyCmdOpts extends CommonRunOpts {
 
 export const runCopy = async (opts: CopyCmdOpts): Promise<void> => {
   const condition = buildCopyCondition(opts);
+
   if (opts.dryRun) {
     return dryRun("copy", { condition, from: opts.from, to: opts.to }, opts);
   }
+
   const { files } = await loadFiles(opts.global);
   await files.copy(opts.from, opts.to, condition ? { condition } : undefined);
   emit({ copied: true, from: opts.from, to: opts.to }, opts);
@@ -564,6 +621,7 @@ export const runMove = async (opts: MoveCmdOpts): Promise<void> => {
   if (opts.dryRun) {
     return dryRun("move", { from: opts.from, to: opts.to }, opts);
   }
+
   const { files } = await loadFiles(opts.global);
   await files.move(opts.from, opts.to);
   emit({ from: opts.from, moved: true, to: opts.to }, opts);
@@ -609,6 +667,7 @@ export const runList = async (opts: ListCmdOpts): Promise<void> => {
   // until exhausted. The result has no `cursor` — there's nothing left to page.
   if (opts.all) {
     const items: ReturnType<typeof fileInfoToJson>[] = [];
+
     for await (const file of files.listAll({
       cursor: opts.cursor,
       limit: opts.limit,
@@ -616,7 +675,9 @@ export const runList = async (opts: ListCmdOpts): Promise<void> => {
     })) {
       items.push(fileInfoToJson(file));
     }
+
     emit({ items }, opts);
+
     return;
   }
 
@@ -626,6 +687,7 @@ export const runList = async (opts: ListCmdOpts): Promise<void> => {
     limit: opts.limit,
     prefix: opts.prefix,
   });
+
   emit(
     {
       cursor: result.cursor,
@@ -673,6 +735,7 @@ export const runSearch = async (opts: SearchCmdOpts): Promise<void> => {
   // search walks every page under the (inferred or explicit) prefix, following
   // the cursor, so the result has no `cursor`. Mirrors `list --all`.
   const items: ReturnType<typeof fileInfoToJson>[] = [];
+
   for await (const file of files.search(opts.pattern, {
     caseInsensitive: opts.caseInsensitive,
     limit: opts.limit,
@@ -682,6 +745,7 @@ export const runSearch = async (opts: SearchCmdOpts): Promise<void> => {
   })) {
     items.push(fileInfoToJson(file));
   }
+
   emit({ items }, opts);
 };
 
@@ -703,11 +767,14 @@ export const runUrl = async (opts: UrlCmdOpts): Promise<void> => {
       opts
     );
   }
+
   const { files } = await loadFiles(opts.global);
+
   const url = await files.url(opts.key, {
     expiresIn: opts.expiresIn,
     responseContentDisposition: opts.responseContentDisposition,
   });
+
   emit({ key: opts.key, url }, opts);
 };
 
@@ -732,16 +799,20 @@ export interface EventsParseCmdOpts extends CommonRunOpts {
 
 const parseHeaders = (raw: readonly string[]): Headers => {
   const headers = new Headers();
+
   for (const line of raw) {
     const colon = line.indexOf(":");
+
     if (colon <= 0) {
       throw new FilesError(
         "Invalid",
         `--header must be "name: value", got: ${line}`
       );
     }
+
     headers.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
   }
+
   return headers;
 };
 
@@ -761,22 +832,29 @@ export const runEventsParse = async (
       "events parse: pass the delivery as a file or pipe it on stdin"
     );
   }
+
   const body =
     opts.file === undefined
       ? await readText(process.stdin)
       : await readFile(opts.file, "utf-8");
+
   const { prefix } = opts.global;
+
   const hasProvider =
     opts.global.provider !== undefined ||
     process.env.FILES_SDK_PROVIDER !== undefined;
+
   const loaded =
     hasProvider || !opts.format ? await loadFiles(opts.global) : undefined;
+
   const adapter = loaded ? loaded.files.adapter : memory();
+
   const files = createFiles({
     adapter,
     plugins: [events(opts.format ? { format: opts.format } : {})],
     ...(prefix !== undefined && { prefix }),
   });
+
   const input =
     opts.header && opts.header.length > 0
       ? new Request("http://localhost/", {
@@ -785,6 +863,7 @@ export const runEventsParse = async (
           method: "POST",
         })
       : body;
+
   emit(await files.events.parse(input), opts);
 };
 
@@ -805,6 +884,7 @@ export const runSignUpload = async (opts: SignUploadCmdOpts): Promise<void> => {
       "--expires-in must be a positive number of seconds"
     );
   }
+
   if (opts.dryRun) {
     return dryRun(
       "sign-upload",
@@ -818,13 +898,16 @@ export const runSignUpload = async (opts: SignUploadCmdOpts): Promise<void> => {
       opts
     );
   }
+
   const { files } = await loadFiles(opts.global);
+
   const signed = await files.signedUploadUrl(opts.key, {
     contentType: opts.contentType,
     expiresIn: opts.expiresIn,
     maxSize: opts.maxSize,
     minSize: opts.minSize,
   });
+
   emit({ key: opts.key, ...signed }, opts);
 };
 
@@ -879,6 +962,7 @@ export const runTransfer = async (opts: TransferCmdOpts): Promise<void> => {
   });
 
   emit(result, opts);
+
   if (result.errors?.length) {
     // Set the exit code rather than exiting: process.exit() right after a
     // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
@@ -932,6 +1016,7 @@ export const runSync = async (opts: SyncCmdOpts): Promise<void> => {
   });
 
   emit(result, opts);
+
   if (result.errors?.length) {
     // Set the exit code rather than exiting: process.exit() right after a
     // large emit() can truncate piped stdout mid-payload (POSIX pipe writes

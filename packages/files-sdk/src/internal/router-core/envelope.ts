@@ -31,6 +31,7 @@ export class RouterError extends Error {
     if (this !== RouterError) {
       return Function.prototype[Symbol.hasInstance].call(this, value);
     }
+
     return isObject(value) && ROUTER_ERROR_BRAND in value;
   }
 
@@ -64,20 +65,25 @@ export const httpStatus = (code: WireErrorCode): number => {
     case "Unauthorized": {
       return 401;
     }
+
     case "Forbidden":
     case "ReadOnly": {
       return 403;
     }
+
     case "NotFound": {
       return 404;
     }
+
     case "Conflict": {
       return 409;
     }
+
     case "Unsupported":
     case "Validation": {
       return 422;
     }
+
     default: {
       return 500;
     }
@@ -89,23 +95,29 @@ const wireCodeFromFilesError = (code: FilesErrorCode): WireErrorCode => {
     case "NotFound": {
       return "NotFound";
     }
+
     case "Unauthorized": {
       return "Unauthorized";
     }
+
     case "Conflict": {
       return "Conflict";
     }
+
     case "ReadOnly": {
       return "ReadOnly";
     }
+
     // A malformed call is the client's to fix, like the gateway's own
     // request validation; an unsupported one is a 422 the client can branch on.
     case "Invalid": {
       return "Validation";
     }
+
     case "Unsupported": {
       return "Unsupported";
     }
+
     default: {
       return "Provider";
     }
@@ -129,14 +141,17 @@ export const redactKeys = (
   if (!redactions || redactions.size === 0) {
     return message;
   }
+
   let out = message;
   // Longest first, so a key never clobbers part of a longer one it prefixes.
   const entries = [...redactions].toSorted((a, b) => b[0].length - a[0].length);
+
   for (const [storage, client] of entries) {
     if (storage !== client && storage !== "") {
       out = out.replaceAll(storage, client);
     }
   }
+
   return out;
 };
 
@@ -155,6 +170,7 @@ export const markClientFacing = <T>(error: T): T => {
   if (isObject(error)) {
     clientFacing.add(error);
   }
+
   return error;
 };
 
@@ -183,12 +199,15 @@ export const clientErrorMessage = (
   redactions?: KeyRedactions
 ): string => {
   const withheld = WITHHELD_MESSAGES[error.code];
+
   if (withheld === undefined || clientFacing.has(error)) {
     return redactKeys(error.message, redactions);
   }
+
   if (error.timedOut) {
     return "storage request timed out";
   }
+
   return error.aborted ? "request aborted" : withheld;
 };
 
@@ -224,9 +243,11 @@ export const isReportedError = (cause: unknown): boolean => {
   if (cause instanceof RouterError) {
     return false;
   }
+
   if (!(cause instanceof FilesError)) {
     return true;
   }
+
   return (
     (cause.code === "Provider" || cause.code === "Unauthorized") &&
     !cause.aborted &&
@@ -254,16 +275,20 @@ export const toErrorResult = (
       code: cause.code,
       message: redactKeys(cause.message, redactions),
     };
+
     if (cause.reason) {
       body.reason = cause.reason;
     }
+
     return {
       body: { error: body },
       status: cause.status ?? httpStatus(cause.code),
     };
   }
+
   if (cause instanceof FilesError) {
     const code = wireCodeFromFilesError(cause.code);
+
     return {
       body: {
         error: { code, message: clientErrorMessage(cause, redactions) },
@@ -271,6 +296,7 @@ export const toErrorResult = (
       status: httpStatus(code),
     };
   }
+
   return {
     body: { error: { code: "Provider", message: INTERNAL_ERROR_MESSAGE } },
     status: 500,

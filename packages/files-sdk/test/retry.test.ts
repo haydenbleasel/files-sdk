@@ -135,10 +135,12 @@ describe("combineSignals", () => {
   test("the manual fallback reflects an already-aborted input", () => {
     const aborted = new AbortController();
     aborted.abort("early");
+
     const merged = manualAnySignal([
       aborted.signal,
       new AbortController().signal,
     ]);
+
     expect(merged.aborted).toBe(true);
     expect(merged.reason).toBe("early");
   });
@@ -147,13 +149,16 @@ describe("combineSignals", () => {
     const original = AbortSignal.any;
     // @ts-expect-error -- simulate a runtime (Node < 20) without AbortSignal.any
     AbortSignal.any = undefined;
+
     try {
       // A query string loads a fresh module instance, which picks its
       // combiner at evaluation time with `AbortSignal.any` missing.
       const specifier = "../src/internal/retry.ts?no-abort-signal-any";
+
       const fresh: { combineSignals: typeof combineSignals } = await import(
         specifier
       );
+
       const a = new AbortController();
       const b = new AbortController();
       const merged = fresh.combineSignals([a.signal, b.signal]);
@@ -171,6 +176,7 @@ describe("abortError", () => {
     const original = new FilesError("Provider", "x", undefined, {
       aborted: true,
     });
+
     expect(abortError(original)).toBe(original);
   });
 
@@ -219,10 +225,13 @@ describe("runWithSignal", () => {
 
   test("rejects when the signal aborts mid-flight", async () => {
     const controller = new AbortController();
+
     const promise = runWithSignal(controller.signal, async () => {
       await delay(100);
+
       return 1;
     });
+
     controller.abort("mid");
     await expect(promise).rejects.toMatchObject({ aborted: true });
   });
@@ -292,15 +301,19 @@ describe("retry math", () => {
     // At the attempt cap, no further retries.
     expect(canRetry(provider, 2, 2)).toBe(false);
     expect(canRetry(new FilesError("NotFound", "x"), 0, 2)).toBe(false);
+
     const aborted = new FilesError("Provider", "x", undefined, {
       aborted: true,
     });
+
     expect(canRetry(aborted, 0, 2)).toBe(false);
+
     // Deterministic failures (range ignored, bad delimiter) opt out of the
     // Provider-implies-transient presumption.
     const permanent = new FilesError("Provider", "x", undefined, {
       permanent: true,
     });
+
     expect(canRetry(permanent, 0, 2)).toBe(false);
   });
 });

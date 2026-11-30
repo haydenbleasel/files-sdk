@@ -52,12 +52,16 @@ export interface SnsVerifyOptions {
 // `us-gov-west-1`, `cn-north-1`): a looser label would also take S3 bucket
 // endpoints (`sns.s3-accelerate.amazonaws.com` is a bucket named `sns`).
 const SNS_HOST = /^sns\.[a-z]{2}(?:-[a-z]+)+-\d+\.amazonaws\.com(?:\.cn)?$/u;
+
 /** Where SNS publishes its signing certificates. */
 const SNS_CERT_PATH = /^\/SimpleNotificationService-[\dA-Fa-f]+\.pem$/u;
+
 /** The default {@link SnsVerifyOptions.maxAge}. */
 const MAX_AGE_MS = 60 * 60 * 1000;
+
 /** Allowed clock drift ahead of a message's `Timestamp`. */
 const SKEW_MS = 5 * 60 * 1000;
+
 /** How many signing keys are kept. SNS uses one certificate per region at a time. */
 const MAX_KEYS = 16;
 
@@ -69,6 +73,7 @@ const NOTIFICATION_FIELDS = [
   "TopicArn",
   "Type",
 ];
+
 const SUBSCRIPTION_FIELDS = [
   "Message",
   "MessageId",
@@ -92,16 +97,20 @@ export const snsUrl = (
   if (!isString(value)) {
     return undefined;
   }
+
   try {
     const url = new URL(value);
+
     const plain =
       url.protocol === "https:" &&
       SNS_HOST.test(url.hostname) &&
       url.port === "" &&
       url.username === "" &&
       url.password === "";
+
     const certificate =
       SNS_CERT_PATH.test(url.pathname) && url.search === "" && url.hash === "";
+
     return plain && (!pem || certificate) ? url : undefined;
   } catch {
     return undefined;
@@ -115,6 +124,7 @@ const signedFields = (message: JsonObject): [string, string][] =>
     : SUBSCRIPTION_FIELDS
   ).flatMap((field) => {
     const value = message[field];
+
     return isString(value) ? [[field, value]] : [];
   });
 
@@ -130,21 +140,25 @@ const hashOf = (
   if (version === "1") {
     return "SHA-1";
   }
+
   if (version === "2") {
     return "SHA-256";
   }
+
   return undefined;
 };
 
 const decodeEnvelope = (body: string): JsonObject => {
   try {
     const parsed: unknown = JSON.parse(body);
+
     if (isJsonObject(parsed)) {
       return parsed;
     }
   } catch {
     // fall through
   }
+
   throw unauthorized("not a signed SNS message");
 };
 
@@ -153,6 +167,7 @@ export const checkSnsOptions = (opts: SnsVerifyOptions): void => {
   const topics: readonly unknown[] = Array.isArray(opts.topicArn)
     ? opts.topicArn
     : [opts.topicArn];
+
   if (
     topics.length === 0 ||
     !topics.every((topic) => isString(topic) && topic !== "")
@@ -162,7 +177,9 @@ export const checkSnsOptions = (opts: SnsVerifyOptions): void => {
       "files.events.webhook(): verify.sns.topicArn must name the SNS topic (or topics) your bucket publishes to"
     );
   }
+
   const { maxAge } = opts;
+
   if (
     maxAge !== undefined &&
     !(isNumber(maxAge) && Number.isFinite(maxAge) && maxAge > 0)
@@ -184,14 +201,17 @@ const fetchOrThrow = async (
   what: string
 ): Promise<Response> => {
   let res: Response;
+
   try {
     res = await fetchImpl(url.href);
   } catch (error) {
     throw upstream(`${what} failed`, error);
   }
+
   if (!res.ok) {
     throw upstream(`${what} failed (${res.status})`);
   }
+
   return res;
 };
 
@@ -202,12 +222,15 @@ const checkTimestamp = (
   maxAge: number
 ): void => {
   const sent = isString(timestamp) ? Date.parse(timestamp) : Number.NaN;
+
   if (Number.isNaN(sent)) {
     throw unauthorized("SNS message has no Timestamp");
   }
+
   if (at - sent > maxAge) {
     throw unauthorized("SNS message is too old (its Timestamp is past maxAge)");
   }
+
   if (sent - at > SKEW_MS) {
     throw unauthorized("SNS message Timestamp is in the future");
   }
@@ -228,9 +251,11 @@ export const snsVerifier = (
   const fetchImpl = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now;
   const maxAge = opts.maxAge ?? MAX_AGE_MS;
+
   const topics = new Set<string>(
     isString(opts.topicArn) ? [opts.topicArn] : opts.topicArn
   );
+
   // Insertion-ordered, so the first key is the least recently used.
   const keys = new Map<string, Promise<CryptoKey>>();
 
@@ -243,6 +268,7 @@ export const snsVerifier = (
       url,
       "fetching the SNS signing certificate"
     );
+
     return crypto.subtle.importKey(
       "spki",
       spkiOf(pemToDer(await res.text())),
@@ -255,6 +281,7 @@ export const snsVerifier = (
   const keyFor = (url: URL, hash: "SHA-1" | "SHA-256"): Promise<CryptoKey> => {
     const cacheKey = `${hash} ${url.href}`;
     let key = keys.get(cacheKey);
+
     if (key) {
       // Most recently used goes last.
       keys.delete(cacheKey);
@@ -272,10 +299,12 @@ export const snsVerifier = (
       })();
       keys.set(cacheKey, key);
       const [oldest] = keys.keys();
+
       if (keys.size > MAX_KEYS && oldest !== undefined) {
         keys.delete(oldest);
       }
     }
+
     return key;
   };
 
@@ -285,34 +314,42 @@ export const snsVerifier = (
         "SNS raw message delivery is unsigned; turn it off on the subscription, or authenticate another way"
       );
     }
+
     const message = decodeEnvelope(body);
     const { Signature, SignatureVersion, SigningCertURL, TopicArn } = message;
     const hash = hashOf(SignatureVersion);
     const certUrl = snsUrl(SigningCertURL, true);
+
     if (!(hash && certUrl && isString(Signature))) {
       throw unauthorized("not a signed SNS message");
     }
+
     // Before anything is fetched: an unauthenticated request for another
     // topic, or a stale one, costs no outbound request.
     if (!(isString(TopicArn) && topics.has(TopicArn))) {
       throw unauthorized("SNS message is from another topic");
     }
+
     checkTimestamp(message.Timestamp, now(), maxAge);
     let signature: Uint8Array<ArrayBuffer>;
+
     try {
       signature = fromBase64(Signature);
     } catch {
       throw unauthorized("SNS signature is not base64");
     }
+
     const valid = await crypto.subtle.verify(
       "RSASSA-PKCS1-v1_5",
       await keyFor(certUrl, hash),
       signature,
       utf8(stringToSign(message))
     );
+
     if (!valid) {
       throw unauthorized("SNS signature does not match");
     }
+
     return Object.fromEntries(signedFields(message));
   };
 };
@@ -324,26 +361,33 @@ export const snsHandshake = async (
 ): Promise<Response | undefined> => {
   if (message.Type === "SubscriptionConfirmation") {
     const subscribe = snsUrl(message.SubscribeURL);
+
     if (!subscribe) {
       throw unauthorized("SubscribeURL is not an SNS endpoint");
     }
+
     if (opts.confirm) {
       await fetchOrThrow(
         opts.fetch ?? fetch,
         subscribe,
         "confirming the SNS subscription"
       );
+
       return Response.json({ confirmed: true });
     }
+
     // oxlint-disable-next-line no-console -- the only way to surface the URL a person must visit when auto-confirm is off.
     console.warn(
       `files-sdk/events: confirm the SNS subscription to ${String(message.TopicArn)} by visiting ${subscribe.href} (or pass verify: { sns: { confirm: true } })`
     );
+
     return Response.json({ confirmed: false });
   }
+
   if (message.Type === "UnsubscribeConfirmation") {
     // Never visit its SubscribeURL: that would re-subscribe.
     return Response.json({ received: 0 });
   }
+
   return undefined;
 };

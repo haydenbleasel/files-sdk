@@ -51,6 +51,7 @@ const decodeJson = (text: string): JsonValue => {
 
 const field = (record: JsonObject, name: string): JsonObject | undefined => {
   const value = record[name];
+
   return isJsonObject(value) ? value : undefined;
 };
 
@@ -67,6 +68,7 @@ export const s3EventType = (
   eventName: string
 ): "created" | "deleted" | undefined => {
   const name = eventName.replace(/^s3:/u, "");
+
   if (
     name === "ObjectCreated:Put" ||
     name === "ObjectCreated:Post" ||
@@ -75,6 +77,7 @@ export const s3EventType = (
   ) {
     return "created";
   }
+
   if (
     name === "ObjectRemoved:Delete" ||
     name === "ObjectRemoved:DeleteMarkerCreated" ||
@@ -84,6 +87,7 @@ export const s3EventType = (
   ) {
     return "deleted";
   }
+
   return undefined;
 };
 
@@ -106,6 +110,7 @@ const removesOneVersion = (
   versionId: JsonValue | undefined
 ): boolean => {
   const name = eventName.replace(/^s3:/u, "");
+
   return (
     (name === "ObjectRemoved:Delete" ||
       name === "LifecycleExpiration:Delete") &&
@@ -118,24 +123,30 @@ const fromRecord = (record: JsonObject): RawEvent[] => {
   const { eventName } = record;
   const s3 = field(record, "s3");
   const object = s3 && field(s3, "object");
+
   if (!(isString(eventName) && object && isString(object.key))) {
     throw malformed("s3", "record without eventName or s3.object.key");
   }
+
   const type = s3EventType(eventName);
+
   if (!type || removesOneVersion(eventName, object.versionId)) {
     return [];
   }
+
   const key = decodeKey(object.key);
   const etag = bareEtag(object.eTag);
   const size = toSize(object.size);
   const bucket = s3 && field(s3, "bucket");
   const bucketName = bucket && isString(bucket.name) ? bucket.name : undefined;
   const versionId = isString(object.versionId) ? object.versionId : undefined;
+
   // The sequencer orders every change to a key; without one (RustFS), the
   // version, the event's own time and the ETag together tell changes apart.
   const stamp = isString(object.sequencer)
     ? stampOf(record, object.sequencer)
     : stampOf(record, versionId, record.eventTime, etag);
+
   return [
     {
       id: `${type}:${bucketName === undefined ? "" : `${bucketName}/`}${key}@${stamp}`,
@@ -159,23 +170,29 @@ const eventBridgeType = (
   if (detailType === "Object Created") {
     return "created";
   }
+
   if (detailType === "Object Deleted") {
     return "deleted";
   }
+
   return undefined;
 };
 
 // An EventBridge event from S3 (`source: "aws.s3"`).
 const fromEventBridge = (event: JsonObject): RawEvent[] => {
   const type = eventBridgeType(event["detail-type"]);
+
   if (!type) {
     return [];
   }
+
   const detail = field(event, "detail");
   const object = detail && field(detail, "object");
+
   if (!(object && isString(object.key))) {
     throw malformed("s3", "EventBridge event without detail.object.key");
   }
+
   // One version permanently deleted (see `removesOneVersion`); a delete
   // marker (`"Delete Marker Created"`) or an unversioned delete is reported.
   if (
@@ -184,13 +201,16 @@ const fromEventBridge = (event: JsonObject): RawEvent[] => {
   ) {
     return [];
   }
+
   const bucket = detail && field(detail, "bucket");
   const etag = bareEtag(object.etag);
   const size = toSize(object.size);
   const versionId = object["version-id"];
+
   const stamp = isString(object.sequencer)
     ? stampOf(event, object.sequencer)
     : stampOf(event, versionId, event.time, etag);
+
   return [
     {
       id: isString(event.id) ? event.id : `${type}:${object.key}@${stamp}`,
@@ -224,37 +244,47 @@ const unwrap = (value: JsonObject): JsonValue[] | undefined => {
         "an SNS notification that also carries EventSource, Sns or Records"
       );
     }
+
     return value.Type === "Notification" && isString(value.Message)
       ? [decodeJson(value.Message)]
       : [];
   }
+
   // A Lambda subscribed to the SNS topic gets `{ Records: [{ EventSource:
   // "aws:sns", Sns }] }`; `Sns` is the notification, as over HTTPS.
   if (value.EventSource === "aws:sns") {
     if (!isJsonObject(value.Sns)) {
       throw malformed("s3", "SNS record without an Sns notification");
     }
+
     return [value.Sns];
   }
+
   if (value.eventSource === "aws:sqs") {
     if (!isString(value.body)) {
       throw malformed("s3", "SQS record without a string body");
     }
+
     return [decodeJson(value.body)];
   }
+
   if (isJsonObject(value.message)) {
     return [value.message];
   }
+
   if (isJsonArray(value.receivedMessages)) {
     return value.receivedMessages;
   }
+
   if (
     "data" in value &&
     ("messageId" in value || "message_id" in value || "publishTime" in value)
   ) {
     const text = pubsubText(value.data, "s3");
+
     return text === undefined ? [] : [decodeJson(text)];
   }
+
   return undefined;
 };
 
@@ -262,6 +292,7 @@ const unwrap = (value: JsonObject): JsonValue[] | undefined => {
 // `wasabi:s3`, Storj's `storj:s3`, or RustFS's, which has no `eventSource`.
 const isRecord = (value: JsonObject): boolean => {
   const source = value.eventSource;
+
   return (
     (isString(source) && source.endsWith(":s3")) ||
     (source === undefined && "eventName" in value && "s3" in value)
@@ -272,23 +303,30 @@ const fromValue = (value: JsonValue): RawEvent[] => {
   if (!isJsonObject(value)) {
     throw malformed("s3", "expected an object");
   }
+
   // s3:TestEvent (Storj's too), bare or inside any envelope.
   if (value.Event === "s3:TestEvent") {
     return [];
   }
+
   const inner = unwrap(value);
+
   if (inner) {
     return inner.flatMap(fromValue);
   }
+
   if (value.source === "aws.s3" && "detail-type" in value) {
     return fromEventBridge(value);
   }
+
   if (isRecord(value)) {
     return fromRecord(value);
   }
+
   if (isJsonArray(value.Records)) {
     return value.Records.flatMap(fromValue);
   }
+
   throw malformed(
     "s3",
     "no Records, SQS body, SNS Message, EventBridge detail or Pub/Sub data"

@@ -153,9 +153,11 @@ const unchanged = (
   if (isFunction(compare)) {
     return compare(source, dest);
   }
+
   if (compare === "size") {
     return source.size === dest.size;
   }
+
   // "etag": size and etag must both match. A missing etag on either side is
   // treated as changed rather than guessed equal.
   return (
@@ -172,12 +174,15 @@ const buildWalkOptions = (
   limit: number | undefined
 ): ListOptions => {
   const walk: ListOptions = { ...signalOpt };
+
   if (prefix !== undefined) {
     walk.prefix = prefix;
   }
+
   if (limit !== undefined) {
     walk.limit = limit;
   }
+
   return walk;
 };
 
@@ -186,17 +191,21 @@ const walkAll = async (
   walk: ListOptions
 ): Promise<FileInfo[]> => {
   const out: FileInfo[] = [];
+
   for await (const file of files.listAll(walk)) {
     out.push(file);
   }
+
   return out;
 };
 
 const indexByKey = (files: FileInfo[]): Map<string, FileInfo> => {
   const index = new Map<string, FileInfo>();
+
   for (const file of files) {
     index.set(file.key, file);
   }
+
   return index;
 };
 
@@ -215,12 +224,14 @@ const partition = (
 ): SyncPlan => {
   const uploads: string[] = [];
   const skips: string[] = [];
+
   for (const file of sources) {
     const existing = destIndex.get(transformKey(file.key));
     (existing && unchanged(file, existing, compare) ? skips : uploads).push(
       file.key
     );
   }
+
   return { skips, uploads };
 };
 
@@ -232,6 +243,7 @@ const extraneousKeys = (
   transformKey: (key: string) => string
 ): string[] => {
   const wanted = new Set(sources.map((file) => transformKey(file.key)));
+
   return [...destIndex.keys()].filter((key) => !wanted.has(key));
 };
 
@@ -256,18 +268,23 @@ const runUploads = async (
   ctx: UploadContext
 ): Promise<{ uploaded: string[]; skipped: string[]; errors: BulkError[] }> => {
   const skippedSet = new Set<string>();
+
   // One key, start to finish. Throws on failure; the caller reports it.
   const syncKey = async (file: FileInfo): Promise<"uploaded" | "skipped"> => {
     const destKey = ctx.transformKey(file.key);
     const existing = ctx.destIndex.get(destKey);
+
     if (existing && unchanged(file, existing, ctx.compare)) {
       return "skipped";
     }
+
     const body = await source.download(file.key, {
       as: "stream",
       ...ctx.signalOpt,
     });
+
     const stream = body.stream();
+
     try {
       await dest.upload(destKey, stream, {
         contentType: body.contentType,
@@ -286,20 +303,26 @@ const runUploads = async (
           // Best-effort cleanup — the per-key error is what matters.
         }
       }
+
       throw error;
     }
+
     return "uploaded";
   };
+
   const { results, errors } = await mapMany(
     sources,
     (file) => file.key,
     async (file) => {
       try {
         const status = await syncKey(file);
+
         if (status === "skipped") {
           skippedSet.add(file.key);
         }
+
         ctx.report(file.key, status);
+
         return file.key;
       } catch (error) {
         // Count the failure too, so `done` still reaches `total`; the error
@@ -313,9 +336,11 @@ const runUploads = async (
 
   const uploaded: string[] = [];
   const skipped: string[] = [];
+
   for (const key of results) {
     (skippedSet.has(key) ? skipped : uploaded).push(key);
   }
+
   return { errors: [...errors], skipped, uploaded };
 };
 
@@ -339,35 +364,43 @@ const runPrune = async (
   const errors: BulkError[] = [];
   // Without a signal nothing can stop the prune, so it's one bulk call.
   const batchSize = signal ? PRUNE_BATCH : keys.length;
+
   for (let start = 0; start < keys.length; start += batchSize) {
     if (signal?.aborted) {
       // Never trim the destination after the caller cancelled: the keys left
       // surface as aborted, like the uploads an abort cut off.
       const error = abortError(signal.reason);
+
       for (const key of keys.slice(start)) {
         errors.push({ error, key });
         report(key, "failed");
       }
+
       break;
     }
+
     // eslint-disable-next-line no-await-in-loop -- batches run in order so an abort can stop the prune between them
     const res = await dest.delete(keys.slice(start, start + batchSize), {
       ...(opts?.concurrency !== undefined && { concurrency: opts.concurrency }),
       ...(opts?.stopOnError && { stopOnError: true }),
     });
+
     for (const key of res.results) {
       deleted.push(key);
       report(key, "deleted");
     }
+
     for (const failure of res.errors ?? []) {
       errors.push(failure);
       report(failure.key, "failed");
     }
+
     if (opts?.stopOnError && errors.length > 0) {
       // The failing batch already stopped at its first failure; so does the run.
       return { deleted, errors };
     }
   }
+
   return { deleted, errors };
 };
 
@@ -429,6 +462,7 @@ export const sync = async (
     onProgress,
     stopOnError,
   } = opts ?? {};
+
   const signalOpt = signal ? { signal } : {};
 
   // Walk the source up front (ordered) and index the destination by key. Only
@@ -437,6 +471,7 @@ export const sync = async (
     source,
     buildWalkOptions(signalOpt, prefix, limit)
   );
+
   const destIndex = indexByKey(
     await walkAll(dest, buildWalkOptions(signalOpt, destPrefix, limit))
   );
@@ -452,17 +487,22 @@ export const sync = async (
       transformKey,
       compare
     );
+
     const plan: SyncResult = { skipped: skips, uploaded: uploads };
+
     if (prune) {
       plan.deleted = deleteKeys;
     }
+
     return plan;
   }
 
   const total = sources.length + deleteKeys.length;
   let done = 0;
+
   const report = (key: string, status: SyncProgress["status"]): void => {
     done += 1;
+
     try {
       onProgress?.({ done, key, status, total });
     } catch {
@@ -492,6 +532,7 @@ export const sync = async (
   const allErrors = errors;
   let deleted: string[] = [];
   const bailed = stopOnError === true && errors.length > 0;
+
   if (prune && deleteKeys.length > 0 && !bailed) {
     const { deleted: pruned, errors: pruneErrors } = await runPrune(
       dest,
@@ -499,16 +540,20 @@ export const sync = async (
       opts,
       report
     );
+
     deleted = pruned;
     allErrors.push(...pruneErrors);
   }
 
   const result: SyncResult = { skipped, uploaded };
+
   if (prune) {
     result.deleted = deleted;
   }
+
   if (allErrors.length > 0) {
     result.errors = allErrors;
   }
+
   return result;
 };

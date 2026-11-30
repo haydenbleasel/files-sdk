@@ -4,10 +4,12 @@
 const hasControlCharacter = (value: string): boolean => {
   for (const char of value) {
     const code = char.codePointAt(0) ?? 0;
+
     if ((code < 0x20 && code !== 0x09) || code === 0x7f) {
       return true;
     }
   }
+
   return false;
 };
 
@@ -34,6 +36,7 @@ const encodeExtValue = (value: string): string =>
 // Printable ASCII, space through `~`.
 const isPlainAscii = (char: string): boolean => {
   const code = char.codePointAt(0) ?? 0;
+
   return code >= 0x20 && code < 0x7f;
 };
 
@@ -48,14 +51,18 @@ export const attachmentDisposition = (filename: string): string => {
   const name = [...filename]
     .map((char) => (hasControlCharacter(char) ? "_" : char))
     .join("");
+
   if (name === "") {
     return "attachment";
   }
+
   const fallback = [...name]
     .map((char) => (isPlainAscii(char) ? char : "_"))
     .join("")
     .replaceAll(/["\\]/gu, (char) => `\\${char}`);
+
   const ascii = [...name].every(isPlainAscii);
+
   return ascii
     ? `attachment; filename="${fallback}"`
     : `attachment; filename="${fallback}"; filename*=UTF-8''${encodeExtValue(name)}`;

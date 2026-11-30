@@ -18,6 +18,7 @@ const bytes = (data: string): Uint8Array => new TextEncoder().encode(data);
 // options (actor, events, clock) on top of the recording sink.
 const recorder = (extra: Partial<AuditOptions> = {}) => {
   const records: AuditRecord[] = [];
+
   const files = createFiles({
     adapter: memory(),
     plugins: [
@@ -29,6 +30,7 @@ const recorder = (extra: Partial<AuditOptions> = {}) => {
       }),
     ],
   });
+
   return { files, records };
 };
 
@@ -74,6 +76,7 @@ describe("audit", () => {
     const { files, records } = recorder({
       actor: (op) => ("key" in op ? (op.key.split("/")[0] ?? "") : "system"),
     });
+
     await files.upload("acme/a.txt", bytes("hi"));
     expect(records[0]?.actor).toBe("acme");
   });
@@ -123,6 +126,7 @@ describe("audit", () => {
 
   test("awaits the sink before the operation resolves", async () => {
     const order: string[] = [];
+
     const files = createFiles({
       adapter: memory(),
       plugins: [
@@ -143,6 +147,7 @@ describe("audit", () => {
 
   test("a sink that rejects on success fails the call, mutation still happened", async () => {
     const adapter = memory();
+
     const files = createFiles({
       adapter,
       plugins: [
@@ -195,15 +200,18 @@ describe("audit", () => {
 
   test("normalizes a non-FilesError thrown inside the pipeline", async () => {
     const records: AuditRecord[] = [];
+
     const explode: FilesPlugin = {
       name: "explode",
       wrap: (op, next) => {
         if (op.kind === "delete") {
           throw new Error("kaboom");
         }
+
         return next(op);
       },
     };
+
     const files = createFiles({
       adapter: memory(),
       // audit outermost, explode inner: the plain Error bubbles up to audit.
@@ -244,13 +252,16 @@ describe("audit", () => {
   test("uses the injected clock for at and durationMs", async () => {
     const ticks = [1000, 1025];
     let i = 0;
+
     const { files, records } = recorder({
       clock: () => {
         const tick = ticks[i] ?? 9999;
         i += 1;
+
         return tick;
       },
     });
+
     await files.upload("a.txt", bytes("hi"));
 
     expect(records[0]?.at).toBe(1000);
@@ -259,6 +270,7 @@ describe("audit", () => {
 
   test("works on a plain Files instance (wrap-only, no extend)", async () => {
     const records: AuditRecord[] = [];
+
     const files = new Files({
       adapter: memory(),
       plugins: [
@@ -269,22 +281,27 @@ describe("audit", () => {
         }),
       ],
     });
+
     await files.upload("a.txt", bytes("hi"));
     expect(records).toHaveLength(1);
   });
 
   test("records terminal outcomes for conditional operations", async () => {
     const records: AuditRecord[] = [];
+
     const plugin = audit({
       events: "all",
       sink: (record) => {
         records.push(record);
       },
     });
+
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("audit wrap missing");
     }
+
     const create: Extract<
       ConditionalFilesOperation,
       { kind: "upload"; mode: "create" }
@@ -294,6 +311,7 @@ describe("audit", () => {
       kind: "upload",
       mode: "create",
     };
+
     await wrap(create, (() =>
       Promise.resolve({
         contentType: "text/plain",
@@ -301,16 +319,19 @@ describe("audit", () => {
         key: "a.txt",
         size: 5,
       })) as PluginNext);
+
     const exact: Extract<ConditionalFilesOperation, { kind: "download" }> = {
       etag: "stale-etag",
       key: "a.txt",
       kind: "download",
       mode: "exact",
     };
+
     await wrap(exact, (() =>
       Promise.reject(
         new FilesError("Conflict", "stale ETag")
       )) as PluginNext).catch(() => {});
+
     const matchedDelete: Extract<
       ConditionalFilesOperation,
       { kind: "delete" }
@@ -320,7 +341,9 @@ describe("audit", () => {
       kind: "delete",
       mode: "match",
     };
+
     await wrap(matchedDelete, (() => Promise.resolve()) as PluginNext);
+
     const conditionalCopy: Extract<
       ConditionalFilesOperation,
       { kind: "copy" }
@@ -332,6 +355,7 @@ describe("audit", () => {
       source: { etag: "etag-1" },
       to: "copy.txt",
     };
+
     await wrap(conditionalCopy, (() => Promise.resolve()) as PluginNext);
 
     expect(records).toHaveLength(4);
@@ -365,15 +389,18 @@ describe("audit", () => {
   });
   test("records a committed conditional mutation that an inner plugin then rejects as applied", async () => {
     const base = fakeAdapter();
+
     const adapter: Adapter = {
       ...base,
       conditional: {
         create: async (key, body, options) => {
           const result = await base.upload(key, body, options);
+
           return { ...result, etag: "etag-1" };
         },
       },
     };
+
     // Inside audit: lets the native create commit, then throws on the way out.
     const failsAfterCommit: FilesPlugin = {
       name: "fails-after-commit",
@@ -384,7 +411,9 @@ describe("audit", () => {
         },
       }),
     };
+
     const records: AuditRecord[] = [];
+
     const files = new Files({
       adapter,
       plugins: [
@@ -420,6 +449,7 @@ describe("audit", () => {
 
   test("a pre-commit conditional failure is not recorded as applied", async () => {
     const base = fakeAdapter();
+
     const adapter: Adapter = {
       ...base,
       conditional: {
@@ -427,7 +457,9 @@ describe("audit", () => {
           Promise.reject(new FilesError("Conflict", "already exists")),
       },
     };
+
     const records: AuditRecord[] = [];
+
     const files = new Files({
       adapter,
       plugins: [
@@ -438,6 +470,7 @@ describe("audit", () => {
         }),
       ],
     });
+
     await expect(
       files.upload("a.txt", "v", { condition: { type: "create" } })
     ).rejects.toMatchObject({ applied: false, code: "Conflict" });

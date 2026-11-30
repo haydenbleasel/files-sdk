@@ -7,12 +7,15 @@ import { createRouteHandler } from "../src/tanstack-start/index.js";
 describe("files-sdk/tanstack-start", () => {
   test("GET, POST and PUT all forward the request to router.handle", async () => {
     const seen: string[] = [];
+
     const router: FilesApi = {
       handle: (req) => {
         seen.push(req.method);
+
         return Promise.resolve(new Response("ok"));
       },
     };
+
     const { GET, POST, PUT } = createRouteHandler(router);
     const url = "https://app.test/api/files";
     expect((await GET({ request: new Request(url) })).status).toBe(200);

@@ -15,15 +15,19 @@ const toBytes = (data: string | ArrayBuffer | Blob): Promise<Uint8Array> => {
   if (typeof data === "string") {
     return Promise.resolve(new TextEncoder().encode(data));
   }
+
   if (data instanceof Blob) {
     return data.arrayBuffer().then((b) => new Uint8Array(b));
   }
+
   return Promise.resolve(new Uint8Array(data));
 };
 
 let etagCounter = 0;
+
 const nextEtag = (): string => {
   etagCounter += 1;
+
   return `"etag-${etagCounter}"`;
 };
 
@@ -49,6 +53,7 @@ const setMock = mock(
       etag,
       metadata: opts?.metadata ?? {},
     });
+
     return { etag, modified: true };
   }
 );
@@ -59,10 +64,13 @@ const getMock = mock(
     opts?: { type?: "arrayBuffer" | "stream" | "text" | "json" | "blob" }
   ): Promise<unknown> => {
     const entry = backing.get(key);
+
     if (!entry) {
       return Promise.resolve(null);
     }
+
     const type = opts?.type ?? "text";
+
     if (type === "arrayBuffer") {
       return Promise.resolve(
         entry.data.buffer.slice(
@@ -71,6 +79,7 @@ const getMock = mock(
         )
       );
     }
+
     if (type === "stream") {
       return Promise.resolve(
         new ReadableStream<Uint8Array>({
@@ -81,6 +90,7 @@ const getMock = mock(
         })
       );
     }
+
     return Promise.resolve(new TextDecoder().decode(entry.data));
   }
 );
@@ -93,9 +103,11 @@ const getMetadataMock = mock(
     metadata: Record<string, unknown>;
   } | null> => {
     const entry = backing.get(key);
+
     if (!entry) {
       return Promise.resolve(null);
     }
+
     return Promise.resolve({ etag: entry.etag, metadata: entry.metadata });
   }
 );
@@ -106,10 +118,13 @@ const getWithMetadataMock = mock(
     opts?: { type?: "arrayBuffer" | "stream" | "text" }
   ): Promise<GetWithMetadataResult> => {
     const entry = backing.get(key);
+
     if (!entry) {
       return Promise.resolve(null);
     }
+
     const type = opts?.type ?? "text";
+
     if (type === "stream") {
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
@@ -117,16 +132,19 @@ const getWithMetadataMock = mock(
           c.close();
         },
       });
+
       return Promise.resolve({
         data: stream,
         etag: entry.etag,
         metadata: entry.metadata,
       });
     }
+
     const ab = entry.data.buffer.slice(
       entry.data.byteOffset,
       entry.data.byteOffset + entry.data.byteLength
     ) as ArrayBuffer;
+
     return Promise.resolve({
       data: ab,
       etag: entry.etag,
@@ -137,6 +155,7 @@ const getWithMetadataMock = mock(
 
 const deleteMock = mock((key: string): Promise<void> => {
   backing.delete(key);
+
   return Promise.resolve();
 });
 
@@ -147,9 +166,9 @@ const MOCK_PAGE_SIZE = 2;
 let listPagesYielded = 0;
 
 const matchingBlobs = (prefix?: string): { etag: string; key: string }[] =>
-  [...backing.entries()]
-    .filter(([k]) => !prefix || k.startsWith(prefix))
-    .map(([key, entry]) => ({ etag: entry.etag, key }));
+  [...backing.entries()].flatMap(([key, entry]) =>
+    !prefix || key.startsWith(prefix) ? [{ etag: entry.etag, key }] : []
+  );
 
 const listMock = mock(
   (opts?: {
@@ -166,6 +185,7 @@ const listMock = mock(
         directories: string[];
       }> => {
     const all = matchingBlobs(opts?.prefix);
+
     if (opts?.paginate) {
       return {
         async *[Symbol.asyncIterator]() {
@@ -176,6 +196,7 @@ const listMock = mock(
               directories: [],
             };
           }
+
           // If the store is empty, real Netlify still yields one (empty)
           // page before completing — match that so callers always see at
           // least one tick of the iterator.
@@ -186,6 +207,7 @@ const listMock = mock(
         },
       };
     }
+
     return Promise.resolve({ blobs: all, directories: [] });
   }
 );
@@ -275,11 +297,13 @@ describe("netlify-blobs adapter", () => {
     netlifyBlobs({ name: "my-store" });
     expect(getStoreMock).toHaveBeenCalledTimes(1);
     expect(getDeployStoreMock).not.toHaveBeenCalled();
+
     const call = getStoreMock.mock.calls[0]?.[0] as {
       name: string;
       siteID?: string;
       token?: string;
     };
+
     expect(call.name).toBe("my-store");
     expect(call.siteID).toBe("site-abc");
     expect(call.token).toBe("token-abc");
@@ -297,11 +321,13 @@ describe("netlify-blobs adapter", () => {
     delete process.env.NETLIFY_SITE_ID;
     delete process.env.NETLIFY_API_TOKEN;
     netlifyBlobs({ name: "my-store" });
+
     const call = getStoreMock.mock.calls[0]?.[0] as {
       name: string;
       siteID?: string;
       token?: string;
     };
+
     expect(call.name).toBe("my-store");
     expect(call.siteID).toBeUndefined();
     expect(call.token).toBeUndefined();
@@ -313,10 +339,12 @@ describe("netlify-blobs adapter", () => {
       siteID: "explicit-site",
       token: "explicit-token",
     });
+
     const call = getStoreMock.mock.calls[0]?.[0] as {
       siteID?: string;
       token?: string;
     };
+
     expect(call.siteID).toBe("explicit-site");
     expect(call.token).toBe("explicit-token");
   });
@@ -337,12 +365,15 @@ describe("netlify-blobs adapter", () => {
     netlifyBlobs({ name: "my-store", region: "eu-central-1" });
     netlifyBlobs({ deployScoped: true, name: "my-store", region: "us-east-2" });
     netlifyBlobs({ name: "my-store" });
+
     const [site, unset] = getStoreMock.mock.calls.map(
       (args) => args[0] as { region?: string }
     );
+
     const deploy = getDeployStoreMock.mock.calls[0]?.[0] as {
       region?: string;
     };
+
     expect(site?.region).toBe("eu-central-1");
     expect(deploy.region).toBe("us-east-2");
     expect(unset).toBeDefined();
@@ -351,19 +382,23 @@ describe("netlify-blobs adapter", () => {
 
   test("upload writes the body and packs metadata", async () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     const result = await files.upload("a.txt", "hello", {
       cacheControl: "public, max-age=60",
       contentType: "text/plain",
       metadata: { uploadedBy: "alice" },
     });
+
     expect(result.key).toBe("a.txt");
     expect(result.size).toBe(5);
     expect(result.contentType).toBe("text/plain");
     expect(result.etag).toBe('"etag-1"');
     const entry = backing.get("a.txt");
+
     if (!entry) {
       throw new Error("expected entry");
     }
+
     expect(entry.metadata.__contentType).toBe("text/plain");
     expect(entry.metadata.__size).toBe(5);
     expect(entry.metadata.__cacheControl).toBe("public, max-age=60");
@@ -377,27 +412,35 @@ describe("netlify-blobs adapter", () => {
     const adapter = netlifyBlobs({ name: "s" });
     const u8 = await adapter.upload("u8.bin", new Uint8Array([1, 2, 3]));
     expect(u8.size).toBe(3);
+
     const ab = await adapter.upload(
       "ab.bin",
       new Uint8Array([1, 2, 3, 4]).buffer
     );
+
     expect(ab.size).toBe(4);
+
     const view = await adapter.upload(
       "v.bin",
       new DataView(new ArrayBuffer(8))
     );
+
     expect(view.size).toBe(8);
+
     const blob = await adapter.upload(
       "b.bin",
       new Blob([new Uint8Array([1, 2])], { type: "image/png" })
     );
+
     expect(blob.size).toBe(2);
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new Uint8Array([1, 2, 3, 4, 5, 6]));
         c.close();
       },
     });
+
     const s = await adapter.upload("s.bin", stream);
     expect(s.size).toBe(6);
   });
@@ -409,9 +452,11 @@ describe("netlify-blobs adapter", () => {
       new Blob([new Uint8Array([1])], { type: "image/png" })
     );
     const entry = backing.get("img.png");
+
     if (!entry) {
       throw new Error("missing entry");
     }
+
     // No explicit contentType in opts — the Blob's own type is recorded.
     expect(entry.metadata.__contentType).toBe("image/png");
   });
@@ -423,19 +468,23 @@ describe("netlify-blobs adapter", () => {
     expect(backing.get("a.txt")?.metadata.__contentType).toBe(
       "text/plain; charset=utf-8"
     );
+
     const untyped = await adapter.upload(
       "b.bin",
       new Blob([new Uint8Array([1])])
     );
+
     expect(untyped.contentType).toBe("application/octet-stream");
     const bytes = await adapter.upload("c.bin", new Uint8Array([1]));
     expect(bytes.contentType).toBe("application/octet-stream");
+
     // An explicit contentType still wins over the Blob's own type.
     const override = await adapter.upload(
       "d.png",
       new Blob([new Uint8Array([1])], { type: "image/png" }),
       { contentType: "image/webp" }
     );
+
     expect(override.contentType).toBe("image/webp");
     const stored = await adapter.download("d.png");
     expect(stored.type).toBe("image/webp");
@@ -461,21 +510,26 @@ describe("netlify-blobs adapter", () => {
     const got = await files.download("a.txt", { as: "stream" });
     const reader = got.stream().getReader();
     let total = 0;
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- stream reader pulls are inherently sequential
       const { value, done } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         total += value.byteLength;
       }
     }
+
     expect(total).toBe(5);
   });
 
   test("download maps null result to NotFound", async () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.download("missing.txt");
       throw new Error("should have thrown");
@@ -506,6 +560,7 @@ describe("netlify-blobs adapter", () => {
 
   test("head maps null result to NotFound", async () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.head("missing.txt");
       throw new Error("should have thrown");
@@ -551,6 +606,7 @@ describe("netlify-blobs adapter", () => {
       )
     );
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.exists("a.txt");
       throw new Error("should have thrown");
@@ -583,9 +639,11 @@ describe("netlify-blobs adapter", () => {
       "a/2.txt",
     ]);
     const first = out.items.find((i) => i.key === "a/1.txt");
+
     if (!first) {
       throw new Error("missing item");
     }
+
     // List entries are intentionally returned with size 0 / octet-stream —
     // Netlify's list response only carries key + etag.
     expect(first.size).toBe(0);
@@ -597,6 +655,7 @@ describe("netlify-blobs adapter", () => {
   test("list with a delimiter requests directories and dedupes them", async () => {
     listMock.mockImplementationOnce((opts) => {
       expect(opts?.directories).toBe(true);
+
       return {
         // eslint-disable-next-line require-yield
         async *[Symbol.asyncIterator]() {
@@ -660,9 +719,11 @@ describe("netlify-blobs adapter", () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
     await files.upload("a", "1");
     await files.list();
+
     const call = listMock.mock.calls[0]?.[0] as
       | { paginate?: boolean }
       | undefined;
+
     expect(call?.paginate).toBe(true);
   });
 
@@ -699,9 +760,11 @@ describe("netlify-blobs adapter", () => {
     const keys = ["a", "b", "c", "d", "e", "f", "g"];
     await seedKeys(keys);
     const seen: string[] = [];
+
     for await (const item of files.listAll({ limit: 3 })) {
       seen.push(item.key);
     }
+
     expect(seen).toEqual(keys);
   });
 
@@ -738,6 +801,7 @@ describe("netlify-blobs adapter", () => {
         };
       },
     });
+
     listMock.mockImplementationOnce(unordered);
     listMock.mockImplementationOnce(unordered);
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
@@ -758,12 +822,14 @@ describe("netlify-blobs adapter", () => {
     expect(first.items.map((i) => i.key)).toEqual(["p/a.txt"]);
     expect(first.prefixes).toEqual(["p/b/"]);
     expect(first.cursor).toBe("p/b/");
+
     const second = await files.list({
       cursor: first.cursor,
       delimiter: "/",
       limit: 2,
       prefix: "p/",
     });
+
     expect(second.items.map((i) => i.key)).toEqual(["p/c.txt"]);
     expect(second.prefixes).toEqual(["p/d/"]);
     expect(second.cursor).toBeUndefined();
@@ -789,9 +855,11 @@ describe("netlify-blobs adapter", () => {
     });
     await files.copy("from.txt", "to.txt");
     const dst = backing.get("to.txt");
+
     if (!dst) {
       throw new Error("expected destination entry");
     }
+
     expect(dst.metadata.__contentType).toBe("text/plain");
     expect(dst.metadata.__cacheControl).toBe("public, max-age=60");
     expect((dst.metadata.__user as Record<string, string>).uploadedBy).toBe(
@@ -809,23 +877,28 @@ describe("netlify-blobs adapter", () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
     await files.upload("from.txt", "hello");
     const src = backing.get("from.txt");
+
     if (!src) {
       throw new Error("expected source entry");
     }
+
     const srcMtime = src.metadata.__lastModified as number;
     // Advance the clock by at least 1ms so the copy gets a strictly later
     // timestamp — Date.now() at sub-ms resolution would otherwise tie.
     await sleep(2);
     await files.copy("from.txt", "to.txt");
     const dst = backing.get("to.txt");
+
     if (!dst) {
       throw new Error("expected destination entry");
     }
+
     expect(dst.metadata.__lastModified).toBeGreaterThan(srcMtime);
   });
 
   test("copy of a missing source throws NotFound", async () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.copy("missing.txt", "to.txt");
       throw new Error("should have thrown");
@@ -837,6 +910,7 @@ describe("netlify-blobs adapter", () => {
 
   test("url() throws Unsupported with a netlify-specific message", async () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.url("a.txt");
       throw new Error("should have thrown");
@@ -851,6 +925,7 @@ describe("netlify-blobs adapter", () => {
     const { capabilities } = new Files({
       adapter: netlifyBlobs({ name: "s" }),
     });
+
     expect(capabilities).toMatchObject({
       cacheControl: true,
       delimiter: "slash",
@@ -866,6 +941,7 @@ describe("netlify-blobs adapter", () => {
 
   test("signedUploadUrl throws Unsupported", async () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.signedUploadUrl("a.txt", { expiresIn: 60 });
       throw new Error("should have thrown");
@@ -888,6 +964,7 @@ describe("netlify-blobs adapter", () => {
       )
     );
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -909,6 +986,7 @@ describe("netlify-blobs adapter", () => {
       )
     );
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -929,6 +1007,7 @@ describe("netlify-blobs adapter", () => {
       )
     );
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -949,6 +1028,7 @@ describe("netlify-blobs adapter", () => {
       )
     );
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -969,6 +1049,7 @@ describe("netlify-blobs adapter", () => {
       )
     );
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.head("a.txt");
       throw new Error("should have thrown");
@@ -1026,10 +1107,12 @@ describe("netlify-blobs adapter", () => {
         )
       )
     );
+
     const files = new Files({
       adapter: netlifyBlobs({ name: "s" }),
       retries: 2,
     });
+
     try {
       await files.head("a.txt");
       throw new Error("should have thrown");
@@ -1037,6 +1120,7 @@ describe("netlify-blobs adapter", () => {
       expect((error as FilesError).code).toBe("Invalid");
       expect((error as FilesError).message).toMatch(/Netlify Blobs/u);
     }
+
     expect(getMetadataMock).toHaveBeenCalledTimes(1);
   });
 
@@ -1107,10 +1191,12 @@ describe("netlify-blobs adapter", () => {
   test("error: a non-Error rejection maps to a generic Provider error", async () => {
     // oxlint-disable-next-line prefer-promise-reject-errors -- the SDK boundary can reject with anything; this pins the fallback.
     setMock.mockImplementationOnce(() => Promise.reject("socket hang up"));
+
     const files = new Files({
       adapter: netlifyBlobs({ name: "s" }),
       retries: 0,
     });
+
     await expect(files.upload("a.txt", "x")).rejects.toMatchObject({
       code: "Provider",
       message: "Netlify Blobs error",
@@ -1124,6 +1210,7 @@ describe("netlify-blobs adapter", () => {
       Promise.reject(new Error("Object not found in store"))
     );
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -1137,6 +1224,7 @@ describe("netlify-blobs adapter", () => {
       Promise.reject(new Error("Request was forbidden by upstream"))
     );
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -1166,6 +1254,7 @@ describe("netlify-blobs adapter", () => {
       )
     );
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.delete("a.txt");
       throw new Error("should have thrown");
@@ -1177,6 +1266,7 @@ describe("netlify-blobs adapter", () => {
 
   test("download as: stream maps null result to NotFound", async () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.download("missing.txt", { as: "stream" });
       throw new Error("should have thrown");
@@ -1203,6 +1293,7 @@ describe("netlify-blobs adapter", () => {
       },
     }));
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.list();
       throw new Error("should have thrown");
@@ -1218,7 +1309,9 @@ describe("netlify-blobs adapter", () => {
         c.error(new Error("upstream went away"));
       },
     });
+
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     try {
       await files.upload("a.bin", stream);
       throw new Error("should have thrown");
@@ -1246,6 +1339,7 @@ describe("netlify-blobs adapter", () => {
     "a key with %s is refused as Invalid before any request",
     async (_label, key) => {
       const adapter = netlifyBlobs({ name: "s" });
+
       const calls = [
         adapter.upload(key, "x"),
         adapter.download(key),
@@ -1256,6 +1350,7 @@ describe("netlify-blobs adapter", () => {
         adapter.copy(key, "ok.txt"),
         adapter.copy("ok.txt", key),
       ];
+
       for (const call of calls) {
         // eslint-disable-next-line no-await-in-loop -- each call is asserted in turn
         await expect(call).rejects.toMatchObject({
@@ -1263,6 +1358,7 @@ describe("netlify-blobs adapter", () => {
           message: expect.stringMatching(/can't be addressed/u),
         });
       }
+
       expect(setMock).not.toHaveBeenCalled();
       expect(getWithMetadataMock).not.toHaveBeenCalled();
       expect(getMetadataMock).not.toHaveBeenCalled();
@@ -1272,6 +1368,7 @@ describe("netlify-blobs adapter", () => {
 
   test("keys URL parsing leaves intact (spaces, non-ASCII, a leading space, nested slashes) still work", async () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
+
     for (const key of [
       "my file.txt",
       "日本語/ファイル.txt",
@@ -1286,6 +1383,7 @@ describe("netlify-blobs adapter", () => {
       // eslint-disable-next-line no-await-in-loop -- sequential round-trips
       expect(await file.text()).toBe(key);
     }
+
     expect([...backing.keys()]).toEqual([
       "my file.txt",
       "日本語/ファイル.txt",

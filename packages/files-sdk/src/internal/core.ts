@@ -63,18 +63,22 @@ export const survivesRawUrlPath = (key: string): boolean =>
  */
 export const joinPublicUrl = (base: string, key: string): string => {
   const trimmed = base.endsWith("/") ? base.slice(0, -1) : base;
+
   const path = key
     .split("/")
     .map((segment) => {
       if (segment === ".") {
         return "%252E";
       }
+
       if (segment === "..") {
         return "%252E%252E";
       }
+
       return encodeURIComponent(segment);
     })
     .join("/");
+
   return `${trimmed}/${path}`;
 };
 
@@ -119,6 +123,7 @@ export const resolveUrlStrategy = (
   ) {
     return "public";
   }
+
   return "sign";
 };
 
@@ -147,6 +152,7 @@ export const httpRangeHeader = (range: ByteRange): string =>
 export const rangedSize = (fullSize: number, range: ByteRange): number => {
   const lastByte =
     range.end === undefined ? fullSize - 1 : Math.min(range.end, fullSize - 1);
+
   return Math.max(0, lastByte - range.start + 1);
 };
 
@@ -262,12 +268,14 @@ export const normalizeBody = async (
 ): Promise<NormalizedBody> => {
   if (isString(body)) {
     const data = new TextEncoder().encode(body);
+
     return {
       contentLength: data.byteLength,
       contentType: contentTypeHint ?? "text/plain; charset=utf-8",
       data,
     };
   }
+
   if (body instanceof Uint8Array) {
     return {
       contentLength: body.byteLength,
@@ -275,24 +283,30 @@ export const normalizeBody = async (
       data: body,
     };
   }
+
   if (body instanceof ArrayBuffer) {
     const data = new Uint8Array(body);
+
     return {
       contentLength: data.byteLength,
       contentType: contentTypeHint ?? DEFAULT_BINARY_CONTENT_TYPE,
       data,
     };
   }
+
   if (ArrayBuffer.isView(body)) {
     const data = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+
     return {
       contentLength: data.byteLength,
       contentType: contentTypeHint ?? DEFAULT_BINARY_CONTENT_TYPE,
       data,
     };
   }
+
   if (body instanceof Blob) {
     const buf = new Uint8Array(await body.arrayBuffer());
+
     return {
       contentLength: buf.byteLength,
       contentType:
@@ -300,6 +314,7 @@ export const normalizeBody = async (
       data: buf,
     };
   }
+
   return {
     contentType: contentTypeHint ?? DEFAULT_BINARY_CONTENT_TYPE,
     data: body,
@@ -361,18 +376,21 @@ const classify = (
   ) {
     return "NotFound";
   }
+
   if (
     (code && config.codes.unauthorized.has(code)) ||
     UNAUTH_STATUS.has(status ?? 0)
   ) {
     return "Unauthorized";
   }
+
   if (
     (code && config.codes.conflict.has(code)) ||
     CONFLICT_STATUS.has(status ?? 0)
   ) {
     return "Conflict";
   }
+
   return "Provider";
 };
 
@@ -396,12 +414,15 @@ export const makeErrorMapper = (
     Provider: config.providerLabel,
     Unauthorized: "Unauthorized",
   };
+
   return (cause) => {
     if (cause instanceof FilesError) {
       return cause;
     }
+
     const { code, status, message } = config.extract(cause);
     const errorCode = classify(config, code, status);
+
     return new FilesError(errorCode, message ?? fallback[errorCode], cause);
   };
 };
@@ -420,12 +441,15 @@ export const existsByProbe = async <Probe>(
 ): Promise<boolean> => {
   try {
     await probe();
+
     return true;
   } catch (error) {
     const mapped = mapError(error);
+
     if (mapped.code === "NotFound") {
       return false;
     }
+
     throw mapped;
   }
 };
@@ -442,6 +466,7 @@ export const collectStream = async (
   signal?: AbortSignal
 ): Promise<Uint8Array> => {
   const reader = stream.getReader();
+
   const onAbort = async () => {
     try {
       await reader.cancel(signal?.reason);
@@ -449,24 +474,31 @@ export const collectStream = async (
       // The abort, not a failure cancelling the source, is what the caller sees.
     }
   };
+
   signal?.addEventListener("abort", onAbort, { once: true });
+
   if (signal?.aborted) {
     onAbort();
   }
+
   const chunks: Uint8Array[] = [];
   let total = 0;
+
   try {
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- single stream reader; chunks arrive sequentially.
       const { done, value } = await reader.read();
+
       // Cancelling settles a pending read as `done`, so check the signal first
       // or a cut-off body would pass as the whole thing.
       if (signal?.aborted) {
         throw abortError(signal.reason);
       }
+
       if (done) {
         break;
       }
+
       if (value) {
         chunks.push(value);
         total += value.byteLength;
@@ -475,12 +507,15 @@ export const collectStream = async (
   } finally {
     signal?.removeEventListener("abort", onAbort);
   }
+
   const out = new Uint8Array(total);
   let offset = 0;
+
   for (const chunk of chunks) {
     out.set(chunk, offset);
     offset += chunk.byteLength;
   }
+
   return out;
 };
 
@@ -494,15 +529,19 @@ export const byteLengthOf = (body: Body): number | undefined => {
   if (isString(body)) {
     return new TextEncoder().encode(body).byteLength;
   }
+
   if (body instanceof ArrayBuffer) {
     return body.byteLength;
   }
+
   if (ArrayBuffer.isView(body)) {
     return body.byteLength;
   }
+
   if (body instanceof Blob) {
     return body.size;
   }
+
   return undefined;
 };
 
@@ -526,23 +565,29 @@ export const countingStream = (
   // cancellable) rather than pinned by a wrapper nobody drains.
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let loaded = 0;
+
   return new ReadableStream<Uint8Array>(
     {
       async cancel(reason) {
         if (!reader) {
           await stream.cancel(reason);
+
           return;
         }
+
         await reader.cancel(reason);
         reader.releaseLock();
       },
       async pull(controller) {
         reader ??= stream.getReader();
         const { done, value } = await reader.read();
+
         if (done) {
           controller.close();
+
           return;
         }
+
         if (value) {
           loaded += value.byteLength;
           controller.enqueue(value);
@@ -574,12 +619,15 @@ export const resumableChunkSize = (
   multipart: boolean | MultipartOptions | undefined
 ): number | undefined => {
   const partSize = isObject(multipart) ? multipart.partSize : undefined;
+
   if (partSize === undefined) {
     return;
   }
+
   const rounded =
     Math.floor(partSize / GCS_RESUMABLE_CHUNK_MULTIPLE) *
     GCS_RESUMABLE_CHUNK_MULTIPLE;
+
   return Math.max(rounded, GCS_RESUMABLE_CHUNK_MULTIPLE);
 };
 
@@ -613,17 +661,21 @@ export const deleteManyWithFallback = async (
         deleted.push(key);
       } catch (error) {
         errors.push({ error: mapError(error), key });
+
         return { errors, results: deleted };
       }
     }
+
     return { results: deleted };
   }
 
   const concurrency = poolSize(opts?.concurrency);
   const success = Array.from<boolean>({ length: keys.length }).fill(false);
+
   const failed = Array.from<BulkError | undefined>({
     length: keys.length,
   });
+
   let index = 0;
 
   await Promise.all(
@@ -632,12 +684,14 @@ export const deleteManyWithFallback = async (
         const current = index;
         index += 1;
         const key = keys[current];
+
         if (key === undefined) {
           // A sparse/`undefined` slot (only reachable past the type system)
           // skips just that slot — `return` would kill this worker and, at
           // low concurrency, silently strand every key after it.
           continue;
         }
+
         try {
           // eslint-disable-next-line no-await-in-loop -- worker drains the shared index serially; concurrency is the worker pool.
           await remove(key);
@@ -654,6 +708,7 @@ export const deleteManyWithFallback = async (
       deleted.push(key);
       continue;
     }
+
     if (failed[current]) {
       errors.push(failed[current]);
     }
@@ -700,9 +755,11 @@ export const mapMany = async <Item, Out>(
         results.push(await run(item));
       } catch (error) {
         errors.push({ error: mapError(error), key: keyOf(item) });
+
         return { errors, results };
       }
     }
+
     return { errors, results };
   }
 
@@ -718,12 +775,14 @@ export const mapMany = async <Item, Out>(
         const current = index;
         index += 1;
         const item = items[current];
+
         if (item === undefined) {
           // A sparse/`undefined` slot (only reachable past the type system)
           // skips just that slot — `return` would kill this worker and, at
           // low concurrency, silently strand every item after it.
           continue;
         }
+
         try {
           // eslint-disable-next-line no-await-in-loop -- worker drains the shared index serially; concurrency is the worker pool.
           succeeded[current] = await run(item);
@@ -743,7 +802,9 @@ export const mapMany = async <Item, Out>(
       results.push(succeeded[current] as Out);
       continue;
     }
+
     const failure = failed[current];
+
     if (failure) {
       errors.push(failure);
     }

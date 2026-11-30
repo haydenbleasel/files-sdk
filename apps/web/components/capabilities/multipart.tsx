@@ -24,19 +24,23 @@ const buildSchedule = (): Schedule => {
   const slotFree = Array.from({ length: CONCURRENCY }, () => 0);
   const starts: number[] = [];
   const ends: number[] = [];
+
   for (let i = 0; i < N_PARTS; i += 1) {
     let slot = 0;
+
     for (let k = 1; k < CONCURRENCY; k += 1) {
       if (slotFree[k] < slotFree[slot]) {
         slot = k;
       }
     }
+
     const start = slotFree[slot];
     const end = start + PART_DURATIONS[i];
     starts.push(start);
     ends.push(end);
     slotFree[slot] = end;
   }
+
   return { ends, starts, uploadEnd: Math.max(...ends) };
 };
 
@@ -52,9 +56,11 @@ const partStatus = (index: number, frame: number): PartStatus => {
   if (frame >= SCHEDULE.ends[index]) {
     return "done";
   }
+
   if (frame >= SCHEDULE.starts[index]) {
     return "uploading";
   }
+
   return "queued";
 };
 
@@ -111,10 +117,12 @@ const Footer = ({ frame, doneCount }: { frame: number; doneCount: number }) => {
     [0, 1],
     EASE_PROGRESS
   );
+
   const uploaded = frame >= SCHEDULE.uploadEnd;
   const complete = frame >= SCHEDULE.uploadEnd + 10;
 
   let label = `${doneCount} / ${N_PARTS} parts`;
+
   if (complete) {
     label = "✓ Upload complete";
   } else if (uploaded) {
@@ -148,6 +156,7 @@ const Footer = ({ frame, doneCount }: { frame: number; doneCount: number }) => {
 
 export const Multipart = () => {
   const { frame, ref } = useSceneFrame(TOTAL);
+
   const doneCount = SCHEDULE.starts.filter(
     (_, i) => partStatus(i, frame) === "done"
   ).length;

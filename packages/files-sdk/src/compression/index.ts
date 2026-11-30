@@ -32,6 +32,7 @@ export interface CompressionOptions {
 
 /** Prefix for every field this plugin stashes in object metadata. */
 const META_PREFIX = "fscmp_";
+
 const META = {
   /** The algorithm an object was stored with (also the "ours" marker). */
   alg: `${META_PREFIX}alg`,
@@ -45,6 +46,7 @@ const META = {
  * Borrowed from HTTP `Content-Encoding: identity`.
  */
 const IDENTITY = "identity";
+
 /** Real algorithms we can hand to {@link DecompressionStream} on read. */
 const FORMATS = new Set(["deflate", "deflate-raw", "gzip"]);
 const RADIX = 10;
@@ -63,6 +65,7 @@ const through = async (
 ): Promise<Uint8Array> => {
   const collected = collectStream(transform.readable);
   const writer = transform.writable.getWriter();
+
   const pump = (async () => {
     // SAFETY: the writable's BufferSource excludes SharedArrayBuffer-backed
     // views; our bodies never share, so the ArrayBuffer backing holds (as in
@@ -70,10 +73,12 @@ const through = async (
     await writer.write(data as Uint8Array<ArrayBuffer>);
     await writer.close();
   })();
+
   // Await both via Promise.all so a failure on either side (corrupt input
   // errors both the readable and the writable) is handled — never left to
   // surface later as an unhandled rejection.
   const [result] = await Promise.all([collected, pump]);
+
   return result;
 };
 
@@ -88,11 +93,13 @@ const stripInternalMeta = (
   metadata: Record<string, string>
 ): Record<string, string> | undefined => {
   const out: Record<string, string> = {};
+
   for (const [key, value] of Object.entries(metadata)) {
     if (!key.startsWith(META_PREFIX)) {
       out[key] = value;
     }
   }
+
   return Object.keys(out).length > 0 ? out : undefined;
 };
 
@@ -106,10 +113,13 @@ const stripInternalMeta = (
  */
 const logical = (file: FileInfo): FileInfo => {
   const { metadata } = file;
+
   if (!metadata?.[META.alg]) {
     return file;
   }
+
   const size = Number.parseInt(metadata[META.size] ?? "", RADIX);
+
   return {
     contentType: file.contentType,
     etag: file.etag,
@@ -118,6 +128,71 @@ const logical = (file: FileInfo): FileInfo => {
     metadata: stripInternalMeta(metadata),
     size: Number.isNaN(size) ? file.size : size,
   };
+};
+
+const download = async (
+  op: DownloadOp,
+  next: (op: DownloadOp) => Promise<StoredFile>
+): Promise<StoredFile> => {
+  if (op.options?.range) {
+    throw new FilesError(
+      "Unsupported",
+      `compression: range downloads are unsupported on compressed objects ("${op.key}")`
+    );
+  }
+
+  const file = await next(op);
+  const alg = file.metadata?.[META.alg];
+
+  // No marker → an object we didn't write; pass it straight through.
+  // Stored verbatim → only the bookkeeping needs fixing, not the bytes.
+  if (!alg) {
+    return file;
+  }
+
+  if (alg === IDENTITY) {
+    const { metadata, size } = logical(file);
+
+    return { ...file, metadata, size };
+  }
+
+  if (!FORMATS.has(alg)) {
+    // A marker this version can't decode (a newer writer's algorithm, or a
+    // hand-edited one) is a capability gap, not a provider failure: the
+    // same read can only fail the same way, so it's never retried.
+    throw new FilesError(
+      "Unsupported",
+      `compression: "${op.key}" was stored with an unknown algorithm "${alg}"`
+    );
+  }
+
+  const compressed = new Uint8Array(await file.arrayBuffer());
+  let original: Uint8Array;
+
+  try {
+    // SAFETY: `FORMATS` holds exactly the `CompressionFormat` names this
+    // plugin writes, and the `has` check above rejected anything else.
+    original = await decompress(compressed, alg as CompressionFormat);
+  } catch (error) {
+    throw new FilesError(
+      "Provider",
+      `compression: failed to decompress "${op.key}" (corrupted data)`,
+      error,
+      { permanent: true }
+    );
+  }
+
+  return createStoredFile(
+    {
+      contentType: file.contentType,
+      etag: file.etag,
+      key: file.key,
+      lastModified: file.lastModified,
+      metadata: stripInternalMeta(file.metadata ?? {}),
+      size: original.byteLength,
+    },
+    { data: original, kind: "buffer" }
+  );
 };
 
 /**
@@ -184,63 +259,6 @@ const logical = (file: FileInfo): FileInfo => {
 export const compression = (options: CompressionOptions = {}): FilesPlugin => {
   const format = options.format ?? "gzip";
 
-  const download = async (
-    op: DownloadOp,
-    next: (op: DownloadOp) => Promise<StoredFile>
-  ): Promise<StoredFile> => {
-    if (op.options?.range) {
-      throw new FilesError(
-        "Unsupported",
-        `compression: range downloads are unsupported on compressed objects ("${op.key}")`
-      );
-    }
-    const file = await next(op);
-    const alg = file.metadata?.[META.alg];
-    // No marker → an object we didn't write; pass it straight through.
-    // Stored verbatim → only the bookkeeping needs fixing, not the bytes.
-    if (!alg) {
-      return file;
-    }
-    if (alg === IDENTITY) {
-      const { metadata, size } = logical(file);
-      return { ...file, metadata, size };
-    }
-    if (!FORMATS.has(alg)) {
-      // A marker this version can't decode (a newer writer's algorithm, or a
-      // hand-edited one) is a capability gap, not a provider failure: the
-      // same read can only fail the same way, so it's never retried.
-      throw new FilesError(
-        "Unsupported",
-        `compression: "${op.key}" was stored with an unknown algorithm "${alg}"`
-      );
-    }
-    const compressed = new Uint8Array(await file.arrayBuffer());
-    let original: Uint8Array;
-    try {
-      // SAFETY: `FORMATS` holds exactly the `CompressionFormat` names this
-      // plugin writes, and the `has` check above rejected anything else.
-      original = await decompress(compressed, alg as CompressionFormat);
-    } catch (error) {
-      throw new FilesError(
-        "Provider",
-        `compression: failed to decompress "${op.key}" (corrupted data)`,
-        error,
-        { permanent: true }
-      );
-    }
-    return createStoredFile(
-      {
-        contentType: file.contentType,
-        etag: file.etag,
-        key: file.key,
-        lastModified: file.lastModified,
-        metadata: stripInternalMeta(file.metadata ?? {}),
-        size: original.byteLength,
-      },
-      { data: original, kind: "buffer" }
-    );
-  };
-
   return {
     // Advertise what the plugin refuses, so `files.capabilities` (and the
     // `files-sdk/api` gateway, which picks redirect vs proxy from it) never
@@ -270,6 +288,7 @@ export const compression = (options: CompressionOptions = {}): FilesPlugin => {
       head: async (op, next) => logical(await next(op)),
       list: async (op, next) => {
         const result = await next(op);
+
         return { ...result, items: result.items.map((file) => logical(file)) };
       },
       signedUploadUrl: () => {
@@ -281,24 +300,29 @@ export const compression = (options: CompressionOptions = {}): FilesPlugin => {
       upload: async (op, next) => {
         const uploadOptions: Omit<UploadOptions, "condition"> | undefined =
           op.options;
+
         if (uploadOptions?.control) {
           throw new FilesError(
             "Unsupported",
             `compression: resumable uploads (\`control\`) are unsupported ("${op.key}") — compressed output isn't byte-for-byte stable across runtimes or versions, so a session resumed in another process could splice two different compressed streams into an object that can't be decompressed; upload without \`control\``
           );
         }
+
         const normalized = await normalizeBody(
           op.body,
           op.options?.contentType
         );
+
         const original =
           normalized.data instanceof Uint8Array
             ? normalized.data
             : await collectStream(normalized.data);
+
         const compressed = await compress(original, format);
         // Storing whichever is smaller means we never grow an object on disk;
         // an incompressible body is kept verbatim and marked `identity`.
         const useCompressed = compressed.byteLength < original.byteLength;
+
         const result = await next({
           ...op,
           body: useCompressed ? compressed : original,
@@ -312,6 +336,7 @@ export const compression = (options: CompressionOptions = {}): FilesPlugin => {
             },
           },
         });
+
         return { ...result, size: original.byteLength };
       },
       url: () => {

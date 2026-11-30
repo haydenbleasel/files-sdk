@@ -62,19 +62,25 @@ const staticExternals = (
   const visited = new Set<string>();
   const externals = new Set<string>();
   const queue = [entry];
+
   while (queue.length > 0) {
     const file = queue.pop();
+
     if (!file || visited.has(file)) {
       continue;
     }
+
     visited.add(file);
     // The CLI entry starts with a shebang, which the transpiler rejects.
     const source = readFileSync(file, "utf-8").replace(/^#![^\n]*\n/u, "");
+
     for (const imp of transpiler.scanImports(source)) {
       const isStatic = imp.kind === "import-statement";
+
       if (!(isStatic || (followDynamic && imp.kind === "dynamic-import"))) {
         continue;
       }
+
       if (imp.path.startsWith(".")) {
         queue.push(path.resolve(path.dirname(file), imp.path));
       } else if (isStatic) {
@@ -82,6 +88,7 @@ const staticExternals = (
       }
     }
   }
+
   return externals;
 };
 
@@ -91,6 +98,7 @@ const offendingOptionalPeers = (
   opts?: { followDynamic?: boolean }
 ): string[] => {
   const externals = staticExternals(bundle, opts);
+
   return optionalPeers.filter((peer) =>
     [...externals].some(
       (specifier) => specifier === peer || specifier.startsWith(`${peer}/`)
@@ -116,12 +124,14 @@ const ensureBuilt = () => {
     existsSync(cliBundle) &&
     existsSync(loaderBundle) &&
     statSync(cliBundle).mtimeMs >= newestSourceMtime();
+
   if (!isFresh) {
     const proc = Bun.spawnSync(["bun", "scripts/build.ts"], {
       cwd: pkgRoot,
       stderr: "pipe",
       stdout: "pipe",
     });
+
     if (!proc.success) {
       throw new Error(`build failed:\n${proc.stderr.toString()}`);
     }
@@ -151,6 +161,7 @@ test(
   () => {
     ensureBuilt();
     const root = mkdtempSync(path.join(tmpdir(), "files-sdk-mcp-"));
+
     try {
       const initialize = JSON.stringify({
         id: 1,
@@ -162,6 +173,7 @@ test(
           protocolVersion: "2025-06-18",
         },
       });
+
       const proc = Bun.spawnSync(
         [
           process.execPath,
@@ -179,10 +191,13 @@ test(
           timeout: 30_000,
         }
       );
+
       const [firstLine = ""] = proc.stdout.toString().split("\n");
+
       const reply = JSON.parse(firstLine) as {
         result?: { serverInfo?: unknown };
       };
+
       expect(reply.result?.serverInfo).toEqual({
         name: "files-sdk",
         version: pkg.version,
@@ -214,12 +229,15 @@ test(
   "api router maps a FilesError from the root entry to its status (#164)",
   async () => {
     ensureBuilt();
+
     const { createFiles, FilesError } = (await import(
       path.resolve(distDir, "index.js")
     )) as typeof RootModule;
+
     const { createFilesRouter } = (await import(
       path.resolve(distDir, "api/index.js")
     )) as typeof ApiModule;
+
     const { memory } = (await import(
       path.resolve(distDir, "memory/index.js")
     )) as typeof MemoryModule;
@@ -231,6 +249,7 @@ test(
       files: createFiles({ adapter: memory() }),
       secret: "x".repeat(40),
     });
+
     const res = await router.handle(
       new Request("http://localhost/api/files", {
         body: JSON.stringify({ op: "list" }),
@@ -254,22 +273,28 @@ test(
   "api router recognizes a disposition refusal from a separately bundled adapter",
   async () => {
     ensureBuilt();
+
     const { createFiles } = (await import(
       path.resolve(distDir, "index.js")
     )) as typeof RootModule;
+
     const { createFilesRouter } = (await import(
       path.resolve(distDir, "api/index.js")
     )) as typeof ApiModule;
+
     const { fs: fsAdapter } = (await import(
       path.resolve(distDir, "fs/index.js")
     )) as typeof FsModule;
 
     const root = mkdtempSync(path.join(tmpdir(), "files-sdk-build-output-"));
+
     try {
       const files = createFiles({
         adapter: fsAdapter({ root, urlBaseUrl: "https://static.test/files/" }),
       });
+
       await files.upload("a.txt", "hello");
+
       const urlOp = (disposition?: string) =>
         createFilesRouter({
           authorize: () => (disposition ? { disposition } : undefined),
@@ -286,9 +311,11 @@ test(
       const refused = await urlOp();
       // An `Unsupported` refusal: the client can act on it, so it's a 422.
       expect(refused.status).toBe(422);
+
       const { error } = (await refused.json()) as {
         error: { message: string };
       };
+
       expect(error.message).toContain(
         'Return { disposition: "inline" } from authorize'
       );
@@ -399,6 +426,7 @@ test(
   async () => {
     ensureBuilt();
     const sandbox = mkdtempSync(path.join(tmpdir(), "files-sdk-workerd-"));
+
     try {
       const installed = path.join(sandbox, "node_modules", "files-sdk");
       cpSync(distDir, path.join(installed, "dist"), {
@@ -406,6 +434,7 @@ test(
         recursive: true,
       });
       writeFileSync(path.join(installed, "package.json"), JSON.stringify(pkg));
+
       for (const specifier of WORKER_SUBPATHS) {
         // A build error rejects here, failing the test with esbuild's message.
         // eslint-disable-next-line no-await-in-loop -- one Worker bundle per subpath, reported in turn
@@ -425,22 +454,26 @@ test(
           },
           write: false,
         });
+
         const bundled = Object.keys(result.metafile.inputs).filter((input) =>
           input.includes("@aws-sdk")
         );
+
         expect({ bundled, specifier }).toEqual({ bundled: [], specifier });
         // What remains are the engine's run-time imports, which reject (and
         // map to a FilesError) only if the "aws-sdk" engine actually runs.
         const [output] = result.outputFiles;
+
         const leftovers = new Set(
           [
             ...(output?.text ?? "").matchAll(
               /["'](?<name>@aws-sdk\/[^"']+)["']/gu
             ),
           ]
-            .map((match) => match.groups?.name)
-            .filter((name) => name !== undefined)
+            // `?? []` drops a match with no capture: flatMap flattens it away.
+            .flatMap((match) => match.groups?.name ?? [])
         );
+
         expect(
           [...leftovers].every((name) => AWS_SDK_ENGINE_PEERS.includes(name))
         ).toBe(true);
@@ -460,6 +493,7 @@ test(
   "a bundler still resolves the aws-sdk engine's peers when they are installed",
   async () => {
     ensureBuilt();
+
     const result = await build({
       bundle: true,
       entryPoints: [path.resolve(distDir, "r2/index.js")],
@@ -469,7 +503,9 @@ test(
       platform: "node",
       write: false,
     });
+
     const inputs = Object.keys(result.metafile.inputs);
+
     for (const peer of AWS_SDK_ENGINE_PEERS) {
       expect({
         peer,
@@ -518,6 +554,7 @@ test(
   "gateway, client and next bundles have no node: static imports",
   () => {
     ensureBuilt();
+
     for (const sub of [
       "api/index.js",
       "client/index.js",
@@ -539,9 +576,11 @@ test(
     // `Readable`, so it imports nothing external beyond runtime deps at all.
     const vue = [...staticExternals(path.resolve(distDir, "vue/index.js"))];
     expect(vue.filter((e) => e !== "vue" && !runtimeDeps.has(e))).toEqual([]);
+
     const svelte = [
       ...staticExternals(path.resolve(distDir, "svelte/index.js")),
     ];
+
     expect(svelte.filter((e) => !runtimeDeps.has(e))).toEqual([]);
   },
   COLD_BUILD_TIMEOUT_MS
@@ -555,6 +594,7 @@ test(
   "public app-layer bundles export bound runtime values",
   async () => {
     ensureBuilt();
+
     const cases: [string, string[]][] = [
       ["client", ["createFilesClient", "aggregate"]],
       ["api", ["createFilesRouter"]],
@@ -565,11 +605,13 @@ test(
       ["vue", ["useFiles", "useList", "useFile", "useSearch"]],
       ["svelte", ["useFiles", "useList", "useFile", "useSearch"]],
     ];
+
     for (const [sub, names] of cases) {
       // eslint-disable-next-line no-await-in-loop -- imports each built subpath and asserts its exports in turn
       const mod = (await import(
         path.resolve(distDir, sub, "index.js")
       )) as Record<string, unknown>;
+
       for (const name of names) {
         expect(typeof mod[name]).toBe("function");
       }

@@ -16,13 +16,16 @@ const MANIFEST_CANDIDATES = ["../package.json", "../../package.json"];
  */
 export const readPackageVersion = (from: string = import.meta.url): string => {
   const load = createRequire(from);
+
   for (const candidate of MANIFEST_CANDIDATES) {
     let manifest: unknown;
+
     try {
       manifest = load(candidate);
     } catch {
       continue;
     }
+
     if (
       isObject(manifest) &&
       "name" in manifest &&
@@ -33,5 +36,6 @@ export const readPackageVersion = (from: string = import.meta.url): string => {
       return manifest.version;
     }
   }
+
   throw new Error(`files-sdk: no files-sdk package.json found from ${from}`);
 };

@@ -87,7 +87,9 @@ export const eventSinkOf = (files: Files): EventSink | undefined => {
   if (!("events" in files)) {
     return undefined;
   }
+
   const sink = files.events;
+
   return isObject(sink) && "emit" in sink && isFunction(sink.emit)
     ? {
         // SAFETY: `files.events` is the namespace `files-sdk/events` grafts on;

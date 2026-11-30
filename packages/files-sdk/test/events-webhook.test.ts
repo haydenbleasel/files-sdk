@@ -22,8 +22,10 @@ import { tiering } from "../src/tiering/index.js";
 import { providerAdapter } from "./events-helper.js";
 
 const FIXTURES = path.join(import.meta.dir, "fixtures", "events");
+
 const fixtureText = (name: string): string =>
   readFileSync(path.join(FIXTURES, name), "utf-8");
+
 const headersOf = (name: string): Record<string, string> =>
   JSON.parse(fixtureText(name)) as Record<string, string>;
 
@@ -111,31 +113,34 @@ describe("webhook() construction", () => {
   });
 });
 
-describe("token verification", () => {
-  const setup = () => {
-    const files = filesAs("minio");
-    const seen: FileEvent[] = [];
-    files.events.on("*", (e) => {
-      seen.push(e);
-    });
-    return {
-      hook: files.events.webhook({ verify: { token: "s3cret" } }),
-      seen,
-    };
-  };
+const setupListener = () => {
+  const files = filesAs("minio");
+  const seen: FileEvent[] = [];
+  files.events.on("*", (e) => {
+    seen.push(e);
+  });
 
+  return {
+    hook: files.events.webhook({ verify: { token: "s3cret" } }),
+    seen,
+  };
+};
+
+describe("token verification", () => {
   test("MinIO's Authorization: Bearer header", async () => {
-    const { hook, seen } = setup();
+    const { hook, seen } = setupListener();
+
     const res = await hook.handle(
       post(s3Body, { authorization: "Bearer s3cret" })
     );
+
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ received: 1 });
     expect(seen.map((e) => e.key)).toEqual(["a.txt"]);
   });
 
   test("a verbatim header and a ?token= query param", async () => {
-    const { hook } = setup();
+    const { hook } = setupListener();
     expect(
       (await hook.handle(post(s3Body, { authorization: "s3cret" }))).status
     ).toBe(200);
@@ -145,37 +150,45 @@ describe("token verification", () => {
   });
 
   test("a missing or wrong token is a 401 and runs nothing", async () => {
-    const { hook, seen } = setup();
+    const { hook, seen } = setupListener();
+
     const cases: Record<string, string>[] = [
       {},
       { authorization: "Bearer nope" },
     ];
+
     for (const headers of cases) {
       // oxlint-disable-next-line no-await-in-loop -- two cases
       const res = await hook.handle(post(s3Body, headers));
       expect(res.status).toBe(401);
     }
+
     expect(seen).toEqual([]);
   });
 
   test("an unauthenticated delivery is refused without reading its body", async () => {
-    const { hook, seen } = setup();
+    const { hook, seen } = setupListener();
     // A sender with no credential and a body that never ends: the token is
     // in the headers, so the endpoint must answer before buffering any of it.
     let pulled = 0;
+
     const endless = new ReadableStream<Uint8Array>(
       {
         pull(controller) {
           pulled += 1;
+
           if (pulled > 1000) {
             controller.close();
+
             return;
           }
+
           controller.enqueue(new Uint8Array(1024));
         },
       },
       { highWaterMark: 0 }
     );
+
     const res = await hook.handle(
       new Request(URL_, {
         body: endless,
@@ -183,6 +196,7 @@ describe("token verification", () => {
         method: "POST",
       })
     );
+
     expect(res.status).toBe(401);
     expect(pulled).toBe(0);
     expect(seen).toEqual([]);
@@ -200,11 +214,13 @@ describe("token verification", () => {
 describe("status codes", () => {
   test("400 on a malformed delivery, 500 when a handler throws", async () => {
     const reported: unknown[] = [];
+
     const files = filesAs("minio", {
       onError: (cause) => {
         reported.push(cause);
       },
     });
+
     const hook = files.events.webhook({ verify: false });
     expect((await hook.handle(post("{not json"))).status).toBe(400);
     const bad = await hook.handle(post('{"x":1}'));
@@ -224,29 +240,35 @@ describe("status codes", () => {
 
   test("an unexpected failure is a generic 500, reported to onError", async () => {
     const reported: string[] = [];
+
     const onError = (cause: unknown, req: Request) => {
       reported.push(`${new URL(req.url).pathname}: ${String(cause)}`);
     };
+
     // A plugin hook that throws a plain error while mapping a delivery.
     const boom: FilesPlugin = {
       event: (event) => {
         if (event.key !== "probe") {
           throw new Error("internal detail");
         }
+
         return event;
       },
       name: "boom",
     };
+
     const files = createFiles({
       adapter: providerAdapter("minio"),
       plugins: [events(), boom],
     });
+
     const hook = files.events.webhook({ onError, verify: false });
     const mapped = await hook.handle(post(s3Body));
     expect(mapped.status).toBe(500);
     expect(await mapped.json()).toEqual({
       error: { message: "files-sdk/events: the delivery failed" },
     });
+
     // A dedupe store that's down: not a handler failure, so it's reported.
     const store = filesAs("minio", {
       dedupe: {
@@ -256,10 +278,13 @@ describe("status codes", () => {
         },
       },
     });
+
     const deduped = await store.events
       .webhook({ onError, verify: false })
       .handle(post(s3Body));
+
     expect(deduped.status).toBe(500);
+
     // A JWKS that isn't JSON fails while authenticating.
     const garbled = filesAs("gcs").events.webhook({
       onError,
@@ -272,10 +297,13 @@ describe("status codes", () => {
         },
       },
     });
+
     const token = `${btoa(JSON.stringify({ alg: "RS256", kid: "k" }))}.e30.sig`;
+
     const auth = await garbled.handle(
       post("{}", { authorization: `Bearer ${token}` })
     );
+
     expect(auth.status).toBe(500);
     expect(await auth.text()).not.toContain("html");
     expect(reported).toEqual([
@@ -287,6 +315,7 @@ describe("status codes", () => {
 
   test("the default onError logs; a throwing onError is contained", async () => {
     const error = spyOn(console, "error").mockImplementation(() => {});
+
     const failing = filesAs("minio", {
       dedupe: {
         add: () => {},
@@ -295,13 +324,16 @@ describe("status codes", () => {
         },
       },
     });
+
     const logged = await failing.events
       .webhook({ verify: false })
       .handle(post(s3Body));
+
     expect(logged.status).toBe(500);
     expect(String(error.mock.calls[0]?.[0])).toContain(
       "webhook delivery to /hooks/storage failed"
     );
+
     const throwing = await failing.events
       .webhook({
         onError: () => {
@@ -310,6 +342,7 @@ describe("status codes", () => {
         verify: false,
       })
       .handle(post(s3Body));
+
     expect(throwing.status).toBe(500);
   });
 
@@ -320,9 +353,11 @@ describe("status codes", () => {
     const get = await hook.handle(new Request(URL_));
     expect(get.status).toBe(405);
     expect(get.headers.get("allow")).toBe("POST");
+
     const options = await hook.handle(
       new Request(`${URL_}?token=t`, { method: "OPTIONS" })
     );
+
     expect(options.status).toBe(204);
   });
 
@@ -339,19 +374,24 @@ describe("status codes", () => {
         },
       },
     });
+
     const token = `${btoa(JSON.stringify({ alg: "RS256", kid: "k" }))}.e30.sig`;
+
     const res = await hook.handle(
       post("{}", { authorization: `Bearer ${token}` })
     );
+
     expect(res.status).toBe(502);
     expect(await res.text()).toContain("fetching Google's signing keys failed");
   });
 
   test("mounts through a gateway binding", async () => {
     const files = filesAs("minio");
+
     const { POST } = createRouteHandler(
       files.events.webhook({ verify: false })
     );
+
     expect((await POST(post(s3Body))).status).toBe(200);
   });
 });
@@ -362,6 +402,7 @@ describe("Azure Event Grid handshakes", () => {
     const handler = mock();
     files.events.on("*", handler);
     const hook = files.events.webhook({ verify: { token: "t" } });
+
     const res = await hook.handle(
       post(
         fixtureText("azure/subscription-validation.json"),
@@ -369,6 +410,7 @@ describe("Azure Event Grid handshakes", () => {
         `${URL_}?token=t`
       )
     );
+
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(
       JSON.parse(fixtureText("azure/subscription-validation.response.json"))
@@ -378,12 +420,14 @@ describe("Azure Event Grid handshakes", () => {
 
   test("the CloudEvents OPTIONS handshake echoes the origin", async () => {
     const hook = filesAs("azure").events.webhook({ verify: { token: "t" } });
+
     const res = await hook.handle(
       new Request(`${URL_}?token=t`, {
         headers: headersOf("azure/cloudevents-options-handshake.headers.json"),
         method: "OPTIONS",
       })
     );
+
     expect(res.status).toBe(200);
     expect(res.headers.get("webhook-allowed-origin")).toBe(
       "eventemitter.example.com"
@@ -398,12 +442,14 @@ describe("Azure Event Grid handshakes", () => {
       seen.push(e);
     });
     const hook = files.events.webhook({ verify: false });
+
     const res = await hook.handle(
       post(
         fixtureText("azure/cloudevents-created.json"),
         headersOf("azure/cloudevents-created.headers.json")
       )
     );
+
     expect(res.status).toBe(200);
     expect(seen.map((e) => e.key)).toEqual(["new-file.txt"]);
   });
@@ -412,14 +458,17 @@ describe("Azure Event Grid handshakes", () => {
 const b64url = (bytes: Uint8Array | string): string => {
   const raw =
     typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
+
   let binary = "";
+
   for (const byte of raw) {
     binary += String.fromCodePoint(byte);
   }
+
   return btoa(binary)
     .replaceAll("+", "-")
     .replaceAll("/", "_")
-    .replace(/=+$/u, "");
+    .replace(/[=]+$/u, "");
 };
 
 const generate = () =>
@@ -449,7 +498,9 @@ describe("Google OIDC verification", () => {
     const head = b64url(
       JSON.stringify({ alg: opts.alg ?? "RS256", kid: opts.kid ?? "k1" })
     );
+
     const payload = b64url(JSON.stringify(claims));
+
     const signature = new Uint8Array(
       await crypto.subtle.sign(
         "RSASSA-PKCS1-v1_5",
@@ -457,6 +508,7 @@ describe("Google OIDC verification", () => {
         new TextEncoder().encode(`${head}.${payload}`)
       )
     );
+
     return `${head}.${payload}.${b64url(signature)}`;
   };
 
@@ -483,11 +535,13 @@ describe("Google OIDC verification", () => {
     const fetchJwks = mock((_url: string) =>
       Promise.resolve(Response.json(jwks()))
     );
+
     const files = filesAs("gcs");
     const seen: FileEvent[] = [];
     files.events.on("*", (e) => {
       seen.push(e);
     });
+
     const hook = files.events.webhook({
       verify: {
         google: {
@@ -498,6 +552,7 @@ describe("Google OIDC verification", () => {
         },
       },
     });
+
     return { fetchJwks, hook, seen };
   };
 
@@ -505,15 +560,19 @@ describe("Google OIDC verification", () => {
 
   test("a valid token is accepted, and the JWKS is cached", async () => {
     const { fetchJwks, hook, seen } = setup();
+
     for (let i = 0; i < 2; i += 1) {
       // oxlint-disable-next-line no-await-in-loop -- two deliveries, one after the other
       const token = await sign(valid());
+
       // oxlint-disable-next-line no-await-in-loop -- two deliveries, one after the other
       const res = await hook.handle(
         post(push, { authorization: `Bearer ${token}` })
       );
+
       expect(res.status).toBe(200);
     }
+
     expect(seen.map((e) => e.key)).toEqual([
       "folder/Test.cs",
       "folder/Test.cs",
@@ -527,6 +586,7 @@ describe("Google OIDC verification", () => {
   test("an unknown key id refetches (key rotation), at most once a minute", async () => {
     let rotated = false;
     let clock = NOW;
+
     const { fetchJwks, hook } = setup(
       () =>
         rotated
@@ -534,12 +594,14 @@ describe("Google OIDC verification", () => {
           : { keys: [{ ...jwk, kid: "k1" }] },
       () => clock
     );
+
     const withKid = async (kid: string) =>
       hook.handle(
         post(push, {
           authorization: `Bearer ${await sign(valid(), { kid })}`,
         })
       );
+
     expect((await withKid("k1")).status).toBe(200);
     rotated = true;
     // Within a minute of the last fetch, an unknown id doesn't refetch.
@@ -550,11 +612,13 @@ describe("Google OIDC verification", () => {
     clock += 61_000;
     expect((await withKid("k2")).status).toBe(200);
     expect(fetchJwks).toHaveBeenCalledTimes(2);
+
     // A flood of made-up ids costs nothing more until the minute is up.
     for (const kid of ["k9", "k10", "k11"]) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other
       expect((await withKid(kid)).status).toBe(401);
     }
+
     expect(fetchJwks).toHaveBeenCalledTimes(2);
     // After an hour the keys are refetched even for a known id.
     clock += 3_600_000;
@@ -565,11 +629,13 @@ describe("Google OIDC verification", () => {
   test("concurrent deliveries share one key fetch", async () => {
     const { fetchJwks, hook } = setup();
     const token = await sign(valid());
+
     const results = await Promise.all(
       [1, 2, 3].map(() =>
         hook.handle(post(push, { authorization: `Bearer ${token}` }))
       )
     );
+
     expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
     expect(fetchJwks).toHaveBeenCalledTimes(1);
   });
@@ -580,9 +646,11 @@ describe("Google OIDC verification", () => {
     ["garbage segments", "Bearer a.b.c", "malformed OIDC token"],
   ])("%s → 401", async (_name, authorization, message) => {
     const { hook } = setup();
+
     const headers: Record<string, string> = authorization
       ? { authorization }
       : {};
+
     const res = await hook.handle(post(push, headers));
     expect(res.status).toBe(401);
     expect(await res.text()).toContain(message);
@@ -592,6 +660,7 @@ describe("Google OIDC verification", () => {
     const { fetchJwks, hook, seen } = setup();
     const errors: unknown[] = [];
     const files = filesAs("gcs");
+
     const reporting = files.events.webhook({
       onError: (cause) => {
         errors.push(cause);
@@ -605,16 +674,20 @@ describe("Google OIDC verification", () => {
         },
       },
     });
+
     const [head, payload] = (await sign(valid())).split(".");
+
     for (const target of [hook, reporting]) {
       // oxlint-disable-next-line no-await-in-loop -- two endpoints, one after the other
       const res = await target.handle(
         post(push, { authorization: `Bearer ${head}.${payload}.%%%` })
       );
+
       expect(res.status).toBe(401);
       // oxlint-disable-next-line no-await-in-loop -- as above
       expect(await res.text()).toContain("malformed OIDC token");
     }
+
     expect(errors).toEqual([]);
     expect(fetchJwks).not.toHaveBeenCalled();
     expect(seen).toEqual([]);
@@ -659,9 +732,11 @@ describe("Google OIDC verification", () => {
     ],
   ])("%s → 401", async (_name, token, message) => {
     const { hook, seen } = setup();
+
     const res = await hook.handle(
       post(push, { authorization: `Bearer ${await token()}` })
     );
+
     expect(res.status).toBe(401);
     expect(await res.text()).toContain(message);
     expect(seen).toEqual([]);
@@ -669,22 +744,27 @@ describe("Google OIDC verification", () => {
 
   test("an array audience passes; a token with no email doesn't", async () => {
     const { hook } = setup();
+
     const array = await hook.handle(
       post(push, {
         authorization: `Bearer ${await sign({ ...valid(), aud: [AUDIENCE] })}`,
       })
     );
+
     expect(array.status).toBe(200);
     const { email: _e, ...noEmail } = valid();
+
     const anyone = await hook.handle(
       post(push, { authorization: `Bearer ${await sign(noEmail)}` })
     );
+
     expect(anyone.status).toBe(401);
     expect(await anyone.text()).toContain("another service account");
   });
 
   test("an audience and a service account are both required", () => {
     const files = filesAs("gcs");
+
     for (const [google, message] of [
       [{ audience: AUDIENCE }, "verify.google.email must be"],
       [{ audience: AUDIENCE, email: "" }, "verify.google.email must be"],
@@ -713,9 +793,11 @@ describe("Google OIDC verification", () => {
         },
       },
     });
+
     const res = await hook.handle(
       post(push, { authorization: `Bearer ${await sign(valid())}` })
     );
+
     expect(res.status).toBe(502);
     expect(await res.text()).toContain("signing keys failed (503)");
   });
@@ -724,6 +806,7 @@ describe("Google OIDC verification", () => {
     const hook = filesAs("gcs").events.webhook({
       verify: { google: { audience: AUDIENCE, email: EMAIL } },
     });
+
     expect(hook.handle).toBeFunction();
   });
 });

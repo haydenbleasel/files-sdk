@@ -14,6 +14,7 @@ describe("akamai adapter", () => {
       region: "us-iad-1",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("akamai");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("us-iad-1");
@@ -32,6 +33,7 @@ describe("akamai adapter", () => {
       region: "nl-ams-1",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("nl-ams-1");
     const endpoint = await client.config.endpoint?.();
@@ -46,6 +48,7 @@ describe("akamai adapter", () => {
       region: "us-iad-1",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("custom.example.com");
@@ -60,6 +63,7 @@ describe("akamai adapter", () => {
       region: "us-iad-1",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.forcePathStyle).toBe(true);
   });
@@ -80,6 +84,7 @@ describe("akamai adapter", () => {
     const oldSecret = process.env.AKAMAI_SECRET_ACCESS_KEY;
     delete process.env.AKAMAI_ACCESS_KEY_ID;
     delete process.env.AKAMAI_SECRET_ACCESS_KEY;
+
     try {
       expect(() => akamai({ bucket: "uploads", region: "us-iad-1" })).toThrow(
         /credentials/u
@@ -88,6 +93,7 @@ describe("akamai adapter", () => {
       if (oldKey) {
         process.env.AKAMAI_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret) {
         process.env.AKAMAI_SECRET_ACCESS_KEY = oldSecret;
       }
@@ -99,11 +105,13 @@ describe("akamai adapter", () => {
     const oldSecret = process.env.AKAMAI_SECRET_ACCESS_KEY;
     process.env.AKAMAI_ACCESS_KEY_ID = "ENV_KEY";
     process.env.AKAMAI_SECRET_ACCESS_KEY = "ENV_SECRET";
+
     try {
       const adapter = akamai({
         bucket: "uploads",
         region: "us-iad-1",
       });
+
       const client = adapter.raw as S3Client;
       const creds = await client.config.credentials();
       expect(creds.accessKeyId).toBe("ENV_KEY");
@@ -114,6 +122,7 @@ describe("akamai adapter", () => {
       } else {
         process.env.AKAMAI_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret === undefined) {
         delete process.env.AKAMAI_SECRET_ACCESS_KEY;
       } else {
@@ -129,6 +138,7 @@ describe("akamai adapter", () => {
       region: "us-iad-1",
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -144,6 +154,7 @@ describe("akamai adapter", () => {
       region: "us-iad-1",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -155,6 +166,7 @@ describe("akamai adapter", () => {
       region: "us-iad-1",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
   });
 
@@ -163,6 +175,7 @@ describe("akamai adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: akamai({
         accessKeyId: "AKID",
@@ -171,6 +184,7 @@ describe("akamai adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -180,6 +194,7 @@ describe("akamai adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: akamai({
         accessKeyId: "AKID",
@@ -206,16 +221,19 @@ describe("akamai adapter", () => {
     // Bypass the SDK mock and exercise the error mapper directly: the akamai
     // adapter configures it to use 'Akamai error' as the Provider fallback.
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const akamaiMessages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "Akamai error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error(
       { $metadata: { httpStatusCode: 500 } },
       akamaiMessages
     );
+
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("Akamai error");
   });

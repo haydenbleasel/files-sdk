@@ -16,37 +16,48 @@ const verbOf = (
   fileId: string
 ): string | undefined => {
   const prefix = `buckets.${bucketId}.files.${fileId}.`;
+
   const match = header
     .split(",")
     .map((event) => event.trim())
     .find((event) => event.startsWith(prefix));
+
   return match?.slice(prefix.length);
 };
 
 const fromDelivery = ({ body, headers }: Delivery): RawEvent[] => {
   const events = headers?.get("x-appwrite-webhook-events");
+
   if (!events) {
     throw malformed(
       "appwrite",
       "missing X-Appwrite-Webhook-Events; pass the webhook Request, not just its body"
     );
   }
+
   const fileId = body.$id;
   const { bucketId } = body;
+
   if (!(isString(fileId) && isString(bucketId))) {
     // Not a file document: another resource's event (users, databases, …).
     return [];
   }
+
   const verb = verbOf(events, bucketId, fileId);
+
   if (verb !== "create" && verb !== "delete") {
     // `update` renames or re-permissions a file; its contents are immutable.
     return [];
   }
+
   const type = verb === "create" ? "created" : "deleted";
   const deliveryId = headers?.get("x-appwrite-webhook-delivery-id");
+
   const time =
     type === "created" ? toTime(body.$createdAt, Date.now()) : Date.now();
+
   const size = toSize(body.sizeOriginal);
+
   return [
     {
       bucket: bucketId,
@@ -67,12 +78,15 @@ export const appwriteParser: EventParser = {
   parse: (delivery) => fromDelivery(delivery),
   verifySignature: async ({ body, headers, secret, url }) => {
     const signature = headers.get("x-appwrite-webhook-signature");
+
     if (!signature) {
       throw unauthorized("missing X-Appwrite-Webhook-Signature");
     }
+
     const expected = toBase64(
       await hmac("SHA-1", secret, utf8(`${url ?? ""}${body}`))
     );
+
     if (!timingSafeEqual(signature, expected)) {
       throw unauthorized("Appwrite signature does not match");
     }

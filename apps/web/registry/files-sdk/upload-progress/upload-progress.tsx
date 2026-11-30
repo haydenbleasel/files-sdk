@@ -16,12 +16,15 @@ const StatusIcon = ({ status }: { status: FileUploadState["status"] }) => {
   if (status === "success") {
     return <CheckCircle2Icon className="text-primary size-4" />;
   }
+
   if (status === "error") {
     return <XCircleIcon className="text-destructive size-4" />;
   }
+
   if (status === "aborted") {
     return <XCircleIcon className="text-muted-foreground size-4" />;
   }
+
   return <Loader2Icon className="text-muted-foreground size-4 animate-spin" />;
 };
 
@@ -31,9 +34,11 @@ const statusText = (upload: FileUploadState): string => {
       ? `Failed: ${upload.error.message}`
       : "Upload failed";
   }
+
   if (upload.status === "aborted") {
     return "Cancelled";
   }
+
   return `${Math.round(upload.progress * 100)}%`;
 };
 
@@ -42,14 +47,17 @@ const announcement = (upload: FileUploadState): string | undefined => {
   if (upload.status === "success") {
     return `${upload.name} uploaded`;
   }
+
   if (upload.status === "error") {
     return upload.error?.message
       ? `${upload.name} failed: ${upload.error.message}`
       : `${upload.name} failed to upload`;
   }
+
   if (upload.status === "aborted") {
     return `${upload.name} cancelled`;
   }
+
   return undefined;
 };
 
@@ -103,6 +111,7 @@ export const UploadProgress = ({ files, className }: UploadProgressProps) => {
   const finished = uploads.filter(
     (upload) => upload.status !== "pending" && upload.status !== "uploading"
   ).length;
+
   const percent = Math.round(progress.fraction * 100);
 
   return (
@@ -139,6 +148,7 @@ export const UploadProgress = ({ files, className }: UploadProgressProps) => {
       <div aria-live="polite" className="sr-only" role="log">
         {uploads.map((upload, index) => {
           const message = announcement(upload);
+
           return message ? (
             <span key={rowKey(upload, index)}>{message}. </span>
           ) : null;

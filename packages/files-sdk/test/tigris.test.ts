@@ -13,6 +13,7 @@ describe("tigris adapter", () => {
       bucket: "uploads",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("tigris");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("auto");
@@ -31,6 +32,7 @@ describe("tigris adapter", () => {
       region: "iad",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("iad");
     // Endpoint stays the same — region doesn't drive the host on Tigris.
@@ -45,6 +47,7 @@ describe("tigris adapter", () => {
       endpoint: "https://custom.example.com:8443",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("custom.example.com");
@@ -58,6 +61,7 @@ describe("tigris adapter", () => {
       forcePathStyle: true,
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.forcePathStyle).toBe(true);
   });
@@ -67,12 +71,14 @@ describe("tigris adapter", () => {
     const oldSecret = process.env.TIGRIS_SECRET_ACCESS_KEY;
     delete process.env.TIGRIS_ACCESS_KEY_ID;
     delete process.env.TIGRIS_SECRET_ACCESS_KEY;
+
     try {
       expect(() => tigris({ bucket: "uploads" })).toThrow(/credentials/u);
     } finally {
       if (oldKey) {
         process.env.TIGRIS_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret) {
         process.env.TIGRIS_SECRET_ACCESS_KEY = oldSecret;
       }
@@ -84,6 +90,7 @@ describe("tigris adapter", () => {
     const oldSecret = process.env.TIGRIS_SECRET_ACCESS_KEY;
     process.env.TIGRIS_ACCESS_KEY_ID = "ENV_KEY";
     process.env.TIGRIS_SECRET_ACCESS_KEY = "ENV_SECRET";
+
     try {
       const adapter = tigris({ bucket: "uploads" });
       const client = adapter.raw as S3Client;
@@ -96,6 +103,7 @@ describe("tigris adapter", () => {
       } else {
         process.env.TIGRIS_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret === undefined) {
         delete process.env.TIGRIS_SECRET_ACCESS_KEY;
       } else {
@@ -110,6 +118,7 @@ describe("tigris adapter", () => {
       bucket: "uploads",
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -124,6 +133,7 @@ describe("tigris adapter", () => {
       defaultUrlExpiresIn: 600,
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -134,6 +144,7 @@ describe("tigris adapter", () => {
       publicBaseUrl: "https://uploads.fly.storage.tigris.dev",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe(
       "https://uploads.fly.storage.tigris.dev/a.txt"
     );
@@ -144,6 +155,7 @@ describe("tigris adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: tigris({
         accessKeyId: "AKID",
@@ -151,6 +163,7 @@ describe("tigris adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -160,6 +173,7 @@ describe("tigris adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: tigris({
         accessKeyId: "AKID",
@@ -185,16 +199,19 @@ describe("tigris adapter", () => {
     // Bypass the SDK mock and exercise the error mapper directly: the tigris
     // adapter configures it to use 'Tigris error' as the Provider fallback.
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const tigrisMessages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "Tigris error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error(
       { $metadata: { httpStatusCode: 500 } },
       tigrisMessages
     );
+
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("Tigris error");
   });

@@ -105,6 +105,7 @@ describe("globPrefix", () => {
       expect(globMatcher(pattern, false)(key)).toBe(true);
       expect(key.startsWith(globPrefix(pattern))).toBe(true);
     }
+
     expect(globPrefix("dir\\{1\\}/*.pdf")).toBe("dir{1}/");
     expect(globPrefix("users/{id}/*.json")).toBe("users/");
   });

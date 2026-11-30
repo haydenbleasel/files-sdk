@@ -11,6 +11,7 @@ const TOTAL = 112;
 const TOTAL_BYTES = 50_331_648;
 const CHUNK = 4_194_304;
 const TOTAL_SECONDS = 135;
+
 // playhead settles at 80% of the clip
 const SCRUB_TO = 0.8;
 
@@ -23,6 +24,7 @@ const chunkAt = (frame: number): number =>
 const fmtTime = (seconds: number): string => {
   const m = Math.floor(seconds / 60);
   const s = Math.floor(seconds % 60);
+
   return `${m}:${s < 10 ? "0" : ""}${s}`;
 };
 

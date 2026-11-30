@@ -52,6 +52,7 @@ const putMock = mock((pathname: string, _body: unknown, _opts?: unknown) =>
     url: `https://blob.test/${pathname}`,
   })
 );
+
 const headMock = mock((pathname: string, _opts?: unknown) =>
   Promise.resolve({
     cacheControl: "",
@@ -65,9 +66,11 @@ const headMock = mock((pathname: string, _opts?: unknown) =>
     url: `https://blob.test/${pathname}`,
   })
 );
+
 const delMock = mock((_pathname: string | string[], _opts?: unknown) =>
   Promise.resolve()
 );
+
 const copyMock = mock((_from: string, to: string, _opts?: unknown) =>
   Promise.resolve({
     contentDisposition: "",
@@ -77,6 +80,7 @@ const copyMock = mock((_from: string, to: string, _opts?: unknown) =>
     url: `https://blob.test/${to}`,
   })
 );
+
 const listMock = mock((_opts?: unknown) =>
   Promise.resolve({
     blobs: [
@@ -93,6 +97,7 @@ const listMock = mock((_opts?: unknown) =>
     hasMore: false,
   })
 );
+
 type GetMockResult = {
   blob: {
     cacheControl: string;
@@ -109,6 +114,7 @@ type GetMockResult = {
   statusCode: number;
   stream: ReadableStream<Uint8Array>;
 } | null;
+
 const getMock = mock(
   (pathname: string, _opts?: unknown): Promise<GetMockResult> =>
     Promise.resolve({
@@ -137,6 +143,7 @@ const getMock = mock(
 const createMultipartUploadMock = mock((pathname: string, _opts?: unknown) =>
   Promise.resolve({ key: pathname, uploadId: "mpu-1" })
 );
+
 const uploadPartMock = mock(
   (_pathname: string, _body: unknown, opts: { partNumber: number }) =>
     Promise.resolve({
@@ -144,6 +151,7 @@ const uploadPartMock = mock(
       partNumber: opts.partNumber,
     })
 );
+
 const completeMultipartUploadMock = mock(
   (pathname: string, _parts: unknown, _opts?: unknown) =>
     Promise.resolve({
@@ -161,6 +169,7 @@ const issueSignedTokenMock = mock((opts: { validUntil?: number }) =>
     validUntil: opts.validUntil ?? Date.now() + 3_600_000,
   })
 );
+
 const presignUrlMock = mock(
   (
     _token: { delegationToken: string; clientSigningToken: string },
@@ -221,11 +230,13 @@ const PRESIGNED_GET_KEYS: [key: string, named: boolean][] = [
   ["https://elsewhere.example/a.txt", false],
   ["http://elsewhere.example/a.txt", false],
 ];
-const PRESIGNABLE_KEYS = PRESIGNED_GET_KEYS.filter(([, named]) => named).map(
-  ([key]) => key
+
+const PRESIGNABLE_KEYS = PRESIGNED_GET_KEYS.flatMap(([key, named]) =>
+  named ? [key] : []
 );
-const UNPRESIGNABLE_KEYS = PRESIGNED_GET_KEYS.filter(([, named]) => !named).map(
-  ([key]) => key
+
+const UNPRESIGNABLE_KEYS = PRESIGNED_GET_KEYS.flatMap(([key, named]) =>
+  named ? [] : [key]
 );
 
 interface AuthOpts {
@@ -238,6 +249,7 @@ const assertOidc = (opts: AuthOpts | undefined) => {
   if (!opts) {
     throw new Error("expected options to be passed");
   }
+
   // Env OIDC: just the store id; the SDK finds the token itself.
   expect(opts.token).toBeUndefined();
   expect(opts.oidcToken).toBeUndefined();
@@ -248,9 +260,11 @@ const assertOidc = (opts: AuthOpts | undefined) => {
 // when the code under test never signed.
 const firstIssueCall = () => {
   const [call] = issueSignedTokenMock.mock.calls;
+
   if (!call) {
     throw new Error("expected issueSignedToken to have been called");
   }
+
   return call[0] as {
     pathname?: string;
     operations?: string[];
@@ -260,12 +274,16 @@ const firstIssueCall = () => {
     abortSignal?: AbortSignal;
   } & AuthOpts;
 };
+
 const firstPresignCall = () => {
   const [call] = presignUrlMock.mock.calls;
+
   if (!call) {
     throw new Error("expected presignUrl to have been called");
   }
+
   const [token, opts] = call;
+
   return {
     opts: opts as {
       access: string;
@@ -280,6 +298,7 @@ const firstPresignCall = () => {
     token,
   };
 };
+
 // `validUntil` is `Date.now() + expiresIn * 1000` computed inside the
 // adapter; bound it by timestamps taken either side of the call.
 const expectValidUntilNear = (
@@ -315,11 +334,13 @@ beforeEach(() => {
   presignUrlMock.mockClear();
   globalThis.fetch = ((url: string | URL | Request) => {
     const u = typeof url === "string" ? url : url.toString();
+
     if (u.includes("/missing")) {
       return Promise.resolve(
         new Response(null, { status: 404, statusText: "Not Found" })
       );
     }
+
     return Promise.resolve(
       new Response("hello", {
         headers: { "Content-Type": "text/plain" },
@@ -362,15 +383,18 @@ describe("vercel-blob adapter", () => {
     // `@vercel/blob` read the token from the request context.
     delete process.env.BLOB_READ_WRITE_TOKEN;
     process.env.BLOB_STORE_ID = "abc123store";
+
     try {
       const files = new Files({ adapter: vercelBlob() });
       putMock.mockClear();
       await files.upload("a.txt", "hello");
+
       const opts = putMock.mock.calls[0]?.[2] as {
         oidcToken?: string;
         storeId?: string;
         token?: string;
       };
+
       expect(opts.storeId).toBe("abc123store");
       expect(opts.oidcToken).toBeUndefined();
       expect(opts.token).toBeUndefined();
@@ -382,24 +406,30 @@ describe("vercel-blob adapter", () => {
 
   test("upload calls blob.put with the right options", async () => {
     const files = new Files({ adapter: vercelBlob() });
+
     const result = await files.upload("a.txt", "hello", {
       cacheControl: "public, max-age=60",
       contentType: "text/plain",
     });
+
     expect(result.key).toBe("a.txt");
     expect(putMock).toHaveBeenCalledTimes(1);
     const [firstPutCall] = putMock.mock.calls;
+
     if (!firstPutCall) {
       throw new Error("expected put to have been called");
     }
+
     const [path, , opts] = firstPutCall;
     expect(path).toBe("a.txt");
+
     const o = opts as {
       access: string;
       addRandomSuffix: boolean;
       cacheControlMaxAge?: number;
       contentType?: string;
     };
+
     expect(o.access).toBe("public");
     expect(o.addRandomSuffix).toBe(false);
     expect(o.cacheControlMaxAge).toBe(60);
@@ -437,8 +467,10 @@ describe("vercel-blob adapter", () => {
             percentage: number;
           }) => void;
         };
+
         onUploadProgress?.({ loaded: 2, percentage: 40, total: 5 });
         onUploadProgress?.({ loaded: 5, percentage: 100, total: 5 });
+
         return Promise.resolve({
           contentDisposition: "",
           contentType: "text/plain",
@@ -499,9 +531,11 @@ describe("vercel-blob adapter", () => {
     await files.delete("a.txt");
     expect(delMock).toHaveBeenCalledTimes(1);
     const [firstDelCall] = delMock.mock.calls;
+
     if (!firstDelCall) {
       throw new Error("expected del to have been called");
     }
+
     const [delArg] = firstDelCall;
     expect(delArg).toBe("a.txt");
   });
@@ -515,6 +549,7 @@ describe("vercel-blob adapter", () => {
     const opts = delMock.mock.calls[0]?.[1] as
       | { abortSignal?: AbortSignal }
       | undefined;
+
     expect(opts?.abortSignal).toBe(signal);
   });
 
@@ -527,6 +562,7 @@ describe("vercel-blob adapter", () => {
     const opts = copyMock.mock.calls[0]?.[2] as
       | { abortSignal?: AbortSignal }
       | undefined;
+
     expect(opts?.abortSignal).toBe(signal);
   });
 
@@ -535,9 +571,11 @@ describe("vercel-blob adapter", () => {
     await files.copy("a.txt", "b.txt");
     expect(copyMock).toHaveBeenCalledTimes(1);
     const [firstCopyCall] = copyMock.mock.calls;
+
     if (!firstCopyCall) {
       throw new Error("expected copy to have been called");
     }
+
     const [fromArg, toArg] = firstCopyCall;
     expect(fromArg).toBe("a.txt");
     expect(toArg).toBe("b.txt");
@@ -590,6 +628,7 @@ describe("vercel-blob adapter", () => {
     globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
       seen.push(String(url));
       const ranged = new Headers(init?.headers).has("range");
+
       return Promise.resolve(
         new Response("hello", { status: ranged ? 206 : 200 })
       );
@@ -611,6 +650,7 @@ describe("vercel-blob adapter", () => {
   test("list with a delimiter requests folded mode and maps folders", async () => {
     listMock.mockImplementationOnce((opts?: unknown) => {
       expect((opts as { mode?: string }).mode).toBe("folded");
+
       return Promise.resolve({
         blobs: [
           {
@@ -646,6 +686,7 @@ describe("vercel-blob adapter", () => {
     globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
       void url;
       seenSignal = init?.signal ?? undefined;
+
       return Promise.resolve(new Response("hello", { status: 200 }));
     }) as typeof fetch;
     const files = new Files({ adapter: vercelBlob() });
@@ -663,6 +704,7 @@ describe("vercel-blob adapter", () => {
     globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
       void url;
       seenRange = new Headers(init?.headers).get("range");
+
       return Promise.resolve(
         new Response("234", {
           headers: { "content-length": "3" },
@@ -683,10 +725,12 @@ describe("vercel-blob adapter", () => {
         new Response("789", { headers: { "content-length": "3" }, status: 206 })
       )) as typeof fetch;
     const files = new Files({ adapter: vercelBlob() });
+
     const got = await files.download("a.txt", {
       as: "stream",
       range: { start: 7 },
     });
+
     expect(got.size).toBe(3);
   });
 
@@ -786,9 +830,11 @@ describe("vercel-blob adapter", () => {
 
   test("url falls back to head() when addRandomSuffix is true (pathname unknown)", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_abc123store_random";
+
     const files = new Files({
       adapter: vercelBlob({ addRandomSuffix: true }),
     });
+
     headMock.mockClear();
     const url = await files.url("a.txt");
     expect(url).toBe("https://blob.test/a.txt");
@@ -798,6 +844,7 @@ describe("vercel-blob adapter", () => {
 
   test("url with responseContentDisposition throws Unsupported (no Content-Disposition primitive)", async () => {
     const files = new Files({ adapter: vercelBlob() });
+
     try {
       await files.url("a.txt", { responseContentDisposition: "attachment" });
       throw new Error("should have thrown");
@@ -808,6 +855,7 @@ describe("vercel-blob adapter", () => {
         /responseContentDisposition|signing primitive/u
       );
     }
+
     await expectDispositionRefusal(
       files.url("a.txt", { responseContentDisposition: "attachment" })
     );
@@ -827,9 +875,11 @@ describe("vercel-blob adapter", () => {
     // rather than handing back a link that silently never expires.
     const files = new Files({ adapter: vercelBlob() });
     headMock.mockClear();
+
     const err = await files
       .url("a.txt", { expiresIn: 60 })
       .catch((error: unknown) => error);
+
     expect(err).toBeInstanceOf(FilesError);
     expect((err as FilesError).code).toBe("Unsupported");
     expect(headMock).not.toHaveBeenCalled();
@@ -882,9 +932,11 @@ describe("vercel-blob adapter", () => {
     test("mints a presigned PUT scoped to the key and expiring with the URL", async () => {
       const files = new Files({ adapter: vercelBlob() });
       const before = Date.now();
+
       const signed = await files.signedUploadUrl("uploads/a.txt", {
         expiresIn: 600,
       });
+
       const after = Date.now();
       expect(signed).toEqual({
         method: "PUT",
@@ -914,11 +966,13 @@ describe("vercel-blob adapter", () => {
 
     test("binds contentType and maxSize into both the token and the URL", async () => {
       const files = new Files({ adapter: vercelBlob() });
+
       const signed = await files.signedUploadUrl("a.png", {
         contentType: "image/png",
         expiresIn: 60,
         maxSize: 1024,
       });
+
       expect(signed).toEqual({
         headers: { "Content-Type": "image/png" },
         method: "PUT",
@@ -940,6 +994,7 @@ describe("vercel-blob adapter", () => {
           allowOverwrite: false,
         }),
       });
+
       const signed = await files.signedUploadUrl("a.txt", { expiresIn: 60 });
       expect(signed.url).toBe(
         "https://presigned.example.com/private/put/a.txt?sig=abc"
@@ -958,6 +1013,7 @@ describe("vercel-blob adapter", () => {
 
     test("a positive minSize fails closed", async () => {
       const files = new Files({ adapter: vercelBlob() });
+
       try {
         await files.signedUploadUrl("a.txt", { expiresIn: 60, minSize: 1 });
         throw new Error("should have thrown");
@@ -966,6 +1022,7 @@ describe("vercel-blob adapter", () => {
         expect((error as FilesError).code).toBe("Unsupported");
         expect((error as FilesError).message).toMatch(/minSize/u);
       }
+
       expect(issueSignedTokenMock).not.toHaveBeenCalled();
     });
 
@@ -984,6 +1041,7 @@ describe("vercel-blob adapter", () => {
         Promise.reject(Object.assign(new Error("denied"), { status: 403 }))
       );
       const files = new Files({ adapter: vercelBlob() });
+
       try {
         await files.signedUploadUrl("a.txt", { expiresIn: 60 });
         throw new Error("should have thrown");
@@ -1007,16 +1065,20 @@ describe("vercel-blob adapter", () => {
     const got = await files.download("a.txt", { as: "stream" });
     const reader = got.stream().getReader();
     let total = 0;
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- stream reader pulls are inherently sequential
       const { value, done } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         total += value.byteLength;
       }
     }
+
     expect(total).toBe(5);
   });
 
@@ -1035,6 +1097,7 @@ describe("vercel-blob adapter", () => {
       })
     );
     const files = new Files({ adapter: vercelBlob() });
+
     try {
       await files.download("a.txt");
       throw new Error("should have thrown");
@@ -1046,6 +1109,7 @@ describe("vercel-blob adapter", () => {
 
   test("download classifies non-OK statuses with the standard buckets", async () => {
     const files = new Files({ adapter: vercelBlob(), retries: 0 });
+
     for (const [status, code] of [
       [401, "Unauthorized"],
       [403, "Unauthorized"],
@@ -1060,6 +1124,7 @@ describe("vercel-blob adapter", () => {
       // oxlint-disable-next-line no-await-in-loop -- each status is checked in turn.
       await expect(files.download("a.txt")).rejects.toMatchObject({ code });
     }
+
     globalThis.fetch = (() =>
       Promise.resolve(
         new Response(null, { status: 500 })
@@ -1074,20 +1139,26 @@ describe("vercel-blob adapter", () => {
     const adapter = vercelBlob();
     const u8 = await adapter.upload("u8.bin", new Uint8Array([1, 2, 3]));
     expect(u8.size).toBe(3);
+
     const ab = await adapter.upload(
       "ab.bin",
       new Uint8Array([1, 2, 3, 4]).buffer
     );
+
     expect(ab.size).toBe(4);
+
     const view = await adapter.upload(
       "v.bin",
       new DataView(new ArrayBuffer(8))
     );
+
     expect(view.size).toBe(8);
+
     const blobUpload = await adapter.upload(
       "b.bin",
       new Blob([new Uint8Array([1, 2])], { type: "image/png" })
     );
+
     expect(blobUpload.size).toBe(2);
     const str = await adapter.upload("s.txt", "hello");
     expect(str.size).toBe(5);
@@ -1098,6 +1169,7 @@ describe("vercel-blob adapter", () => {
     putMock.mockImplementationOnce(() =>
       Promise.reject(Object.assign(new Error("oops"), { status: 500 }))
     );
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -1197,6 +1269,7 @@ describe("vercel-blob adapter", () => {
     const files = new Files({
       adapter: vercelBlob({ allowOverwrite: false }),
     });
+
     putMock.mockImplementationOnce(() =>
       Promise.reject(
         new BlobError(
@@ -1273,6 +1346,7 @@ describe("vercel-blob adapter", () => {
     putMock.mockImplementationOnce(() =>
       Promise.reject(Object.assign(new Error("conflict"), { status: 409 }))
     );
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -1286,6 +1360,7 @@ describe("vercel-blob adapter", () => {
     delMock.mockImplementationOnce(() =>
       Promise.reject(Object.assign(new Error("denied"), { status: 403 }))
     );
+
     try {
       await files.delete("a.txt");
       throw new Error("should have thrown");
@@ -1299,6 +1374,7 @@ describe("vercel-blob adapter", () => {
     copyMock.mockImplementationOnce(() =>
       Promise.reject(new Error("copy failed"))
     );
+
     try {
       await files.copy("a.txt", "b.txt");
       throw new Error("should have thrown");
@@ -1323,6 +1399,7 @@ describe("vercel-blob adapter", () => {
       })
     );
     const files = new Files({ adapter: vercelBlob() });
+
     try {
       await files.url("a.txt");
       throw new Error("should have thrown");
@@ -1335,12 +1412,14 @@ describe("vercel-blob adapter", () => {
 
   test("upload of ReadableStream body fetches authoritative size via head()", async () => {
     const adapter = vercelBlob();
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new Uint8Array([1, 2, 3]));
         c.close();
       },
     });
+
     headMock.mockClear();
     const result = await adapter.upload("s.bin", stream);
     // The streaming-body path must consult head() for the size that we
@@ -1354,12 +1433,14 @@ describe("vercel-blob adapter", () => {
     // there would report a stored blob as not uploaded (and, with a random
     // suffix, never tell the caller its key).
     const adapter = vercelBlob();
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new Uint8Array([1, 2, 3]));
         c.close();
       },
     });
+
     headMock.mockImplementationOnce(() =>
       Promise.reject(new Error("head unavailable"))
     );
@@ -1385,6 +1466,7 @@ describe("vercel-blob adapter", () => {
     listMock.mockImplementationOnce(() =>
       Promise.reject(new Error("list failed"))
     );
+
     try {
       await files.list();
       throw new Error("should have thrown");
@@ -1398,6 +1480,7 @@ describe("vercel-blob adapter", () => {
     const seenSignals: (AbortSignal | undefined)[] = [];
     globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) => {
       seenSignals.push(init?.signal ?? undefined);
+
       return Promise.resolve(
         new Response("hello", {
           headers: { "Content-Type": "text/plain" },
@@ -1405,9 +1488,11 @@ describe("vercel-blob adapter", () => {
         })
       );
     }) as typeof fetch;
+
     const files = new Files({
       adapter: vercelBlob({ downloadTimeoutMs: 1000 }),
     });
+
     await files.download("a.txt");
     expect(seenSignals).toHaveLength(1);
     expect(seenSignals[0]).toBeInstanceOf(AbortSignal);
@@ -1417,6 +1502,7 @@ describe("vercel-blob adapter", () => {
     const seenSignals: (AbortSignal | undefined)[] = [];
     globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) => {
       seenSignals.push(init?.signal ?? undefined);
+
       return Promise.resolve(
         new Response("hello", {
           headers: { "Content-Type": "text/plain" },
@@ -1424,9 +1510,11 @@ describe("vercel-blob adapter", () => {
         })
       );
     }) as typeof fetch;
+
     const files = new Files({
       adapter: vercelBlob({ downloadTimeoutMs: 0 }),
     });
+
     await files.download("a.txt");
     expect(seenSignals).toHaveLength(1);
     expect(seenSignals[0]).toBeUndefined();
@@ -1437,9 +1525,11 @@ describe("vercel-blob adapter", () => {
       const files = new Files({ adapter: vercelBlob({ access: "private" }) });
       await files.upload("a.txt", "hello");
       const [firstCall] = putMock.mock.calls;
+
       if (!firstCall) {
         throw new Error("expected put to have been called");
       }
+
       const opts = firstCall[2] as { access: string };
       expect(opts.access).toBe("private");
     });
@@ -1448,9 +1538,11 @@ describe("vercel-blob adapter", () => {
       const files = new Files({ adapter: vercelBlob({ access: "private" }) });
       await files.copy("a.txt", "b.txt");
       const [firstCall] = copyMock.mock.calls;
+
       if (!firstCall) {
         throw new Error("expected copy to have been called");
       }
+
       const opts = firstCall[2] as { access: string };
       expect(opts.access).toBe("private");
     });
@@ -1460,6 +1552,7 @@ describe("vercel-blob adapter", () => {
       const fetchCalls: string[] = [];
       globalThis.fetch = ((url: string | URL | Request) => {
         fetchCalls.push(typeof url === "string" ? url : url.toString());
+
         return Promise.resolve(new Response("from-public-url"));
       }) as typeof fetch;
       const files = new Files({ adapter: vercelBlob({ access: "private" }) });
@@ -1467,9 +1560,11 @@ describe("vercel-blob adapter", () => {
       expect(await got.text()).toBe("hello");
       expect(getMock).toHaveBeenCalledTimes(1);
       const [firstGet] = getMock.mock.calls;
+
       if (!firstGet) {
         throw new Error("expected get to have been called");
       }
+
       const [urlArg, getOpts] = firstGet;
       // The blob's own URL from head(), never the raw key: given a pathname,
       // `blob.get` builds the URL by concatenation and mangles `#` and `?`.
@@ -1487,16 +1582,20 @@ describe("vercel-blob adapter", () => {
       const got = await files.download("a.txt", { as: "stream" });
       const reader = got.stream().getReader();
       let total = 0;
+
       while (true) {
         // eslint-disable-next-line no-await-in-loop -- stream reader pulls are inherently sequential
         const { value, done } = await reader.read();
+
         if (done) {
           break;
         }
+
         if (value) {
           total += value.byteLength;
         }
       }
+
       expect(total).toBe(5);
     });
 
@@ -1528,6 +1627,7 @@ describe("vercel-blob adapter", () => {
       const files = new Files({
         adapter: vercelBlob({ access: "private", defaultUrlExpiresIn: 120 }),
       });
+
       let before = Date.now();
       await files.url("a.txt");
       let after = Date.now();
@@ -1565,6 +1665,7 @@ describe("vercel-blob adapter", () => {
         Promise.reject(Object.assign(new Error("denied"), { status: 403 }))
       );
       const files = new Files({ adapter: vercelBlob({ access: "private" }) });
+
       try {
         await files.url("a.txt");
         throw new Error("should have thrown");
@@ -1572,18 +1673,21 @@ describe("vercel-blob adapter", () => {
         expect(error).toBeInstanceOf(FilesError);
         expect((error as FilesError).code).toBe("Unauthorized");
       }
+
       expect(presignUrlMock).not.toHaveBeenCalled();
     });
 
     test("url with responseContentDisposition still throws on private blobs", async () => {
       // Presigned URLs carry no Content-Disposition override either.
       const files = new Files({ adapter: vercelBlob({ access: "private" }) });
+
       try {
         await files.url("a.txt", { responseContentDisposition: "attachment" });
         throw new Error("should have thrown");
       } catch (error) {
         expect((error as FilesError).code).toBe("Unsupported");
       }
+
       expect(issueSignedTokenMock).not.toHaveBeenCalled();
     });
 
@@ -1591,12 +1695,14 @@ describe("vercel-blob adapter", () => {
       "url refuses %j before issuing a token: the presigned URL would name something else",
       async (key) => {
         const files = new Files({ adapter: vercelBlob({ access: "private" }) });
+
         const refused = {
           code: "Unsupported",
           message: expect.stringContaining(
             `vercel-blob: a signed URL can't address key ${JSON.stringify(key)}`
           ),
         };
+
         await expect(files.url(key)).rejects.toMatchObject(refused);
         await expect(files.url(key, { expiresIn: 60 })).rejects.toMatchObject(
           refused
@@ -1626,6 +1732,7 @@ describe("vercel-blob adapter", () => {
         Promise.reject(Object.assign(new Error("nope"), { status: 404 }))
       );
       const files = new Files({ adapter: vercelBlob({ access: "private" }) });
+
       try {
         await files.download("a.txt");
         throw new Error("should have thrown");
@@ -1639,6 +1746,7 @@ describe("vercel-blob adapter", () => {
         Promise.reject(Object.assign(new Error("denied"), { status: 403 }))
       );
       const files = new Files({ adapter: vercelBlob({ access: "private" }) });
+
       try {
         await files.download("a.txt");
         throw new Error("should have thrown");
@@ -1653,6 +1761,7 @@ describe("vercel-blob adapter", () => {
       // than constructing a StoredFile with a null stream.
       getMock.mockImplementationOnce(() => Promise.resolve(null));
       const files = new Files({ adapter: vercelBlob({ access: "private" }) });
+
       try {
         await files.download("a.txt");
         throw new Error("should have thrown");
@@ -1667,9 +1776,11 @@ describe("vercel-blob adapter", () => {
       const files = new Files({ adapter: vercelBlob() });
       await files.upload("a.txt", "hello");
       const [firstCall] = putMock.mock.calls;
+
       if (!firstCall) {
         throw new Error("expected put to have been called");
       }
+
       const opts = firstCall[2] as { access: string };
       expect(opts.access).toBe("public");
     });
@@ -1692,9 +1803,11 @@ describe("vercel-blob adapter", () => {
       const files = new Files({ adapter: vercelBlob() });
       await files.upload("a.txt", "hello");
       const [firstCall] = putMock.mock.calls;
+
       if (!firstCall) {
         throw new Error("expected put to have been called");
       }
+
       const opts = firstCall[2] as AuthOpts;
       expect(opts.token).toBeUndefined();
       expect(opts.oidcToken).toBeUndefined();
@@ -1711,9 +1824,11 @@ describe("vercel-blob adapter", () => {
       await files.upload("a.txt", "hello");
 
       const [firstCall] = putMock.mock.calls;
+
       if (!firstCall) {
         throw new Error("expected put to have been called");
       }
+
       // The SDK reads the rotated token on the call; nothing captured the old one.
       const opts = firstCall[2] as AuthOpts;
       expect(opts.token).toBeUndefined();
@@ -1736,17 +1851,21 @@ describe("vercel-blob adapter", () => {
 
     test("explicit oidcToken + storeId options work without any env vars", async () => {
       delete process.env.BLOB_READ_WRITE_TOKEN;
+
       const files = new Files({
         adapter: vercelBlob({
           oidcToken: "explicit-oidc",
           storeId: "explicit-store-id",
         }),
       });
+
       await files.upload("a.txt", "hello");
       const [firstCall] = putMock.mock.calls;
+
       if (!firstCall) {
         throw new Error("expected put to have been called");
       }
+
       const opts = firstCall[2] as AuthOpts;
       expect(opts.token).toBeUndefined();
       expect(opts.oidcToken).toBe("explicit-oidc");
@@ -1759,14 +1878,18 @@ describe("vercel-blob adapter", () => {
       // caller that deliberately passed `token`.
       process.env.VERCEL_OIDC_TOKEN = "oidc-token";
       process.env.BLOB_STORE_ID = "abc123store";
+
       const files = new Files({
         adapter: vercelBlob({ token: "explicit-rw-token" }),
       });
+
       await files.upload("a.txt", "hello");
       const [firstCall] = putMock.mock.calls;
+
       if (!firstCall) {
         throw new Error("expected put to have been called");
       }
+
       const opts = firstCall[2] as AuthOpts;
       expect(opts.token).toBe("explicit-rw-token");
       expect(opts.oidcToken).toBeUndefined();
@@ -1785,6 +1908,7 @@ describe("vercel-blob adapter", () => {
       const files = new Files({ adapter: vercelBlob() });
       await files.upload("a.txt", "hello");
       await files.head("a.txt");
+
       for (const opts of [
         putMock.mock.calls.at(-1)?.[2],
         headMock.mock.calls.at(-1)?.[1],
@@ -1795,9 +1919,11 @@ describe("vercel-blob adapter", () => {
 
     test("an explicit storeId option is passed to the SDK, not the env RW token", async () => {
       process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_abc123store_secret";
+
       const files = new Files({
         adapter: vercelBlob({ storeId: "store_abc123store" }),
       });
+
       await files.delete("a.txt");
       const opts = delMock.mock.calls.at(-1)?.[1] as AuthOpts;
       expect(opts.token).toBeUndefined();
@@ -1814,9 +1940,11 @@ describe("vercel-blob adapter", () => {
       delete process.env.BLOB_READ_WRITE_TOKEN;
       process.env.BLOB_STORE_ID = "abc123store";
       const files = new Files({ adapter: vercelBlob(), retries: 2 });
+
       const sdkError = new BlobError(
         "No blob credentials found. Pass a `token` option, set `BLOB_READ_WRITE_TOKEN`, or use `oidcToken` (or `VERCEL_OIDC_TOKEN`) with `storeId` or `BLOB_STORE_ID`."
       );
+
       headMock.mockRejectedValueOnce(sdkError);
       const thrown = await files.head("a.txt").catch((error: unknown) => error);
       expect(thrown).toBeInstanceOf(FilesError);
@@ -1847,9 +1975,11 @@ describe("vercel-blob adapter", () => {
 
     test("explicit oidcToken whose store id disappears throws per call — still no RW fallback", async () => {
       process.env.BLOB_STORE_ID = "abc123store";
+
       const files = new Files({
         adapter: vercelBlob({ oidcToken: "explicit-oidc" }),
       });
+
       delete process.env.BLOB_STORE_ID;
       // BLOB_READ_WRITE_TOKEN is still set (beforeEach); it must not be used.
       await expect(files.upload("a.txt", "hello")).rejects.toMatchObject({
@@ -1884,9 +2014,11 @@ describe("vercel-blob adapter", () => {
       const files = new Files({ adapter: vercelBlob() });
       await files.upload("a.txt", "hello");
       const [firstCall] = putMock.mock.calls;
+
       if (!firstCall) {
         throw new Error("expected put to have been called");
       }
+
       const opts = firstCall[2] as AuthOpts;
       expect(opts.token).toBeUndefined();
       expect(opts.oidcToken).toBeUndefined();
@@ -1919,9 +2051,11 @@ describe("vercel-blob adapter", () => {
       const files = new Files({ adapter: vercelBlob({ access: "private" }) });
       await files.download("a.txt");
       const [firstGet] = getMock.mock.calls;
+
       if (!firstGet) {
         throw new Error("expected get to have been called");
       }
+
       const [, getOpts] = firstGet;
       const o = getOpts as AuthOpts & { access: string };
       expect(o.access).toBe("private");
@@ -1981,6 +2115,7 @@ describe("vercel-blob adapter", () => {
       delete process.env.BLOB_READ_WRITE_TOKEN;
       process.env.VERCEL_OIDC_TOKEN = "environment-oidc";
       process.env.BLOB_STORE_ID = "environmentstore";
+
       const files = new Files({
         adapter: vercelBlob({
           oidcToken: "explicit-oidc",
@@ -2020,9 +2155,11 @@ describe("vercel-blob adapter", () => {
       // `storeId` should still produce a fast-path URL — covers the
       // user-supplies-everything case.
       process.env.BLOB_READ_WRITE_TOKEN = "custom_token_shape_x";
+
       const files = new Files({
         adapter: vercelBlob({ storeId: "abc123store" }),
       });
+
       headMock.mockClear();
       const url = await files.url("a.txt");
       expect(url).toBe(
@@ -2042,18 +2179,21 @@ describe("vercel-blob presigned GET URLs through @vercel/blob", () => {
     "the SDK's URL for %j names that key: %p",
     async (key, named) => {
       const validUntil = Date.now() + 60_000;
+
       const scope = {
         operations: ["get"],
         pathname: key,
         storeId: "abc123store",
         validUntil,
       };
+
       // ASCII-only JSON (`\uXXXX` escapes): the SDK decodes this payload with
       // `atob`, which doesn't read UTF-8.
       const payload = JSON.stringify(scope).replaceAll(
         /[\u0080-\uFFFF]/gu,
         (char) => `\\u${char.codePointAt(0)?.toString(16).padStart(4, "0")}`
       );
+
       const { presignedUrl } = await realPresignUrl(
         {
           clientSigningToken: "client-signing-token",
@@ -2061,7 +2201,9 @@ describe("vercel-blob presigned GET URLs through @vercel/blob", () => {
         },
         { access: "private", operation: "get", pathname: key, validUntil }
       );
+
       const url = new URL(presignedUrl);
+
       // What a server reading this URL would take the pathname to be; a
       // malformed escape has no reading at all.
       const requested = ((): string | undefined => {
@@ -2071,6 +2213,7 @@ describe("vercel-blob presigned GET URLs through @vercel/blob", () => {
           return undefined;
         }
       })();
+
       expect(
         url.host === "abc123store.private.blob.vercel-storage.com" &&
           requested === `/${key}`
@@ -2093,6 +2236,7 @@ const encodedPath = (key: string): string =>
 describe("vercel-blob private download through @vercel/blob", () => {
   const objects = new Map<string, string>();
   const requests: { authorization: string | null; url: string }[] = [];
+
   const serveStore = () =>
     Bun.serve({
       fetch(request) {
@@ -2101,9 +2245,11 @@ describe("vercel-blob private download through @vercel/blob", () => {
           authorization: request.headers.get("authorization"),
           url: `${url.pathname}${url.search}`,
         });
+
         const body = objects.get(
           url.pathname.slice(1).split("/").map(decodeURIComponent).join("/")
         );
+
         return body === undefined
           ? new Response(null, { status: 404 })
           : new Response(body, { headers: { "content-type": "text/plain" } });
@@ -2138,6 +2284,7 @@ describe("vercel-blob private download through @vercel/blob", () => {
         ) as Promise<GetMockResult>
     );
     const files = new Files({ adapter: vercelBlob({ access: "private" }) });
+
     return files.download(key, downloadOpts);
   };
 
@@ -2204,6 +2351,7 @@ describe("vercel-blob private download through @vercel/blob", () => {
 // What a Vercel Function installs on `globalThis` for each invocation;
 // `@vercel/oidc` reads the request's headers through it.
 const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
+
 const inRequest = (oidcToken: string) => {
   Reflect.set(globalThis, REQUEST_CONTEXT, {
     get: () => ({ headers: { "x-vercel-oidc-token": oidcToken } }),
@@ -2237,7 +2385,9 @@ describe("vercel-blob OIDC lookup through @vercel/blob", () => {
     path: string;
     storeId: string | null;
   }
+
   const seen: SeenRequest[] = [];
+
   const serveBlobApi = () =>
     Bun.serve({
       fetch(request) {
@@ -2247,6 +2397,7 @@ describe("vercel-blob OIDC lookup through @vercel/blob", () => {
           path: url.pathname,
           storeId: request.headers.get("x-vercel-blob-store-id"),
         });
+
         if (url.pathname.endsWith("/signed-token")) {
           return Response.json({
             clientSigningToken: "client-signing-token",
@@ -2254,7 +2405,9 @@ describe("vercel-blob OIDC lookup through @vercel/blob", () => {
             validUntil: Date.now() + 60_000,
           });
         }
+
         const pathname = url.searchParams.get("url") ?? "";
+
         return Response.json({
           cacheControl: "",
           contentDisposition: "",
@@ -2287,9 +2440,11 @@ describe("vercel-blob OIDC lookup through @vercel/blob", () => {
     expect(file.key).toBe(key);
     expect(seen).toHaveLength(1);
     const [request] = seen;
+
     if (!request) {
       throw new Error("expected the Blob API stand-in to see a request");
     }
+
     return request;
   };
 
@@ -2368,6 +2523,7 @@ describe("vercel-blob OIDC lookup through @vercel/blob", () => {
 
   test("an explicit token option still beats the request's OIDC token", async () => {
     process.env.BLOB_STORE_ID = "abc123store";
+
     const files = new Files({
       adapter: vercelBlob({ token: "vercel_blob_rw_tokenstore1_explicit" }),
     });
@@ -2414,6 +2570,7 @@ describe("vercel-blob OIDC lookup through @vercel/blob", () => {
       path: "/api/blob/signed-token",
       storeId: "abc123store",
     };
+
     expect(seen).toEqual([signedTokenRequest, signedTokenRequest]);
   });
 });
@@ -2424,6 +2581,7 @@ describe("vercel-blob resumable uploads", () => {
   test("fresh multipart upload creates, uploads parts, and completes", async () => {
     const files = new Files({ adapter: vercelBlob() });
     const control = new UploadControl();
+
     const result = await files.upload(
       "big.bin",
       new Uint8Array(FIVE_MIB + 10),
@@ -2432,6 +2590,7 @@ describe("vercel-blob resumable uploads", () => {
         multipart: { partSize: FIVE_MIB },
       }
     );
+
     expect(result.etag).toBe("mpu-final");
     expect(result.size).toBe(FIVE_MIB + 10);
     expect(control.status).toBe("completed");
@@ -2441,6 +2600,7 @@ describe("vercel-blob resumable uploads", () => {
     // The session token carries the completed parts (no server list-parts).
     const { session } = control;
     expect(session?.provider).toBe("vercel-blob");
+
     if (session?.provider === "vercel-blob") {
       expect(session.parts).toHaveLength(2);
     }
@@ -2455,6 +2615,7 @@ describe("vercel-blob resumable uploads", () => {
     });
     const [, createOpts] = createMultipartUploadMock.mock.calls[0] ?? [];
     const completeOpts = completeMultipartUploadMock.mock.calls[0]?.[2];
+
     for (const opts of [createOpts, completeOpts]) {
       expect(opts).toMatchObject({
         allowOverwrite: true,
@@ -2467,6 +2628,7 @@ describe("vercel-blob resumable uploads", () => {
     const files = new Files({
       adapter: vercelBlob({ allowOverwrite: false }),
     });
+
     await files.upload("big.bin", new Uint8Array(FIVE_MIB + 10), {
       control: new UploadControl(),
       multipart: { partSize: FIVE_MIB },
@@ -2491,6 +2653,7 @@ describe("vercel-blob resumable uploads", () => {
 
   test("resume re-attaches the token's parts and uploads only the rest", async () => {
     const files = new Files({ adapter: vercelBlob() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       key: "big.bin",
@@ -2500,11 +2663,13 @@ describe("vercel-blob resumable uploads", () => {
       storageKey: "big.bin",
       uploadId: "mpu-1",
     };
+
     const result = await files.upload(
       "big.bin",
       new Uint8Array(FIVE_MIB + 10),
       { control: UploadControl.from(token), multipart: { partSize: FIVE_MIB } }
     );
+
     expect(result.size).toBe(FIVE_MIB + 10);
     expect(createMultipartUploadMock).not.toHaveBeenCalled();
     // Part 1 was already in the token → only part 2 is uploaded.
@@ -2517,6 +2682,7 @@ describe("vercel-blob resumable uploads", () => {
     // with the token's 6 MiB part 1 and commit overlapping bytes.
     const SIX_MIB = 6 * 1024 * 1024;
     const files = new Files({ adapter: vercelBlob() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       key: "big.bin",
@@ -2526,9 +2692,11 @@ describe("vercel-blob resumable uploads", () => {
       storageKey: "big.bin",
       uploadId: "mpu-1",
     };
+
     const result = await files.upload("big.bin", new Uint8Array(SIX_MIB * 2), {
       control: UploadControl.from(token),
     });
+
     expect(result.size).toBe(SIX_MIB * 2);
     // Only part 2 is uploaded, as the second 6 MiB slice.
     expect(uploadPartMock).toHaveBeenCalledTimes(1);
@@ -2570,6 +2738,7 @@ describe("vercel-blob resumable uploads", () => {
     const files = new Files({ adapter: vercelBlob() });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("ab.bin", new Uint8Array(FIVE_MIB + 10), {
       control,
       multipart: { concurrency: 1, partSize: FIVE_MIB },
@@ -2579,6 +2748,7 @@ describe("vercel-blob resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(control.status).toBe("aborted");
@@ -2599,9 +2769,11 @@ describe("vercel-blob resumable uploads", () => {
 
   test("driver calls before begin/adopt fail as Invalid", () => {
     const driver = vercelBlob().resumableUpload?.("big.bin", {});
+
     if (driver?.mode !== "parts") {
       throw new Error("expected a parts driver");
     }
+
     expect(() => driver.probe()).toThrow(
       expect.objectContaining({
         code: "Invalid",
@@ -2619,9 +2791,11 @@ describe("vercel-blob resumable uploads", () => {
       } as unknown as Awaited<ReturnType<typeof completeMultipartUploadMock>>)
     );
     const driver = vercelBlob().resumableUpload?.("big.bin", {});
+
     if (driver?.mode !== "parts") {
       throw new Error("expected a parts driver");
     }
+
     // A hand-built (or older) token without a content type.
     driver.adopt({
       key: "big.bin",
@@ -2631,15 +2805,18 @@ describe("vercel-blob resumable uploads", () => {
       storageKey: "big.bin",
       uploadId: "mpu-1",
     } as unknown as ResumableUploadSession);
+
     const result = await driver.complete([
       { etag: "etag-1", partNumber: 1, size: 3 },
     ]);
+
     expect(result.contentType).toBe("application/octet-stream");
     expect(result.size).toBe(3);
   });
 
   test("resuming a token for a different key throws", async () => {
     const files = new Files({ adapter: vercelBlob() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       key: "other.bin",
@@ -2649,6 +2826,7 @@ describe("vercel-blob resumable uploads", () => {
       storageKey: "other.bin",
       uploadId: "mpu-1",
     };
+
     await expect(
       files.upload("big.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -2659,12 +2837,14 @@ describe("vercel-blob resumable uploads", () => {
 
   test("resuming a non-vercel-blob token throws", async () => {
     const files = new Files({ adapter: vercelBlob() });
+
     const token = {
       bucket: "b",
       key: "big.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("big.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toThrow(/Cannot resume a gcs/u);

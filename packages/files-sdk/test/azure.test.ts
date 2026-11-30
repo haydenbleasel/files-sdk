@@ -45,6 +45,7 @@ const uploadStreamResponse = () => ({
 const uploadDataMock = mock((_data: unknown, _opts: unknown) =>
   Promise.resolve(uploadDataResponse())
 );
+
 const uploadStreamMock = mock(
   async (
     stream: Readable,
@@ -53,22 +54,27 @@ const uploadStreamMock = mock(
     _opts: unknown
   ) => {
     await drainStream(stream);
+
     return uploadStreamResponse();
   }
 );
+
 const stageBlockMock = mock(
   (_blockId: string, _body: unknown, _length: number, _opts: unknown) =>
     Promise.resolve({})
 );
+
 const getBlockListMock = mock((_listType: string) =>
   Promise.resolve({ uncommittedBlocks: [] as { name: string; size: number }[] })
 );
+
 const commitBlockListMock = mock((_blockIds: string[], _opts: unknown) =>
   Promise.resolve({
     etag: '"etag-committed"',
     lastModified: new Date(STABLE_LAST_MODIFIED),
   })
 );
+
 interface DownloadResult {
   contentLength?: number;
   contentType?: string;
@@ -77,21 +83,27 @@ interface DownloadResult {
   metadata?: Record<string, string>;
   readableStreamBody?: Readable;
 }
+
 const downloadMock = mock((): Promise<DownloadResult> =>
   Promise.resolve({
     ...baseProps(),
     readableStreamBody: Readable.from([Buffer.from("hello")]),
   })
 );
+
 const downloadToBufferMock = mock(() => Promise.resolve(Buffer.from("hello")));
 const existsMock = mock(() => Promise.resolve(true));
+
 const getPropertiesMock = mock((): Promise<DownloadResult> =>
   Promise.resolve(baseProps())
 );
+
 const deleteIfExistsMock = mock(() => Promise.resolve({ succeeded: true }));
+
 const syncCopyFromURLMock = mock((_source: string) =>
   Promise.resolve({ copyStatus: "success" })
 );
+
 // `beginCopyFromURL` starts the copy and resolves a poller; `isDone()` is true
 // when the service finished it synchronously.
 const beginCopyFromURLMock = mock((_source: string, _opts?: unknown) =>
@@ -120,15 +132,19 @@ const generateUserDelegationSasUrlMock = mock(
       sig: "delegated",
       sp: opts.permissions.toString(),
     });
+
     if (opts.contentDisposition) {
       params.set("rscd", opts.contentDisposition);
     }
+
     if (opts.contentType) {
       params.set("rsct", opts.contentType);
     }
+
     return Promise.resolve(`${blobUrlOf(key)}?${params.toString()}`);
   }
 );
+
 const getUserDelegationKeyMock = mock((_startsOn: Date, expiresOn: Date) =>
   Promise.resolve({ signedExpiresOn: expiresOn, value: "delegation-key" })
 );
@@ -197,9 +213,11 @@ const defaultListPage = (opts?: ListOptsFixture) =>
 
 const listBlobsFlatMock = mock((opts?: ListOptsFixture) => {
   listBlobsFlatMock.lastOpts = opts;
+
   return {
     byPage(byPageOpts?: { continuationToken?: string; maxPageSize?: number }) {
       listBlobsFlatMock.lastByPageOpts = byPageOpts;
+
       return {
         next: () =>
           Promise.resolve({ done: false, value: defaultListPage(opts) }),
@@ -215,12 +233,14 @@ const listBlobsByHierarchyMock = mock(
   (delimiter: string, opts?: ListOptsFixture) => {
     listBlobsByHierarchyMock.lastDelimiter = delimiter;
     listBlobsByHierarchyMock.lastOpts = opts;
+
     return {
       byPage(byPageOpts?: {
         continuationToken?: string;
         maxPageSize?: number;
       }) {
         listBlobsByHierarchyMock.lastByPageOpts = byPageOpts;
+
         return {
           next: () =>
             Promise.resolve({
@@ -265,12 +285,15 @@ class BlobBatchStub {
 
   deleteBlob(blobClient: { url: string }) {
     this.blobClients.push(blobClient);
+
     return Promise.resolve();
   }
 }
+
 const submitBatchMock = mock(
   (batch: BlobBatchStub, _options?: { abortSignal?: AbortSignal }) => {
     const { blobClients } = batch;
+
     if (blobClients.some((c) => c.url.includes("batchboom"))) {
       return Promise.reject(
         Object.assign(new Error("batch rejected"), {
@@ -279,15 +302,19 @@ const submitBatchMock = mock(
         })
       );
     }
+
     const subResponses = blobClients.map((c) => {
       if (c.url.includes("missing")) {
         return { errorCode: "BlobNotFound", status: 404 };
       }
+
       if (c.url.includes("denied")) {
         return { errorCode: "AuthorizationFailure", status: 403 };
       }
+
       return { status: 202 };
     });
+
     return Promise.resolve({
       subResponses,
       subResponsesFailedCount: subResponses.filter((s) => s.status >= 300)
@@ -297,6 +324,7 @@ const submitBatchMock = mock(
     });
   }
 );
+
 const getBlobBatchClientMock = mock(() => ({ submitBatch: submitBatchMock }));
 
 const sharedKeyInstances: { accountName: string; accountKey: string }[] = [];
@@ -312,6 +340,7 @@ class BlobServiceClientStub {
 
   static fromConnectionString(cs: string): BlobServiceClientStub {
     BlobServiceClientStub.lastInit = { arg: cs, kind: "fromConnectionString" };
+
     return new BlobServiceClientStub(
       `https://${ACCOUNT}.blob.core.windows.net`
     );
@@ -368,17 +397,21 @@ const generateBlobSASQueryParametersMock = mock(
     _credential: unknown
   ) => {
     const perms = opts.permissions.toString();
+
     const params = new URLSearchParams({
       se: opts.expiresOn.toISOString(),
       sig: "stub",
       sp: perms,
     });
+
     if (opts.contentDisposition) {
       params.set("rscd", opts.contentDisposition);
     }
+
     if (opts.contentType) {
       params.set("rsct", opts.contentType);
     }
+
     return {
       toString: () => params.toString(),
     };
@@ -416,11 +449,14 @@ const withAzureEnv = <T>(
   fn: () => T
 ): T => {
   const saved = AZURE_ENV_KEYS.map((key) => [key, process.env[key]] as const);
+
   for (const key of AZURE_ENV_KEYS) {
     // oxlint-disable-next-line no-dynamic-delete
     delete process.env[key];
   }
+
   Object.assign(process.env, vars);
+
   try {
     return fn();
   } finally {
@@ -497,6 +533,7 @@ beforeEach(() => {
       _opts: unknown
     ) => {
       await drainStream(stream);
+
       return uploadStreamResponse();
     }
   );
@@ -529,6 +566,30 @@ beforeEach(() => {
   listBlobsFlatMock.lastByPageOpts = undefined;
 });
 
+const makeFiles = () =>
+  new Files({
+    adapter: azure({
+      accountKey: "secret",
+      accountName: ACCOUNT,
+      container: CONTAINER,
+    }),
+  });
+
+const propsWith = (extra: Record<string, unknown>) =>
+  Promise.resolve({ ...baseProps(), ...extra } as DownloadResult);
+
+const sharedKeyAdapter = () =>
+  azure({ accountKey: "k", accountName: ACCOUNT, container: CONTAINER });
+
+const batchFiles = () =>
+  new Files({
+    adapter: azure({
+      accountKey: "k",
+      accountName: ACCOUNT,
+      container: CONTAINER,
+    }),
+  });
+
 describe("azure adapter", () => {
   describe("construction", () => {
     test("missing container throws", () => {
@@ -549,11 +610,13 @@ describe("azure adapter", () => {
     test("the missing-credentials message lists every accepted option and env var", () => {
       withAzureEnv({}, () => {
         let message = "";
+
         try {
           azure({ container: CONTAINER });
         } catch (error) {
           ({ message } = error as Error);
         }
+
         for (const hint of [
           "`connectionString`",
           "`accountKey`",
@@ -590,6 +653,7 @@ describe("azure adapter", () => {
             container: CONTAINER,
             sasToken: "?sig=explicit",
           });
+
           expect(BlobServiceClientStub.lastInit?.arg).toBe(
             `https://${ACCOUNT}.blob.core.windows.net?sig=explicit`
           );
@@ -673,6 +737,7 @@ describe("azure adapter", () => {
               accountName: ACCOUNT,
               container: CONTAINER,
             });
+
             // Built for the named account (anonymously: no secret of its own
             // in the environment), never from acctb's connection string.
             expect(BlobServiceClientStub.lastInit).toEqual({
@@ -785,6 +850,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
           endpoint: ENDPOINT,
         });
+
         expect(BlobServiceClientStub.lastInit?.arg).toBe(
           `${ENDPOINT}?sig=cs-sas`
         );
@@ -816,6 +882,7 @@ describe("azure adapter", () => {
         connectionString: CONNECTION_STRING,
         container: CONTAINER,
       });
+
       expect(adapter.bucket).toBe(CONTAINER);
       expect(adapter.name).toBe("azure");
       expect(BlobServiceClientStub.lastInit?.kind).toBe("fromConnectionString");
@@ -874,11 +941,13 @@ describe("azure adapter", () => {
           })
         ),
       };
+
       const adapter = azure({
         accountName: ACCOUNT,
         container: CONTAINER,
         credential,
       });
+
       expect(adapter.name).toBe("azure");
       expect(BlobServiceClientStub.lastInit?.kind).toBe("ctor");
       expect(BlobServiceClientStub.lastInit?.arg).toBe(
@@ -895,10 +964,13 @@ describe("azure adapter", () => {
         const { onProgress } = opts as {
           onProgress?: (e: { loadedBytes: number }) => void;
         };
+
         onProgress?.({ loadedBytes: 3 });
         onProgress?.({ loadedBytes: 5 });
+
         return Promise.resolve(uploadDataResponse());
       });
+
       const files = new Files({
         adapter: azure({
           accountKey: "secret",
@@ -906,6 +978,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const events: { loaded: number; total?: number }[] = [];
       await files.upload("a.txt", "hello", {
         onProgress: (p) => events.push(p),
@@ -924,11 +997,13 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const result = await files.upload("a.txt", "hello", {
         cacheControl: "public, max-age=60",
         contentType: "text/plain",
         metadata: { author: "me" },
       });
+
       expect(result.key).toBe("a.txt");
       expect(result.size).toBe(5);
       expect(result.contentType).toBe("text/plain");
@@ -937,15 +1012,19 @@ describe("azure adapter", () => {
 
       expect(uploadDataMock).toHaveBeenCalledTimes(1);
       const [uploadCall] = uploadDataMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected uploadData to have been called");
       }
+
       const [data, opts] = uploadCall;
       expect(Buffer.isBuffer(data)).toBe(true);
+
       const o = opts as {
         blobHTTPHeaders: { blobContentType: string; blobCacheControl?: string };
         metadata?: Record<string, string>;
       };
+
       expect(o.blobHTTPHeaders.blobContentType).toBe("text/plain");
       expect(o.blobHTTPHeaders.blobCacheControl).toBe("public, max-age=60");
       expect(o.metadata).toEqual({ author: "me" });
@@ -957,13 +1036,16 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       await adapter.upload("a.bin", new Uint8Array([1, 2, 3, 4]), {
         multipart: { concurrency: 6, partSize: 8 * 1024 * 1024 },
       });
       const [uploadCall] = uploadDataMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected uploadData to have been called");
       }
+
       const [, opts] = uploadCall;
       const o = opts as { blockSize?: number; concurrency?: number };
       expect(o.blockSize).toBe(8 * 1024 * 1024);
@@ -976,19 +1058,23 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
           c.enqueue(new TextEncoder().encode("hello"));
           c.close();
         },
       });
+
       await adapter.upload("s.bin", stream, {
         multipart: { concurrency: 6, partSize: 8 * 1024 * 1024 },
       });
       const [streamCall] = uploadStreamMock.mock.calls;
+
       if (!streamCall) {
         throw new Error("expected uploadStream to have been called");
       }
+
       const [, bufferSize, maxConcurrency] = streamCall;
       expect(bufferSize).toBe(8 * 1024 * 1024);
       expect(maxConcurrency).toBe(6);
@@ -1000,11 +1086,14 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       await adapter.upload("a.bin", new Uint8Array([1, 2, 3, 4]));
       const [uploadCall] = uploadDataMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected uploadData to have been called");
       }
+
       const [data] = uploadCall;
       expect(Buffer.isBuffer(data)).toBe(true);
       expect((data as Buffer).byteLength).toBe(4);
@@ -1016,14 +1105,17 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       const ab = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer;
       const result = await adapter.upload("a.bin", ab);
       expect(result.size).toBe(8);
       expect(result.contentType).toBe("application/octet-stream");
       const [uploadCall] = uploadDataMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected uploadData to have been called");
       }
+
       const [data] = uploadCall;
       expect((data as Buffer).byteLength).toBe(8);
     });
@@ -1034,15 +1126,18 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       // 16-byte buffer with a 10-byte view starting at offset 4. Adapter
       // must respect the view's bounds, not over-read into adjacent bytes.
       const view = new DataView(new ArrayBuffer(16), 4, 10);
       const result = await adapter.upload("v.bin", view);
       expect(result.size).toBe(10);
       const [uploadCall] = uploadDataMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected uploadData to have been called");
       }
+
       const [data] = uploadCall;
       expect((data as Buffer).byteLength).toBe(10);
     });
@@ -1053,9 +1148,11 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       const blob = new Blob([new Uint8Array([0xff, 0xd8, 0xff])], {
         type: "image/jpeg",
       });
+
       const result = await adapter.upload("photo.jpg", blob);
       expect(result.size).toBe(3);
       expect(result.contentType).toBe("image/jpeg");
@@ -1067,10 +1164,13 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       const blob = new Blob(["hello"], { type: "text/plain" });
+
       const result = await adapter.upload("a.bin", blob, {
         contentType: "application/octet-stream",
       });
+
       expect(result.contentType).toBe("application/octet-stream");
     });
 
@@ -1080,12 +1180,14 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
           c.enqueue(new TextEncoder().encode("hello"));
           c.close();
         },
       });
+
       const result = await adapter.upload("s.txt", stream);
       expect(uploadStreamMock).toHaveBeenCalledTimes(1);
       expect(uploadDataMock).not.toHaveBeenCalled();
@@ -1100,27 +1202,33 @@ describe("azure adapter", () => {
           (
             opts as { onProgress?: (e: { loadedBytes: number }) => void }
           ).onProgress?.({ loadedBytes: 5 });
+
           return uploadStreamResponse();
         }
       );
       getPropertiesMock.mockImplementationOnce(() =>
         Promise.reject(Object.assign(new Error("gone"), { statusCode: 404 }))
       );
+
       const adapter = azure({
         accountKey: "k",
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
           c.enqueue(new TextEncoder().encode("hello"));
           c.close();
         },
       });
+
       const events: { loaded: number; total?: number }[] = [];
+
       const result = await adapter.upload("s.txt", stream, {
         onProgress: (p) => events.push(p),
       });
+
       expect(events).toEqual([{ loaded: 5 }]);
       expect(result.size).toBe(0);
     });
@@ -1135,6 +1243,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const got = await files.download("a.txt");
       expect(await got.text()).toBe("hello");
       expect(got.size).toBe(5);
@@ -1155,20 +1264,25 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const got = await files.download("a.txt", { as: "stream" });
       expect(downloadToBufferMock).not.toHaveBeenCalled();
       const reader = got.stream().getReader();
       let total = 0;
+
       while (true) {
         // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
         const { value, done } = await reader.read();
+
         if (done) {
           break;
         }
+
         if (value) {
           total += value.byteLength;
         }
       }
+
       expect(total).toBe(5);
     });
 
@@ -1177,6 +1291,7 @@ describe("azure adapter", () => {
         (offset?: number, count?: number) => {
           const full = Buffer.from("hello");
           const start = offset ?? 0;
+
           return Promise.resolve(
             full.subarray(
               start,
@@ -1185,6 +1300,7 @@ describe("azure adapter", () => {
           );
         }
       );
+
       const files = new Files({
         adapter: azure({
           accountKey: "k",
@@ -1192,14 +1308,18 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const got = await files.download("a.txt", {
         range: { end: 3, start: 1 },
       });
+
       expect(await got.text()).toBe("ell");
       expect(got.size).toBe(3);
+
       const call = downloadToBufferMock.mock.calls[0] as
         | [number?, number?, ...unknown[]]
         | undefined;
+
       expect(call?.[0]).toBe(1);
       expect(call?.[1]).toBe(3);
     });
@@ -1212,10 +1332,13 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       await files.download("a.txt", { as: "stream", range: { start: 2 } });
+
       const call = downloadMock.mock.calls[0] as
         | [number?, number?, ...unknown[]]
         | undefined;
+
       expect(call?.[0]).toBe(2);
       expect(call?.[1]).toBeUndefined();
     });
@@ -1228,6 +1351,7 @@ describe("azure adapter", () => {
       downloadMock.mockImplementationOnce(() =>
         Promise.resolve({ ...baseProps(), readableStreamBody: undefined })
       );
+
       const files = new Files({
         adapter: azure({
           accountKey: "k",
@@ -1235,6 +1359,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const got = await files.download("a.txt", { as: "stream" });
       const reader = got.stream().getReader();
       const { done, value } = await reader.read();
@@ -1252,11 +1377,13 @@ describe("azure adapter", () => {
           lastModified: new Date(STABLE_LAST_MODIFIED),
         })
       );
+
       const got = await azure({
         accountKey: "k",
         accountName: ACCOUNT,
         container: CONTAINER,
       }).download("a.txt");
+
       expect(await got.text()).toBe("hello");
       expect(got.etag).toBeUndefined();
       expect(got.metadata).toBeUndefined();
@@ -1268,6 +1395,7 @@ describe("azure adapter", () => {
           const full = Buffer.from("hello");
           const start = offset ?? 0;
           const end = count === undefined ? full.length : start + count;
+
           // The real SDK allocates `count` bytes and throws when the blob
           // runs out first.
           if (end > full.length) {
@@ -1275,9 +1403,11 @@ describe("azure adapter", () => {
               new RangeError("Stream drains before getting enough data")
             );
           }
+
           return Promise.resolve(full.subarray(start, end));
         }
       );
+
       const files = new Files({
         adapter: azure({
           accountKey: "k",
@@ -1285,14 +1415,18 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const got = await files.download("a.txt", {
         range: { end: 99, start: 2 },
       });
+
       expect(await got.text()).toBe("llo");
       expect(got.size).toBe(3);
+
       const call = downloadToBufferMock.mock.calls[0] as
         | [number?, number?, ...unknown[]]
         | undefined;
+
       expect(call?.[1]).toBe(3);
     });
 
@@ -1302,10 +1436,13 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       await adapter.download("a.txt", { range: { end: 19, start: 10 } });
+
       const call = downloadToBufferMock.mock.calls[0] as
         | [number?, number?, ...unknown[]]
         | undefined;
+
       expect(call?.[0]).toBe(10);
       expect(call?.[1]).toBe(10);
     });
@@ -1320,6 +1457,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const info = await files.head("a.txt");
       expect(info.size).toBe(5);
       expect(info.contentType).toBe("text/plain");
@@ -1338,11 +1476,13 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       await expect(files.exists("a.txt")).resolves.toBe(true);
     });
 
     test("returns false when the blob is missing", async () => {
       existsMock.mockImplementationOnce(() => Promise.resolve(false));
+
       const files = new Files({
         adapter: azure({
           accountKey: "k",
@@ -1350,6 +1490,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       await expect(files.exists("missing.txt")).resolves.toBe(false);
     });
 
@@ -1357,6 +1498,7 @@ describe("azure adapter", () => {
       existsMock.mockImplementationOnce(() =>
         Promise.reject(Object.assign(new Error("denied"), { statusCode: 403 }))
       );
+
       const files = new Files({
         adapter: azure({
           accountKey: "k",
@@ -1364,6 +1506,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       await expect(files.exists("a.txt")).rejects.toMatchObject({
         code: "Unauthorized",
       });
@@ -1377,6 +1520,7 @@ describe("azure adapter", () => {
           Object.assign(new Error("BlobNotFound"), { statusCode: 404 })
         )
       );
+
       const files = new Files({
         adapter: azure({
           accountKey: "k",
@@ -1384,6 +1528,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       await expect(files.exists("missing.txt")).resolves.toBe(false);
     });
   });
@@ -1397,6 +1542,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       await files.delete("a.txt");
       expect(deleteIfExistsMock).toHaveBeenCalledTimes(1);
     });
@@ -1405,6 +1551,7 @@ describe("azure adapter", () => {
       deleteIfExistsMock.mockImplementationOnce(() =>
         Promise.resolve({ succeeded: false })
       );
+
       const files = new Files({
         adapter: azure({
           accountKey: "k",
@@ -1412,20 +1559,12 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       await expect(files.delete("nope.txt")).resolves.toBeUndefined();
     });
   });
 
   describe("deleteMany", () => {
-    const batchFiles = () =>
-      new Files({
-        adapter: azure({
-          accountKey: "k",
-          accountName: ACCOUNT,
-          container: CONTAINER,
-        }),
-      });
-
     test("uses the Blob Batch API; 2xx and 404 both count as deleted", async () => {
       const files = batchFiles();
       const result = await files.delete(["a.txt", "missing.txt", "b.txt"]);
@@ -1475,9 +1614,11 @@ describe("azure adapter", () => {
 
     test("a bulk delete with stopOnError runs per key through deleteIfExists", async () => {
       const files = batchFiles();
+
       const result = await files.delete(["a.txt", "b.txt"], {
         stopOnError: true,
       });
+
       expect(submitBatchMock).not.toHaveBeenCalled();
       expect(deleteIfExistsMock).toHaveBeenCalledTimes(2);
       expect(result.results).toEqual(["a.txt", "b.txt"]);
@@ -1489,12 +1630,15 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       deleteIfExistsMock.mockImplementationOnce(() =>
         Promise.reject(Object.assign(new Error("denied"), { statusCode: 403 }))
       );
+
       const result = await adapter.deleteMany?.(["a.txt", "b.txt"], {
         stopOnError: true,
       });
+
       expect(submitBatchMock).not.toHaveBeenCalled();
       expect(deleteIfExistsMock).toHaveBeenCalledTimes(1);
       expect(result?.results).toEqual([]);
@@ -1519,11 +1663,13 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       const controller = new AbortController();
       const keys = Array.from({ length: 300 }, (_, i) => `k${i}.txt`);
       submitBatchMock.mockImplementationOnce(({ blobClients }) => {
         // The core's slice timeout fires while the first batch is in flight.
         controller.abort(new Error("timed out"));
+
         return Promise.resolve({
           subResponses: blobClients.map(() => ({ status: 202 })),
           subResponsesFailedCount: 0,
@@ -1545,17 +1691,12 @@ describe("azure adapter", () => {
   });
 
   describe("copy", () => {
-    const sharedKeyAdapter = () =>
-      azure({ accountKey: "k", accountName: ACCOUNT, container: CONTAINER });
-    const props = (extra: Record<string, unknown>) =>
-      Promise.resolve({ ...baseProps(), ...extra } as DownloadResult);
-
     test("a source over the 256 MiB sync-copy cap falls back to the asynchronous copy", async () => {
       syncCopyFromURLMock.mockImplementationOnce(() =>
         Promise.reject(oversizedSyncCopy())
       );
       getPropertiesMock.mockImplementationOnce(() =>
-        props({ contentLength: 300 * 1024 * 1024 })
+        propsWith({ contentLength: 300 * 1024 * 1024 })
       );
       const { signal } = new AbortController();
       await sharedKeyAdapter().copy("big.bin", "copy.bin", { signal });
@@ -1575,9 +1716,9 @@ describe("azure adapter", () => {
         Promise.resolve({ isDone: () => false })
       );
       getPropertiesMock
-        .mockImplementationOnce(() => props({ contentLength: 2 ** 30 }))
-        .mockImplementationOnce(() => props({ copyStatus: "pending" }))
-        .mockImplementationOnce(() => props({ copyStatus: "success" }));
+        .mockImplementationOnce(() => propsWith({ contentLength: 2 ** 30 }))
+        .mockImplementationOnce(() => propsWith({ copyStatus: "pending" }))
+        .mockImplementationOnce(() => propsWith({ copyStatus: "success" }));
       await sharedKeyAdapter().copy("big.bin", "copy.bin");
       // One size probe on the source, then two status polls.
       expect(getPropertiesMock).toHaveBeenCalledTimes(3);
@@ -1591,9 +1732,9 @@ describe("azure adapter", () => {
         Promise.resolve({ isDone: () => false })
       );
       getPropertiesMock
-        .mockImplementationOnce(() => props({ contentLength: 2 ** 30 }))
+        .mockImplementationOnce(() => propsWith({ contentLength: 2 ** 30 }))
         .mockImplementationOnce(() =>
-          props({ copyStatus: "failed", copyStatusDescription: "500 boom" })
+          propsWith({ copyStatus: "failed", copyStatusDescription: "500 boom" })
         );
       await expect(
         sharedKeyAdapter().copy("big.bin", "copy.bin")
@@ -1611,8 +1752,8 @@ describe("azure adapter", () => {
         Promise.resolve({ isDone: () => false })
       );
       getPropertiesMock
-        .mockImplementationOnce(() => props({ contentLength: 2 ** 30 }))
-        .mockImplementationOnce(() => props({ copyStatus: "aborted" }));
+        .mockImplementationOnce(() => propsWith({ contentLength: 2 ** 30 }))
+        .mockImplementationOnce(() => propsWith({ copyStatus: "aborted" }));
       await expect(
         sharedKeyAdapter().copy("big.bin", "copy.bin")
       ).rejects.toMatchObject({
@@ -1629,12 +1770,14 @@ describe("azure adapter", () => {
         Promise.resolve({ isDone: () => false })
       );
       getPropertiesMock.mockImplementationOnce(() =>
-        props({ contentLength: 2 ** 30 })
+        propsWith({ contentLength: 2 ** 30 })
       );
       const controller = new AbortController();
+
       const pending = sharedKeyAdapter().copy("big.bin", "copy.bin", {
         signal: controller.signal,
       });
+
       controller.abort(new Error("stop"));
       await expect(pending).rejects.toMatchObject({
         aborted: true,
@@ -1649,7 +1792,7 @@ describe("azure adapter", () => {
         Promise.reject(oversizedSyncCopy())
       );
       getPropertiesMock.mockImplementationOnce(() =>
-        props({ contentLength: 1024 })
+        propsWith({ contentLength: 1024 })
       );
       await expect(
         sharedKeyAdapter().copy("a.txt", "b.txt")
@@ -1681,12 +1824,15 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       await files.copy("a.txt", "b.txt");
       expect(syncCopyFromURLMock).toHaveBeenCalledTimes(1);
       const [copyCall] = syncCopyFromURLMock.mock.calls;
+
       if (!copyCall) {
         throw new Error("expected syncCopyFromURL to have been called");
       }
+
       const [source] = copyCall;
       expect(source).toContain(`${BLOB_BASE}/a.txt?`);
       expect(source).toContain("sig=");
@@ -1706,11 +1852,14 @@ describe("azure adapter", () => {
           ),
         },
       });
+
       await adapter.copy("a.txt", "b.txt");
       const [copyCall] = syncCopyFromURLMock.mock.calls;
+
       if (!copyCall) {
         throw new Error("expected syncCopyFromURL to have been called");
       }
+
       const [source] = copyCall;
       expect(source).toContain(`${BLOB_BASE}/a.txt?`);
       expect(source).toContain("sig=delegated");
@@ -1721,17 +1870,21 @@ describe("azure adapter", () => {
 
     test("TokenCredential mode without user delegation SAS authorizes the source with a bearer token", async () => {
       const credential = fakeCredential("entra-token");
+
       const adapter = azure({
         accountName: ACCOUNT,
         container: CONTAINER,
         credential,
         useUserDelegationSas: false,
       });
+
       await adapter.copy("a.txt", "b.txt");
+
       const [copyCall] = syncCopyFromURLMock.mock.calls as unknown as [
         string,
         { sourceAuthorization?: { scheme: string; value: string } },
       ][];
+
       expect(copyCall?.[0]).toBe(`${BLOB_BASE}/a.txt`);
       expect(copyCall?.[1].sourceAuthorization).toEqual({
         scheme: "Bearer",
@@ -1750,9 +1903,11 @@ describe("azure adapter", () => {
         credential: fakeCredential(null),
         useUserDelegationSas: false,
       });
+
       const rejection = await adapter
         .copy("a.txt", "b.txt")
         .catch((error) => error);
+
       expect(rejection).toBeInstanceOf(FilesError);
       expect((rejection as FilesError).code).toBe("Unauthorized");
       expect(syncCopyFromURLMock).not.toHaveBeenCalled();
@@ -1762,9 +1917,11 @@ describe("azure adapter", () => {
       const adapter = azure({ accountName: ACCOUNT, container: CONTAINER });
       await adapter.copy("a.txt", "b.txt");
       const [copyCall] = syncCopyFromURLMock.mock.calls;
+
       if (!copyCall) {
         throw new Error("expected syncCopyFromURL to have been called");
       }
+
       const [source] = copyCall;
       expect(source).toBe(`${BLOB_BASE}/a.txt`);
       expect(generateBlobSASQueryParametersMock).not.toHaveBeenCalled();
@@ -1776,11 +1933,14 @@ describe("azure adapter", () => {
         container: CONTAINER,
         sasToken: "?sig=existing-sas",
       });
+
       await adapter.copy("a.txt", "b.txt");
       const [copyCall] = syncCopyFromURLMock.mock.calls;
+
       if (!copyCall) {
         throw new Error("expected syncCopyFromURL to have been called");
       }
+
       const [source] = copyCall;
       // Exactly one query string — the SDK already appended the SAS from the
       // service URL, so appending it again would yield `?sig=…?sig=…`.
@@ -1798,15 +1958,18 @@ describe("azure adapter", () => {
         container: CONTAINER,
         sasToken: "?sig=existing-sas",
       });
+
       getBlobClientMock.mockImplementationOnce((key: string) => ({
         ...makeBlobClient(key),
         url: `${BLOB_BASE}/${key}`,
       }));
       await adapter.copy("a.txt", "b.txt");
       const [copyCall] = syncCopyFromURLMock.mock.calls;
+
       if (!copyCall) {
         throw new Error("expected syncCopyFromURL to have been called");
       }
+
       const [source] = copyCall;
       expect(source).toBe(`${BLOB_BASE}/a.txt?sig=existing-sas`);
     });
@@ -1821,11 +1984,13 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const out = await files.list({
         cursor: "tok-1",
         limit: 10,
         prefix: "a/",
       });
+
       expect(out.items.map((i) => i.key)).toEqual(["a/1.txt", "a/2.txt"]);
       expect(listBlobsFlatMock.lastOpts?.prefix).toBe("a/");
       expect(listBlobsFlatMock.lastByPageOpts?.continuationToken).toBe("tok-1");
@@ -1846,6 +2011,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const out = await files.list({ delimiter: "/", prefix: "a/" });
       expect(out.items.map((i) => i.key)).toEqual(["a/1.txt"]);
       expect(out.prefixes).toEqual(["a/b/", "a/c/"]);
@@ -1861,6 +2027,7 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       await adapter.list({ cursor: "tok", delimiter: "/", limit: 2 });
       expect(listBlobsByHierarchyMock.lastByPageOpts).toEqual({
         continuationToken: "tok",
@@ -1881,6 +2048,7 @@ describe("azure adapter", () => {
             }),
         }),
       }));
+
       const files = new Files({
         adapter: azure({
           accountKey: "k",
@@ -1888,6 +2056,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const out = await files.list();
       expect(out.cursor).toBe("next-tok");
     });
@@ -1900,6 +2069,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       const out = await files.list();
       expect(out.cursor).toBeUndefined();
     });
@@ -1915,6 +2085,7 @@ describe("azure adapter", () => {
           publicBaseUrl: "https://cdn.example.com",
         }),
       });
+
       expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
       expect(generateBlobSASQueryParametersMock).not.toHaveBeenCalled();
     });
@@ -1928,17 +2099,20 @@ describe("azure adapter", () => {
           publicBaseUrl: "https://cdn.example.com",
         }),
       });
+
       expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
       expect(generateBlobSASQueryParametersMock).not.toHaveBeenCalled();
       const before = Date.now();
       const url = await files.url("a.txt", { expiresIn: 60 });
       expect(url).toContain(`${BLOB_BASE}/a.txt?`);
       const [signCall] = generateBlobSASQueryParametersMock.mock.calls;
+
       if (!signCall) {
         throw new Error(
           "expected generateBlobSASQueryParameters to have been called"
         );
       }
+
       const [opts] = signCall;
       expect(opts.expiresOn.getTime()).toBeLessThanOrEqual(
         before + 60_000 + 5000
@@ -1953,10 +2127,13 @@ describe("azure adapter", () => {
           publicBaseUrl: "https://cdn.example.com",
         }),
       });
+
       expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
+
       const err = await files
         .url("a.txt", { expiresIn: 60 })
         .catch((error: unknown) => error);
+
       expect(err).toBeInstanceOf(FilesError);
       expect((err as FilesError).code).toBe("Unsupported");
     });
@@ -1968,6 +2145,7 @@ describe("azure adapter", () => {
         container: CONTAINER,
         publicBaseUrl: "https://cdn.example.com/",
       });
+
       expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     });
 
@@ -1977,14 +2155,17 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       const url = await adapter.url("a.txt");
       expect(url).toContain(`${BLOB_BASE}/a.txt?`);
       const [signCall] = generateBlobSASQueryParametersMock.mock.calls;
+
       if (!signCall) {
         throw new Error(
           "expected generateBlobSASQueryParameters to have been called"
         );
       }
+
       const [opts] = signCall;
       expect(opts.permissions.toString()).toBe("r");
       expect(opts.expiresOn.getTime()).toBeGreaterThan(Date.now());
@@ -1996,14 +2177,17 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       const before = Date.now();
       await adapter.url("a.txt", { expiresIn: 60 });
       const [signCall] = generateBlobSASQueryParametersMock.mock.calls;
+
       if (!signCall) {
         throw new Error(
           "expected generateBlobSASQueryParameters to have been called"
         );
       }
+
       const [opts] = signCall;
       expect(opts.expiresOn.getTime()).toBeGreaterThanOrEqual(
         before + 60_000 - 1000
@@ -2020,16 +2204,20 @@ describe("azure adapter", () => {
         container: CONTAINER,
         publicBaseUrl: "https://cdn.example.com",
       });
+
       const url = await adapter.url("a.txt", {
         responseContentDisposition: "attachment",
       });
+
       expect(url).toContain(`${BLOB_BASE}/a.txt?`);
       const [signCall] = generateBlobSASQueryParametersMock.mock.calls;
+
       if (!signCall) {
         throw new Error(
           "expected generateBlobSASQueryParameters to have been called"
         );
       }
+
       const [opts] = signCall;
       expect(opts.contentDisposition).toBe("attachment");
     });
@@ -2041,10 +2229,12 @@ describe("azure adapter", () => {
         container: CONTAINER,
         publicBaseUrl: "https://cdn.example.com",
       });
+
       const url = await adapter.url("a.pdf", {
         responseContentDisposition: "inline",
         responseContentType: "application/pdf",
       });
+
       expect(url).toContain(`${BLOB_BASE}/a.pdf?`);
       expect(new URL(url).searchParams.get("rsct")).toBe("application/pdf");
       expect(new URL(url).searchParams.get("rscd")).toBe("inline");
@@ -2065,9 +2255,11 @@ describe("azure adapter", () => {
           ),
         },
       });
+
       const url = await adapter.url("a.pdf", {
         responseContentType: "application/pdf",
       });
+
       expect(new URL(url).searchParams.get("rsct")).toBe("application/pdf");
       expect(new URL(url).searchParams.has("rscd")).toBe(false);
     });
@@ -2078,6 +2270,7 @@ describe("azure adapter", () => {
         container: CONTAINER,
         sasToken: "?sig=abc",
       });
+
       try {
         await adapter.url("a.txt");
         throw new Error("should have thrown");
@@ -2100,20 +2293,24 @@ describe("azure adapter", () => {
           ),
         },
       });
+
       const url = await adapter.url("a.txt", {
         responseContentDisposition: "attachment",
       });
+
       expect(url).toContain(`${BLOB_BASE}/a.txt?`);
       expect(url).toContain("sig=delegated");
       expect(url).toContain("sp=r");
       expect(url).toContain("rscd=attachment");
       expect(getUserDelegationKeyMock).toHaveBeenCalledTimes(1);
       const [signCall] = generateUserDelegationSasUrlMock.mock.calls;
+
       if (!signCall) {
         throw new Error(
           "expected generateUserDelegationSasUrl to have been called"
         );
       }
+
       const [, opts] = signCall;
       expect(opts.permissions.toString()).toBe("r");
       expect(generateBlobSASQueryParametersMock).not.toHaveBeenCalled();
@@ -2132,6 +2329,7 @@ describe("azure adapter", () => {
           ),
         },
       });
+
       await adapter.url("a.txt", { expiresIn: 60 });
       await adapter.url("b.txt", { expiresIn: 60 });
       expect(getUserDelegationKeyMock).toHaveBeenCalledTimes(1);
@@ -2151,6 +2349,7 @@ describe("azure adapter", () => {
           ),
         },
       });
+
       // Default expiry (no expiresIn) — the key's reuse window must extend
       // beyond the SAS expiry, otherwise every call refetches the key.
       await adapter.url("a.txt");
@@ -2173,6 +2372,7 @@ describe("azure adapter", () => {
         },
         useUserDelegationSas: false,
       });
+
       try {
         await adapter.url("a.txt");
         throw new Error("should have thrown");
@@ -2191,11 +2391,13 @@ describe("azure adapter", () => {
           })
         )
       );
+
       const adapter = azure({
         accountName: ACCOUNT,
         container: CONTAINER,
         credential: fakeCredential(),
       });
+
       const rejection = await adapter.url("a.txt").catch((error) => error);
       expect(rejection).toBeInstanceOf(FilesError);
       expect((rejection as FilesError).code).toBe("Unauthorized");
@@ -2207,9 +2409,11 @@ describe("azure adapter", () => {
         container: CONTAINER,
         credential: fakeCredential(),
       });
+
       const rejection = await adapter
         .url("a.txt", { expiresIn: SEVEN_DAYS_S + 1 })
         .catch((error) => error);
+
       expect(rejection).toBeInstanceOf(FilesError);
       expect((rejection as FilesError).message).toMatch(/7-day/u);
       expect((rejection as FilesError).code).toBe("Invalid");
@@ -2225,13 +2429,16 @@ describe("azure adapter", () => {
         container: CONTAINER,
         credential: fakeCredential(),
       });
+
       const before = Date.now();
       await adapter.url("a.txt", { expiresIn: SEVEN_DAYS_S });
       const [keyCall] = getUserDelegationKeyMock.mock.calls;
       const [signCall] = generateUserDelegationSasUrlMock.mock.calls;
+
       if (!(keyCall && signCall)) {
         throw new Error("expected a delegation key and a signed URL");
       }
+
       const [keyStartsOn, keyExpiresOn] = keyCall;
       const [, sasOpts] = signCall;
       // The key stays within Azure's 7-day limit…
@@ -2251,6 +2458,7 @@ describe("azure adapter", () => {
         container: CONTAINER,
         credential: fakeCredential(),
       });
+
       await adapter.url("a.txt", { expiresIn: 60 });
       await adapter.url("b.txt", { expiresIn: 2 * 24 * 60 * 60 });
       expect(getUserDelegationKeyMock).toHaveBeenCalledTimes(2);
@@ -2262,6 +2470,7 @@ describe("azure adapter", () => {
       const { capabilities } = new Files({
         adapter: azure({ accountName: ACCOUNT, container: CONTAINER }),
       });
+
       expect(capabilities).toMatchObject({
         cacheControl: true,
         delimiter: "any",
@@ -2283,8 +2492,10 @@ describe("azure adapter", () => {
           publicBaseUrl: "https://cdn.example.com",
         }),
       });
+
       expect(withBase.capabilities.publicUrl).toBe(true);
       expect(withBase.capabilities.signedUrl.supported).toBe(true);
+
       const anonymousWithBase = new Files({
         adapter: azure({
           accountName: ACCOUNT,
@@ -2292,6 +2503,7 @@ describe("azure adapter", () => {
           publicBaseUrl: "https://cdn.example.com",
         }),
       });
+
       expect(anonymousWithBase.capabilities.publicUrl).toBe(true);
       expect(anonymousWithBase.capabilities.signedUrl.supported).toBe(false);
     });
@@ -2304,6 +2516,7 @@ describe("azure adapter", () => {
           container: CONTAINER,
         }),
       });
+
       expect(capabilities.signedUrl).toEqual({
         contentType: true,
         disposition: true,
@@ -2325,6 +2538,7 @@ describe("azure adapter", () => {
           credential: fakeCredential(),
         }),
       });
+
       expect(capabilities.signedUrl).toEqual({
         contentType: true,
         disposition: true,
@@ -2346,13 +2560,16 @@ describe("azure adapter", () => {
         container: CONTAINER,
         sasToken: "?sig=abc",
       });
+
       const anonymous = azure({ accountName: ACCOUNT, container: CONTAINER });
+
       const tokenNoSas = azure({
         accountName: ACCOUNT,
         container: CONTAINER,
         credential: fakeCredential(),
         useUserDelegationSas: false,
       });
+
       for (const adapter of [sasOnly, anonymous, tokenNoSas]) {
         const { capabilities } = new Files({ adapter });
         expect(capabilities.signedUrl).toEqual({
@@ -2377,18 +2594,23 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       const out = await adapter.signedUploadUrl("a.txt", { expiresIn: 60 });
+
       if (out.method !== "PUT") {
         throw new Error("expected PUT");
       }
+
       expect(out.url).toContain(`${BLOB_BASE}/a.txt?`);
       expect(out.headers?.["x-ms-blob-type"]).toBe("BlockBlob");
       const [signCall] = generateBlobSASQueryParametersMock.mock.calls;
+
       if (!signCall) {
         throw new Error(
           "expected generateBlobSASQueryParameters to have been called"
         );
       }
+
       const [opts] = signCall;
       expect(opts.permissions.toString()).toBe("cw");
     });
@@ -2399,6 +2621,7 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       try {
         await adapter.signedUploadUrl("a.png", {
           contentType: "image/png",
@@ -2425,21 +2648,26 @@ describe("azure adapter", () => {
           ),
         },
       });
+
       const out = await adapter.signedUploadUrl("a.png", {
         expiresIn: 60,
       });
+
       if (out.method !== "PUT") {
         throw new Error("expected PUT");
       }
+
       expect(out.url).toContain(`${BLOB_BASE}/a.png?`);
       expect(out.url).toContain("sig=delegated");
       expect(out.headers?.["x-ms-blob-type"]).toBe("BlockBlob");
       const [signCall] = generateUserDelegationSasUrlMock.mock.calls;
+
       if (!signCall) {
         throw new Error(
           "expected generateUserDelegationSasUrl to have been called"
         );
       }
+
       const [, opts] = signCall;
       expect(opts.permissions.toString()).toBe("cw");
       expect(getUserDelegationKeyMock).toHaveBeenCalledTimes(1);
@@ -2452,6 +2680,7 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       try {
         await adapter.signedUploadUrl("a.txt", {
           expiresIn: 60,
@@ -2471,15 +2700,18 @@ describe("azure adapter", () => {
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       // A SAS can't enforce a minimum size, so a positive floor fails closed.
       await expect(
         adapter.signedUploadUrl("a.txt", { expiresIn: 60, minSize: 1 })
       ).rejects.toThrow(/minSize/u);
       expect(generateBlobSASQueryParametersMock).not.toHaveBeenCalled();
+
       const out = await adapter.signedUploadUrl("a.txt", {
         expiresIn: 60,
         minSize: 0,
       });
+
       expect(out.method).toBe("PUT");
     });
 
@@ -2489,6 +2721,7 @@ describe("azure adapter", () => {
         container: CONTAINER,
         sasToken: "?sig=abc",
       });
+
       try {
         await adapter.signedUploadUrl("a.txt", { expiresIn: 60 });
         throw new Error("should have thrown");
@@ -2507,6 +2740,7 @@ describe("azure adapter", () => {
           statusCode: 404,
         })
       );
+
       expect(err.code).toBe("NotFound");
       expect(err.message).toBe("not here");
     });
@@ -2515,6 +2749,7 @@ describe("azure adapter", () => {
       const err = mapAzureError(
         Object.assign(new Error("missing"), { statusCode: 404 })
       );
+
       expect(err.code).toBe("NotFound");
     });
 
@@ -2525,6 +2760,7 @@ describe("azure adapter", () => {
           statusCode: 403,
         })
       );
+
       expect(err.code).toBe("Unauthorized");
     });
 
@@ -2535,6 +2771,7 @@ describe("azure adapter", () => {
           statusCode: 403,
         })
       );
+
       expect(err.code).toBe("Unauthorized");
     });
 
@@ -2542,6 +2779,7 @@ describe("azure adapter", () => {
       const err = mapAzureError(
         Object.assign(new Error("unauth"), { statusCode: 401 })
       );
+
       expect(err.code).toBe("Unauthorized");
     });
 
@@ -2552,6 +2790,7 @@ describe("azure adapter", () => {
           statusCode: 409,
         })
       );
+
       expect(err.code).toBe("Conflict");
     });
 
@@ -2562,6 +2801,7 @@ describe("azure adapter", () => {
           statusCode: 412,
         })
       );
+
       expect(err.code).toBe("Conflict");
     });
 
@@ -2569,6 +2809,7 @@ describe("azure adapter", () => {
       const err = mapAzureError(
         Object.assign(new Error("oops"), { statusCode: 500 })
       );
+
       expect(err.code).toBe("Provider");
     });
 
@@ -2576,6 +2817,7 @@ describe("azure adapter", () => {
       const original = new FilesError("Conflict", "already there", {
         original: true,
       });
+
       const out = mapAzureError(original);
       expect(out).toBe(original);
       expect(out.code).toBe("Conflict");
@@ -2591,11 +2833,13 @@ describe("azure adapter", () => {
           })
         )
       );
+
       const adapter = azure({
         accountKey: "k",
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       try {
         await adapter.download("a.txt");
         throw new Error("should have thrown");
@@ -2614,11 +2858,13 @@ describe("azure adapter", () => {
           })
         )
       );
+
       const adapter = azure({
         accountKey: "k",
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       try {
         await adapter.upload("a.txt", "x");
         throw new Error("should have thrown");
@@ -2631,11 +2877,13 @@ describe("azure adapter", () => {
       getPropertiesMock.mockImplementationOnce(() =>
         Promise.reject(Object.assign(new Error("missing"), { statusCode: 404 }))
       );
+
       const adapter = azure({
         accountKey: "k",
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       try {
         await adapter.head("a.txt");
         throw new Error("should have thrown");
@@ -2648,11 +2896,13 @@ describe("azure adapter", () => {
       deleteIfExistsMock.mockImplementationOnce(() =>
         Promise.reject(Object.assign(new Error("denied"), { statusCode: 403 }))
       );
+
       const adapter = azure({
         accountKey: "k",
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       try {
         await adapter.delete("a.txt");
         throw new Error("should have thrown");
@@ -2665,11 +2915,13 @@ describe("azure adapter", () => {
       syncCopyFromURLMock.mockImplementationOnce(() =>
         Promise.reject(Object.assign(new Error("nope"), { statusCode: 404 }))
       );
+
       const adapter = azure({
         accountKey: "k",
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       try {
         await adapter.copy("a.txt", "b.txt");
         throw new Error("should have thrown");
@@ -2687,11 +2939,13 @@ describe("azure adapter", () => {
             ),
         }),
       }));
+
       const adapter = azure({
         accountKey: "k",
         accountName: ACCOUNT,
         container: CONTAINER,
       });
+
       try {
         await adapter.list();
         throw new Error("should have thrown");
@@ -2702,15 +2956,6 @@ describe("azure adapter", () => {
   });
 
   describe("signal forwarding", () => {
-    const makeFiles = () =>
-      new Files({
-        adapter: azure({
-          accountKey: "secret",
-          accountName: ACCOUNT,
-          container: CONTAINER,
-        }),
-      });
-
     test("upload forwards the signal to uploadData", async () => {
       const { signal } = new AbortController();
       await makeFiles().upload("a.txt", "hello", { signal });
@@ -2768,18 +3013,21 @@ describe("azure adapter", () => {
 const azureBlockId = (n: number): string =>
   Buffer.from(`fls-${String(n).padStart(8, "0")}`).toString("base64");
 
+const resumableAdapter = () =>
+  azure({ accountKey: "k", accountName: ACCOUNT, container: CONTAINER });
+
 describe("azure resumable uploads", () => {
   const blockId = azureBlockId;
-  const adapter = () =>
-    azure({ accountKey: "k", accountName: ACCOUNT, container: CONTAINER });
 
   test("fresh upload stages blocks and commits them in order", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     const control = new UploadControl();
+
     const result = await files.upload("big.bin", new Uint8Array(12), {
       control,
       multipart: { partSize: 4 },
     });
+
     expect(result.etag).toBe("etag-committed");
     expect(control.status).toBe("completed");
     expect(stageBlockMock).toHaveBeenCalledTimes(3);
@@ -2798,7 +3046,8 @@ describe("azure resumable uploads", () => {
         ],
       })
     );
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
+
     const token: ResumableUploadSession = {
       blob: "big.bin",
       blockSize: 4,
@@ -2806,10 +3055,12 @@ describe("azure resumable uploads", () => {
       contentType: "application/octet-stream",
       provider: "azure",
     };
+
     const result = await files.upload("big.bin", new Uint8Array(12), {
       control: UploadControl.from(token),
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     // Block 1 already staged → only blocks 2 and 3 staged on resume.
     expect(stageBlockMock).toHaveBeenCalledTimes(2);
@@ -2826,7 +3077,8 @@ describe("azure resumable uploads", () => {
         ],
       } as unknown as { uncommittedBlocks: { name: string; size: number }[] })
     );
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
+
     const token: ResumableUploadSession = {
       blob: "big.bin",
       blockSize: 4,
@@ -2834,6 +3086,7 @@ describe("azure resumable uploads", () => {
       contentType: "application/octet-stream",
       provider: "azure",
     };
+
     await files.upload("big.bin", new Uint8Array(12), {
       control: UploadControl.from(token),
       multipart: { partSize: 4 },
@@ -2856,7 +3109,8 @@ describe("azure resumable uploads", () => {
         ],
       })
     );
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
+
     const token: ResumableUploadSession = {
       blob: "big.bin",
       blockSize: 4,
@@ -2864,10 +3118,12 @@ describe("azure resumable uploads", () => {
       contentType: "application/octet-stream",
       provider: "azure",
     };
+
     const result = await files.upload("big.bin", new Uint8Array(10), {
       control: UploadControl.from(token),
       multipart: { partSize: 4 },
     });
+
     // Block 2 is new; block 3 is re-staged, since this body's last block is
     // 2 bytes, not the stale 4; blocks 4 and 5 are never committed.
     expect(stageBlockMock).toHaveBeenCalledTimes(2);
@@ -2888,7 +3144,8 @@ describe("azure resumable uploads", () => {
         })
       )
     );
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
+
     const token: ResumableUploadSession = {
       blob: "big.bin",
       blockSize: 4,
@@ -2896,10 +3153,12 @@ describe("azure resumable uploads", () => {
       contentType: "application/octet-stream",
       provider: "azure",
     };
+
     const result = await files.upload("big.bin", new Uint8Array(12), {
       control: UploadControl.from(token),
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     expect(stageBlockMock).toHaveBeenCalledTimes(3);
   });
@@ -2908,7 +3167,7 @@ describe("azure resumable uploads", () => {
     stageBlockMock.mockImplementation(() =>
       Promise.reject(new Error("stage boom"))
     );
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     await expect(
       files.upload("big.bin", new Uint8Array(12), {
         control: new UploadControl(),
@@ -2922,7 +3181,7 @@ describe("azure resumable uploads", () => {
     commitBlockListMock.mockImplementation(() =>
       Promise.reject(new Error("commit boom"))
     );
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     await expect(
       files.upload("big.bin", new Uint8Array(8), {
         control: new UploadControl(),
@@ -2935,7 +3194,8 @@ describe("azure resumable uploads", () => {
     getBlockListMock.mockImplementation(() =>
       Promise.reject(new Error("list boom"))
     );
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
+
     const token: ResumableUploadSession = {
       blob: "big.bin",
       blockSize: 4,
@@ -2943,6 +3203,7 @@ describe("azure resumable uploads", () => {
       contentType: "application/octet-stream",
       provider: "azure",
     };
+
     await expect(
       files.upload("big.bin", new Uint8Array(8), {
         control: UploadControl.from(token),
@@ -2953,9 +3214,10 @@ describe("azure resumable uploads", () => {
   });
 
   test("abort stops staging (discard is a no-op)", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("ab.bin", new Uint8Array(12), {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -2965,19 +3227,22 @@ describe("azure resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(control.status).toBe("aborted");
   });
 
   test("resuming a non-azure token throws", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
+
     const token = {
       bucket: CONTAINER,
       key: "big.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("big.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -2987,7 +3252,8 @@ describe("azure resumable uploads", () => {
   });
 
   test("resuming a mismatched container/blob throws", async () => {
-    const files = new Files({ adapter: adapter() });
+    const files = new Files({ adapter: resumableAdapter() });
+
     const token: ResumableUploadSession = {
       blob: "other.bin",
       blockSize: 4,
@@ -2995,6 +3261,7 @@ describe("azure resumable uploads", () => {
       contentType: "application/octet-stream",
       provider: "azure",
     };
+
     await expect(
       files.upload("big.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toThrow(/does not match/u);

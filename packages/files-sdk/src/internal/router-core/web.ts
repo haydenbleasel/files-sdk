@@ -66,25 +66,32 @@ const readBoundedText = async (
   if (contentLength !== undefined && contentLength > maxBytes) {
     throw bodyTooLarge(maxBytes);
   }
+
   if (!req.body) {
     return "";
   }
+
   const reader = req.body.getReader();
   const decoder = new TextDecoder();
   let total = 0;
   let text = "";
+
   for (;;) {
     // oxlint-disable-next-line no-await-in-loop -- a stream is read chunk by chunk
     const { done, value } = await reader.read();
+
     if (done) {
       return text + decoder.decode();
     }
+
     total += value.byteLength;
+
     if (total > maxBytes) {
       // oxlint-disable-next-line no-await-in-loop -- release the stream before refusing it
       await reader.cancel();
       throw bodyTooLarge(maxBytes);
     }
+
     text += decoder.decode(value, { stream: true });
   }
 };
@@ -99,14 +106,18 @@ export const parseRequest = async (
   const contentType = req.headers.get("content-type");
 
   const lengthHeader = req.headers.get("content-length");
+
   const contentLength =
     lengthHeader === null ? undefined : Number(lengthHeader);
+
   const knownLength = Number.isNaN(contentLength) ? undefined : contentLength;
 
   let json: JsonValue | undefined;
   let bodyStream: ReadableStream<Uint8Array> | null = null;
+
   if (method === "POST") {
     const text = await readBoundedText(req, knownLength, maxJsonBodySize);
+
     try {
       json = JSON.parse(text);
     } catch {
@@ -144,6 +155,7 @@ export const buildResponse = (model: ResultModel): Response => {
         status: model.status,
       });
     }
+
     case "redirect": {
       return new Response(null, {
         headers: {
@@ -153,6 +165,7 @@ export const buildResponse = (model: ResultModel): Response => {
         status: model.status,
       });
     }
+
     default: {
       return new Response(model.stream, {
         headers: model.headers,

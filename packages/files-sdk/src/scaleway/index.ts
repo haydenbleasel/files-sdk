@@ -64,6 +64,7 @@ export const scaleway = (opts: ScalewayAdapterOptions): ScalewayAdapter => {
       'scaleway adapter: missing region. Pass `region` (e.g. "fr-par").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

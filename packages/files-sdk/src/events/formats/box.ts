@@ -35,10 +35,12 @@ const typeOf = (trigger: string): "created" | "deleted" | undefined => {
     case "FILE.RESTORED": {
       return "created";
     }
+
     case "FILE.TRASHED":
     case "FILE.DELETED": {
       return "deleted";
     }
+
     default: {
       // FILE.MOVED / FILE.RENAMED carry only the new location; COPIED doesn't
       // say which file `source` is; the rest don't add or remove a file.
@@ -67,43 +69,58 @@ const keyOf = (
   if (!isString(source.name)) {
     return undefined;
   }
+
   const collection = source.path_collection;
+
   const entries =
     isJsonObject(collection) && isJsonArray(collection.entries)
       ? collection.entries
       : [];
+
   const at = entries.findIndex(
     (entry) => isJsonObject(entry) && entry.id === root
   );
+
   if (at === -1) {
     const { parent } = source;
+
     return type === "deleted" && isJsonObject(parent) && parent.id === root
       ? source.name
       : undefined;
   }
+
   const folders = entries
     .slice(at + 1)
     .map((entry) => (isJsonObject(entry) ? String(entry.name) : ""));
+
   return [...folders, source.name].join("/");
 };
 
 const fromBody = (body: JsonObject, context: ParseContext): RawEvent[] => {
   const { source, trigger } = body;
+
   if (!(isString(trigger) && isJsonObject(source))) {
     throw malformed("box", "event without trigger or source");
   }
+
   const type = typeOf(trigger);
+
   if (!type || source.type !== "file") {
     return [];
   }
+
   const key = keyOf(source, rootOf(context), type);
+
   if (key === undefined) {
     return [];
   }
+
   const size = toSize(source.size);
+
   const version = isJsonObject(source.file_version)
     ? source.file_version.id
     : undefined;
+
   return [
     {
       id: isString(body.id)
@@ -130,23 +147,29 @@ export const boxParser: EventParser = {
     ) {
       throw unauthorized("not a Box v1 HmacSHA256 signature");
     }
+
     const timestamp = headers.get("box-delivery-timestamp") ?? "";
     const sent = Date.parse(timestamp);
+
     if (Number.isNaN(sent) || Math.abs(now - sent) > MAX_AGE_MS) {
       throw unauthorized("Box delivery timestamp is missing or too old");
     }
+
     const data = concatBytes(utf8(body), utf8(timestamp));
+
     const matches = async (
       header: string,
       key: string | undefined
     ): Promise<boolean> => {
       const signature = headers.get(header);
+
       return (
         key !== undefined &&
         signature !== null &&
         timingSafeEqual(signature, toBase64(await hmac("SHA-256", key, data)))
       );
     };
+
     if (
       !(
         (await matches("box-signature-primary", secret)) ||

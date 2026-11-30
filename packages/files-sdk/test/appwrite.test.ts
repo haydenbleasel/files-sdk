@@ -129,14 +129,17 @@ describe("appwrite adapter", () => {
 
   test("construction > initializes with env vars", () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     expect(files.adapter.name).toBe("appwrite");
   });
 
   test("upload > returns metadata", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -150,6 +153,7 @@ describe("appwrite adapter", () => {
 
   test("download > fetches the file and creates StoredFile", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -165,6 +169,7 @@ describe("appwrite adapter", () => {
 
   test("delete > delegates to deleteFile", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -178,6 +183,7 @@ describe("appwrite adapter", () => {
 
   test("list > maps files to FileInfo items", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -192,6 +198,7 @@ describe("appwrite adapter", () => {
 
   test("url > throws when not public", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -226,6 +233,7 @@ describe("appwrite adapter", () => {
         public: true,
       }),
     });
+
     await expect(
       files.url("file-123", { expiresIn: 60 })
     ).rejects.toMatchObject({
@@ -243,9 +251,11 @@ describe("appwrite adapter", () => {
         public: true,
       }),
     });
+
     const url = await files.url("file-123", {
       responseContentDisposition: " Attachment ",
     });
+
     expect(url).toBe(
       `${ENDPOINT}/storage/buckets/${BUCKET}/files/file-123/download?project=${PROJECT_ID}`
     );
@@ -260,6 +270,7 @@ describe("appwrite adapter", () => {
         public: true,
       }),
     });
+
     await expect(
       files.url("file-123", {
         responseContentDisposition: 'attachment; filename="report.pdf"',
@@ -278,9 +289,11 @@ describe("appwrite adapter", () => {
 
   test("capabilities > declares no signing and no server-side copy", () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const { capabilities } = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     expect(capabilities).toMatchObject({
       cacheControl: false,
       delimiter: false,
@@ -303,6 +316,7 @@ describe("appwrite adapter", () => {
         public: true,
       }),
     });
+
     expect(publicFiles.capabilities.publicUrl).toBe(true);
     expect(publicFiles.capabilities.signedUrl.supported).toBe(false);
     // A bare client with no endpoint/projectId can't build a URL even when
@@ -314,6 +328,7 @@ describe("appwrite adapter", () => {
 
   test("signedUploadUrl > throws unsupported", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -333,6 +348,7 @@ describe("appwrite adapter", () => {
 
   test("error mapping > 404 maps to NotFound", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -350,6 +366,7 @@ describe("appwrite adapter", () => {
 
   test("error mapping > 401 maps to Unauthorized", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -367,6 +384,7 @@ describe("appwrite adapter", () => {
 
   test("error mapping > 403 maps to Unauthorized", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -383,6 +401,7 @@ describe("appwrite adapter", () => {
 
   test("error mapping > 409 maps to Conflict", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -461,6 +480,7 @@ describe("appwrite adapter", () => {
 
   test("error mapping > unknown status falls back to Provider", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
@@ -496,24 +516,29 @@ describe("appwrite adapter", () => {
 
   test("construction > accepts an existing Client instance", () => {
     const client = new Client();
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET, client }),
     });
+
     expect(files.adapter.name).toBe("appwrite");
   });
 
   test("construction > accepts an existing Storage instance", () => {
     const client = new Client();
     const storage = new Storage(client);
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET, client: storage }),
     });
+
     expect(files.adapter.name).toBe("appwrite");
   });
 
   test("construction > Storage instance allows public url derivation", async () => {
     const client = new Client();
     const storage = new Storage(client);
+
     const files = new Files({
       adapter: appwrite({
         bucket: BUCKET,
@@ -521,6 +546,7 @@ describe("appwrite adapter", () => {
         public: true,
       }),
     });
+
     const url = await files.url("file-123");
     expect(url).toBe(
       `${ENDPOINT}/storage/buckets/${BUCKET}/files/file-123/view?project=${PROJECT_ID}`
@@ -530,10 +556,12 @@ describe("appwrite adapter", () => {
   test("construction > falls back to NEXT_PUBLIC_APPWRITE_* env vars", () => {
     process.env.NEXT_PUBLIC_APPWRITE_PROJECT_ID = "next-project";
     process.env.NEXT_PUBLIC_APPWRITE_ENDPOINT = "https://next.example/v1";
+
     try {
       const files = new Files({
         adapter: appwrite({ bucket: BUCKET }),
       });
+
       expect(files.adapter.name).toBe("appwrite");
     } finally {
       delete process.env.NEXT_PUBLIC_APPWRITE_PROJECT_ID;
@@ -544,10 +572,12 @@ describe("appwrite adapter", () => {
   test("construction > uses APPWRITE_KEY fallback", () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
     process.env.APPWRITE_KEY = "fallback-key";
+
     try {
       const files = new Files({
         adapter: appwrite({ bucket: BUCKET }),
       });
+
       expect(files.adapter.name).toBe("appwrite");
     } finally {
       delete process.env.APPWRITE_KEY;
@@ -556,9 +586,11 @@ describe("appwrite adapter", () => {
 
   test("upload > Uint8Array body", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     const result = await files.upload("k", new Uint8Array([1, 2, 3]));
     expect(createFileMock).toHaveBeenCalled();
     expect(result.key).toBe("file-id-123");
@@ -566,9 +598,11 @@ describe("appwrite adapter", () => {
 
   test("upload > ArrayBuffer body", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     const buf = new Uint8Array([4, 5, 6]).buffer;
     const result = await files.upload("k", buf);
     expect(result.key).toBe("file-id-123");
@@ -576,9 +610,11 @@ describe("appwrite adapter", () => {
 
   test("upload > ArrayBufferView body", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     const view = new DataView(new Uint8Array([7, 8, 9]).buffer);
     const result = await files.upload("k", view);
     expect(result.key).toBe("file-id-123");
@@ -586,9 +622,11 @@ describe("appwrite adapter", () => {
 
   test("upload > Blob body", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     const blob = new Blob(["abc"], { type: "text/plain" });
     const result = await files.upload("k", blob);
     expect(result.key).toBe("file-id-123");
@@ -596,9 +634,11 @@ describe("appwrite adapter", () => {
 
   test("upload > ReadableStream body", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array([1, 2]));
@@ -606,15 +646,18 @@ describe("appwrite adapter", () => {
         controller.close();
       },
     });
+
     const result = await files.upload("k", stream);
     expect(result.key).toBe("file-id-123");
   });
 
   test("upload > unsupported body type throws Invalid error", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     try {
       await files.upload("k", { not: "a body" } as unknown as string);
       expect.unreachable();
@@ -627,9 +670,11 @@ describe("appwrite adapter", () => {
 
   test("upload > surfaces SDK errors via mapAppwriteError", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     createFileMock.mockRejectedValueOnce(new AppwriteException("nope", 404));
     await expect(files.upload("k", "data")).rejects.toMatchObject({
       code: "NotFound",
@@ -638,9 +683,11 @@ describe("appwrite adapter", () => {
 
   test("download > surfaces SDK errors", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     getFileMock.mockRejectedValueOnce(new AppwriteException("nope", 404));
     await expect(files.download("missing")).rejects.toMatchObject({
       code: "NotFound",
@@ -649,9 +696,11 @@ describe("appwrite adapter", () => {
 
   test("delete > surfaces SDK errors", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     deleteFileMock.mockRejectedValueOnce(new AppwriteException("nope", 404));
     await expect(files.delete("missing")).rejects.toMatchObject({
       code: "NotFound",
@@ -660,9 +709,11 @@ describe("appwrite adapter", () => {
 
   test("head > returns metadata only, without downloading", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     const file = await files.head("file-id-123");
     expect(file.key).toBe("file-id-123");
     expect(file.size).toBe(5);
@@ -672,26 +723,32 @@ describe("appwrite adapter", () => {
 
   test("exists > returns true when file exists", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     await expect(files.exists("file-id-123")).resolves.toBe(true);
   });
 
   test("exists > returns false on 404", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     getFileMock.mockRejectedValueOnce(new AppwriteException("missing", 404));
     await expect(files.exists("missing")).resolves.toBe(false);
   });
 
   test("exists > rethrows non-NotFound errors", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     getFileMock.mockRejectedValueOnce(new AppwriteException("forbidden", 403));
     await expect(files.exists("forbidden")).rejects.toMatchObject({
       code: "Unauthorized",
@@ -700,9 +757,11 @@ describe("appwrite adapter", () => {
 
   test("copy > downloads source then re-uploads to destination", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     await files.copy("source", "destination");
     expect(getFileDownloadMock).toHaveBeenCalledWith({
       bucketId: BUCKET,
@@ -729,9 +788,11 @@ describe("appwrite adapter", () => {
 
   test("copy > surfaces SDK errors", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     getFileDownloadMock.mockRejectedValueOnce(
       new AppwriteException("missing source", 404)
     );
@@ -746,34 +807,45 @@ describe("appwrite adapter", () => {
       mimeType: "text/plain",
       sizeOriginal: index,
     }));
+
     const page = (params: { queries: string[] }) => {
       const limit = Number(
         params.queries.join(" ").match(/limit\((?<limit>\d+)\)/u)?.groups?.limit
       );
+
       const cursor = params.queries
         .join(" ")
         .match(/cursorAfter\("(?<cursor>[^"]+)"\)/u)?.groups?.cursor;
+
       const offset = cursor
         ? records.findIndex((file) => file.$id === cursor) + 1
         : 0;
+
       return Promise.resolve({
         files: records.slice(offset, offset + limit),
         total: 0,
       });
     };
+
     const original = listFilesMock.getMockImplementation();
+
     if (!original) {
       throw new Error("Missing default listing fixture");
     }
+
     listFilesMock.mockImplementation(page as never);
+
     try {
       const files = new Files({
         adapter: appwrite({ bucket: BUCKET, projectId: PROJECT_ID }),
       });
+
       const found = [];
+
       for await (const file of files.listAll({ prefix: "list-" })) {
         found.push(file);
       }
+
       expect(found.map((file) => file.key)).toEqual(
         records.map((file) => file.$id)
       );
@@ -791,9 +863,11 @@ describe("appwrite adapter", () => {
 
   test("list > returns next cursor when page fills the limit", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     listFilesMock.mockResolvedValueOnce({
       files: [
         { $id: "a", mimeType: "text/plain", sizeOriginal: 1 },
@@ -808,9 +882,11 @@ describe("appwrite adapter", () => {
 
   test("list > forwards prefix as startsWith($id) query", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     await files.list({ prefix: "user-123/" });
     expect(listFilesMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -822,9 +898,11 @@ describe("appwrite adapter", () => {
 
   test("upload > rejects cacheControl with Unsupported error", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     await expect(
       files.upload("k", "data", { cacheControl: "max-age=60" })
     ).rejects.toMatchObject({
@@ -836,9 +914,11 @@ describe("appwrite adapter", () => {
 
   test("upload > rejects non-empty metadata with Unsupported error", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     await expect(
       files.upload("k", "data", { metadata: { owner: "alice" } })
     ).rejects.toMatchObject({
@@ -850,18 +930,22 @@ describe("appwrite adapter", () => {
 
   test("upload > accepts empty metadata object", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     const result = await files.upload("k", "data", { metadata: {} });
     expect(result.key).toBe("file-id-123");
   });
 
   test("upload > rejects invalid Appwrite key", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     await expect(files.upload("has/slash", "data")).rejects.toMatchObject({
       code: "Invalid",
       message: expect.stringContaining("not a valid Appwrite file ID"),
@@ -881,12 +965,14 @@ describe("appwrite adapter", () => {
         public: true,
       }),
     });
+
     const invalid = expect.objectContaining({
       code: "Invalid",
       message: expect.stringContaining("not a valid Appwrite file ID"),
       // Deterministic: `retries` must not re-send it.
       permanent: true,
     });
+
     for (const key of ["..", ".", "a/../b"]) {
       // eslint-disable-next-line no-await-in-loop -- each key's rejections are asserted in turn
       await expect(files.delete(key)).rejects.toEqual(invalid);
@@ -901,6 +987,7 @@ describe("appwrite adapter", () => {
       // eslint-disable-next-line no-await-in-loop -- see above
       await expect(files.copy(key, "dest")).rejects.toEqual(invalid);
     }
+
     expect(deleteFileMock).not.toHaveBeenCalled();
     expect(getFileMock).not.toHaveBeenCalled();
     expect(getFileDownloadMock).not.toHaveBeenCalled();
@@ -908,9 +995,11 @@ describe("appwrite adapter", () => {
 
   test("list > forwards cursor query when provided", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     await files.list({ cursor: "after-id", limit: 10 });
     expect(listFilesMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -925,9 +1014,11 @@ describe("appwrite adapter", () => {
 
   test("list > paginates through a prefix using cursor + prefix together", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     listFilesMock.mockResolvedValueOnce({
       files: [
         { $id: "user-123/a", mimeType: "text/plain", sizeOriginal: 1 },
@@ -942,11 +1033,13 @@ describe("appwrite adapter", () => {
       files: [{ $id: "user-123/c", mimeType: "text/plain", sizeOriginal: 1 }],
       total: 1,
     } as never);
+
     const second = await files.list({
       cursor: first.cursor,
       limit: 2,
       prefix: "user-123/",
     });
+
     expect(second.items).toHaveLength(1);
     expect(second.cursor).toBeUndefined();
     expect(listFilesMock).toHaveBeenLastCalledWith(
@@ -963,9 +1056,11 @@ describe("appwrite adapter", () => {
 
   test("list > items are metadata only, without downloading", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     const { items } = await files.list();
     expect(items[0]).not.toHaveProperty("text");
     expect(getFileDownloadMock).not.toHaveBeenCalled();
@@ -973,9 +1068,11 @@ describe("appwrite adapter", () => {
 
   test("list > surfaces SDK errors", async () => {
     process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
     const files = new Files({
       adapter: appwrite({ bucket: BUCKET }),
     });
+
     listFilesMock.mockRejectedValueOnce(new AppwriteException("denied", 403));
     await expect(files.list()).rejects.toMatchObject({
       code: "Unauthorized",
@@ -985,11 +1082,13 @@ describe("appwrite adapter", () => {
   test("url > rejects when public bucket is missing endpoint/projectId", async () => {
     // Pass a bare client with empty config so endpoint/projectId stay undefined.
     const bareClient = { config: { project: "" } } as unknown as Client;
+
     const bareAdapter = appwrite({
       bucket: BUCKET,
       client: bareClient,
       public: true,
     });
+
     await expect(bareAdapter.url("k")).rejects.toMatchObject({
       code: "Unsupported",
       message: expect.stringContaining("missing endpoint or projectId"),
@@ -1010,6 +1109,7 @@ describe("appwrite resumable uploads (chunked)", () => {
   const FIVE_MIB = 5 * 1024 * 1024;
   const filesUrl = `${ENDPOINT}/storage/buckets/${BUCKET}/files`;
   let restoreFetch: () => void;
+
   const installFetch = (
     handler: (url: string, init: RequestInit) => Response
   ): void => {
@@ -1017,9 +1117,11 @@ describe("appwrite resumable uploads (chunked)", () => {
     restoreFetch = () => {
       globalThis.fetch = original;
     };
+
     globalThis.fetch = ((url: string, init: RequestInit = {}) =>
       Promise.resolve(handler(url, init))) as unknown as typeof fetch;
   };
+
   const fileJson = appwriteFileJson;
 
   const adapter = () =>
@@ -1044,6 +1146,7 @@ describe("appwrite resumable uploads (chunked)", () => {
       ranges.push(
         (init.headers as Record<string, string>)["Content-Range"] ?? ""
       );
+
       return fileJson(5);
     });
     const files = new Files({ adapter: adapter() });
@@ -1062,9 +1165,11 @@ describe("appwrite resumable uploads (chunked)", () => {
       ranges.push(
         (init.headers as Record<string, string>)["Content-Range"] ?? ""
       );
+
       return fileJson(FIVE_MIB + 10);
     });
     const files = new Files({ adapter: adapter() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       fileId: "doc",
@@ -1072,9 +1177,11 @@ describe("appwrite resumable uploads (chunked)", () => {
       offset: FIVE_MIB,
       provider: "appwrite",
     };
+
     const result = await files.upload("doc", new Uint8Array(FIVE_MIB + 10), {
       control: UploadControl.from(token),
     });
+
     expect(result.size).toBe(FIVE_MIB + 10);
     expect(ranges).toEqual([
       `bytes ${FIVE_MIB}-${FIVE_MIB + 9}/${FIVE_MIB + 10}`,
@@ -1085,6 +1192,7 @@ describe("appwrite resumable uploads (chunked)", () => {
     installFetch((_url, init) => {
       const range =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       // Two chunks: first reports more to come, then abort fires.
       return range.startsWith("bytes 0-")
         ? Response.json({
@@ -1107,6 +1215,7 @@ describe("appwrite resumable uploads (chunked)", () => {
     const files = new Files({ adapter: adapter() });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("ab", new Uint8Array(FIVE_MIB * 2 + 5), {
       control,
       onProgress: ({ loaded }) => {
@@ -1115,6 +1224,7 @@ describe("appwrite resumable uploads (chunked)", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(deleteFileMock).toHaveBeenCalled();
@@ -1169,6 +1279,7 @@ describe("appwrite resumable uploads (chunked)", () => {
     let fetched = false;
     installFetch(() => {
       fetched = true;
+
       return fileJson(0);
     });
     createFileMock.mockClear();
@@ -1178,9 +1289,11 @@ describe("appwrite resumable uploads (chunked)", () => {
       sizeOriginal: 0,
     });
     const files = new Files({ adapter: adapter() });
+
     const result = await files.upload("empty", new Uint8Array(), {
       control: new UploadControl(),
     });
+
     expect(fetched).toBe(false);
     expect(createFileMock).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ key: "empty", size: 0 });
@@ -1214,13 +1327,16 @@ describe("appwrite resumable uploads (chunked)", () => {
     // refuses redirects on every SDK call (31.1+); the raw chunk request
     // must do the same.
     const leakedKeys: (string | null)[] = [];
+
     const target = Bun.serve({
       fetch: (req) => {
         leakedKeys.push(req.headers.get("x-appwrite-key"));
+
         return appwriteFileJson(4);
       },
       port: 0,
     });
+
     const origin = Bun.serve({
       fetch: () =>
         new Response("moved", {
@@ -1229,6 +1345,7 @@ describe("appwrite resumable uploads (chunked)", () => {
         }),
       port: 0,
     });
+
     try {
       const files = new Files({
         adapter: appwrite({
@@ -1238,6 +1355,7 @@ describe("appwrite resumable uploads (chunked)", () => {
           projectId: PROJECT_ID,
         }),
       });
+
       await expect(
         files.upload("x", "data", { control: new UploadControl(), retries: 0 })
       ).rejects.toMatchObject({
@@ -1255,6 +1373,7 @@ describe("appwrite resumable uploads (chunked)", () => {
     let calls = 0;
     installFetch(() => {
       calls += 1;
+
       return Response.json(
         { code: 409, message: "exists", type: "storage_file_already_exists" },
         { status: 409 }
@@ -1289,9 +1408,11 @@ describe("appwrite resumable uploads (chunked)", () => {
   test("abort resumed from a token with uploaded chunks deletes the partial", async () => {
     const adapterInstance = adapter();
     const driver = adapterInstance.resumableUpload?.("doc", {});
+
     if (driver?.mode !== "offset") {
       throw new Error("expected an offset driver");
     }
+
     driver.adopt({
       contentType: "application/octet-stream",
       fileId: "doc",
@@ -1306,9 +1427,11 @@ describe("appwrite resumable uploads (chunked)", () => {
   test("discard swallows a failed partial-file lookup", async () => {
     getFileMock.mockRejectedValueOnce(new Error("lookup failed"));
     const driver = adapter().resumableUpload?.("doc", {});
+
     if (driver?.mode !== "offset") {
       throw new Error("expected an offset driver");
     }
+
     driver.adopt({
       contentType: "application/octet-stream",
       fileId: "doc",
@@ -1322,9 +1445,11 @@ describe("appwrite resumable uploads (chunked)", () => {
 
   test("driver calls before begin/adopt fail as Invalid", () => {
     const driver = adapter().resumableUpload?.("doc", {});
+
     if (driver?.mode !== "offset") {
       throw new Error("expected an offset driver");
     }
+
     expect(() => driver.probe()).toThrow(
       "appwrite: resumable upload not started."
     );
@@ -1336,6 +1461,7 @@ describe("appwrite resumable uploads (chunked)", () => {
     // driver is attached and `capabilities.resumable` reports false.
     delete process.env.APPWRITE_API_KEY;
     delete process.env.APPWRITE_KEY;
+
     for (const adapterInstance of [
       appwrite({ bucket: BUCKET, endpoint: ENDPOINT, projectId: PROJECT_ID }),
       appwrite({ bucket: BUCKET, client: new Storage(new Client()) }),
@@ -1352,6 +1478,7 @@ describe("appwrite resumable uploads (chunked)", () => {
         message: expect.stringMatching(/resumable uploads are not supported/u),
       });
     }
+
     expect(new Files({ adapter: adapter() }).capabilities.resumable).toBe(true);
   });
 
@@ -1373,6 +1500,7 @@ describe("appwrite resumable uploads (chunked)", () => {
 
   test("resuming a mismatched key throws", async () => {
     const files = new Files({ adapter: adapter() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       fileId: "other",
@@ -1380,6 +1508,7 @@ describe("appwrite resumable uploads (chunked)", () => {
       offset: 0,
       provider: "appwrite",
     };
+
     await expect(
       files.upload("doc", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -1390,12 +1519,14 @@ describe("appwrite resumable uploads (chunked)", () => {
 
   test("resuming a non-appwrite token throws", async () => {
     const files = new Files({ adapter: adapter() });
+
     const token = {
       bucket: "b",
       key: "x",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("x", "data", { control: UploadControl.from(token) })
     ).rejects.toThrow(/Cannot resume a gcs/u);

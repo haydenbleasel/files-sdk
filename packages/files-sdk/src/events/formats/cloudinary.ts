@@ -35,9 +35,11 @@ interface CloudinaryScope {
 /** The resource and delivery type the adapter stores under (`raw` / `upload` by default). */
 const scopeOf = (context: ParseContext): CloudinaryScope => {
   const { adapter } = context;
+
   if (adapter.name !== "cloudinary") {
     return {};
   }
+
   return {
     ...("resourceType" in adapter &&
       isString(adapter.resourceType) && { resourceType: adapter.resourceType }),
@@ -54,15 +56,18 @@ const inScope = (resource: JsonObject, scope: CloudinaryScope): boolean =>
 
 const contentTypeOf = (resource: JsonObject): string | undefined => {
   const { format } = resource;
+
   if (!isString(format)) {
     return undefined;
   }
+
   if (
     resource.resource_type === "image" ||
     resource.resource_type === "video"
   ) {
     return `${resource.resource_type}/${format}`;
   }
+
   return undefined;
 };
 
@@ -76,13 +81,16 @@ const fromUpload = (body: JsonObject): RawEvent[] => {
   if (!isString(body.public_id)) {
     throw malformed("cloudinary", "upload notification without public_id");
   }
+
   const time = toTime(
     body.created_at,
     toTime(trimMicros(triggeredAt(body)), Date.now())
   );
+
   const size = toSize(body.bytes);
   const etag = bareEtag(body.etag);
   const contentType = contentTypeOf(body);
+
   return [
     {
       id: isString(body.request_id)
@@ -104,15 +112,19 @@ const fromDelete = (body: JsonObject, scope: CloudinaryScope): RawEvent[] => {
   if (!isJsonArray(body.resources)) {
     throw malformed("cloudinary", "delete notification without resources[]");
   }
+
   const time = toTime(trimMicros(triggeredAt(body)), Date.now());
   const stamp = stampOf(body, triggeredAt(body));
+
   return body.resources.flatMap((resource) => {
     if (!(isJsonObject(resource) && isString(resource.public_id))) {
       throw malformed("cloudinary", "deleted resource without public_id");
     }
+
     if (!inScope(resource, scope)) {
       return [];
     }
+
     return [
       {
         id: `delete:${String(resource.asset_id ?? resource.public_id)}@${stamp}`,
@@ -128,13 +140,17 @@ const fromDelete = (body: JsonObject, scope: CloudinaryScope): RawEvent[] => {
 const fromRename = (body: JsonObject): RawEvent[] => {
   const from = body.from_public_id;
   const to = body.to_public_id;
+
   if (!(isString(from) && isString(to))) {
     throw malformed("cloudinary", "rename notification without public ids");
   }
+
   const time = toTime(trimMicros(triggeredAt(body)), Date.now());
+
   const id = isString(body.request_id)
     ? body.request_id
     : `rename:${String(body.asset_id)}@${stampOf(body, triggeredAt(body))}`;
+
   return [
     { id: `${id}:from`, key: from, raw: body, time, type: "deleted" },
     { id: `${id}:to`, key: to, raw: body, time, type: "created" },
@@ -143,20 +159,25 @@ const fromRename = (body: JsonObject): RawEvent[] => {
 
 const fromBody = (body: JsonObject, context: ParseContext): RawEvent[] => {
   const scope = scopeOf(context);
+
   switch (body.notification_type) {
     case "upload": {
       return inScope(body, scope) ? fromUpload(body) : [];
     }
+
     case "delete": {
       return fromDelete(body, scope);
     }
+
     case "rename": {
       return inScope(body, scope) ? fromRename(body) : [];
     }
+
     default: {
       if (!isString(body.notification_type)) {
         throw malformed("cloudinary", "no notification_type");
       }
+
       // eager, moderation, folders, access control, …: no object came or went.
       return [];
     }
@@ -168,9 +189,11 @@ const digestOf = (signature: string): HashName | undefined => {
   if (signature.length === 64) {
     return "SHA-256";
   }
+
   if (signature.length === 40) {
     return "SHA-1";
   }
+
   return undefined;
 };
 
@@ -180,6 +203,7 @@ export const cloudinaryParser: EventParser = {
   verifySignature: async ({ body, headers, now, secret }) => {
     const signature = headers.get("x-cld-signature");
     const timestamp = headers.get("x-cld-timestamp");
+
     if (!signature) {
       throw unauthorized(
         headers.has("x-cld-signature_v2")
@@ -187,22 +211,29 @@ export const cloudinaryParser: EventParser = {
           : "missing X-Cld-Signature"
       );
     }
+
     const seconds = Number(timestamp);
+
     if (!(timestamp && isNumber(seconds) && Number.isFinite(seconds))) {
       throw unauthorized("missing X-Cld-Timestamp");
     }
+
     if (Math.abs(now - seconds * 1000) > MAX_AGE_MS) {
       throw unauthorized("Cloudinary delivery is too old");
     }
+
     const hash = digestOf(signature);
+
     if (!hash) {
       throw unauthorized(
         "Cloudinary signature is not a SHA-1 or SHA-256 digest"
       );
     }
+
     const expected = toHex(
       await digest(hash, utf8(`${body}${timestamp}${secret}`))
     );
+
     if (!timingSafeEqual(signature.toLowerCase(), expected)) {
       throw unauthorized("Cloudinary signature does not match");
     }

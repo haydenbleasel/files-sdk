@@ -60,7 +60,9 @@ export interface BunnyStorageAdapterOptions {
 export type BunnyStorageClient = ReturnType<
   typeof BunnyStorageSDK.zone.connect_with_accesskey
 >;
+
 type BunnyUploadStream = Parameters<typeof BunnyStorageSDK.file.upload>[2];
+
 type BunnyDownloadStream = Awaited<
   ReturnType<BunnyStorageSDK.file.StorageFile["data"]>
 >["stream"];
@@ -79,6 +81,7 @@ const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/iu;
 
 const toBunnyPath = (key: string): string => {
   const trimmed = key.replace(/^\/+/u, "");
+
   // The SDK appends this path to the zone URL's `pathname`, which resolves dot
   // segments away: `x/.` would address the directory `x/` and `.` or `a/..`
   // the zone root — both recursive-delete targets for `delete()` — rather
@@ -89,6 +92,7 @@ const toBunnyPath = (key: string): string => {
       `bunnyStorage: key must not contain . or .. path segments: ${JSON.stringify(key)}`
     );
   }
+
   // The SDK also leaves the path unencoded, and the URL parser keeps a `%` as
   // written (`a%20b` would address `a b`), turns `\` into `/` and drops tabs
   // and newlines. Percent-encode each segment so the server decodes it back
@@ -104,12 +108,15 @@ const UPLOAD_SLICE_BYTES = 64 * 1024;
 
 const sliceStream = (bytes: Uint8Array): ReadableStream<Uint8Array> => {
   let offset = 0;
+
   return new ReadableStream<Uint8Array>({
     pull(controller) {
       if (offset >= bytes.byteLength) {
         controller.close();
+
         return;
       }
+
       controller.enqueue(bytes.subarray(offset, offset + UPLOAD_SLICE_BYTES));
       offset += UPLOAD_SLICE_BYTES;
     },
@@ -143,6 +150,7 @@ const fromSdkStream = (
   // TS won't relate the twin declarations directly, so go through the
   // async-iterable contract both declare.
   const iterable: AsyncIterable<Uint8Array> = stream;
+
   // SAFETY: `node:stream/web`'s `ReadableStream` is the same runtime class as
   // the global one; only the declarations differ (see above).
   return iterable as ReadableStream<Uint8Array>;
@@ -156,9 +164,11 @@ const streamFromBytes = (
     bytes instanceof ReadableStream ? bytes : sliceStream(bytes),
     signal
   );
+
   // TS won't relate the twin declarations directly, so go through the
   // async-iterable contract both declare.
   const iterable: AsyncIterable<Uint8Array> = stream;
+
   // SAFETY: the global `ReadableStream` is the same runtime class as
   // `node:stream/web`'s; only the declarations differ (see above).
   return iterable as BunnyUploadStream;
@@ -191,6 +201,7 @@ const keyFromStorageFile = (
   const pathIsDirectory = rawPath === "" || rawPath.endsWith("/");
   let directory = rawPath;
   const zone = entry.storageZoneName;
+
   if (zone) {
     if (directory === zone) {
       directory = "";
@@ -198,18 +209,23 @@ const keyFromStorageFile = (
       directory = directory.slice(zone.length + 1);
     }
   }
+
   // `(?<!\/)` anchors the match to the first trailing slash so the engine
   // can't re-attempt at every slash — avoids the polynomial `\/+$` ReDoS.
   directory = directory.replace(/(?<!\/)\/+$/u, "");
+
   if (!pathIsDirectory) {
     return directory || name;
   }
+
   if (!directory) {
     return name;
   }
+
   if (!name) {
     return directory;
   }
+
   return `${directory}/${name}`;
 };
 
@@ -228,13 +244,16 @@ const toStoredFile = (
     | { kind: "stream"; stream: ReadableStream<Uint8Array> }
 ): StoredFile => {
   const meta = toFileInfo(entry);
+
   if (body.kind === "buffer") {
     return createStoredFile(
       { ...meta, size: body.data.byteLength },
       { data: body.data, kind: "buffer" }
     );
   }
+
   const { stream } = body;
+
   return createStoredFile(meta, {
     factory: () => stream,
     kind: "stream",
@@ -258,21 +277,27 @@ const classifyBunnyMessage = (message: string): string | undefined => {
   if (message.startsWith("File not found: ")) {
     return "NotFound";
   }
+
   if (message.startsWith("Unauthorized access to storage zone: ")) {
     return "Unauthorized";
   }
+
   if (message.startsWith("Bad request for ")) {
     return undefined;
   }
+
   if (/not found/iu.test(message)) {
     return "NotFound";
   }
+
   if (/unauthor|access key|forbidden/iu.test(message)) {
     return "Unauthorized";
   }
+
   if (/conflict|precondition/iu.test(message)) {
     return "Conflict";
   }
+
   return undefined;
 };
 
@@ -286,17 +311,22 @@ const _mapBunnyStorageError = makeErrorMapper({
     if (!isObject(err)) {
       return {};
     }
+
     const message =
       "message" in err && isString(err.message) ? err.message : "";
+
     const code =
       ("code" in err && isString(err.code) ? err.code : undefined) ??
       classifyBunnyMessage(message);
+
     const status =
       "status" in err && isNumber(err.status) ? err.status : undefined;
+
     const statusCode =
       "statusCode" in err && isNumber(err.statusCode)
         ? err.statusCode
         : undefined;
+
     return {
       ...(code && { code }),
       ...(message && { message }),
@@ -316,12 +346,14 @@ const parseRegion = (
   if (!region) {
     return;
   }
+
   if (!VALID_REGIONS.has(region)) {
     throw new FilesError(
       "Invalid",
       `bunnyStorage adapter: unsupported region "${region}". Pass one of ${[...VALID_REGIONS].join(", ")}.`
     );
   }
+
   // SAFETY: `VALID_REGIONS` is built from the `StorageRegion` enum's values,
   // so membership (checked above) proves `region` is one of its literals.
   return region as BunnyStorageRegion;
@@ -331,21 +363,26 @@ const buildClient = (opts: BunnyStorageAdapterOptions): BunnyStorageClient => {
   if (opts.client) {
     return opts.client;
   }
+
   const zone =
     opts.zone ?? readEnv("BUNNY_STORAGE_ZONE") ?? readEnv("STORAGE_ZONE");
+
   const accessKey =
     opts.accessKey ??
     readEnv("BUNNY_STORAGE_ACCESS_KEY") ??
     readEnv("STORAGE_ACCESS_KEY");
+
   const region = parseRegion(
     opts.region ?? readEnv("BUNNY_STORAGE_REGION") ?? readEnv("STORAGE_REGION")
   );
+
   if (!zone || !accessKey || !region) {
     throw new FilesError(
       "Invalid",
       "bunnyStorage adapter: missing credentials. Pass `zone` + `accessKey` + `region`, or set BUNNY_STORAGE_ZONE / BUNNY_STORAGE_ACCESS_KEY / BUNNY_STORAGE_REGION (also accepted: STORAGE_ZONE / STORAGE_ACCESS_KEY / STORAGE_REGION, the names used in the Bunny SDK's README example)."
     );
   }
+
   // SAFETY: `BunnyStorageRegion` is the template-literal image of the
   // `StorageRegion` string enum, so every value is one of the enum's members;
   // TS just doesn't let a string literal stand in for a string enum.
@@ -360,11 +397,15 @@ const listDirectoryForPrefix = (prefix: string | undefined): string => {
   if (!prefix) {
     return "/";
   }
+
   const cleaned = prefix.replace(/^\/+/u, "");
+
   if (!cleaned || cleaned.endsWith("/")) {
     return toBunnyPath(cleaned);
   }
+
   const idx = cleaned.lastIndexOf("/");
+
   return idx === -1 ? "/" : toBunnyPath(cleaned.slice(0, idx));
 };
 
@@ -388,11 +429,13 @@ export const bunnyStorage = (
     },
     async copy(from, to, copyOpts) {
       const signal = copyOpts?.signal;
+
       try {
         const sourceEntry = await BunnyStorageSDK.file.get(
           client,
           toBunnyPath(from)
         );
+
         const source = await sourceEntry.data();
         await BunnyStorageSDK.file.upload(
           client,
@@ -409,6 +452,7 @@ export const bunnyStorage = (
     async delete(key) {
       const path = toBunnyPath(key);
       let removed: boolean;
+
       try {
         // `throwOnError` makes the SDK throw on an HTTP error instead of
         // resolving `false`, so the status is classified directly: a 404
@@ -419,14 +463,18 @@ export const bunnyStorage = (
         });
       } catch (error) {
         const mapped = mapBunnyStorageError(error);
+
         if (mapped.code === "NotFound") {
           return;
         }
+
         throw mapped;
       }
+
       if (removed) {
         return;
       }
+
       // An SDK without `throwOnError` resolves `response.ok` instead of
       // throwing, so `false` is either a missing key (404: idempotent
       // success) or a real failure (401/403/5xx) it doesn't tell apart. Probe
@@ -437,11 +485,14 @@ export const bunnyStorage = (
         await BunnyStorageSDK.file.get(client, path);
       } catch (error) {
         const mapped = mapBunnyStorageError(error);
+
         if (mapped.code === "NotFound") {
           return;
         }
+
         throw mapped;
       }
+
       throw new FilesError(
         "Provider",
         `bunnyStorage: the Storage API rejected the delete of "${key}" and the file still exists. Check that the access key has write access (a read-only password can't delete).`
@@ -449,13 +500,16 @@ export const bunnyStorage = (
     },
     async download(key, downloadOpts) {
       const signal = downloadOpts?.signal;
+
       try {
         const entry = await BunnyStorageSDK.file.get(client, toBunnyPath(key));
         const result = await entry.data();
         const stream = abortable(fromSdkStream(result.stream), signal);
+
         if (downloadOpts?.as === "stream") {
           return toStoredFile(entry, { kind: "stream", stream });
         }
+
         return toStoredFile(entry, {
           data: await bytesFromStream(stream),
           kind: "buffer",
@@ -484,28 +538,37 @@ export const bunnyStorage = (
     async list(options): Promise<ListResult> {
       try {
         const prefix = options?.prefix?.replace(/^\/+/u, "") ?? "";
+
         const offset = options?.cursor
           ? // oxlint-disable-next-line unicorn/prefer-number-coercion -- explicit radix-10 parse of a numeric cursor is clearer than Math.trunc(Number(...)).
             Number.parseInt(options.cursor, 10)
           : 0;
+
         const limit = options?.limit;
+
         const entries = await BunnyStorageSDK.file.list(
           client,
           listDirectoryForPrefix(prefix)
         );
+
         const files: FileInfo[] = [];
+
         for (const entry of entries) {
           if (entry.isDirectory) {
             continue;
           }
+
           const info = toFileInfo(entry);
+
           if (!prefix || info.key.startsWith(prefix)) {
             files.push(info);
           }
         }
+
         const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
         const end = limit === undefined ? undefined : start + limit;
         const items = files.slice(start, end);
+
         return {
           ...(end !== undefined &&
             end < files.length && { cursor: String(end) }),
@@ -530,9 +593,11 @@ export const bunnyStorage = (
       // (this adapter advertises neither) — the Bunny Storage SDK has no
       // arbitrary-metadata or cache-header field.
       const signal = options?.signal;
+
       try {
         const normalized = await normalizeBody(body, options?.contentType);
         const path = toBunnyPath(key);
+
         try {
           await BunnyStorageSDK.file.upload(
             client,
@@ -543,12 +608,14 @@ export const bunnyStorage = (
         } catch (error) {
           throw signal?.aborted ? abortError(signal.reason) : error;
         }
+
         // Bunny's PUT response carries no body or metadata. Round-trip via
         // `file.get` so `etag`, `lastModified`, and the authoritative size
         // (important for streamed uploads where `contentLength` is unknown
         // up front) match what other adapters return.
         try {
           const meta = await BunnyStorageSDK.file.get(client, path);
+
           return {
             contentType: meta.contentType || normalized.contentType,
             ...(meta.checksum && { etag: meta.checksum }),
@@ -575,12 +642,14 @@ export const bunnyStorage = (
           "bunnyStorage: `responseContentDisposition` is not supported. Bunny Storage has no signed-read URL primitive where a Content-Disposition override can be bound."
         );
       }
+
       if (!publicBaseUrl) {
         throw new FilesError(
           "Unsupported",
           "bunnyStorage: url() requires `publicBaseUrl` (for example a Bunny Pull Zone or custom CDN hostname). The Storage API URL itself requires an AccessKey header and cannot be handed out as a public URL."
         );
       }
+
       return Promise.resolve(joinPublicUrl(publicBaseUrl, key));
     },
     zone,

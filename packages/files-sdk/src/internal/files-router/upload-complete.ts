@@ -119,14 +119,17 @@ export const uploadIdFor = async (token: string): Promise<string> => {
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", encoder.encode(token))
   );
+
   let binary = "";
+
   for (const byte of digest.subarray(0, 16)) {
     binary += String.fromCodePoint(byte);
   }
+
   return btoa(binary)
     .replaceAll("+", "-")
     .replaceAll("/", "_")
-    .replace(/=+$/u, "");
+    .replace(/[=]+$/u, "");
 };
 
 /**
@@ -148,17 +151,22 @@ export const discardRejected = async (
   if (lifecycle?.onRejected === "keep") {
     return "";
   }
+
   try {
     await files.delete(storageKey, { signal });
+
     return "";
   } catch (error) {
     const wrapped = FilesError.wrap(error);
+
     if (wrapped.code === "NotFound") {
       return "";
     }
+
     if (isReportedError(wrapped)) {
       report(wrapped);
     }
+
     return ` (removing it failed: ${clientErrorMessage(wrapped)})`;
   }
 };
@@ -185,11 +193,15 @@ export const rejectionToWire = (
       ...(cause.reason && { reason: cause.reason }),
     };
   }
+
   if (cause instanceof FilesError) {
     markClientFacing(cause);
+
     return serializeFilesError(cause);
   }
+
   report(cause);
+
   return {
     aborted: false,
     code: "Provider",

@@ -29,7 +29,9 @@ import {
 /** A `@Module(metadata) class {}` without decorator syntax. */
 const moduleWith = (metadata: ModuleMetadata): Type => {
   class DynamicTestModule {}
+
   Module(metadata)(DynamicTestModule);
+
   return DynamicTestModule;
 };
 
@@ -41,13 +43,16 @@ class UploadsService {
     this.files = files;
   }
 }
+
 Injectable()(UploadsService);
+
 InjectFiles()(UploadsService, undefined, 0);
 
 let app: INestApplication | undefined;
 
 const baseUrlOf = (instance: INestApplication): string => {
   const addr = (instance.getHttpServer() as Server).address() as AddressInfo;
+
   return `http://127.0.0.1:${addr.port}`;
 };
 
@@ -56,6 +61,7 @@ const bootExpress = async (root: Type): Promise<string> => {
   // stream before the consumer middleware runs (see the binding's docs).
   app = await NestFactory.create(root, { bodyParser: false, logger: false });
   await app.listen(0, "127.0.0.1");
+
   return baseUrlOf(app);
 };
 
@@ -64,6 +70,7 @@ const bootFastify = async (root: Type): Promise<string> => {
   // `onRequest`, before Fastify's body parsing, so the stream stays intact.
   app = await NestFactory.create(root, new FastifyAdapter(), { logger: false });
   await app.listen(0, "127.0.0.1");
+
   return baseUrlOf(app);
 };
 
@@ -85,6 +92,7 @@ describe("files-sdk/nestjs", () => {
     // A sibling module with no imports: the default `global: true` must make
     // `InjectFiles()` resolve without importing `FilesModule`.
     const servicesModule = moduleWith({ providers: [UploadsService] });
+
     const root = moduleWith({
       imports: [
         FilesModule.forRoot({
@@ -95,6 +103,7 @@ describe("files-sdk/nestjs", () => {
         servicesModule,
       ],
     });
+
     const base = await bootExpress(root);
 
     const res = await capabilities(`${base}/api/files`);
@@ -110,10 +119,12 @@ describe("files-sdk/nestjs", () => {
   test("forRootAsync resolves options from injected providers and mounts at a custom path", async () => {
     const files = createFiles({ adapter: memory() });
     const CONFIG = Symbol("test-config");
+
     const configModule = moduleWith({
       exports: [CONFIG],
       providers: [{ provide: CONFIG, useValue: { mount: "/files" } }],
     });
+
     const root = moduleWith({
       imports: [
         FilesModule.forRootAsync({
@@ -129,6 +140,7 @@ describe("files-sdk/nestjs", () => {
         }),
       ],
     });
+
     const base = await bootExpress(root);
 
     expect((await capabilities(`${base}/files`)).status).toBe(200);
@@ -147,6 +159,7 @@ describe("files-sdk/nestjs", () => {
         }),
       ],
     });
+
     const base = await bootFastify(root);
 
     const res = await capabilities(`${base}/api/files`);

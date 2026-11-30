@@ -49,12 +49,15 @@ export const assertNotStagingPath = (
 export const trimSlashes = (s: string): string => {
   let start = 0;
   let end = s.length;
+
   while (start < end && s[start] === "/") {
     start += 1;
   }
+
   while (end > start && s[end - 1] === "/") {
     end -= 1;
   }
+
   return start === 0 && end === s.length ? s : s.slice(start, end);
 };
 
@@ -83,25 +86,31 @@ const normalizeKeySegments = (key: string): string[] => {
       `key must not contain null bytes: ${JSON.stringify(key)}`
     );
   }
+
   if (key.includes("\\")) {
     throw new FilesError(
       "Invalid",
       `key must not contain backslashes: ${JSON.stringify(key)}`
     );
   }
+
   const segments: string[] = [];
+
   for (const segment of key.split("/")) {
     if (segment === "" || segment === ".") {
       continue;
     }
+
     if (segment === "..") {
       throw new FilesError(
         "Invalid",
         `key escapes adapter root: ${JSON.stringify(key)}`
       );
     }
+
     segments.push(segment);
   }
+
   if (segments.length === 0) {
     // Mapping such a key onto the root is never an object operation — and on
     // WebDAV a DELETE (or MOVE) of the root collection takes everything under
@@ -111,12 +120,14 @@ const normalizeKeySegments = (key: string): string[] => {
       `key must name an object below the adapter root: ${JSON.stringify(key)}`
     );
   }
+
   if (DRIVE_LETTER.test(segments[0] ?? "")) {
     throw new FilesError(
       "Invalid",
       `key must not start with a drive letter: ${JSON.stringify(key)}`
     );
   }
+
   return segments;
 };
 
@@ -134,8 +145,10 @@ export const joinRemotePath = (root: string, key: string): string => {
   const absolute = root.startsWith("/");
   const rootInner = trimSlashes(root === "." ? "" : root);
   const inner = normalizeKeySegments(key).join("/");
+
   if (!rootInner) {
     return absolute ? `/${inner}` : inner;
   }
+
   return `${absolute ? "/" : ""}${rootInner}/${inner}`;
 };

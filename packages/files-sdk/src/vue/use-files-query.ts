@@ -56,9 +56,11 @@ const useQuery = <T>(
   const data = shallowRef<T | undefined>();
   const errorRef = shallowRef<FilesError | undefined>();
   const isFetching = ref(false);
+
   const isLoading = computed(
     () => isFetching.value && data.value === undefined
   );
+
   const tick = ref(0);
   // The input `data` was loaded for, and how to cancel the run in flight.
   let loadedFor: string | undefined;
@@ -68,6 +70,7 @@ const useQuery = <T>(
     stop?.();
     // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined = error field unset; null would change the ref's shape
     errorRef.value = undefined;
+
     if (!enabled()) {
       // Nothing to show while disabled: drop what an earlier input loaded.
       isFetching.value = false;
@@ -75,15 +78,19 @@ const useQuery = <T>(
       data.value = undefined;
       // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined = nothing loaded
       loadedFor = undefined;
+
       return;
     }
+
     const input = deps();
+
     if (input !== loadedFor) {
       // A new input never shows the previous one's data; a refetch keeps its own.
       // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined = no data; null would change the ref's shape
       data.value = undefined;
       loadedFor = input;
     }
+
     const controller = new AbortController();
     // The composable-level `signal` cancels this request too; unlike a
     // superseding run or scope dispose, that settles the query (with an
@@ -95,10 +102,12 @@ const useQuery = <T>(
       detach();
       controller.abort();
     };
+
     isFetching.value = true;
     void (async () => {
       try {
         const result = await run(controller.signal);
+
         if (live) {
           data.value = result;
           isFetching.value = false;
@@ -115,6 +124,7 @@ const useQuery = <T>(
   };
 
   watch([deps, enabled, () => tick.value], load, { immediate: true });
+
   if (getCurrentScope()) {
     onScopeDispose(() => stop?.());
   }
@@ -135,6 +145,7 @@ export const useList = (
   config?: QueryConfig
 ): QueryReturn<ListResult> => {
   const client = makeClient(config);
+
   return useQuery(
     () => JSON.stringify(toValue(opts)),
     () => config?.enabled ?? true,
@@ -148,6 +159,7 @@ export const useFile = (
   config?: QueryConfig
 ): QueryReturn<FileInfo> => {
   const client = makeClient(config);
+
   // SAFETY: `enabled` is false whenever the key resolves to undefined, and
   // `useQuery` never invokes `run` while disabled.
   return useQuery(
@@ -164,11 +176,13 @@ export const useSearch = (
   config?: QueryConfig
 ): QueryReturn<FileInfo[]> => {
   const client = makeClient(config);
+
   // SAFETY: `enabled` is false whenever the pattern resolves to undefined, and
   // `useQuery` never invokes `run` while disabled.
   return useQuery(
     () => {
       const value = toValue(pattern);
+
       return JSON.stringify([
         value instanceof RegExp ? `re:${value.source}:${value.flags}` : value,
         toValue(opts),
@@ -177,12 +191,14 @@ export const useSearch = (
     () => (config?.enabled ?? true) && toValue(pattern) !== undefined,
     async (signal) => {
       const out: FileInfo[] = [];
+
       for await (const file of client.search(
         toValue(pattern) as string | RegExp,
         { ...toValue(opts), signal }
       )) {
         out.push(file);
       }
+
       return out;
     },
     config?.signal

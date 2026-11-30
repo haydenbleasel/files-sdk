@@ -22,8 +22,10 @@ interface Entry {
 // resolved remote paths; with the default root "." those equal the virtual
 // keys, so the store is keyed by key directly.
 let store: Map<string, Entry>;
+
 // Paths that should surface as symlinks ('l') in their parent's listing.
 let symlinks: Set<string>;
+
 // Directories created through `mkdir`, recorded AFTER ssh2-sftp-client's
 // `normalizeRemotePath` treatment (see `normalizeLikeSsh2`), so a `put` into
 // a directory the adapter only thinks it created fails like a real server.
@@ -34,6 +36,7 @@ const sftpError = (code: number, message: string): Error =>
 
 const parentDir = (path: string): string => {
   const idx = path.lastIndexOf("/");
+
   return idx === -1 ? "" : path.slice(0, idx);
 };
 
@@ -43,10 +46,13 @@ const normalizeDir = (dir: string): string => {
   if (dir === "." || dir === "/" || dir === "") {
     return "";
   }
+
   let d = dir.startsWith("./") ? dir.slice(2) : dir;
+
   if (d.startsWith("/")) {
     d = d.slice(1);
   }
+
   return d.endsWith("/") ? d.slice(0, -1) : d;
 };
 
@@ -60,9 +66,11 @@ const normalizeLikeSsh2 = (path: string): string => {
   if (path.startsWith("..")) {
     return path.slice(3);
   }
+
   if (path.startsWith(".")) {
     return path.slice(2);
   }
+
   return path;
 };
 
@@ -70,10 +78,13 @@ const collect = async (input: unknown): Promise<Buffer> => {
   if (Buffer.isBuffer(input)) {
     return input;
   }
+
   const chunks: Buffer[] = [];
+
   for await (const chunk of input as Readable) {
     chunks.push(Buffer.from(chunk as Buffer));
   }
+
   return Buffer.concat(chunks);
 };
 
@@ -83,6 +94,7 @@ const makeFakeClient = () =>
       const chunk = await collect(input);
       const existing = store.get(remote)?.bytes ?? Buffer.alloc(0);
       store.set(remote, { bytes: Buffer.concat([existing, chunk]) });
+
       return "ok";
     },
     createReadStream(
@@ -90,10 +102,13 @@ const makeFakeClient = () =>
       options?: { start?: number; end?: number }
     ) {
       const entry = store.get(remote);
+
       if (!entry) {
         throw sftpError(2, "No such file");
       }
+
       let { bytes } = entry;
+
       // ssh2 read streams honor inclusive start/end byte offsets.
       if (
         options &&
@@ -103,6 +118,7 @@ const makeFakeClient = () =>
         const end = options.end === undefined ? bytes.length - 1 : options.end;
         bytes = bytes.subarray(start, end + 1);
       }
+
       return Readable.from(bytes);
     },
     delete(remote: string, noErrorOK?: boolean) {
@@ -112,10 +128,13 @@ const makeFakeClient = () =>
           Object.assign(new Error("connection reset"), { code: "ECONNRESET" })
         );
       }
+
       if (!store.has(remote) && !noErrorOK) {
         return Promise.reject(sftpError(2, "No such file"));
       }
+
       store.delete(remote);
+
       return Promise.resolve("ok");
     },
     end() {
@@ -125,27 +144,33 @@ const makeFakeClient = () =>
       if (store.has(remote)) {
         return Promise.resolve("-" as const);
       }
+
       for (const key of store.keys()) {
         if (key.startsWith(`${remote}/`)) {
           return Promise.resolve("d" as const);
         }
       }
+
       return Promise.resolve(false as const);
     },
     get(remote: string) {
       const entry = store.get(remote);
+
       if (!entry) {
         return Promise.reject(sftpError(2, "No such file"));
       }
+
       return Promise.resolve(entry.bytes);
     },
     list(dir: string) {
       const prefix = normalizeDir(dir);
       const children = new Map<string, "-" | "d">();
+
       for (const key of store.keys()) {
         if (prefix && !key.startsWith(`${prefix}/`)) {
           continue;
         }
+
         const rest = prefix ? key.slice(prefix.length + 1) : key;
         const slash = rest.indexOf("/");
         children.set(
@@ -153,6 +178,7 @@ const makeFakeClient = () =>
           slash === -1 ? "-" : "d"
         );
       }
+
       const entries = [...children].map(([name, type]) => ({
         modifyTime: STABLE_MTIME,
         name,
@@ -163,6 +189,7 @@ const makeFakeClient = () =>
             : 0,
         type,
       }));
+
       for (const link of symlinks) {
         if (parentDir(link) === prefix) {
           const name = link.slice(prefix ? prefix.length + 1 : 0);
@@ -174,6 +201,7 @@ const makeFakeClient = () =>
           });
         }
       }
+
       return Promise.resolve(entries);
     },
     mkdir(dir: string, _recursive?: boolean) {
@@ -183,38 +211,49 @@ const makeFakeClient = () =>
       // where a later put resolves them.
       const target = normalizeDir(normalizeLikeSsh2(dir));
       let acc = "";
+
       for (const segment of target.split("/")) {
         acc = acc ? `${acc}/${segment}` : segment;
         dirs.add(acc);
       }
+
       return Promise.resolve("ok");
     },
     async put(input: unknown, remote: string) {
       const parent = normalizeDir(parentDir(remote));
+
       if (parent && !dirs.has(parent)) {
         throw sftpError(2, "No such file");
       }
+
       store.set(remote, { bytes: await collect(input) });
+
       return "ok";
     },
     rename(from: string, to: string) {
       const entry = store.get(from);
+
       if (!entry) {
         return Promise.reject(sftpError(2, "No such file"));
       }
+
       // Base SFTP v3 rename (OpenSSH): an existing target is refused.
       if (store.has(to)) {
         return Promise.reject(sftpError(4, "Failure"));
       }
+
       store.set(to, entry);
       store.delete(from);
+
       return Promise.resolve("ok");
     },
     stat(remote: string) {
       const entry = store.get(remote);
+
       if (!entry) {
         return Promise.reject(sftpError(2, "No such file"));
       }
+
       return Promise.resolve({
         isDirectory: false,
         isFile: true,
@@ -229,22 +268,27 @@ const makeFakeClient = () =>
 // module-level store) plus connect()/end() to model the connection lifecycle.
 let sftpConnectConfigs: unknown[] = [];
 let sftpEndCount = 0;
+
 // When set, connect() rejects with this error.
 let sftpConnectError: Error | undefined;
+
 // When set, end() (closing the connection) rejects with this error.
 let sftpEndError: Error | undefined;
+
 // oxlint-disable-next-line typescript/no-extraneous-class -- the adapter does `new SftpClient()`, so the stub must be constructable.
 class MockSftpClient {
   constructor() {
     Object.assign(this, makeFakeClient(), {
       connect: (config: unknown) => {
         sftpConnectConfigs.push(config);
+
         return sftpConnectError
           ? Promise.reject(sftpConnectError)
           : Promise.resolve();
       },
       end: () => {
         sftpEndCount += 1;
+
         return sftpEndError
           ? Promise.reject(sftpEndError)
           : Promise.resolve(true);
@@ -389,8 +433,10 @@ describe("sftp adapter", () => {
     let deletes = 0;
     client.delete = () => {
       deletes += 1;
+
       return Promise.resolve("ok");
     };
+
     const files = new Files({ adapter: sftp({ client }), retries: 0 });
     await expect(files.move("A.txt", "a.txt")).rejects.toBeInstanceOf(
       FilesError
@@ -405,8 +451,10 @@ describe("sftp adapter", () => {
     const renames: string[][] = [];
     client.rename = (from: string, to: string) => {
       renames.push([from, to]);
+
       return Promise.resolve("ok");
     };
+
     const files = new Files({ adapter: sftp({ client }) });
     await files.upload("dir/a.txt", "A");
     await expect(files.move("dir", "other")).rejects.toMatchObject({
@@ -427,9 +475,11 @@ describe("sftp adapter", () => {
   test("copy of a directory is NotFound, not a retryable read failure", async () => {
     // Reading a directory fails with a generic FAILURE (4) on a real server.
     let reads = 0;
+
     const client = {
       get() {
         reads += 1;
+
         return Promise.reject(sftpError(4, "Failure"));
       },
       stat() {
@@ -441,6 +491,7 @@ describe("sftp adapter", () => {
         });
       },
     } as unknown as SftpClient;
+
     const files = new Files({ adapter: sftp({ client }) });
     await expect(files.copy("a-dir", "b-dir")).rejects.toMatchObject({
       code: "NotFound",
@@ -466,10 +517,12 @@ describe("sftp adapter", () => {
   test("download honors an open-ended range as a stream", async () => {
     const files = newFiles();
     await files.upload("r.txt", "0123456789");
+
     const part = await files.download("r.txt", {
       as: "stream",
       range: { start: 4 },
     });
+
     expect(await part.text()).toBe("456789");
     expect(part.size).toBe(6);
   });
@@ -601,6 +654,7 @@ describe("sftp adapter", () => {
       const caps = newFiles(
         publicBaseUrl === undefined ? undefined : { publicBaseUrl }
       ).capabilities;
+
       expect(caps.cacheControl).toBe(false);
       expect(caps.delimiter).toBe("any");
       expect(caps.metadata).toBe(false);
@@ -649,8 +703,10 @@ const spyMkdir = (client: SftpClient): string[] => {
   const real = client.mkdir.bind(client);
   client.mkdir = ((dir: string, recursive?: boolean) => {
     calls.push(dir);
+
     return real(dir, recursive);
   }) as SftpClient["mkdir"];
+
   return calls;
 };
 
@@ -714,9 +770,11 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
     sftpConnectError = new Error(
       "getConnection: All configured authentication methods failed"
     );
+
     const files = new Files({
       adapter: sftp({ host: "h", password: "bad", username: "u" }),
     });
+
     await expect(files.upload("a.txt", "x")).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -740,6 +798,7 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
     const files = new Files({
       adapter: sftp({ host: "sftp.example.com", password: "p", username: "u" }),
     });
+
     await files.upload("a.txt", "hello");
     const got = await files.download("a.txt");
     expect(await got.text()).toBe("hello");
@@ -755,10 +814,12 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
 
   test("SFTP_PORT env is used in the connect config", async () => {
     process.env.SFTP_PORT = "2222";
+
     try {
       const files = new Files({
         adapter: sftp({ host: "h", username: "u" }),
       });
+
       await files.exists("missing.txt");
       expect(sftpConnectConfigs[0]).toMatchObject({ port: 2222 });
     } finally {
@@ -781,18 +842,22 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
     const files = new Files({
       adapter: sftp({ host: "h", username: "u" }),
     });
+
     const controller = new AbortController();
     let enqueue!: (chunk: Uint8Array) => void;
     let close!: () => void;
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         enqueue = (chunk) => c.enqueue(chunk);
         close = () => c.close();
       },
     });
+
     const pending = files.upload("a.txt", stream, {
       signal: controller.signal,
     });
+
     // Push one chunk and let the upload park in `put`'s stream collection,
     // having already registered its abort listener.
     enqueue(new TextEncoder().encode("partial"));
@@ -825,9 +890,11 @@ describe("sftp edge cases (injected client)", () => {
     const files = newFiles();
     await files.upload("ok.txt", "1");
     await files.upload("after.txt", "2");
+
     const result = await files.delete(["ok.txt", "boom.txt", "after.txt"], {
       stopOnError: true,
     });
+
     expect(result.results).toEqual(["ok.txt"]);
     expect(result.errors?.map((e) => e.key)).toEqual(["boom.txt"]);
     expect(store.has("after.txt")).toBe(true);
@@ -838,10 +905,12 @@ describe("sftp edge cases (injected client)", () => {
     const files = new Files({ adapter });
     await files.upload("ok.txt", "1");
     await files.upload("after.txt", "2");
+
     const result = await adapter.deleteMany?.(
       ["ok.txt", "boom.txt", "after.txt"],
       { stopOnError: true }
     );
+
     expect(result?.results).toEqual(["ok.txt"]);
     expect(result?.errors?.map((e) => e.key)).toEqual(["boom.txt"]);
     expect(store.has("after.txt")).toBe(true);
@@ -856,6 +925,7 @@ describe("sftp edge cases (injected client)", () => {
           // Outlives the instance's timeout.
           await sleep(60);
         }
+
         return remove(remote, noErrorOK);
       },
     });
@@ -871,9 +941,11 @@ describe("sftp edge cases (injected client)", () => {
       "slow.txt",
       "c.txt",
     ]);
+
     for (const entry of result.errors ?? []) {
       expect(entry.error.timedOut).toBe(true);
     }
+
     // Once the in-flight delete settles, the adapter stops instead of moving
     // on to keys the caller was told weren't deleted.
     await sleep(100);
@@ -892,10 +964,12 @@ describe("sftp edge cases (injected client)", () => {
     const files = newFiles();
     await files.upload("s.txt", "streamed");
     const controller = new AbortController();
+
     const got = await files.download("s.txt", {
       as: "stream",
       signal: controller.signal,
     });
+
     controller.abort();
     expect(got.size).toBe(8);
   });
@@ -917,15 +991,18 @@ describe("sftp edge cases (injected client)", () => {
       removed.push(fn);
       remove(type, fn as EventListener);
     }) as typeof signal.removeEventListener;
+
     const files = new Files({
       adapter: sftp({ client: makeFakeClient() }),
       signal,
     });
+
     await files.upload("s.txt", "streamed");
     const got = await files.download("s.txt", { as: "stream" });
     expect(await got.text()).toBe("streamed");
     await sleep(0);
     expect(added.length).toBeGreaterThan(0);
+
     for (const fn of added) {
       expect(removed).toContain(fn);
     }
@@ -933,12 +1010,14 @@ describe("sftp edge cases (injected client)", () => {
 
   test("uploading a ReadableStream looks up the size via stat", async () => {
     const files = newFiles();
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new TextEncoder().encode("streamy"));
         c.close();
       },
     });
+
     const result = await files.upload("s.bin", stream);
     expect(result.size).toBe(7);
   });
@@ -958,6 +1037,7 @@ describe("sftp edge cases (injected client)", () => {
         });
       },
     } as unknown as SftpClient;
+
     const files = new Files({ adapter: sftp({ client }) });
     await expect(files.head("a-dir")).rejects.toMatchObject({
       code: "NotFound",
@@ -969,13 +1049,16 @@ describe("sftp edge cases (injected client)", () => {
     // generic FAILURE (4), which would otherwise surface as a retryable
     // Provider error — or, streamed, as a file that errors mid-read.
     let reads = 0;
+
     const client = {
       createReadStream() {
         reads += 1;
+
         return Readable.from([]);
       },
       get() {
         reads += 1;
+
         return Promise.reject(sftpError(4, "Failure"));
       },
       stat() {
@@ -987,6 +1070,7 @@ describe("sftp edge cases (injected client)", () => {
         });
       },
     } as unknown as SftpClient;
+
     const files = new Files({ adapter: sftp({ client }) });
     await expect(files.download("a-dir")).rejects.toMatchObject({
       code: "NotFound",
@@ -1010,6 +1094,7 @@ describe("sftp edge cases (injected client)", () => {
         return Promise.reject(sftpError(2, "No such file"));
       },
     } as unknown as SftpClient;
+
     const files = new Files({ adapter: sftp({ client }) });
     const result = await files.list();
     expect(result.items).toEqual([]);
@@ -1054,6 +1139,7 @@ describe("sftp edge cases (injected client)", () => {
         return Promise.reject(sftpError(3, "permission denied"));
       },
     } as unknown as SftpClient;
+
     const files = new Files({ adapter: sftp({ client }) });
     await expect(files.list()).rejects.toMatchObject({ code: "Unauthorized" });
   });
@@ -1085,6 +1171,16 @@ describe("mapSftpError", () => {
   });
 });
 
+const driverFor = (client: SftpClient, key: string): OffsetResumableDriver => {
+  const adapter = sftp({ client });
+
+  if (!adapter.resumableUpload) {
+    throw new Error("sftp adapter lost resumableUpload");
+  }
+
+  return adapter.resumableUpload(key, {}) as OffsetResumableDriver;
+};
+
 describe("sftp resumable uploads", () => {
   test("a retried chunk whose append landed is not appended twice", async () => {
     // The server persists the append but the success reply is lost: the
@@ -1099,18 +1195,23 @@ describe("sftp resumable uploads", () => {
       remote: string
     ) => {
       const result = await realAppend(input, remote);
+
       if (failNext && remote.includes("lost.bin")) {
         failNext = false;
         throw sftpError(4, "failure: reply lost");
       }
+
       return result;
     };
+
     const files = new Files({ adapter: sftp({ client }) });
+
     const result = await files.upload("lost.bin", "abcdefghijkl", {
       control: new UploadControl(),
       multipart: { concurrency: 1, partSize: 4 },
       retries: 2,
     });
+
     expect(result.size).toBe(12);
     const got = await files.download("lost.bin");
     expect(await got.text()).toBe("abcdefghijkl");
@@ -1119,10 +1220,12 @@ describe("sftp resumable uploads", () => {
   test("fresh upload appends chunks and completes", async () => {
     const files = newFiles();
     const control = new UploadControl();
+
     const result = await files.upload("big.bin", "abcdefghijkl", {
       control,
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     expect(control.status).toBe("completed");
     const got = await files.download("big.bin");
@@ -1134,6 +1237,7 @@ describe("sftp resumable uploads", () => {
     const writer = newFiles();
     const control = new UploadControl();
     let paused = false;
+
     const pending = writer
       .upload("r.bin", "abcdefghijkl", {
         control,
@@ -1148,16 +1252,19 @@ describe("sftp resumable uploads", () => {
       .catch(() => {
         // Abandoned — resumed below against the same remote store.
       });
+
     await sleep(0);
     await sleep(0);
     const token = structuredClone(control.toJSON()) as ResumableUploadSession;
     expect(token.provider).toBe("sftp");
 
     const resumer = newFiles();
+
     const result = await resumer.upload("r.bin", "abcdefghijkl", {
       control: UploadControl.from(token),
       multipart: { concurrency: 1, partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     const got = await resumer.download("r.bin");
     expect(await got.text()).toBe("abcdefghijkl");
@@ -1168,6 +1275,7 @@ describe("sftp resumable uploads", () => {
     const files = newFiles();
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("a.bin", "abcdefghijkl", {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -1177,6 +1285,7 @@ describe("sftp resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(await files.exists("a.bin")).toBe(false);
@@ -1186,8 +1295,10 @@ describe("sftp resumable uploads", () => {
     const files = newFiles();
     await files.upload("r.bin", "old");
     const control = new UploadControl();
+
     const { promise: reachedPause, resolve: onPause } =
       Promise.withResolvers<undefined>();
+
     const pending = files
       .upload("r.bin", "abcdefghijkl", {
         control,
@@ -1202,6 +1313,7 @@ describe("sftp resumable uploads", () => {
       .catch(() => {
         // Abandoned — resumed below.
       });
+
     await reachedPause;
     // The key still serves the old bytes; the partial sits beside it and
     // never shows up in list().
@@ -1213,10 +1325,12 @@ describe("sftp resumable uploads", () => {
     // Completing renames over the existing file, which base SFTP rename
     // refuses: the target is replaced only now.
     const token = structuredClone(control.toJSON()) as ResumableUploadSession;
+
     const result = await newFiles().upload("r.bin", "abcdefghijkl", {
       control: UploadControl.from(token),
       multipart: { concurrency: 1, partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     expect(store.get("r.bin")?.bytes.toString()).toBe("abcdefghijkl");
     expect(store.has("r.bin.fls-part")).toBe(false);
@@ -1228,6 +1342,7 @@ describe("sftp resumable uploads", () => {
     await files.upload("a.bin", "old");
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("a.bin", "abcdefghijkl", {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -1237,22 +1352,12 @@ describe("sftp resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(store.get("a.bin")?.bytes.toString()).toBe("old");
     expect(store.has("a.bin.fls-part")).toBe(false);
   });
-
-  const driverFor = (
-    client: SftpClient,
-    key: string
-  ): OffsetResumableDriver => {
-    const adapter = sftp({ client });
-    if (!adapter.resumableUpload) {
-      throw new Error("sftp adapter lost resumableUpload");
-    }
-    return adapter.resumableUpload(key, {}) as OffsetResumableDriver;
-  };
 
   test("probe starts from zero when no partial is staged", async () => {
     await expect(driverFor(makeFakeClient(), "t.bin").probe()).resolves.toEqual(
@@ -1321,12 +1426,14 @@ describe("sftp resumable uploads", () => {
 
   test("resuming a non-sftp token throws", async () => {
     const files = newFiles();
+
     const token = {
       bucket: "b",
       key: "x.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -1337,10 +1444,12 @@ describe("sftp resumable uploads", () => {
 
   test("resuming a mismatched key throws", async () => {
     const files = newFiles();
+
     const token: ResumableUploadSession = {
       key: "other.bin",
       provider: "sftp",
     };
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({

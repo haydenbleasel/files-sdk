@@ -59,6 +59,7 @@ export type StorjAdapter = Adapter<S3Client>;
 
 export const storj = (opts: StorjAdapterOptions): StorjAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("STORJ_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("STORJ_SECRET_ACCESS_KEY");
 

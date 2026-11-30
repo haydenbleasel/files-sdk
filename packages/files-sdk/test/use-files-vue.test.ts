@@ -36,12 +36,15 @@ const config = (
     ],
     secret: "vue-secret",
   });
+
   const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
     router.handle(new Request(input, init))) as typeof fetch;
+
   const transport: Transport = async (req) => {
     const raw = req.body as Blob | Uint8Array<ArrayBuffer> | null;
     const total = raw instanceof Blob ? raw.size : (raw?.byteLength ?? 0);
     req.onProgress?.(total, total);
+
     const res = await router.handle(
       new Request(req.url, {
         body: raw,
@@ -49,8 +52,10 @@ const config = (
         method: req.method,
       })
     );
+
     return { status: res.status, text: await res.text() };
   };
+
   return { endpoint: "https://app.test/api/files", fetchImpl, transport };
 };
 
@@ -58,6 +63,7 @@ const withScope = async (
   body: (scope: EffectScope) => Promise<void>
 ): Promise<void> => {
   const scope = effectScope();
+
   try {
     await scope.run(async () => {
       await body(scope);
@@ -78,11 +84,13 @@ const until = async (check: () => void): Promise<void> => {
   for (let attempt = 0; ; attempt += 1) {
     try {
       check();
+
       return;
     } catch (error) {
       if (attempt > 100) {
         throw error;
       }
+
       // oxlint-disable-next-line no-await-in-loop -- polling
       await Bun.sleep(1);
     }
@@ -95,10 +103,13 @@ const pendingFetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
   // oxlint-disable-next-line promise/avoid-new -- settles only on abort
   new Promise<Response>((_resolve, reject) => {
     const signal = init?.signal;
+
     if (signal?.aborted) {
       reject(signal.reason);
+
       return;
     }
+
     signal?.addEventListener("abort", () => reject(signal.reason));
   })) as typeof fetch;
 
@@ -110,6 +121,7 @@ describe("vue useFiles", () => {
       const files = useFiles<{ row: string }>(
         config(memory(), ({ file }) => ({ row: file.key }))
       );
+
       const outcome = await files.upload(new File(["hi"], "a.txt"));
       expect(outcome.data).toEqual({ row: outcome.key });
       expect(files.uploads.value.at(-1)?.data).toEqual({ row: outcome.key });
@@ -124,6 +136,7 @@ describe("vue useFiles", () => {
       const outcome = await files.upload(
         new File(["hello"], "h.txt", { type: "text/plain" })
       );
+
       expect(outcome.size).toBe(5);
       expect(files.isUploading.value).toBe(false);
       expect(files.uploads.value.at(-1)?.status).toBe("success");
@@ -165,14 +178,18 @@ describe("vue useFiles", () => {
       expect(existence.existing).toEqual(["m/1"]);
 
       const seen: string[] = [];
+
       for await (const f of files.listAll()) {
         seen.push(f.key);
       }
+
       expect(seen).toContain("seed");
       const matched: string[] = [];
+
       for await (const f of files.search("m/*")) {
         matched.push(f.key);
       }
+
       expect(matched).toHaveLength(2);
 
       const removed = await files.delete(["m/1", "m/2"]);
@@ -205,10 +222,12 @@ describe("vue useFiles", () => {
   test("merges option + per-call signals and surfaces upload failures", async () => {
     await withScope(async () => {
       const controller = new AbortController();
+
       const files = useFiles({
         ...config(memory()),
         signal: controller.signal,
       });
+
       // a per-call signal exercises the merge of root + option + call signals
       await files.list({ signal: new AbortController().signal });
       // an explicit upload to an unsafe key routes through the error path
@@ -220,12 +239,15 @@ describe("vue useFiles", () => {
   test("uploads accumulate across calls; reset() keeps in-flight entries", async () => {
     const base = config(memory());
     const gate = Promise.withResolvers<null>();
+
     const transport: Transport = async (req) => {
       if (req.url.includes("slow")) {
         await gate.promise;
       }
+
       return base.transport(req);
     };
+
     const files = useFiles({ ...base, transport });
     await files.upload(new File(["a"], "a.txt"));
     await files.upload([
@@ -254,11 +276,13 @@ describe("vue useFiles", () => {
       operations: ["head"],
       secret: "s",
     });
+
     const files = useFiles({
       endpoint: "https://app.test/api/files",
       fetchImpl: ((input: RequestInfo | URL, init?: RequestInit) =>
         router.handle(new Request(input, init))) as typeof fetch,
     });
+
     const calls: [string, () => Promise<unknown>][] = [
       ["versions", () => files.versions("k")],
       ["restoreVersion", () => files.restoreVersion("k", "v")],
@@ -282,6 +306,7 @@ describe("vue useFiles", () => {
         },
       ],
     ];
+
     for (const [verb, call] of calls) {
       files.reset();
       // oxlint-disable-next-line no-await-in-loop -- sequential assertions
@@ -299,11 +324,13 @@ describe("vue useFiles", () => {
 
   test("scope dispose aborts subsequent calls", async () => {
     const base = config(memory());
+
     // honor the abort signal the composable threads through on dispose
     const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
       init?.signal?.aborted
         ? Promise.reject(new Error("aborted"))
         : base.fetchImpl(input, init)) as typeof fetch;
+
     const scope = effectScope();
     const files = scope.run(() => useFiles({ ...base, fetchImpl }));
     scope.stop();
@@ -372,6 +399,7 @@ describe("vue reactive query composables", () => {
       operations: [],
       secret: "s",
     });
+
     await withScope(async () => {
       const list = useList(
         {},
@@ -381,6 +409,7 @@ describe("vue reactive query composables", () => {
             router.handle(new Request(input, init))) as typeof fetch,
         }
       );
+
       await flush();
       expect(list.error.value).toBeDefined();
     });
@@ -434,6 +463,7 @@ describe("vue query data belongs to one input", () => {
     await createFiles({ adapter }).upload("a.txt", "aaaa");
     const base = config(adapter);
     let failing = false;
+
     const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
       failing
         ? Promise.resolve(
@@ -443,6 +473,7 @@ describe("vue query data belongs to one input", () => {
             )
           )
         : base.fetchImpl(input, init)) as typeof fetch;
+
     await withScope(async () => {
       const file = useFile("a.txt", { ...base, fetchImpl });
       await until(() => expect(file.data.value?.key).toBe("a.txt"));
@@ -470,6 +501,7 @@ describe("vue queries honor the composable-level signal", () => {
           signal: controller.signal,
         }
       );
+
       await until(() => expect(list.isFetching.value).toBe(false));
       expect(list.error.value).toMatchObject({
         aborted: true,
@@ -483,6 +515,7 @@ describe("vue queries honor the composable-level signal", () => {
     const added = spyOn(controller.signal, "addEventListener");
     const removed = spyOn(controller.signal, "removeEventListener");
     const scope = effectScope();
+
     const hits = scope.run(() =>
       useSearch(
         "*",
@@ -494,7 +527,9 @@ describe("vue queries honor the composable-level signal", () => {
         }
       )
     );
+
     expect(hits?.isFetching.value).toBe(true);
+
     const idle = scope.run(() =>
       useFile("k", {
         endpoint: ENDPOINT,
@@ -502,6 +537,7 @@ describe("vue queries honor the composable-level signal", () => {
         signal: controller.signal,
       })
     );
+
     expect(added).toHaveBeenCalledTimes(2);
     // Disposing the scope cancels without settling, and drops both listeners.
     scope.stop();
@@ -517,6 +553,7 @@ describe("vue queries honor the composable-level signal", () => {
           signal: controller.signal,
         }
       );
+
       controller.abort(new Error("stop"));
       await until(() => expect(list.error.value?.aborted).toBe(true));
       expect(list.isFetching.value).toBe(false);

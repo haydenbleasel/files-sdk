@@ -44,12 +44,15 @@ const exec = async (
   input: Record<string, unknown>
 ): Promise<unknown> => {
   const candidate = t as AnyTool | undefined;
+
   if (!candidate) {
     throw new Error("tool was not present in the returned set");
   }
+
   if (typeof candidate.execute !== "function") {
     throw new TypeError("tool has no execute function");
   }
+
   return await candidate.execute(input, stubExecOptions());
 };
 
@@ -64,15 +67,18 @@ describe("AI SDK ToolSet compatibility", () => {
     const files = newFiles();
     const all: ToolSet = createFileTools({ files });
     const readOnly: ToolSet = createFileTools({ files, readOnly: true });
+
     // The `boolean` overload returns the `FileTools | ReadOnlyFileTools` union.
     const either = (readOnlyFlag: boolean): ToolSet =>
       createFileTools({ files, readOnly: readOnlyFlag });
+
     const writeTools = new Set([
       "uploadFile",
       "deleteFile",
       "copyFile",
       "signUploadUrl",
     ]);
+
     // Never called: these only have to typecheck. The agent mirrors the
     // `toolApproval` function example in docs/ai/vercel.mdx.
     const wire = (model: LanguageModel) => [
@@ -89,6 +95,7 @@ describe("AI SDK ToolSet compatibility", () => {
         tools: createFileTools({ files }),
       }),
     ];
+
     expect(Object.keys(all)).toHaveLength(8);
     expect(Object.keys(readOnly)).toHaveLength(4);
     expect(Object.keys(either(false))).toHaveLength(8);
@@ -139,6 +146,7 @@ describe("createFileTools", () => {
       files: newFiles(),
       requireApproval: false,
     });
+
     expect((tools.uploadFile as AnyTool).needsApproval).toBe(false);
     expect((tools.deleteFile as AnyTool).needsApproval).toBe(false);
     expect((tools.copyFile as AnyTool).needsApproval).toBe(false);
@@ -153,6 +161,7 @@ describe("createFileTools", () => {
         uploadFile: false,
       },
     });
+
     expect((tools.uploadFile as AnyTool).needsApproval).toBe(false);
     expect((tools.deleteFile as AnyTool).needsApproval).toBe(true);
     expect((tools.copyFile as AnyTool).needsApproval).toBe(true);
@@ -167,6 +176,7 @@ describe("createFileTools", () => {
         downloadFile: { description: "Custom description" },
       },
     });
+
     expect((tools.downloadFile as AnyTool).description).toBe(
       "Custom description"
     );
@@ -183,6 +193,7 @@ describe("createFileTools", () => {
         deleteFile: { description: undefined, needsApproval: undefined },
       },
     });
+
     // An explicit `undefined` must not strip the approval gate (or the
     // description the model sees) off a write tool.
     expect((tools.deleteFile as AnyTool).needsApproval).toBe(true);
@@ -199,6 +210,7 @@ describe("createFileTools", () => {
         notATool: { description: "noop" },
       },
     });
+
     expect("notATool" in tools).toBe(false);
   });
 
@@ -212,6 +224,7 @@ describe("createFileTools", () => {
       key: "report.txt",
       metadata: { tenant: "acme" },
     })) as { key: string; size: number; contentType: string; etag?: string };
+
     expect(upload.key).toBe("report.txt");
     expect(upload.size).toBe("hello world".length);
     expect(upload.contentType).toBe("text/plain");
@@ -221,6 +234,7 @@ describe("createFileTools", () => {
       items: { contentType: string; key: string; size: number }[];
       cursor?: string;
     };
+
     expect(list.items.map((i) => i.key)).toEqual(["report.txt"]);
     expect(list.items[0]?.size).toBe("hello world".length);
     expect(list.items[0]?.contentType).toBe("text/plain");
@@ -233,6 +247,7 @@ describe("createFileTools", () => {
       metadata?: Record<string, string>;
       size: number;
     };
+
     expect(meta.metadata).toEqual({ tenant: "acme" });
     expect(meta.size).toBe("hello world".length);
     expect(meta.contentType).toBe("text/plain");
@@ -250,6 +265,7 @@ describe("createFileTools", () => {
       encoding: "text" | "base64";
       size: number;
     };
+
     expect(result.encoding).toBe("text");
     expect(result.content).toBe("hello");
     expect(result.size).toBe(5);
@@ -268,11 +284,14 @@ describe("createFileTools", () => {
       binary: true,
       key: "blob.bin",
     })) as { content: string; encoding: "text" | "base64" };
+
     expect(result.encoding).toBe("base64");
+
     const decoded = Uint8Array.from(
       atob(result.content),
       (c) => c.codePointAt(0) ?? 0
     );
+
     expect([...decoded]).toEqual([...raw]);
   });
 
@@ -295,27 +314,33 @@ describe("createFileTools", () => {
     // pre-check passes, so the cap must hold while streaming the body.
     const base = fakeAdapter();
     let cancelled = false;
+
     const lying = {
       ...base,
       download: async (key: string, opts?: DownloadOptions) => {
         const file = await base.download(key, opts);
         const inner = file.stream();
         const reader = inner.getReader();
+
         return {
           ...file,
           stream: () =>
             new ReadableStream<Uint8Array>({
               cancel: () => {
                 cancelled = true;
+
                 return reader.cancel();
               },
               // One byte per pull, so the cap trips mid-body.
               pull: async (controller) => {
                 const { done, value } = await reader.read();
+
                 if (done) {
                   controller.close();
+
                   return;
                 }
+
                 for (const byte of value) {
                   controller.enqueue(new Uint8Array([byte]));
                 }
@@ -325,12 +350,14 @@ describe("createFileTools", () => {
       },
       head: async (key: string) => ({ ...(await base.head(key)), size: 1 }),
     };
+
     const files = new Files({ adapter: lying });
     const tools = createFileTools({ files });
     await files.upload("big.txt", "abcdefghij");
 
     for (const binary of [false, true]) {
       cancelled = false;
+
       try {
         // eslint-disable-next-line no-await-in-loop -- one download per encoding
         await exec(tools.downloadFile, { binary, key: "big.txt", maxBytes: 4 });
@@ -341,6 +368,7 @@ describe("createFileTools", () => {
           'File "big.txt" is at least 5 bytes which exceeds the maxBytes limit of 4. Pass a larger maxBytes or use getFileUrl to delegate to the client.'
         );
       }
+
       expect(cancelled).toBe(true);
     }
 
@@ -349,11 +377,13 @@ describe("createFileTools", () => {
       key: "big.txt",
       maxBytes: 10,
     })) as { content: string; size: number };
+
     expect(ok).toMatchObject({ content: "abcdefghij", size: 10 });
   });
 
   test("downloadFile still reports the size error when cancelling the stream fails", async () => {
     const base = fakeAdapter();
+
     const failingCancel = {
       ...base,
       download: async (key: string, opts?: DownloadOptions) => ({
@@ -370,9 +400,11 @@ describe("createFileTools", () => {
       }),
       head: async (key: string) => ({ ...(await base.head(key)), size: 1 }),
     };
+
     const files = new Files({ adapter: failingCancel });
     const tools = createFileTools({ files });
     await files.upload("big.txt", "abcdefghij");
+
     try {
       await exec(tools.downloadFile, { key: "big.txt", maxBytes: 4 });
       throw new Error("should have thrown");
@@ -417,9 +449,11 @@ describe("createFileTools", () => {
 
     const raw = new Uint8Array([10, 20, 30, 40, 50]);
     let binary = "";
+
     for (const b of raw) {
       binary += String.fromCodePoint(b);
     }
+
     const base64 = btoa(binary);
 
     await exec(tools.uploadFile, {
@@ -443,6 +477,7 @@ describe("createFileTools", () => {
       from: "src.txt",
       to: "dst.txt",
     })) as { copied: boolean; from: string; to: string };
+
     expect(copyResult).toEqual({
       copied: true,
       from: "src.txt",
@@ -454,6 +489,7 @@ describe("createFileTools", () => {
     const deleteResult = (await exec(tools.deleteFile, {
       key: "src.txt",
     })) as { deleted: boolean; key: string };
+
     expect(deleteResult).toEqual({ deleted: true, key: "src.txt" });
 
     try {
@@ -474,6 +510,7 @@ describe("createFileTools", () => {
       expiresIn: 60,
       key: "u.txt",
     })) as { key: string; url: string };
+
     expect(result.key).toBe("u.txt");
     expect(result.url).toContain("expires=60");
   });
@@ -486,6 +523,7 @@ describe("createFileTools", () => {
       expiresIn: 120,
       key: "upload.bin",
     })) as { method: string; url: string };
+
     expect(result.method).toBe("PUT");
     expect(result.url).toMatch(/^https:\/\/fake\.local/u);
   });

@@ -41,6 +41,7 @@ describe("toWebRequest", () => {
       } as unknown as NodeLikeRequest,
       new AbortController().signal
     );
+
     const url = new URL(req.url);
     expect(url.origin).toBe("http://app.test");
     expect(url.pathname).toBe(pathname);
@@ -66,6 +67,7 @@ describe("toWebRequest", () => {
       ),
       new AbortController().signal
     );
+
     expect(req.url).toBe(
       "http://app.test:8443/api/files?op=download&key=a.txt"
     );
@@ -80,6 +82,7 @@ describe("toWebRequest", () => {
       }),
       new AbortController().signal
     );
+
     expect(new URL(req.url).host).toBe("host.test");
   });
 
@@ -91,6 +94,7 @@ describe("toWebRequest", () => {
       } as unknown as NodeLikeRequest,
       new AbortController().signal
     );
+
     expect(new URL(req.url).protocol).toBe("https:");
   });
 });
@@ -99,11 +103,13 @@ describe("handleNodeRequest over node:http2", () => {
   test("serves a gateway op instead of failing every request", async () => {
     const files = createFiles({ adapter: memory() });
     await files.upload("a.txt", "hello");
+
     const router: FilesApi = createFilesRouter({
       files,
       operations: ["head"],
       secret: "s",
     });
+
     const server = createServer((req, res) => {
       void handleNodeRequest(
         router,
@@ -114,18 +120,22 @@ describe("handleNodeRequest over node:http2", () => {
         res as never
       );
     });
+
     const listening = Promise.withResolvers<null>();
     server.listen(0, () => listening.resolve(null));
     await listening.promise;
     const { port } = server.address() as AddressInfo;
     const client = connect(`http://localhost:${port}`);
+
     try {
       const done = Promise.withResolvers<{ status: number; body: string }>();
+
       const stream = client.request({
         ":method": "POST",
         ":path": "/api/files",
         "content-type": "application/json",
       });
+
       let status = 0;
       let body = "";
       stream.on("response", (headers) => {

@@ -21,6 +21,7 @@ const tmpRoots: string[] = [];
 const makeRoot = async (): Promise<string> => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-fs-live-"));
   tmpRoots.push(root);
+
   return root;
 };
 
@@ -39,6 +40,7 @@ liveDescribe("fs adapter (live)", () => {
       contentType: "text/plain",
       metadata: { run: "live" },
     });
+
     expect(result.key).toBe("a.txt");
     expect(result.size).toBe(10);
 
@@ -124,9 +126,11 @@ liveDescribe("fs adapter (live)", () => {
 
   test("url() honors urlBaseUrl and signedUploadUrl fails closed", async () => {
     const root = await makeRoot();
+
     const files = new Files({
       adapter: fsAdapter({ root, urlBaseUrl: "http://localhost:3000/files" }),
     });
+
     await files.upload("a/b.txt", "x");
 
     expect(await files.url("a/b.txt")).toBe(

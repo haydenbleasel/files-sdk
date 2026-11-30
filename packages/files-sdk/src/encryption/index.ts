@@ -19,10 +19,13 @@ import { createStoredFile } from "../internal/stored-file.js";
 export type EncryptionKey = CryptoKey | Uint8Array | ArrayBuffer;
 
 const ALGORITHM = "AES-GCM";
+
 /** Marks the metadata format; bump if the envelope layout ever changes. */
 const SCHEME = "aes-gcm/envelope/v1";
+
 /** Prefix for every field this plugin stashes in object metadata. */
 const META_PREFIX = "fsenc_";
+
 const META = {
   dek: `${META_PREFIX}dek`,
   dekIv: `${META_PREFIX}dek_iv`,
@@ -38,6 +41,7 @@ const RADIX = 10;
 
 const toBase64 = (data: ArrayBuffer | Uint8Array): string => {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+
   return btoa(String.fromCodePoint(...bytes));
 };
 
@@ -52,11 +56,13 @@ const stripInternalMeta = (
   metadata: Record<string, string>
 ): Record<string, string> | undefined => {
   const out: Record<string, string> = {};
+
   for (const [key, value] of Object.entries(metadata)) {
     if (!key.startsWith(META_PREFIX)) {
       out[key] = value;
     }
   }
+
   return Object.keys(out).length > 0 ? out : undefined;
 };
 
@@ -69,6 +75,7 @@ const importRawKey = (bytes: Uint8Array): Promise<CryptoKey> => {
       `encryption: a raw key must be 16, 24, or 32 bytes, received ${bytes.byteLength}`
     );
   }
+
   return crypto.subtle.importKey(
     "raw",
     // SAFETY: Web Crypto's BufferSource excludes SharedArrayBuffer-backed
@@ -84,9 +91,11 @@ const resolveKek = (key: EncryptionKey): Promise<CryptoKey> => {
   if (key instanceof Uint8Array) {
     return importRawKey(key);
   }
+
   if (key instanceof ArrayBuffer) {
     return importRawKey(new Uint8Array(key));
   }
+
   return Promise.resolve(key);
 };
 
@@ -105,7 +114,9 @@ const seal = async (
     true,
     ["encrypt"]
   );
+
   const bodyIv = randomIv();
+
   const ciphertext = await crypto.subtle.encrypt(
     { iv: bodyIv, name: ALGORITHM },
     dek,
@@ -113,12 +124,15 @@ const seal = async (
     // SharedArrayBuffer); our plaintext never shares, so the backing holds.
     plaintext as Uint8Array<ArrayBuffer>
   );
+
   const dekIv = randomIv();
+
   const wrappedDek = await crypto.subtle.encrypt(
     { iv: dekIv, name: ALGORITHM },
     kek,
     await crypto.subtle.exportKey("raw", dek)
   );
+
   return { bodyIv, ciphertext, dekIv, wrappedDek };
 };
 
@@ -133,6 +147,7 @@ const open = async (
     kek,
     fromBase64(metadata[META.dek] ?? "")
   );
+
   const dek = await crypto.subtle.importKey(
     "raw",
     rawDek,
@@ -140,6 +155,7 @@ const open = async (
     false,
     ["decrypt"]
   );
+
   return await crypto.subtle.decrypt(
     { iv: fromBase64(metadata[META.iv] ?? ""), name: ALGORITHM },
     dek,
@@ -158,6 +174,32 @@ export const generateEncryptionKey = (): Promise<CryptoKey> =>
     "decrypt",
     "encrypt",
   ]);
+
+/**
+ * Re-report a `head` / `list` result's logical (plaintext) size and hide the
+ * internal metadata fields. Neither verb decrypts — they return metadata
+ * only; reading the plaintext is a `download()`. Objects this plugin didn't
+ * write — or a `list()` item with no metadata at all, which S3 and the
+ * S3-compatibles return — pass through untouched.
+ */
+const logical = (file: FileInfo): FileInfo => {
+  const { metadata } = file;
+
+  if (!metadata?.[META.scheme]) {
+    return file;
+  }
+
+  const size = Number.parseInt(metadata[META.size] ?? "", RADIX);
+
+  return {
+    contentType: file.contentType,
+    etag: file.etag,
+    key: file.key,
+    lastModified: file.lastModified,
+    metadata: stripInternalMeta(metadata),
+    size: Number.isNaN(size) ? file.size : size,
+  };
+};
 
 /**
  * Envelope-encrypt object bodies at rest. On `upload` a fresh per-object data
@@ -235,8 +277,10 @@ export const generateEncryptionKey = (): Promise<CryptoKey> =>
  */
 export const encryption = (key: EncryptionKey): FilesPlugin => {
   let kek: Promise<CryptoKey> | undefined;
+
   const getKek = (): Promise<CryptoKey> => {
     kek ??= resolveKek(key);
+
     return kek;
   };
 
@@ -250,13 +294,17 @@ export const encryption = (key: EncryptionKey): FilesPlugin => {
         `encryption: range downloads are unsupported on encrypted objects ("${op.key}")`
       );
     }
+
     const file = await next(op);
     const { metadata } = file;
+
     if (!metadata?.[META.scheme]) {
       return file;
     }
+
     const ciphertext = await file.arrayBuffer();
     let plaintext: ArrayBuffer;
+
     try {
       plaintext = await open(metadata, ciphertext, await getKek());
     } catch (error) {
@@ -267,11 +315,13 @@ export const encryption = (key: EncryptionKey): FilesPlugin => {
         { permanent: true }
       );
     }
+
     // GCM authenticates the body and the wrapped DEK, but `fsenc_size`
     // is plain metadata — the one envelope field an attacker with raw
     // provider write access could forge (head/list report it without
     // decrypting). Where decryption *does* happen, verify it.
     const declaredSize = Number.parseInt(metadata[META.size] ?? "", RADIX);
+
     if (!Number.isNaN(declaredSize) && declaredSize !== plaintext.byteLength) {
       throw new FilesError(
         "Provider",
@@ -280,6 +330,7 @@ export const encryption = (key: EncryptionKey): FilesPlugin => {
         { permanent: true }
       );
     }
+
     return createStoredFile(
       {
         contentType: file.contentType,
@@ -291,29 +342,6 @@ export const encryption = (key: EncryptionKey): FilesPlugin => {
       },
       { data: new Uint8Array(plaintext), kind: "buffer" }
     );
-  };
-
-  /**
-   * Re-report a `head` / `list` result's logical (plaintext) size and hide the
-   * internal metadata fields. Neither verb decrypts — they return metadata
-   * only; reading the plaintext is a `download()`. Objects this plugin didn't
-   * write — or a `list()` item with no metadata at all, which S3 and the
-   * S3-compatibles return — pass through untouched.
-   */
-  const logical = (file: FileInfo): FileInfo => {
-    const { metadata } = file;
-    if (!metadata?.[META.scheme]) {
-      return file;
-    }
-    const size = Number.parseInt(metadata[META.size] ?? "", RADIX);
-    return {
-      contentType: file.contentType,
-      etag: file.etag,
-      key: file.key,
-      lastModified: file.lastModified,
-      metadata: stripInternalMeta(metadata),
-      size: Number.isNaN(size) ? file.size : size,
-    };
   };
 
   return {
@@ -345,6 +373,7 @@ export const encryption = (key: EncryptionKey): FilesPlugin => {
       head: async (op, next) => logical(await next(op)),
       list: async (op, next) => {
         const result = await next(op);
+
         return { ...result, items: result.items.map((file) => logical(file)) };
       },
       signedUploadUrl: () => {
@@ -356,21 +385,26 @@ export const encryption = (key: EncryptionKey): FilesPlugin => {
       upload: async (op, next) => {
         const uploadOptions: Omit<UploadOptions, "condition"> | undefined =
           op.options;
+
         if (uploadOptions?.control) {
           throw new FilesError(
             "Unsupported",
             `encryption: resumable uploads (\`control\`) are unsupported ("${op.key}") — each upload encrypts under a fresh random data key, so a session resumed in another process would splice two different ciphertexts into an object that can't be decrypted; upload without \`control\``
           );
         }
+
         const normalized = await normalizeBody(
           op.body,
           op.options?.contentType
         );
+
         const plaintext =
           normalized.data instanceof Uint8Array
             ? normalized.data
             : await collectStream(normalized.data);
+
         const sealed = await seal(plaintext, await getKek());
+
         const result = await next({
           ...op,
           body: new Uint8Array(sealed.ciphertext),
@@ -387,6 +421,7 @@ export const encryption = (key: EncryptionKey): FilesPlugin => {
             },
           },
         });
+
         return { ...result, size: plaintext.byteLength };
       },
       url: () => {

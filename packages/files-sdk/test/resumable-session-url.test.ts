@@ -138,6 +138,7 @@ describe("sameOriginSessionUrl", () => {
     expect(() =>
       sameOriginSessionUrl("session/1", "not a url", "session URL")
     ).toThrow(expect.objectContaining(invalid));
+
     for (const value of [
       "https://user:pass@api.example.com/resumable/session/1",
       "https://other.example.com/resumable/session/1",

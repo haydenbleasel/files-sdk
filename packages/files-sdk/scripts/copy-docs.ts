@@ -16,6 +16,7 @@ try {
 }
 
 await rm(dest, { force: true, recursive: true });
+
 await cp(src, dest, { recursive: true });
 
 console.log(`copy-docs: copied ${src} -> ${dest}`);

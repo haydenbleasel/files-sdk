@@ -13,6 +13,7 @@ describe("storj adapter", () => {
       bucket: "uploads",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("storj");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("us-east-1");
@@ -28,6 +29,7 @@ describe("storj adapter", () => {
       region: "eu-central-1",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("eu-central-1");
   });
@@ -39,6 +41,7 @@ describe("storj adapter", () => {
       endpoint: "https://my-gateway.example.com",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("my-gateway.example.com");
@@ -49,12 +52,14 @@ describe("storj adapter", () => {
     const oldSecret = process.env.STORJ_SECRET_ACCESS_KEY;
     delete process.env.STORJ_ACCESS_KEY_ID;
     delete process.env.STORJ_SECRET_ACCESS_KEY;
+
     try {
       expect(() => storj({ bucket: "uploads" })).toThrow(/credentials/u);
     } finally {
       if (oldKey) {
         process.env.STORJ_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret) {
         process.env.STORJ_SECRET_ACCESS_KEY = oldSecret;
       }
@@ -67,6 +72,7 @@ describe("storj adapter", () => {
       bucket: "uploads",
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -80,6 +86,7 @@ describe("storj adapter", () => {
       defaultUrlExpiresIn: 600,
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -90,6 +97,7 @@ describe("storj adapter", () => {
       publicBaseUrl: "https://link.storjshare.io/raw/jx.../uploads",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe(
       "https://link.storjshare.io/raw/jx.../uploads/a.txt"
     );
@@ -100,6 +108,7 @@ describe("storj adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: storj({
         accessKeyId: "AKID",
@@ -107,6 +116,7 @@ describe("storj adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -116,6 +126,7 @@ describe("storj adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: storj({
         accessKeyId: "AKID",
@@ -143,16 +154,19 @@ describe("storj adapter", () => {
     // mapS3Error reads the message off whatever object is thrown, so a
     // no-message object hits the configured default.
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const storjMessages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "Storj error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error(
       { $metadata: { httpStatusCode: 500 } },
       storjMessages
     );
+
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("Storj error");
   });

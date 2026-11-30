@@ -14,6 +14,7 @@ const ENV_KEYS = [
   "AWS_REGION",
   "AWS_DEFAULT_REGION",
 ] as const;
+
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 
 const clearEnv = () => {
@@ -26,6 +27,7 @@ const clearEnv = () => {
 afterEach(() => {
   for (const key of ENV_KEYS) {
     const value = savedEnv[key];
+
     if (value === undefined) {
       // oxlint-disable-next-line no-dynamic-delete
       delete process.env[key];
@@ -57,17 +59,20 @@ describe("s3Fetch()", () => {
   test("threads forcePathStyle, publicBaseUrl, defaultUrlExpiresIn, sessionToken, and fetch", async () => {
     clearEnv();
     const seen: Request[] = [];
+
     const adapter = s3Fetch({
       ...base,
       defaultUrlExpiresIn: 60,
       fetch: (request) => {
         seen.push(request);
+
         return Promise.resolve(new Response(null, { status: 204 }));
       },
       forcePathStyle: true,
       publicBaseUrl: "https://cdn.example.com",
       sessionToken: "TOKEN",
     });
+
     expect(adapter.capabilities?.publicUrl).toBe(true);
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     // An explicit expiresIn still presigns against the endpoint.
@@ -89,10 +94,12 @@ describe("s3Fetch()", () => {
     process.env.AWS_SECRET_ACCESS_KEY = "ENVSECRET";
     process.env.AWS_SESSION_TOKEN = "ENVTOKEN";
     process.env.AWS_DEFAULT_REGION = "eu-west-1";
+
     const adapter = s3Fetch({
       bucket: "uploads",
       endpoint: "https://s3.eu-west-1.amazonaws.com",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Credential=ENVKEY");
     expect(url).toContain("eu-west-1");
@@ -113,11 +120,13 @@ describe("s3Fetch()", () => {
     clearEnv();
     process.env.AWS_ACCESS_KEY_ID = "ENVKEY";
     process.env.AWS_SESSION_TOKEN = "ENVTOKEN";
+
     const url = await s3Fetch({
       bucket: "uploads",
       endpoint: base.endpoint,
       secretAccessKey: "S",
     }).url("a.txt");
+
     expect(url).not.toContain("X-Amz-Security-Token");
   });
 

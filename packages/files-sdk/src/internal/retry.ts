@@ -10,6 +10,7 @@ import { FilesError } from "./errors.js";
 import { isFunction, isNumber, isObject } from "./is.js";
 
 const DEFAULT_RETRY_BACKOFF_MS = 100;
+
 // Cap the built-in exponential backoff so a large `retries` count can't
 // schedule an absurd sleep (and `2 ** attempt` can't overflow to Infinity).
 // Only applies to the default curve — a caller-supplied `backoff` is theirs.
@@ -29,6 +30,7 @@ export const timeoutMs = (timeout?: number): number | undefined => {
   if (timeout === undefined || !Number.isFinite(timeout) || timeout <= 0) {
     return;
   }
+
   return Math.min(timeout, MAX_TIMEOUT_MS);
 };
 
@@ -52,23 +54,28 @@ const timeoutError = (timeout: number): FilesError =>
 export const manualAnySignal = (signals: AbortSignal[]): AbortSignal => {
   const controller = new AbortController();
   const listeners: (() => void)[] = [];
+
   const abort = (source: AbortSignal) => {
     if (!controller.signal.aborted) {
       controller.abort(source.reason);
+
       for (const detach of listeners) {
         detach();
       }
     }
   };
+
   for (const signal of signals) {
     if (signal.aborted) {
       abort(signal);
       break;
     }
+
     const onAbort = () => abort(signal);
     signal.addEventListener("abort", onAbort, { once: true });
     listeners.push(() => signal.removeEventListener("abort", onAbort));
   }
+
   return controller.signal;
 };
 
@@ -92,9 +99,11 @@ export const combineSignals = (
   if (signals.length === 0) {
     return;
   }
+
   if (signals.length === 1) {
     return signals[0];
   }
+
   return anySignal(signals);
 };
 
@@ -117,14 +126,17 @@ export const mergeSignals = (
   timeout?: number
 ): MergedSignals => {
   const delay = timeoutMs(timeout);
+
   if (delay === undefined) {
     return { signal: combineSignals(signals) };
   }
 
   const timer = new AbortController();
+
   const handle = setTimeout(() => {
     timer.abort(timeoutError(delay));
   }, delay);
+
   return {
     cleanup: () => clearTimeout(handle),
     signal: combineSignals([...signals, timer.signal]),
@@ -141,6 +153,7 @@ export const abortError = (cause?: unknown): FilesError => {
   if (cause instanceof FilesError) {
     return cause;
   }
+
   if (cause instanceof Error) {
     return new FilesError(
       "Provider",
@@ -149,6 +162,7 @@ export const abortError = (cause?: unknown): FilesError => {
       { aborted: true }
     );
   }
+
   return new FilesError(
     "Provider",
     cause === undefined
@@ -182,6 +196,7 @@ export const runWithSignal = async <T>(
   if (!signal) {
     return await fn();
   }
+
   throwIfAborted(signal);
 
   // oxlint-disable-next-line promise/avoid-new -- AbortSignal needs callback interop.
@@ -211,10 +226,12 @@ export const sleep = async (
   if (ms <= 0) {
     return;
   }
+
   throwIfAborted(signal);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
+
   try {
     // oxlint-disable-next-line promise/avoid-new -- setTimeout and AbortSignal are callback APIs.
     await new Promise<void>((resolve, reject) => {
@@ -223,12 +240,14 @@ export const sleep = async (
         clearTimeout(timer);
         reject(abortError(signal?.reason));
       };
+
       signal?.addEventListener("abort", onAbort, { once: true });
     });
   } finally {
     if (timer) {
       clearTimeout(timer);
     }
+
     if (signal && onAbort) {
       signal.removeEventListener("abort", onAbort);
     }
@@ -246,7 +265,9 @@ export const maxRetries = (
   if (!retryable) {
     return 0;
   }
+
   const max = isNumber(retries) ? retries : retries?.max;
+
   return Math.max(0, Math.floor(max ?? 0));
 };
 
@@ -263,7 +284,9 @@ export const retryBackoff = (
   if (isObject(retries) && retries.backoff) {
     return Math.max(0, retries.backoff({ attempt, error }));
   }
+
   const backoff = DEFAULT_RETRY_BACKOFF_MS * 2 ** (attempt - 1);
+
   return Math.min(MAX_DEFAULT_RETRY_BACKOFF_MS, backoff);
 };
 

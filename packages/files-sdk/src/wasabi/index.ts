@@ -63,6 +63,7 @@ export type WasabiAdapter = Adapter<S3Client>;
 
 export const wasabi = (opts: WasabiAdapterOptions): WasabiAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("WASABI_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("WASABI_SECRET_ACCESS_KEY");
 
@@ -72,6 +73,7 @@ export const wasabi = (opts: WasabiAdapterOptions): WasabiAdapter => {
       'wasabi adapter: missing region. Pass `region` (e.g. "us-east-1").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

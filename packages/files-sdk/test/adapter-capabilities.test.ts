@@ -186,20 +186,26 @@ const DIRECT = new Map<string, () => Adapter>([
 
 const loadAdapter = (slug: string, root: string): Promise<Adapter> => {
   const direct = DIRECT.get(slug);
+
   if (direct) {
     return Promise.resolve(direct());
   }
+
   const registration = CLI_PROVIDERS[slug];
+
   if (!registration) {
     throw new Error(`no way to construct the "${slug}" adapter`);
   }
+
   const opts = PROVIDER_OPTS.get(slug) ?? S3_OPTS;
+
   return registration.load(slug === "fs" ? { root } : opts);
 };
 
 /** What the comparison table shows for one adapter, with default options. */
 const snapshotOf = (adapter: Adapter) => {
   const caps = new Files({ adapter }).capabilities;
+
   return {
     cacheControl: caps.cacheControl,
     conditional: {
@@ -229,25 +235,32 @@ const snapshotOf = (adapter: Adapter) => {
 describe("adapter capabilities snapshot (docs comparison table)", () => {
   test("matches apps/web/lib/adapter-capabilities.json", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "files-sdk-caps-"));
+
     const settled = await Promise.allSettled(
       PROVIDER_NAMES.map(
         async (slug) =>
           [slug, snapshotOf(await loadAdapter(slug, root))] as const
       )
     );
+
     const failures = settled.flatMap((result, index) =>
       result.status === "rejected"
         ? [`${PROVIDER_NAMES[index]}: ${String(result.reason)}`]
         : []
     );
+
     expect(failures).toEqual([]);
+
     const entries = settled.flatMap((result) =>
       result.status === "fulfilled" ? [result.value] : []
     );
+
     const json = `${JSON.stringify(Object.fromEntries(entries), null, 2)}\n`;
+
     if (process.env.WRITE_ADAPTER_CAPABILITIES) {
       writeFileSync(SNAPSHOT_PATH, json);
     }
+
     expect(readFileSync(SNAPSHOT_PATH, "utf-8")).toBe(json);
   });
 });

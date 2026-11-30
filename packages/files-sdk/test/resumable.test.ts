@@ -31,10 +31,12 @@ interface DriverStats {
 const concat = (chunks: Uint8Array[], total: number): Uint8Array => {
   const out = new Uint8Array(total);
   let offset = 0;
+
   for (const chunk of chunks) {
     out.set(chunk, offset);
     offset += chunk.byteLength;
   }
+
   return out;
 };
 
@@ -61,6 +63,7 @@ const newServer = (): FakeServer => ({
 
 const maybeFail = (server: FakeServer, tag: string): void => {
   const remaining = server.fail.get(tag) ?? 0;
+
   if (remaining > 0) {
     server.fail.set(tag, remaining - 1);
     // A retryable provider error per the SDK's retry policy.
@@ -75,17 +78,21 @@ const createPartsDriver = (
 ): PartsResumableDriver => {
   const stats: DriverStats = { discarded: false, uploadCalls: 0 };
   server.drivers.push(stats);
+
   const partSize =
     typeof opts.multipart === "object" && opts.multipart.partSize
       ? opts.multipart.partSize
       : 4;
+
   let uploadId: string | undefined;
   let contentType = "application/octet-stream";
+
   return {
     adopt(session) {
       if (session.provider !== "s3") {
         throw new Error("wrong provider");
       }
+
       ({ uploadId } = session);
     },
     begin(meta) {
@@ -93,6 +100,7 @@ const createPartsDriver = (
       server.uploadIds += 1;
       uploadId = `upload-${server.uploadIds}`;
       server.partSessions.set(uploadId, new Map());
+
       return Promise.resolve({
         bucket: "fake",
         key,
@@ -103,26 +111,32 @@ const createPartsDriver = (
     },
     complete(parts: PartMeta[]) {
       const session = server.partSessions.get(uploadId as string);
+
       if (!session) {
         throw new Error("no session");
       }
+
       const ordered = parts.map((p) => session.get(p.partNumber) as Uint8Array);
       const total = ordered.reduce((sum, b) => sum + b.byteLength, 0);
       const bytes = concat(ordered, total);
       server.objects.set(key, { bytes, contentType });
+
       return Promise.resolve({ contentType, etag: "done", key, size: total });
     },
     discard() {
       stats.discarded = true;
+
       if (uploadId) {
         server.partSessions.delete(uploadId);
       }
+
       return Promise.resolve();
     },
     mode: "parts",
     partSize,
     probe() {
       const session = server.partSessions.get(uploadId as string);
+
       const committedParts: PartMeta[] = [...(session ?? new Map())].map(
         ([partNumber, data]: [number, Uint8Array]) => ({
           etag: `etag-${partNumber}`,
@@ -130,6 +144,7 @@ const createPartsDriver = (
           size: data.byteLength,
         })
       );
+
       return Promise.resolve({ committedParts });
     },
     uploadPart({ partNumber, data }) {
@@ -138,6 +153,7 @@ const createPartsDriver = (
       server.partSessions
         .get(uploadId as string)
         ?.set(partNumber, new Uint8Array(data));
+
       return Promise.resolve({
         etag: `etag-${partNumber}`,
         partNumber,
@@ -154,17 +170,21 @@ const createOffsetDriver = (
 ): OffsetResumableDriver => {
   const stats: DriverStats = { discarded: false, uploadCalls: 0 };
   server.drivers.push(stats);
+
   const partSize =
     typeof opts.multipart === "object" && opts.multipart.partSize
       ? opts.multipart.partSize
       : 4;
+
   let uri: string | undefined;
   let contentType = "application/octet-stream";
+
   return {
     adopt(session) {
       if (session.provider !== "gcs") {
         throw new Error("wrong provider");
       }
+
       ({ uri } = session);
     },
     begin(meta) {
@@ -172,6 +192,7 @@ const createOffsetDriver = (
       server.uploadIds += 1;
       uri = `uri-${server.uploadIds}`;
       server.offsetSessions.set(uri, { chunks: [], received: 0 });
+
       return Promise.resolve({
         bucket: "fake",
         key,
@@ -181,11 +202,14 @@ const createOffsetDriver = (
     },
     complete() {
       const session = server.offsetSessions.get(uri as string);
+
       if (!session) {
         throw new Error("no session");
       }
+
       const bytes = concat(session.chunks, session.received);
       server.objects.set(key, { bytes, contentType });
+
       return Promise.resolve({
         contentType,
         etag: "done",
@@ -195,26 +219,32 @@ const createOffsetDriver = (
     },
     discard() {
       stats.discarded = true;
+
       if (uri) {
         server.offsetSessions.delete(uri);
       }
+
       return Promise.resolve();
     },
     mode: "offset",
     partSize,
     probe() {
       const session = server.offsetSessions.get(uri as string);
+
       return Promise.resolve({ nextOffset: session?.received ?? 0 });
     },
     uploadAt({ offset, data }) {
       stats.uploadCalls += 1;
       maybeFail(server, `${key}:${offset}`);
       const session = server.offsetSessions.get(uri as string);
+
       if (!session) {
         throw new Error("no session");
       }
+
       session.chunks.push(new Uint8Array(data));
       session.received = offset + data.byteLength;
+
       return Promise.resolve({ nextOffset: session.received });
     },
   };
@@ -250,10 +280,34 @@ const makeFiles = (
     upload: unsupported,
     url: unsupported,
   };
+
   return new Files({ adapter });
 };
 
 const tick = (): Promise<void> => delay(0);
+
+// A parts adapter whose discard() always fails.
+const failingDiscardAdapter = (server: FakeServer): Adapter => ({
+  copy: unsupported,
+  delete: unsupported,
+  download: unsupported,
+  exists: unsupported,
+  head: unsupported,
+  list: unsupported,
+  name: "fake-failing-discard",
+  raw: server,
+  resumableUpload: (key, opts) => {
+    const inner = createPartsDriver(server, key, opts);
+
+    return {
+      ...inner,
+      discard: () => Promise.reject(new Error("discard failed")),
+    };
+  },
+  signedUploadUrl: unsupported,
+  upload: unsupported,
+  url: unsupported,
+});
 
 describe("resumable orchestrator (parts mode)", () => {
   test("fresh upload completes and stores the right bytes", async () => {
@@ -262,6 +316,7 @@ describe("resumable orchestrator (parts mode)", () => {
     // 12 bytes → 3 parts at partSize 4
     const body = "abcdefghijkl";
     const control = new UploadControl();
+
     const result = await files.upload("file.txt", body, {
       control,
       multipart: { partSize: 4 },
@@ -282,6 +337,7 @@ describe("resumable orchestrator (parts mode)", () => {
     const body = new Uint8Array(12).fill(7);
     const control = new UploadControl();
     let pausedOnce = false;
+
     const promise = files.upload("p.bin", body, {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -312,6 +368,7 @@ describe("resumable orchestrator (parts mode)", () => {
 
     const first = new UploadControl();
     let paused = false;
+
     const pending = files
       .upload("r.bin", body, {
         control: first,
@@ -326,6 +383,7 @@ describe("resumable orchestrator (parts mode)", () => {
       .catch(() => {
         // Abandoned in favor of the resumed control below.
       });
+
     await tick();
     await tick();
 
@@ -334,6 +392,7 @@ describe("resumable orchestrator (parts mode)", () => {
     expect(server.drivers[0]?.uploadCalls).toBe(1);
 
     const resumed = UploadControl.from(token);
+
     const result = await files.upload("r.bin", body, {
       control: resumed,
       multipart: { concurrency: 1, partSize: 4 },
@@ -367,6 +426,7 @@ describe("resumable orchestrator (parts mode)", () => {
         [0, new Uint8Array(4).fill(1)],
       ])
     );
+
     const token: ResumableUploadSession = {
       bucket: "fake",
       key: "s.bin",
@@ -374,8 +434,10 @@ describe("resumable orchestrator (parts mode)", () => {
       provider: "s3",
       uploadId: "stale",
     };
+
     const control = UploadControl.from(token);
     const loaded: number[] = [];
+
     const result = await files.upload("s.bin", new Uint8Array(10).fill(5), {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -398,6 +460,7 @@ describe("resumable orchestrator (parts mode)", () => {
     const body = new Uint8Array(12).fill(9);
     const control = new UploadControl();
     let abortDone: Promise<void> | undefined;
+
     const promise = files.upload("a.bin", body, {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -423,10 +486,12 @@ describe("resumable orchestrator (parts mode)", () => {
     // `abort()` the moment it starts.
     const control = new UploadControl();
     let abortDone: Promise<void> | undefined;
+
     const slowComplete: Adapter = {
       ...(base.adapter as Adapter),
       resumableUpload: (key, opts) => {
         const driver = createPartsDriver(server, key, opts);
+
         return {
           ...driver,
           // Succeeds regardless of the (by then discarded) session, like a
@@ -434,17 +499,20 @@ describe("resumable orchestrator (parts mode)", () => {
           async complete() {
             abortDone = control.abort();
             await delay(30);
+
             return { contentType: "x", etag: "late", key, size: 8 };
           },
         };
       },
     };
+
     const files = new Files({ adapter: slowComplete });
 
     const promise = files.upload("late.bin", new Uint8Array(8).fill(1), {
       control,
       multipart: { partSize: 4 },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await abortDone;
     expect(control.status).toBe("aborted");
@@ -457,21 +525,25 @@ describe("resumable orchestrator (parts mode)", () => {
     server.fail.set("retry.bin:2", 1);
     const files = makeFiles(server, "parts");
     const body = new Uint8Array(12).fill(1);
+
     const result = await files.upload("retry.bin", body, {
       control: new UploadControl(),
       multipart: { concurrency: 1, partSize: 4 },
       retries: 2,
     });
+
     expect(result.size).toBe(12);
   });
 
   test("an empty body uploads a single part", async () => {
     const server = newServer();
     const files = makeFiles(server, "parts");
+
     const result = await files.upload("empty.bin", new Uint8Array(0), {
       control: new UploadControl(),
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(0);
     expect(server.objects.get("empty.bin")?.bytes.byteLength).toBe(0);
   });
@@ -530,6 +602,7 @@ describe("resumable orchestrator (parts mode)", () => {
     // ever needing a resume().
     const server = newServer();
     const gate = Promise.withResolvers<null>();
+
     const adapter: Adapter = {
       copy: unsupported,
       delete: unsupported,
@@ -541,6 +614,7 @@ describe("resumable orchestrator (parts mode)", () => {
       raw: server,
       resumableUpload: (key, opts) => {
         const inner = createPartsDriver(server, key, opts);
+
         return {
           ...inner,
           async uploadPart(part) {
@@ -548,6 +622,7 @@ describe("resumable orchestrator (parts mode)", () => {
               await gate.promise;
               throw new Error("permanent part-2 failure");
             }
+
             return inner.uploadPart(part);
           },
         };
@@ -556,9 +631,11 @@ describe("resumable orchestrator (parts mode)", () => {
       upload: unsupported,
       url: unsupported,
     };
+
     const files = new Files({ adapter });
     const control = new UploadControl();
     let paused = false;
+
     const promise = files.upload("parked.bin", new Uint8Array(16), {
       control,
       multipart: { concurrency: 2, partSize: 4 },
@@ -571,6 +648,7 @@ describe("resumable orchestrator (parts mode)", () => {
       },
       retries: 0,
     });
+
     // Give worker A time to park on the pause gate, then fail part 2.
     await tick();
     await tick();
@@ -586,11 +664,13 @@ describe("resumable orchestrator (parts mode)", () => {
     const control = new UploadControl();
     const caller = new AbortController();
     control.pause();
+
     const promise = files.upload("sig.bin", new Uint8Array(16), {
       control,
       multipart: { concurrency: 2, partSize: 4 },
       signal: caller.signal,
     });
+
     await tick();
     await tick();
     expect(control.status).toBe("paused");
@@ -620,16 +700,20 @@ describe("resumable orchestrator (parts mode)", () => {
       listeners += 1;
       add(...args);
     };
+
     signal.removeEventListener = (...args: Parameters<typeof remove>) => {
       listeners -= 1;
       remove(...args);
     };
+
     control.pause();
+
     const promise = files.upload("cycle.bin", new Uint8Array(8), {
       control,
       multipart: { concurrency: 1, partSize: 4 },
       signal,
     });
+
     await tick();
     await tick();
     const parked = listeners;
@@ -643,6 +727,7 @@ describe("resumable orchestrator (parts mode)", () => {
     const server = newServer();
     const started = Promise.withResolvers<null>();
     const gate = Promise.withResolvers<null>();
+
     const adapter: Adapter = {
       copy: unsupported,
       delete: unsupported,
@@ -654,11 +739,13 @@ describe("resumable orchestrator (parts mode)", () => {
       raw: server,
       resumableUpload: (key, opts) => {
         const inner = createPartsDriver(server, key, opts);
+
         return {
           ...inner,
           async begin(meta) {
             started.resolve(null);
             await gate.promise;
+
             return inner.begin(meta);
           },
         };
@@ -667,12 +754,15 @@ describe("resumable orchestrator (parts mode)", () => {
       upload: unsupported,
       url: unsupported,
     };
+
     const files = new Files({ adapter });
     const control = new UploadControl();
+
     const promise = files.upload("race.bin", new Uint8Array(8), {
       control,
       multipart: { partSize: 4 },
     });
+
     await started.promise;
     // begin() is in flight: abort() finds no discard installed and returns.
     const aborting = control.abort();
@@ -687,33 +777,12 @@ describe("resumable orchestrator (parts mode)", () => {
     expect(control.status).toBe("aborted");
   });
 
-  // A parts adapter whose discard() always fails.
-  const failingDiscardAdapter = (server: FakeServer): Adapter => ({
-    copy: unsupported,
-    delete: unsupported,
-    download: unsupported,
-    exists: unsupported,
-    head: unsupported,
-    list: unsupported,
-    name: "fake-failing-discard",
-    raw: server,
-    resumableUpload: (key, opts) => {
-      const inner = createPartsDriver(server, key, opts);
-      return {
-        ...inner,
-        discard: () => Promise.reject(new Error("discard failed")),
-      };
-    },
-    signedUploadUrl: unsupported,
-    upload: unsupported,
-    url: unsupported,
-  });
-
   test("abort() still settles when discarding the session fails", async () => {
     const server = newServer();
     const files = new Files({ adapter: failingDiscardAdapter(server) });
     const control = new UploadControl();
     let abortDone: Promise<void> | undefined;
+
     const promise = files.upload("a.bin", new Uint8Array(12), {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -723,6 +792,7 @@ describe("resumable orchestrator (parts mode)", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await expect(abortDone).resolves.toBeUndefined();
     expect(control.status).toBe("aborted");
@@ -764,6 +834,7 @@ describe("resumable orchestrator (offset mode)", () => {
       probe: () => Promise.resolve({ nextOffset: Number.MAX_SAFE_INTEGER }),
       uploadAt: () => Promise.reject(new Error("nothing left to upload")),
     };
+
     const adapter: Adapter = {
       copy: unsupported,
       delete: unsupported,
@@ -778,8 +849,10 @@ describe("resumable orchestrator (offset mode)", () => {
       upload: unsupported,
       url: unsupported,
     };
+
     const files = new Files({ adapter });
     const loads: number[] = [];
+
     const uploaded = await files.upload("done.bin", new Uint8Array(8), {
       control: UploadControl.from({
         bucket: "b",
@@ -792,6 +865,7 @@ describe("resumable orchestrator (offset mode)", () => {
         loads.push(loaded);
       },
     });
+
     expect(uploaded.size).toBe(8);
     expect(Math.max(...loads)).toBe(8);
   });
@@ -801,26 +875,31 @@ describe("resumable orchestrator (offset mode)", () => {
     const base = makeFiles(server, "offset");
     const control = new UploadControl();
     let abortDone: Promise<void> | undefined;
+
     const slowComplete: Adapter = {
       ...(base.adapter as Adapter),
       resumableUpload: (key, opts) => {
         const driver = createOffsetDriver(server, key, opts);
+
         return {
           ...driver,
           async complete() {
             abortDone = control.abort();
             await delay(30);
+
             return { contentType: "x", etag: "late", key, size: 8 };
           },
         };
       },
     };
+
     const files = new Files({ adapter: slowComplete });
 
     const promise = files.upload("late.bin", new Uint8Array(8).fill(1), {
       control,
       multipart: { partSize: 4 },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await abortDone;
     expect(control.status).toBe("aborted");
@@ -832,10 +911,12 @@ describe("resumable orchestrator (offset mode)", () => {
     // 12 bytes
     const body = "hello world!";
     const control = new UploadControl();
+
     const result = await files.upload("o.txt", body, {
       control,
       multipart: { partSize: 5 },
     });
+
     expect(result.size).toBe(12);
     expect(new TextDecoder().decode(server.objects.get("o.txt")?.bytes)).toBe(
       body
@@ -848,6 +929,7 @@ describe("resumable orchestrator (offset mode)", () => {
     const body = new Uint8Array(15).fill(2);
     const first = new UploadControl();
     let paused = false;
+
     const pending = files
       .upload("ro.bin", body, {
         control: first,
@@ -862,6 +944,7 @@ describe("resumable orchestrator (offset mode)", () => {
       .catch(() => {
         // Abandoned in favor of the resumed control.
       });
+
     await tick();
     await tick();
 
@@ -872,6 +955,7 @@ describe("resumable orchestrator (offset mode)", () => {
       control: UploadControl.from(token),
       multipart: { partSize: 5 },
     });
+
     expect(result.size).toBe(15);
     // offsets 5 and 10
     expect(server.drivers[1]?.uploadCalls).toBe(2);
@@ -886,11 +970,13 @@ describe("resumable orchestrator (offset mode)", () => {
     const control = new UploadControl();
     const caller = new AbortController();
     control.pause();
+
     const promise = files.upload("osig.bin", new Uint8Array(10), {
       control,
       multipart: { partSize: 5 },
       signal: caller.signal,
     });
+
     await tick();
     await tick();
     expect(control.status).toBe("paused");
@@ -907,10 +993,12 @@ describe("resumable orchestrator (offset mode)", () => {
     const control = new UploadControl();
     const caller = new AbortController();
     control.pause();
+
     const promise = files.upload("oempty.bin", "", {
       control,
       signal: caller.signal,
     });
+
     await tick();
     await tick();
     caller.abort();
@@ -921,9 +1009,11 @@ describe("resumable orchestrator (offset mode)", () => {
   test("an empty body finalizes with one empty chunk", async () => {
     const server = newServer();
     const files = makeFiles(server, "offset");
+
     const result = await files.upload("oe.bin", "", {
       control: new UploadControl(),
     });
+
     expect(result.size).toBe(0);
     expect(server.drivers[0]?.uploadCalls).toBe(1);
   });
@@ -941,12 +1031,14 @@ describe("resumable guardrails", () => {
   test("a ReadableStream body is rejected", async () => {
     const server = newServer();
     const files = makeFiles(server, "parts");
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array([1, 2, 3]));
         controller.close();
       },
     });
+
     await expect(
       files.upload("s", stream, { control: new UploadControl() })
     ).rejects.toThrow(/ReadableStream/u);
@@ -999,6 +1091,7 @@ describe("resumable guardrails", () => {
     const server = newServer();
     const files = makeFiles(server, "parts");
     const bytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+
     const cases: { name: string; body: Body; size: number }[] = [
       { body: bytes, name: "uint8", size: 8 },
       { body: bytes.buffer, name: "arraybuffer", size: 8 },
@@ -1007,12 +1100,14 @@ describe("resumable guardrails", () => {
       // A typed Blob exercises content-type inference from `blob.type`.
       { body: new Blob([bytes], { type: "image/png" }), name: "blob", size: 8 },
     ];
+
     for (const { name, body, size } of cases) {
       // eslint-disable-next-line no-await-in-loop -- sequential multipart uploads share one mock server's part state
       const result = await files.upload(name, body, {
         control: new UploadControl(),
         multipart: { partSize: 4 },
       });
+
       expect(result.size).toBe(size);
     }
   });
@@ -1064,22 +1159,26 @@ describe("files.abortUpload", () => {
   test("builds the driver for the prefixed key and forwards no upload options", async () => {
     const server = newServer();
     const seen: { key: string; opts: ResumableDriverOptions }[] = [];
+
     const files = new Files({
       adapter: {
         ...makeFiles(server, "parts").adapter,
         resumableUpload: (key: string, opts: ResumableDriverOptions) => {
           seen.push({ key, opts });
+
           return createPartsDriver(server, key, opts);
         },
       },
       prefix: "tenant",
     });
+
     await files.abortUpload("big.bin", partsToken("tenant/big.bin"));
     expect(seen).toEqual([{ key: "tenant/big.bin", opts: {} }]);
   });
 
   test("a session that's already gone is not an error", async () => {
     const server = newServer();
+
     const files = new Files({
       adapter: {
         ...makeFiles(server, "parts").adapter,
@@ -1090,6 +1189,7 @@ describe("files.abortUpload", () => {
         }),
       },
     });
+
     await expect(
       files.abortUpload("big.bin", partsToken("big.bin"))
     ).resolves.toBeUndefined();
@@ -1098,6 +1198,7 @@ describe("files.abortUpload", () => {
   test("other discard failures reject", async () => {
     const server = newServer();
     let calls = 0;
+
     const files = new Files({
       adapter: {
         ...makeFiles(server, "parts").adapter,
@@ -1105,11 +1206,13 @@ describe("files.abortUpload", () => {
           ...createPartsDriver(server, key, opts),
           discard: () => {
             calls += 1;
+
             return Promise.reject(new FilesError("Unauthorized", "denied"));
           },
         }),
       },
     });
+
     await expect(
       files.abortUpload("big.bin", partsToken("big.bin"), {
         retries: { backoff: () => 0, max: 2 },
@@ -1123,6 +1226,7 @@ describe("files.abortUpload", () => {
     const server = newServer();
     server.offsetSessions.set("uri-persisted", { chunks: [], received: 0 });
     const files = makeFiles(server, "parts");
+
     const refused = await files
       .abortUpload("doc.bin", {
         bucket: "fake",
@@ -1131,6 +1235,7 @@ describe("files.abortUpload", () => {
         uri: "uri-persisted",
       })
       .catch((error: unknown) => error);
+
     expect(refused).toBeInstanceOf(FilesError);
     expect((refused as FilesError).message).toMatch(/wrong provider/u);
     expect(server.drivers[0]?.discarded).toBe(false);
@@ -1166,18 +1271,22 @@ describe("files.abortUpload", () => {
     const retries: FilesRetryEvent[] = [];
     const wrapped: string[] = [];
     let failures = 1;
+
     const files = new Files({
       adapter: {
         ...makeFiles(server, "parts").adapter,
         resumableUpload: (key: string, opts: ResumableDriverOptions) => {
           const driver = createPartsDriver(server, key, opts);
+
           return {
             ...driver,
             discard: () => {
               if (failures > 0) {
                 failures -= 1;
+
                 return Promise.reject(new FilesError("Provider", "blip"));
               }
+
               return driver.discard();
             },
           };
@@ -1193,6 +1302,7 @@ describe("files.abortUpload", () => {
           name: "recording",
           wrap: (op, next) => {
             wrapped.push(op.kind);
+
             return next(op);
           },
         },
@@ -1318,6 +1428,7 @@ describe("resumable option validation", () => {
   test("a resume token's unusable part size is refused before any chunk", async () => {
     // Azure, S3, and Vercel Blob read the part size back from the token.
     let uploads = 0;
+
     const driver: PartsResumableDriver = {
       adopt: () => {
         // Accepts the (tampered) token.
@@ -1330,9 +1441,11 @@ describe("resumable option validation", () => {
       probe: () => Promise.resolve({ committedParts: [] }),
       uploadPart: ({ partNumber, data }) => {
         uploads += 1;
+
         return Promise.resolve({ partNumber, size: data.byteLength });
       },
     };
+
     const control = UploadControl.from(partsToken("k"));
     await expect(
       filesWithDriver(driver).upload("k", new Uint8Array(10), { control })
@@ -1348,12 +1461,15 @@ describe("resumable option validation", () => {
 describe("resumable drivers that don't make progress", () => {
   test("an offset chunk acknowledged without advancing fails instead of looping", async () => {
     let calls = 0;
+
     const driver = offsetDriver({
       uploadAt: ({ offset }) => {
         calls += 1;
+
         return Promise.resolve({ nextOffset: offset });
       },
     });
+
     await expect(
       filesWithDriver(driver, { retries: 2 }).upload("k", new Uint8Array(8), {
         control: new UploadControl(),
@@ -1368,13 +1484,16 @@ describe("resumable drivers that don't make progress", () => {
 
   test("an offset driver reporting NaN fails instead of finalizing", async () => {
     let completed = false;
+
     const driver = offsetDriver({
       complete: () => {
         completed = true;
+
         return Promise.resolve({ contentType: "x", key: "k", size: 8 });
       },
       uploadAt: () => Promise.resolve({ nextOffset: Number.NaN }),
     });
+
     await expect(
       filesWithDriver(driver).upload("k", new Uint8Array(8), {
         control: new UploadControl(),
@@ -1385,25 +1504,30 @@ describe("resumable drivers that don't make progress", () => {
 
   test("a stalled chunk that lands on a retry still completes", async () => {
     let calls = 0;
+
     const driver = offsetDriver({
       uploadAt: ({ offset, data }) => {
         calls += 1;
+
         return Promise.resolve({
           nextOffset: calls === 1 ? offset : offset + data.byteLength,
         });
       },
     });
+
     const result = await filesWithDriver(driver, { retries: 1 }).upload(
       "k",
       new Uint8Array(8),
       { control: new UploadControl() }
     );
+
     expect(result.size).toBe(8);
     expect(calls).toBe(3);
   });
 
   test("parts that don't rebuild the body are never committed", async () => {
     let completed = false;
+
     const driver: PartsResumableDriver = {
       adopt: () => {
         // Unused: a fresh upload.
@@ -1411,6 +1535,7 @@ describe("resumable drivers that don't make progress", () => {
       begin: () => Promise.resolve(partsToken("k")),
       complete: () => {
         completed = true;
+
         return Promise.resolve({ contentType: "x", key: "k", size: 0 });
       },
       discard: () => Promise.resolve(),
@@ -1421,6 +1546,7 @@ describe("resumable drivers that don't make progress", () => {
       uploadPart: ({ partNumber, data }) =>
         Promise.resolve({ partNumber, size: data.byteLength - 1 }),
     };
+
     await expect(
       filesWithDriver(driver).upload("k", new Uint8Array(10), {
         control: new UploadControl(),
@@ -1437,20 +1563,25 @@ describe("resumable drivers that don't make progress", () => {
 describe("resumable session calls run like chunks", () => {
   test("begin(), probe(), and complete() each receive the attempt's signal", async () => {
     const seen: (AbortSignal | undefined)[] = [];
+
     const driver = offsetDriver({
       begin: ({ signal }) => {
         seen.push(signal);
+
         return Promise.resolve(gcsToken);
       },
       complete: (_parts, opts) => {
         seen.push(opts?.signal);
+
         return Promise.resolve({ contentType: "x", key: "k", size: 8 });
       },
       probe: (opts) => {
         seen.push(opts?.signal);
+
         return Promise.resolve({ nextOffset: 0 });
       },
     });
+
     const files = filesWithDriver(driver);
     await files.upload("k", new Uint8Array(8), {
       control: new UploadControl(),
@@ -1459,6 +1590,7 @@ describe("resumable session calls run like chunks", () => {
       control: UploadControl.from(gcsToken),
     });
     expect(seen).toHaveLength(4);
+
     for (const signal of seen) {
       expect(signal).toBeInstanceOf(AbortSignal);
     }
@@ -1467,17 +1599,21 @@ describe("resumable session calls run like chunks", () => {
   test("a hung begin() honors the timeout, and a session it opens late is discarded", async () => {
     let discards = 0;
     let beginSignal: AbortSignal | undefined;
+
     const driver = offsetDriver({
       begin: async ({ signal }) => {
         beginSignal = signal;
         await delay(40);
+
         return gcsToken;
       },
       discard: () => {
         discards += 1;
+
         return Promise.resolve();
       },
     });
+
     const control = new UploadControl();
     await expect(
       filesWithDriver(driver, { timeout: 10 }).upload("k", new Uint8Array(8), {
@@ -1493,6 +1629,7 @@ describe("resumable session calls run like chunks", () => {
 
   test("a begin() that fails after the timeout leaves nothing to discard", async () => {
     let discards = 0;
+
     const driver = offsetDriver({
       begin: async () => {
         await delay(30);
@@ -1500,9 +1637,11 @@ describe("resumable session calls run like chunks", () => {
       },
       discard: () => {
         discards += 1;
+
         return Promise.resolve();
       },
     });
+
     await expect(
       filesWithDriver(driver, { timeout: 5 }).upload("k", new Uint8Array(8), {
         control: new UploadControl(),
@@ -1520,20 +1659,25 @@ describe("resumable session calls run like chunks", () => {
           // Never settles: a stuck connection.
         }),
     });
+
     const control = new UploadControl();
+
     const viaControl = filesWithDriver(hung).upload("k", new Uint8Array(8), {
       control,
     });
+
     await tick();
     await control.abort();
     await expect(viaControl).rejects.toMatchObject({ aborted: true });
     expect(control.status).toBe("aborted");
 
     const caller = new AbortController();
+
     const viaSignal = filesWithDriver(hung).upload("k", new Uint8Array(8), {
       control: new UploadControl(),
       signal: caller.signal,
     });
+
     await tick();
     caller.abort();
     await expect(viaSignal).rejects.toMatchObject({ aborted: true });
@@ -1542,48 +1686,60 @@ describe("resumable session calls run like chunks", () => {
   test("transient begin() and probe() failures are retried", async () => {
     let begins = 0;
     let probes = 0;
+
     const driver = offsetDriver({
       begin: () => {
         begins += 1;
+
         return begins === 1
           ? Promise.reject(new FilesError("Provider", "503 SlowDown"))
           : Promise.resolve(gcsToken);
       },
       probe: () => {
         probes += 1;
+
         return probes === 1
           ? Promise.reject(new FilesError("Provider", "503 SlowDown"))
           : Promise.resolve({ nextOffset: 4 });
       },
     });
+
     const files = filesWithDriver(driver, { retries: 1 });
+
     const fresh = await files.upload("k", new Uint8Array(8), {
       control: new UploadControl(),
     });
+
     expect(fresh.size).toBe(8);
     expect(begins).toBe(2);
+
     const resumed = await files.upload("k", new Uint8Array(8), {
       control: UploadControl.from(gcsToken),
     });
+
     expect(resumed.size).toBe(8);
     expect(probes).toBe(2);
   });
 
   test("a transient complete() failure is retried", async () => {
     let completes = 0;
+
     const driver = offsetDriver({
       complete: () => {
         completes += 1;
+
         return completes === 1
           ? Promise.reject(new FilesError("Provider", "socket hang up"))
           : Promise.resolve({ contentType: "x", key: "k", size: 8 });
       },
     });
+
     const result = await filesWithDriver(driver, { retries: 2 }).upload(
       "k",
       new Uint8Array(8),
       { control: new UploadControl() }
     );
+
     expect(result.size).toBe(8);
     expect(completes).toBe(2);
   });
@@ -1593,9 +1749,11 @@ describe("resumable session calls run like chunks", () => {
     // the retry gets NoSuchUpload. That must not read as "never uploaded".
     let completes = 0;
     const first = new FilesError("Provider", "socket hang up");
+
     const driver = offsetDriver({
       complete: () => {
         completes += 1;
+
         return Promise.reject(
           completes === 1
             ? first
@@ -1605,9 +1763,11 @@ describe("resumable session calls run like chunks", () => {
         );
       },
     });
+
     const failure = await filesWithDriver(driver, { retries: 3 })
       .upload("k", new Uint8Array(8), { control: new UploadControl() })
       .catch((error: unknown) => error);
+
     expect(failure).toMatchObject({
       code: "Provider",
       message: expect.stringMatching(/may have committed the object/u),
@@ -1620,12 +1780,15 @@ describe("resumable session calls run like chunks", () => {
 
   test("a second complete() failure of another kind surfaces as itself", async () => {
     let completes = 0;
+
     const driver = offsetDriver({
       complete: () => {
         completes += 1;
+
         return Promise.reject(new FilesError("Provider", `blip ${completes}`));
       },
     });
+
     await expect(
       filesWithDriver(driver, { retries: 1 }).upload("k", new Uint8Array(8), {
         control: new UploadControl(),
@@ -1641,6 +1804,7 @@ describe("resumable session calls run like chunks", () => {
           // Never settles.
         }),
     });
+
     const control = new UploadControl();
     await expect(
       filesWithDriver(driver, { timeout: 10 }).upload("k", new Uint8Array(8), {
@@ -1656,8 +1820,10 @@ describe("resumable session calls run like chunks", () => {
 const afterMicrotasks = (n: number, fn: () => void): void => {
   if (n === 0) {
     fn();
+
     return;
   }
+
   queueMicrotask(() => afterMicrotasks(n - 1, fn));
 };
 
@@ -1666,23 +1832,28 @@ describe("control.abort() at any point around the session calls", () => {
     for (let n = 0; n <= 16; n += 1) {
       const control = new UploadControl();
       let discards = 0;
+
       const driver = offsetDriver({
         begin: () => {
           afterMicrotasks(n, () => {
             void control.abort();
           });
+
           return Promise.resolve(gcsToken);
         },
         discard: () => {
           discards += 1;
+
           return Promise.resolve();
         },
         // Slow chunks keep every swept abort ahead of completion.
         uploadAt: async ({ offset, data }) => {
           await delay(5);
+
           return { nextOffset: offset + data.byteLength };
         },
       });
+
       // eslint-disable-next-line no-await-in-loop -- one microtask offset at a time
       await expect(
         filesWithDriver(driver).upload("k", new Uint8Array(8), { control })
@@ -1701,19 +1872,23 @@ describe("control.abort() at any point around the session calls", () => {
   test("around begin(): a failing discard still leaves the control aborted", async () => {
     for (let n = 0; n <= 16; n += 1) {
       const control = new UploadControl();
+
       const driver = offsetDriver({
         begin: () => {
           afterMicrotasks(n, () => {
             void control.abort();
           });
+
           return Promise.resolve(gcsToken);
         },
         discard: () => Promise.reject(new FilesError("Provider", "refused")),
         uploadAt: async ({ offset, data }) => {
           await delay(5);
+
           return { nextOffset: offset + data.byteLength };
         },
       });
+
       // eslint-disable-next-line no-await-in-loop -- one microtask offset at a time
       await expect(
         filesWithDriver(driver).upload("k", new Uint8Array(8), { control })
@@ -1731,22 +1906,25 @@ describe("control.abort() at any point around the session calls", () => {
   test("around complete(): either completes or rejects as aborted, never both", async () => {
     for (let n = 0; n <= 16; n += 1) {
       const control = new UploadControl();
+
       const driver = offsetDriver({
         complete: () => {
           afterMicrotasks(n, () => {
             void control.abort();
           });
+
           return Promise.resolve({ contentType: "x", key: "k", size: 8 });
         },
       });
+
       // eslint-disable-next-line no-await-in-loop -- one microtask offset at a time
       const outcome = await filesWithDriver(driver)
         .upload("k", new Uint8Array(8), { control })
-        .then(
-          () => "completed",
-          (error: unknown) =>
-            error instanceof FilesError && error.aborted ? "aborted" : "other"
+        .then(() => "completed")
+        .catch((error: unknown) =>
+          error instanceof FilesError && error.aborted ? "aborted" : "other"
         );
+
       expect([n, outcome]).toEqual([n, control.status]);
     }
   });

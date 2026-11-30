@@ -104,6 +104,7 @@ export interface DropboxAdapterOptions {
 }
 
 export type DropboxClient = Dropbox;
+
 export type DropboxAdapter = Adapter<DropboxClient> & {
   readonly rootFolderPath: string;
 };
@@ -136,6 +137,7 @@ const req = (
 const MAX_LIST_LIMIT = 2000;
 
 const UPLOAD_SESSION_CHUNK_BYTES = 8 * 1024 * 1024;
+
 // Dropbox requires every non-final session chunk to be a multiple of 4 MiB.
 const UPLOAD_SESSION_CHUNK_MULTIPLE = 4 * 1024 * 1024;
 
@@ -150,13 +152,17 @@ const resolveChunkBytes = (
   multipart: boolean | MultipartOptions | undefined
 ): number => {
   const partSize = isObject(multipart) ? multipart.partSize : undefined;
+
   if (partSize === undefined) {
     return UPLOAD_SESSION_CHUNK_BYTES;
   }
+
   const capped = Math.min(partSize, SIMPLE_UPLOAD_LIMIT_BYTES);
+
   const rounded =
     Math.floor(capped / UPLOAD_SESSION_CHUNK_MULTIPLE) *
     UPLOAD_SESSION_CHUNK_MULTIPLE;
+
   return Math.max(rounded, UPLOAD_SESSION_CHUNK_MULTIPLE);
 };
 
@@ -179,10 +185,12 @@ const makeStreamChunker = (
     while (pendingBytes < chunkBytes && !done) {
       // eslint-disable-next-line no-await-in-loop -- stream reader: each read() pulls the next chunk sequentially until the target size is buffered
       const { value, done: d } = await reader.read();
+
       if (d) {
         done = true;
         break;
       }
+
       if (value && value.byteLength > 0) {
         pending.push(value);
         pendingBytes += value.byteLength;
@@ -194,14 +202,17 @@ const makeStreamChunker = (
     if (pendingBytes === 0) {
       return null;
     }
+
     const want = Math.min(chunkBytes, pendingBytes);
     const out = Buffer.allocUnsafe(want);
     let filled = 0;
+
     while (filled < want) {
       // SAFETY: `want <= pendingBytes`, the sum of the queued chunks' sizes, so
       // while `filled < want` at least one chunk is still queued.
       const head = pending[0] as Uint8Array;
       const need = want - filled;
+
       if (head.byteLength <= need) {
         out.set(head, filled);
         filled += head.byteLength;
@@ -214,12 +225,14 @@ const makeStreamChunker = (
         filled += need;
       }
     }
+
     return out;
   };
 
   return {
     async next(): Promise<Buffer | null> {
       await fill();
+
       return take();
     },
   };
@@ -231,6 +244,7 @@ const NOT_FOUND_TAGS = new Set([
   "not_folder",
   "restricted_content",
 ]);
+
 const UNAUTH_TAGS = new Set([
   "invalid_access_token",
   "expired_access_token",
@@ -242,6 +256,7 @@ const UNAUTH_TAGS = new Set([
   // naming conflict.
   "no_write_permission",
 ]);
+
 const CONFLICT_TAGS = new Set(["conflict", "shared_link_already_exists"]);
 
 const DEFAULT_MESSAGES: Record<ProviderFilesErrorCode, string> = {
@@ -260,16 +275,20 @@ const collectErrorTags = (body: JsonValue | undefined, depth = 0): string[] => {
   if (depth > 6 || !isObject(body)) {
     return [];
   }
+
   const tags: string[] = [];
   const tag = isJsonObject(body) ? body[".tag"] : undefined;
+
   if (isString(tag)) {
     tags.push(tag);
   }
+
   for (const value of Object.values(body)) {
     if (isObject(value)) {
       tags.push(...collectErrorTags(value, depth + 1));
     }
   }
+
   return tags;
 };
 
@@ -282,25 +301,31 @@ const classifyByTags = (
       return "NotFound";
     }
   }
+
   for (const t of tags) {
     if (UNAUTH_TAGS.has(t)) {
       return "Unauthorized";
     }
   }
+
   for (const t of tags) {
     if (CONFLICT_TAGS.has(t)) {
       return "Conflict";
     }
   }
+
   if (status === 404) {
     return "NotFound";
   }
+
   if (status === 401 || status === 403) {
     return "Unauthorized";
   }
+
   if (status === 412) {
     return "Conflict";
   }
+
   // Note: Dropbox returns HTTP 409 as the generic envelope for endpoint-
   // specific errors — the actual classification lives in the error body
   // tags, not the status. So 409 alone is *not* a Conflict signal here.
@@ -313,11 +338,15 @@ const errorSummary = (body: JsonValue | undefined): string | undefined => {
   if (!isJsonObject(body)) {
     return;
   }
+
   const summary = body.error_summary;
+
   if (isString(summary) && summary.length > 0) {
     return summary;
   }
+
   const { message } = body;
+
   return isString(message) ? message : undefined;
 };
 
@@ -325,21 +354,27 @@ export const mapDropboxError = (cause: unknown): FilesError => {
   if (cause instanceof FilesError) {
     return cause;
   }
+
   if (cause instanceof DropboxResponseError) {
     const tags = collectErrorTags(cause.error);
     const code = classifyByTags(tags, cause.status);
     const message = errorSummary(cause.error) ?? DEFAULT_MESSAGES[code];
+
     return new FilesError(code, message, cause);
   }
+
   const status =
     isObject(cause) && "status" in cause && isNumber(cause.status)
       ? cause.status
       : undefined;
+
   const message =
     isObject(cause) && "message" in cause && isString(cause.message)
       ? cause.message
       : undefined;
+
   const code = classifyByTags([], status);
+
   return new FilesError(code, message ?? DEFAULT_MESSAGES[code], cause);
 };
 
@@ -350,7 +385,9 @@ const isFileConflictAtDestination = (cause: unknown): boolean => {
   if (!(cause instanceof DropboxResponseError)) {
     return false;
   }
+
   const tags = collectErrorTags(cause.error);
+
   return tags.some(
     (tag, i) =>
       tag === "to" && tags[i + 1] === "conflict" && tags[i + 2] === "file"
@@ -367,11 +404,14 @@ const sessionCorrectOffset = (
   if (depth > 6 || !isJsonObject(body)) {
     return;
   }
+
   if (body[".tag"] === "incorrect_offset" && isNumber(body.correct_offset)) {
     return body.correct_offset;
   }
+
   for (const value of Object.values(body)) {
     const found = sessionCorrectOffset(value, depth + 1);
+
     if (found !== undefined) {
       return found;
     }
@@ -386,12 +426,15 @@ const toBuffer = (data: Uint8Array): Buffer =>
 const trimSlashes = (s: string): string => {
   let start = 0;
   let end = s.length;
+
   while (start < end && s[start] === "/") {
     start += 1;
   }
+
   while (end > start && s[end - 1] === "/") {
     end -= 1;
   }
+
   return start === 0 && end === s.length ? s : s.slice(start, end);
 };
 
@@ -401,23 +444,29 @@ const collectStream = async (
   const chunks: Uint8Array[] = [];
   let total = 0;
   const reader = stream.getReader();
+
   while (true) {
     // eslint-disable-next-line no-await-in-loop -- stream reader: each read() pulls the next chunk sequentially
     const { value, done } = await reader.read();
+
     if (done) {
       break;
     }
+
     if (value) {
       chunks.push(value);
       total += value.byteLength;
     }
   }
+
   const out = Buffer.allocUnsafe(total);
   let offset = 0;
+
   for (const chunk of chunks) {
     out.set(chunk, offset);
     offset += chunk.byteLength;
   }
+
   return out;
 };
 
@@ -436,30 +485,35 @@ const normalizeBody = async (
       data: Buffer.from(body, "utf-8"),
     };
   }
+
   if (body instanceof Uint8Array) {
     return {
       contentType: contentTypeHint ?? OCTET_STREAM,
       data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
     };
   }
+
   if (body instanceof ArrayBuffer) {
     return {
       contentType: contentTypeHint ?? OCTET_STREAM,
       data: Buffer.from(body),
     };
   }
+
   if (ArrayBuffer.isView(body)) {
     return {
       contentType: contentTypeHint ?? OCTET_STREAM,
       data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
     };
   }
+
   if (body instanceof Blob) {
     return {
       contentType: contentTypeHint ?? (body.type || OCTET_STREAM),
       data: Buffer.from(await body.arrayBuffer()),
     };
   }
+
   return {
     contentType: contentTypeHint ?? OCTET_STREAM,
     data: await collectStream(body),
@@ -477,6 +531,7 @@ const fileMetaFromDropbox = (item: files.FileMetadata): FileMeta => {
   const ms = item.server_modified
     ? new Date(item.server_modified).getTime()
     : undefined;
+
   return {
     contentType: inferTypeFromName(item.name ?? ""),
     ...(item.rev && { etag: item.rev }),
@@ -497,20 +552,25 @@ interface DownloadedFile extends files.FileMetadata {
 const downloadResultToBytes = (result: DownloadedFile): Promise<Uint8Array> => {
   // Node path: SDK attaches a Buffer as `fileBinary`.
   const binary = result.fileBinary;
+
   if (binary instanceof Uint8Array) {
     return Promise.resolve(
       new Uint8Array(binary.buffer, binary.byteOffset, binary.byteLength)
     );
   }
+
   if (binary instanceof ArrayBuffer) {
     return Promise.resolve(new Uint8Array(binary));
   }
+
   // Browser/Workers path: SDK attaches a Blob as `fileBlob`.
   const blob = result.fileBlob;
+
   if (blob instanceof Blob) {
     // oxlint-disable-next-line github/no-then -- this helper is intentionally non-async and returns Promises across its branches (resolve/reject); making it async just to drop one .then() would restructure every branch
     return blob.arrayBuffer().then((ab) => new Uint8Array(ab));
   }
+
   return Promise.reject(
     new FilesError(
       "Provider",
@@ -545,6 +605,7 @@ const getAccessToken = (client: Dropbox): string => {
   // SAFETY: the Dropbox constructor assigns the `DropboxAuth` it was built
   // with to `this.auth`; only the published types leave it out.
   const withAuth = client as DropboxWithAuth;
+
   return withAuth.auth.getAccessToken();
 };
 
@@ -555,8 +616,10 @@ const createCallableAccessTokenAuth = (
   const ensure = async (): Promise<string> => {
     const token = await source();
     setAccessToken(client, token);
+
     return token;
   };
+
   return {
     async ensureAccessToken() {
       await ensure();
@@ -570,6 +633,7 @@ const createStaticAccessTokenAuth = (
   token: string
 ): AuthHandle => {
   setAccessToken(client, token);
+
   return {
     ensureAccessToken: () => Promise.resolve(),
     getAccessToken: () => Promise.resolve(token),
@@ -598,17 +662,20 @@ const createRefreshTokenAuth = (
 
   const exchange = async (): Promise<string> => {
     const now = Date.now();
+
     const body = new URLSearchParams({
       client_id: opts.appKey,
       grant_type: "refresh_token",
       refresh_token: opts.refreshToken,
       ...(opts.appSecret && { client_secret: opts.appSecret }),
     });
+
     const res = await fetch("https://api.dropboxapi.com/oauth2/token", {
       body,
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",
     });
+
     if (!res.ok) {
       // oxlint-disable-next-line github/no-then -- best-effort read: swallow the body-read error and use "" when building the failure message
       const text = await res.text().catch(() => "");
@@ -619,21 +686,25 @@ const createRefreshTokenAuth = (
         `dropbox: refresh-token exchange failed (${res.status}): ${text || res.statusText}`
       );
     }
+
     // SAFETY: `Response#json()` is untyped; a 2xx from Dropbox's token
     // endpoint is an OAuth 2.0 token response (`access_token`, `expires_in`),
     // and `access_token` is checked below before use.
     const json = (await res.json()) as OAuthTokenResponse;
+
     if (!json.access_token) {
       throw new FilesError(
         "Unauthorized",
         "dropbox: refresh-token response missing access_token"
       );
     }
+
     cached = {
       expiresOnMs: now + (json.expires_in ?? 3600) * 1000,
       token: json.access_token,
     };
     setAccessToken(client, json.access_token);
+
     return json.access_token;
   };
 
@@ -641,6 +712,7 @@ const createRefreshTokenAuth = (
     if (cached && cached.expiresOnMs - REFRESH_LEEWAY_MS > Date.now()) {
       return cached.token;
     }
+
     if (!inflight) {
       // Cleared once settled, so a failed exchange is retried by the next call
       // rather than replayed to every later caller.
@@ -652,6 +724,7 @@ const createRefreshTokenAuth = (
         }
       })();
     }
+
     return await inflight;
   };
 
@@ -673,6 +746,7 @@ const resolveAuth = (opts: DropboxAdapterOptions): ResolvedAuth => {
   // Pre-built client wins outright.
   if (opts.client) {
     const builtClient = opts.client;
+
     return {
       authHandle: {
         ensureAccessToken: () => Promise.resolve(),
@@ -685,6 +759,7 @@ const resolveAuth = (opts: DropboxAdapterOptions): ResolvedAuth => {
 
   // Explicit options.
   const explicitToken = opts.accessToken;
+
   const explicitRefresh =
     opts.refreshToken !== undefined ||
     opts.appKey !== undefined ||
@@ -701,10 +776,13 @@ const resolveAuth = (opts: DropboxAdapterOptions): ResolvedAuth => {
     const auth = new DropboxAuth({
       accessToken: isString(explicitToken) ? explicitToken : undefined,
     });
+
     const client = new Dropbox({ auth });
+
     const handle = isString(explicitToken)
       ? createStaticAccessTokenAuth(client, explicitToken)
       : createCallableAccessTokenAuth(client, explicitToken);
+
     return { authHandle: handle, client, ownsClient: true };
   }
 
@@ -715,36 +793,44 @@ const resolveAuth = (opts: DropboxAdapterOptions): ResolvedAuth => {
         "dropbox adapter: refresh-token auth requires both `refreshToken` and `appKey`."
       );
     }
+
     // Don't pass refreshToken/clientId to DropboxAuth — that would activate
     // the SDK's own auto-refresh, which would race ours. We are the sole
     // refresh authority; the SDK just sees a fresh access token each call.
     const auth = new DropboxAuth({});
     const client = new Dropbox({ auth });
+
     const handle = createRefreshTokenAuth(client, {
       appKey: opts.appKey,
       ...(opts.appSecret && { appSecret: opts.appSecret }),
       refreshToken: opts.refreshToken,
     });
+
     return { authHandle: handle, client, ownsClient: true };
   }
 
   // Env-var fallback.
   const envAccessToken = readEnv("DROPBOX_ACCESS_TOKEN");
+
   if (envAccessToken) {
     const auth = new DropboxAuth({ accessToken: envAccessToken });
     const client = new Dropbox({ auth });
+
     return {
       authHandle: createStaticAccessTokenAuth(client, envAccessToken),
       client,
       ownsClient: true,
     };
   }
+
   const envRefreshToken = readEnv("DROPBOX_REFRESH_TOKEN");
   const envAppKey = readEnv("DROPBOX_APP_KEY");
+
   if (envRefreshToken && envAppKey) {
     const envAppSecret = readEnv("DROPBOX_APP_SECRET");
     const auth = new DropboxAuth({});
     const client = new Dropbox({ auth });
+
     return {
       authHandle: createRefreshTokenAuth(client, {
         appKey: envAppKey,
@@ -771,6 +857,7 @@ const rewriteSharedLinkForDirectDownload = (url: string): string => {
   try {
     const parsed = new URL(url);
     parsed.searchParams.set("dl", "1");
+
     return parsed.toString();
   } catch {
     // Not a parseable absolute URL — hand it back untouched.
@@ -788,10 +875,12 @@ const existingSharedLinkUrl = (
   if (!isJsonObject(body)) {
     return;
   }
+
   const variant = isJsonObject(body.error) ? body.error : body;
   const existing = variant.shared_link_already_exists;
   const metadata = isJsonObject(existing) ? existing.metadata : undefined;
   const url = isJsonObject(metadata) ? metadata.url : undefined;
+
   return isString(url) && url.length > 0 ? url : undefined;
 };
 
@@ -799,6 +888,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
   const rootFolderPath = trimSlashes(opts.rootFolderPath ?? "");
   const publicByDefault = opts.publicByDefault ?? false;
   const { publicBaseUrl } = opts;
+
   const defaultUrlExpiresIn = Math.min(
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN,
     MAX_TEMPORARY_LINK_DURATION
@@ -812,12 +902,15 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
   const keyToPath = (key: string): string => {
     const inner = trimSlashes(key);
     const parts: string[] = [];
+
     if (rootFolderPath) {
       parts.push(rootFolderPath);
     }
+
     if (inner) {
       parts.push(inner);
     }
+
     return parts.length === 0 ? "" : `/${parts.join("/")}`;
   };
 
@@ -831,6 +924,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
         `dropbox: key must name a file, not the root or a folder: ${JSON.stringify(key)}`
       );
     }
+
     return keyToPath(key);
   };
 
@@ -843,11 +937,13 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
   ): Promise<boolean> => {
     try {
       const res = await client.filesGetMetadata({ path }, req(signal));
+
       return res.result[".tag"] === "file";
     } catch (error) {
       if (mapDropboxError(error).code === "NotFound") {
         return false;
       }
+
       throw error;
     }
   };
@@ -858,19 +954,26 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
   // Strip the root by comparing case-insensitively, then slice the display
   // path by the root's length, so listed keys never carry the root.
   const rootFolderLower = rootFolderPath.toLowerCase();
+
   const pathToKey = (path: string): string => {
     const inner = trimSlashes(path);
+
     if (!rootFolderPath) {
       return inner;
     }
+
     const head = inner.slice(0, rootFolderPath.length).toLowerCase();
+
     if (head !== rootFolderLower) {
       return inner;
     }
+
     const rest = inner.slice(rootFolderPath.length);
+
     if (rest === "") {
       return "";
     }
+
     return rest.startsWith("/") ? rest.slice(1) : inner;
   };
 
@@ -886,19 +989,23 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
         },
         req(signal)
       );
+
       return rewriteSharedLinkForDirectDownload(res.result.url);
     } catch (error) {
       // If a link already exists, the SDK throws with `shared_link_already_exists`
       // and embeds the existing metadata in the error body. Reuse it.
       if (error instanceof DropboxResponseError) {
         const tags = collectErrorTags(error.error);
+
         if (tags.includes("shared_link_already_exists")) {
           const url = existingSharedLinkUrl(error.error);
+
           if (url !== undefined) {
             return rewriteSharedLinkForDirectDownload(url);
           }
         }
       }
+
       throw error;
     }
   };
@@ -917,6 +1024,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
       },
       req(signal)
     );
+
     return res.result;
   };
 
@@ -928,6 +1036,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
       { close: false, contents },
       req(signal)
     );
+
     return start.result.session_id;
   };
 
@@ -962,6 +1071,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
       },
       req(signal)
     );
+
     return finish.result;
   };
 
@@ -973,6 +1083,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
     signal?: AbortSignal
   ): Promise<files.FileMetadata> => {
     const { bytesUpload, uploadFile } = sdkUploadFile;
+
     if (uploadFile && bytesUpload && concurrency > 1) {
       const { metadata } = await uploadFile(
         client,
@@ -987,8 +1098,10 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
           ...(signal && { signal }),
         }
       );
+
       return metadata;
     }
+
     const total = data.byteLength;
     let offset = Math.min(chunkBytes, total);
     const sessionId = await sessionStart(data.subarray(0, offset), signal);
@@ -1003,6 +1116,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
       );
       offset += chunkBytes;
     }
+
     return await sessionFinish(
       path,
       sessionId,
@@ -1024,6 +1138,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
   ): Promise<{ item: files.FileMetadata; size: number }> => {
     const chunker = makeStreamChunker(stream, chunkBytes);
     const first = await chunker.next();
+
     // Empty stream, or one that fits in a single chunk: a plain upload is
     // cheaper than a 3-call session and still memory-bounded.
     if (first === null) {
@@ -1032,29 +1147,36 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
         size: 0,
       };
     }
+
     if (first.byteLength < chunkBytes) {
       return {
         item: await uploadSimple(path, first, signal),
         size: first.byteLength,
       };
     }
+
     const sessionId = await sessionStart(first, signal);
     let offset = first.byteLength;
     let chunk = await chunker.next();
+
     while (chunk !== null) {
       // eslint-disable-next-line no-await-in-loop -- chunks must be sequential to honor Dropbox session offset.
       const next = await chunker.next();
+
       if (next === null) {
         // `chunk` is the final piece — send it in finish below.
         break;
       }
+
       // eslint-disable-next-line no-await-in-loop -- sequential session offsets.
       await sessionAppend(sessionId, offset, chunk, signal);
       offset += chunk.byteLength;
       chunk = next;
     }
+
     const tail = chunk ?? Buffer.alloc(0);
     const item = await sessionFinish(path, sessionId, offset, tail, signal);
+
     return { item, size: offset + tail.byteLength };
   };
 
@@ -1069,19 +1191,24 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
   ): OffsetResumableDriver => {
     const path = objectPath(key);
     const chunkBytes = resolveChunkBytes(resumableOpts.multipart);
+
     let session:
       | Extract<ResumableUploadSession, { provider: "dropbox" }>
       | undefined;
+
     let finalItem: files.FileMetadata | undefined;
     let contentType = OCTET_STREAM;
+
     // Calling the driver out of order is a caller bug, not a provider
     // failure — it fails the same way on every attempt.
     const requireSession = () => {
       if (!session) {
         throw new FilesError("Invalid", "dropbox: upload session not started.");
       }
+
       return session;
     };
+
     return {
       adopt(adopted: ResumableUploadSession) {
         if (adopted.provider !== "dropbox") {
@@ -1090,12 +1217,14 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
             `Cannot resume a ${adopted.provider} session on a Dropbox adapter.`
           );
         }
+
         if (adopted.path !== path) {
           throw new FilesError(
             "Invalid",
             "Resume token does not match this upload's path."
           );
         }
+
         session = adopted;
         ({ contentType } = adopted);
       },
@@ -1113,6 +1242,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
             provider: "dropbox",
             sessionId,
           };
+
           return session;
         } catch (error) {
           throw mapDropboxError(error);
@@ -1125,7 +1255,9 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
             "dropbox: upload session did not finalize (complete() before the last chunk)."
           );
         }
+
         const meta = fileMetaFromDropbox(finalItem);
+
         return Promise.resolve({
           contentType,
           ...(meta.etag && { etag: meta.etag }),
@@ -1153,9 +1285,11 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
         signal,
       }): Promise<{ nextOffset: number }> {
         const current = requireSession();
+
         try {
           await authHandle.ensureAccessToken();
           const buffer = toBuffer(data);
+
           if (isLast) {
             finalItem = await sessionFinish(
               path,
@@ -1167,8 +1301,10 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
           } else {
             await sessionAppend(current.sessionId, offset, buffer, signal);
           }
+
           const nextOffset = offset + data.byteLength;
           current.offset = nextOffset;
+
           return { nextOffset };
         } catch (error) {
           // A chunk Dropbox applied whose reply was lost: the retry re-sends
@@ -1179,10 +1315,13 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
             error instanceof DropboxResponseError
               ? sessionCorrectOffset(error.error)
               : undefined;
+
           if (correct !== undefined && correct > offset) {
             current.offset = correct;
+
             return { nextOffset: correct };
           }
+
           throw mapDropboxError(error);
         }
       },
@@ -1214,9 +1353,11 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
     },
     async copy(from, to, copyOpts) {
       const signal = copyOpts?.signal;
+
       try {
         const arg = { from_path: objectPath(from), to_path: objectPath(to) };
         await authHandle.ensureAccessToken();
+
         // `filesCopyV2` on a folder copies its whole tree; a folder is not an
         // object here (`head` reports it as NotFound), so neither is its copy.
         if (!(await isFileAt(arg.from_path, signal))) {
@@ -1225,6 +1366,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
             `dropbox: no file at ${JSON.stringify(from)}`
           );
         }
+
         try {
           await client.filesCopyV2(arg, req(signal));
         } catch (error) {
@@ -1232,9 +1374,11 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
           // casing must keep the conflict, or replacing it deletes the source.
           const sameFile =
             arg.from_path.toLowerCase() === arg.to_path.toLowerCase();
+
           if (sameFile || !isFileConflictAtDestination(error)) {
             throw error;
           }
+
           // No overwrite mode: replace the existing file like every other
           // adapter's copy does — delete it (Dropbox keeps it restorable from
           // version history), then copy again. A folder at the destination
@@ -1248,22 +1392,27 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
     },
     async delete(key, deleteOpts) {
       const signal = deleteOpts?.signal;
+
       try {
         const path = objectPath(key);
         await authHandle.ensureAccessToken();
+
         // `filesDeleteV2` on a folder deletes everything under it. A folder is
         // not an object, so deleting its key is the same no-op as a missing
         // key.
         if (!(await isFileAt(path, signal))) {
           return;
         }
+
         await client.filesDeleteV2({ path }, req(signal));
       } catch (error) {
         const mapped = mapDropboxError(error);
+
         // Idempotent: missing item is not an error.
         if (mapped.code === "NotFound") {
           return;
         }
+
         throw mapped;
       }
     },
@@ -1271,6 +1420,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
       try {
         await authHandle.ensureAccessToken();
         const range = downloadOpts?.range;
+
         // `filesDownload` buffers the whole body and exposes neither streaming
         // nor a byte range. For streaming OR a range we fetch the temporary
         // link instead — it serves the bytes over standard HTTP (Range-capable)
@@ -1280,23 +1430,29 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
             { path: objectPath(key) },
             req(downloadOpts?.signal)
           );
+
           const tmpResult = tmp.result;
           const meta = fileMetaFromDropbox(tmpResult.metadata);
+
           const linkRes = await fetch(tmpResult.link, {
             ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
             ...(range && { headers: rangeRequestHeaders(range) }),
           });
+
           if (!linkRes.ok || !linkRes.body) {
             throw new FilesError(
               "Provider",
               `dropbox: temporary-link fetch failed (${linkRes.status})`
             );
           }
+
           if (range) {
             assertRangeHonored(linkRes.status, "dropbox");
           }
+
           if (downloadOpts?.as === "stream") {
             const stream = linkRes.body;
+
             return createStoredFile(
               {
                 key,
@@ -1312,20 +1468,25 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
               { factory: () => stream, kind: "stream" }
             );
           }
+
           // Buffered + ranged: drain the ranged response.
           const rangedBytes = new Uint8Array(await linkRes.arrayBuffer());
+
           return createStoredFile(
             { key, ...meta, size: rangedBytes.byteLength },
             { data: rangedBytes, kind: "buffer" }
           );
         }
+
         const res = await client.filesDownload(
           { path: objectPath(key) },
           req(downloadOpts?.signal)
         );
+
         const { result } = res;
         const meta = fileMetaFromDropbox(result);
         const bytes = await downloadResultToBytes(result);
+
         return createStoredFile(
           { key, ...meta, size: bytes.byteLength },
           { data: bytes, kind: "buffer" }
@@ -1337,12 +1498,15 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
     exists(key, existsOpts) {
       return existsByProbe(async () => {
         await authHandle.ensureAccessToken();
+
         const res = await client.filesGetMetadata(
           { path: objectPath(key) },
           req(existsOpts?.signal)
         );
+
         const item = res.result;
         const tag = item[".tag"];
+
         if (tag === "folder" || tag === "deleted") {
           throw new FilesError(
             "NotFound",
@@ -1354,17 +1518,21 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
     async head(key, headOpts) {
       try {
         await authHandle.ensureAccessToken();
+
         const res = await client.filesGetMetadata(
           { path: objectPath(key) },
           req(headOpts?.signal)
         );
+
         const item = res.result;
+
         if (item[".tag"] === "folder" || item[".tag"] === "deleted") {
           throw new FilesError(
             "NotFound",
             `dropbox: ${key} is not a file (tag=${item[".tag"]})`
           );
         }
+
         return { key, ...fileMetaFromDropbox(item) };
       } catch (error) {
         throw mapDropboxError(error);
@@ -1378,12 +1546,16 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
       // filters that folder's children, so `photos/20` lists `photos` and keeps
       // `photos/2024/`, and `photos` lists the root and yields `photos/`.
       const folded = options?.delimiter !== undefined;
+
       if (options?.delimiter) {
         assertSlashDelimiter("dropbox", options.delimiter);
       }
+
       const prefix = options?.prefix ?? "";
+
       try {
         await authHandle.ensureAccessToken();
+
         const res = options?.cursor
           ? await client.filesListFolderContinue(
               { cursor: options.cursor },
@@ -1406,32 +1578,42 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
               },
               req(options?.signal)
             );
+
         const { result } = res;
         const items: FileInfo[] = [];
         const prefixes: string[] = [];
+
         // Classify one entry into items (files) or prefixes (folders, folded
         // mode only); nested so the loop's branching stays out of `list`.
         const collect = (entry: files.ListFolderResult["entries"][number]) => {
           const path =
             entry.path_display ?? entry.path_lower ?? `/${entry.name ?? ""}`;
+
           const key = pathToKey(path);
+
           if (!key || !key.startsWith(prefix)) {
             return;
           }
+
           if (entry[".tag"] === "folder") {
             if (folded) {
               prefixes.push(`${key}/`);
             }
+
             return;
           }
+
           if (entry[".tag"] !== "file") {
             return;
           }
+
           items.push({ key, ...fileMetaFromDropbox(entry) });
         };
+
         for (const entry of result.entries) {
           collect(entry);
         }
+
         return {
           items,
           ...(result.has_more && { cursor: result.cursor }),
@@ -1439,10 +1621,12 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
         };
       } catch (error) {
         const mapped = mapDropboxError(error);
+
         // A folded listing of a folder that doesn't exist is an empty folder.
         if (folded && mapped.code === "NotFound") {
           return { items: [] };
         }
+
         throw mapped;
       }
     },
@@ -1478,6 +1662,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
         let item: files.FileMetadata;
         let size: number;
         let contentType: string;
+
         if (body instanceof ReadableStream) {
           contentType = options?.contentType ?? OCTET_STREAM;
           ({ item, size } = await uploadSessionFromStream(
@@ -1503,12 +1688,15 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
                   options?.signal
                 );
         }
+
         if (publicByDefault) {
           // Idempotent: if the link already exists, createPublicSharedLink
           // pulls the existing URL from the error body.
           await createPublicSharedLink(key, options?.signal);
         }
+
         const meta = fileMetaFromDropbox(item);
+
         return {
           contentType,
           ...(meta.etag && { etag: meta.etag }),
@@ -1528,42 +1716,52 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
           "dropbox: `responseContentDisposition` is not supported. Dropbox temporary links and shared links have no Content-Disposition override."
         );
       }
+
       // An explicit `expiresIn` asks for a URL that expires, so it skips the
       // permanent-link modes and takes the temporary-link path below.
       const permanent = urlOpts?.expiresIn === undefined;
+
       if (permanent && publicBaseUrl) {
         return joinPublicUrl(publicBaseUrl, key);
       }
+
       // `defaultUrlExpiresIn` is capped at construction, so only an explicit
       // `expiresIn` — which always means a temporary link — can trip this.
       const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
+
       if (expiresIn > MAX_TEMPORARY_LINK_DURATION) {
         throw new FilesError(
           "Invalid",
           `dropbox: \`expiresIn\` of ${expiresIn}s exceeds the ${MAX_TEMPORARY_LINK_DURATION}s (4h) maximum for Dropbox temporary links. Omit \`expiresIn\` and use \`publicByDefault: true\` for a permanent shared link.`
         );
       }
+
       try {
         // oxlint-disable-next-line react-doctor/async-defer-await -- both branches below need a fresh access token, so this must run before the publicByDefault guard, not after it
         await authHandle.ensureAccessToken();
+
         if (permanent && publicByDefault) {
           return await createPublicSharedLink(key, urlOpts?.signal);
         }
+
         const res = await client.filesGetTemporaryLink(
           { path: objectPath(key) },
           req(urlOpts?.signal)
         );
+
         return res.result.link;
       } catch (error) {
         throw mapDropboxError(error);
       }
     },
   };
+
   // Tests reach in via this property to verify auth flows; not part of
   // the public type so users don't accidentally couple to it.
   Object.defineProperty(adapter, "_authHandle", {
     enumerable: false,
     value: authHandle,
   });
+
   return adapter;
 };

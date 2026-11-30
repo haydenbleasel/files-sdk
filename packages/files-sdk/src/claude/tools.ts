@@ -15,10 +15,12 @@ import type { ToolAnnotations } from "./types.js";
 type CallToolResult = Awaited<ReturnType<SdkMcpToolDefinition["handler"]>>;
 
 const READ_ANNOTATIONS: ToolAnnotations = { readOnlyHint: true };
+
 const WRITE_ANNOTATIONS: ToolAnnotations = {
   destructiveHint: true,
   readOnlyHint: false,
 };
+
 // Copying onto an existing destination overwrites it, so a copy is a
 // destructive update even though repeating it changes nothing further.
 const OVERWRITING_IDEMPOTENT_WRITE_ANNOTATIONS: ToolAnnotations = {
@@ -26,6 +28,7 @@ const OVERWRITING_IDEMPOTENT_WRITE_ANNOTATIONS: ToolAnnotations = {
   idempotentHint: true,
   readOnlyHint: false,
 };
+
 // Issuing a presigned URL changes nothing in the bucket by itself.
 const IDEMPOTENT_WRITE_ANNOTATIONS: ToolAnnotations = {
   destructiveHint: false,

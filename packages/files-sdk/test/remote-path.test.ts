@@ -55,6 +55,7 @@ describe("joinRemotePath", () => {
         expect((error as FilesError).permanent).toBe(true);
       }
     }
+
     try {
       assertNotStagingPath("ftp", "up/x.fls-part", "x");
       throw new Error("expected a throw");
@@ -108,6 +109,7 @@ describe("joinRemotePath", () => {
   test("rejects a key containing a null byte", () => {
     const key = `a${NULL_BYTE}b`;
     expect(() => joinRemotePath("/uploads", key)).toThrow(FilesError);
+
     try {
       joinRemotePath("/uploads", key);
     } catch (error) {

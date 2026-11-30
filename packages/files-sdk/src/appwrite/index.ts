@@ -88,6 +88,7 @@ export const mapAppwriteError = makeErrorMapper({
         ...(isNumber(err.code) && { status: err.code }),
       };
     }
+
     return {};
   },
   providerLabel: "Appwrite error",
@@ -135,9 +136,12 @@ const toInputFile = async (
       "Unsupported body type for Appwrite adapter"
     );
   }
+
   const { data } = await coreNormalizeBody(body);
+
   const bytes =
     data instanceof ReadableStream ? await collectStream(data) : data;
+
   return InputFile.fromBuffer(Buffer.from(bytes), filename);
 };
 
@@ -194,6 +198,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
     if (isStorageInstance(opts.client)) {
       storage = opts.client;
       const innerClient = storage.client;
+
       if (innerClient?.config) {
         endpoint ??= innerClient.config.endpoint;
         projectId ??= innerClient.config.project;
@@ -201,6 +206,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
     } else {
       const { client } = opts;
       storage = new Storage(client);
+
       if (client.config) {
         endpoint ??= client.config.endpoint;
         projectId ??= client.config.project;
@@ -218,6 +224,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
 
     const key =
       opts.key ?? readEnv("APPWRITE_API_KEY") ?? readEnv("APPWRITE_KEY");
+
     apiKey = key;
 
     if (!projectId) {
@@ -229,6 +236,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
 
     const client = new Client();
     client.setEndpoint(endpoint).setProject(projectId);
+
     if (key) {
       client.setKey(key);
     }
@@ -253,6 +261,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
         throw error;
       }
     }
+
     try {
       await storage.deleteFile({ bucketId: opts.bucket, fileId });
     } catch (error) {
@@ -261,6 +270,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
         throw error;
       }
     }
+
     return storage.createFile({ bucketId: opts.bucket, file, fileId });
   };
 
@@ -278,15 +288,19 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
     key: string
   ): OffsetResumableDriver => {
     assertAppwriteKey(key);
+
     // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
     // before a resumable upload ever reaches here.
     let session:
       | Extract<ResumableUploadSession, { provider: "appwrite" }>
       | undefined;
+
     let finalFile:
       | { $id: string; mimeType?: string; sizeOriginal?: number }
       | undefined;
+
     let contentType = "application/octet-stream";
+
     const requireSession = () => {
       if (!session) {
         throw new FilesError(
@@ -294,8 +308,10 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
           "appwrite: resumable upload not started."
         );
       }
+
       return session;
     };
+
     return {
       adopt(adopted: ResumableUploadSession) {
         if (adopted.provider !== "appwrite") {
@@ -304,12 +320,14 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
             `Cannot resume a ${adopted.provider} session on an appwrite adapter.`
           );
         }
+
         if (adopted.key !== key) {
           throw new FilesError(
             "Invalid",
             "Resume token does not match this upload's key."
           );
         }
+
         session = adopted;
         ({ contentType } = adopted);
       },
@@ -322,6 +340,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
           offset: 0,
           provider: "appwrite",
         };
+
         return Promise.resolve(session);
       },
       complete(): Promise<UploadResult> {
@@ -329,6 +348,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
         // always sends at least one chunk before completing, so `finalFile`
         // is the last (complete) file. Fall back to the session for safety.
         const current = requireSession();
+
         return Promise.resolve({
           contentType: finalFile?.mimeType ?? contentType,
           key: finalFile?.$id ?? current.fileId,
@@ -344,6 +364,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
         if (!finalFile && (session?.offset ?? 0) === 0) {
           return;
         }
+
         try {
           // And only while it's still partial. A token whose upload has
           // since finished (a stale `control.toJSON()` passed to
@@ -353,9 +374,11 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
             bucketId: opts.bucket,
             fileId: key,
           });
+
           if (file.chunksUploaded >= file.chunksTotal) {
             return;
           }
+
           await storage.deleteFile({ bucketId: opts.bucket, fileId: key });
         } catch {
           // Best-effort — a partial chunked upload may not be deletable.
@@ -372,6 +395,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
         nextOffset: number;
       }> {
         const current = requireSession();
+
         if (data.byteLength === 0) {
           // A 0-byte body arrives as one empty chunk, which has no valid
           // Content-Range (`bytes 0--1/0`): create it in a single request,
@@ -381,6 +405,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
               current.fileId,
               InputFile.fromBuffer(new Uint8Array(), key)
             );
+
             finalFile = {
               $id: created.$id,
               mimeType: created.mimeType,
@@ -389,8 +414,10 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
           } catch (error) {
             throw mapAppwriteError(error);
           }
+
           return { nextOffset: 0 };
         }
+
         const form = new FormData();
         form.append("fileId", current.fileId);
         // SAFETY: `BlobPart` pins the view to `ArrayBuffer` backing (TS 5.7
@@ -398,6 +425,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
         // slices each chunk from the upload body into a fresh view, never
         // shared memory.
         form.append("file", new Blob([data as BlobPart]), key);
+
         const res = await fetch(
           `${cfg.endpoint}/storage/buckets/${opts.bucket}/files`,
           {
@@ -417,6 +445,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
             ...(signal && { signal }),
           }
         );
+
         if (!res.ok) {
           const text = await res.text();
           // Classify by status like every SDK call (409 when the file ID
@@ -431,9 +460,11 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
             )
           );
         }
+
         // Appwrite answers every chunk with the `File` model; keep only the
         // fields `complete()` reads, each checked as it is read.
         const json: JsonValue = await res.json();
+
         if (isJsonObject(json)) {
           finalFile = {
             $id: isString(json.$id) ? json.$id : current.fileId,
@@ -443,8 +474,10 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
             }),
           };
         }
+
         const nextOffset = offset + data.byteLength;
         current.offset = nextOffset;
+
         return { nextOffset };
       },
     };
@@ -472,6 +505,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
     copy: async (from: string, to: string) => {
       assertAppwriteKey(from, "copy source");
       assertAppwriteKey(to, "copy destination");
+
       try {
         // Use `to` as the InputFile filename rather than fetching the
         // source's display name — saves a roundtrip per copy. Appwrite's
@@ -481,6 +515,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
           bucketId: opts.bucket,
           fileId: from,
         });
+
         const inputFile = InputFile.fromBuffer(Buffer.from(buffer), to);
         await createOrReplace(to, inputFile);
       } catch (error) {
@@ -489,6 +524,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
     },
     delete: async (key: string) => {
       assertAppwriteKey(key);
+
       try {
         await storage.deleteFile({ bucketId: opts.bucket, fileId: key });
       } catch (error) {
@@ -497,6 +533,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
     },
     download: async (key: string, _opts?: DownloadOptions) => {
       assertAppwriteKey(key);
+
       try {
         const [stat, buffer] = await Promise.all([
           storage.getFile({ bucketId: opts.bucket, fileId: key }),
@@ -518,16 +555,19 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
     exists(key: string) {
       return existsByProbe(async () => {
         assertAppwriteKey(key);
+
         return await storage.getFile({ bucketId: opts.bucket, fileId: key });
       }, mapAppwriteError);
     },
     head: async (key: string) => {
       assertAppwriteKey(key);
+
       try {
         const stat = await storage.getFile({
           bucketId: opts.bucket,
           fileId: key,
         });
+
         return {
           contentType: stat.mimeType,
           key,
@@ -550,6 +590,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
           // on the field we don't return would leak unrelated results.
           queries.push(Query.startsWith("$id", listOpts.prefix));
         }
+
         if (listOpts?.cursor) {
           queries.push(Query.cursorAfter(listOpts.cursor));
         }
@@ -567,6 +608,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
         }));
 
         let nextCursor: string | undefined;
+
         if (response.files.length === limit) {
           nextCursor = response.files.at(-1)?.$id;
         }
@@ -597,6 +639,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
       ),
     upload: async (key: string, body: Body, _uploadOpts?: UploadOptions) => {
       assertAppwriteKey(key);
+
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — Appwrite's `createFile` has no
       // arbitrary-metadata or cache-header field.
@@ -622,6 +665,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
           )
         );
       }
+
       if (!endpoint || !projectId) {
         return Promise.reject(
           new FilesError(
@@ -630,12 +674,15 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
           )
         );
       }
+
       try {
         assertAppwriteKey(key);
       } catch (error) {
         return Promise.reject(error);
       }
+
       const disposition = urlOpts?.responseContentDisposition;
+
       if (disposition && !BARE_ATTACHMENT.test(disposition)) {
         return Promise.reject(
           dispositionUnsupported(
@@ -643,7 +690,9 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
           )
         );
       }
+
       const endpointName = disposition ? "download" : "view";
+
       return Promise.resolve(
         `${endpoint}/storage/buckets/${opts.bucket}/files/${key}/${endpointName}?project=${projectId}`
       );

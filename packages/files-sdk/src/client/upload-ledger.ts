@@ -28,6 +28,7 @@ export const createUploadLedger = (): UploadLedger => {
   // the entry's position.
   const entries = new Map<FileUploadState, FileUploadState>();
   const list = (): FileUploadState[] => [...entries.values()];
+
   return {
     clearFinished() {
       for (const [live, snapshot] of entries) {
@@ -35,12 +36,14 @@ export const createUploadLedger = (): UploadLedger => {
           entries.delete(live);
         }
       }
+
       return list();
     },
     report(perFile) {
       for (const state of perFile) {
         entries.set(state, { ...state });
       }
+
       return list();
     },
   };

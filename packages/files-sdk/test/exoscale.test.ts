@@ -14,6 +14,7 @@ describe("exoscale adapter", () => {
       region: "ch-gva-2",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("exoscale");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("ch-gva-2");
@@ -30,6 +31,7 @@ describe("exoscale adapter", () => {
       region: "de-fra-1",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("de-fra-1");
     const endpoint = await client.config.endpoint?.();
@@ -44,6 +46,7 @@ describe("exoscale adapter", () => {
       region: "ch-gva-2",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("custom.example.com");
@@ -58,6 +61,7 @@ describe("exoscale adapter", () => {
       region: "ch-gva-2",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.forcePathStyle).toBe(true);
   });
@@ -78,6 +82,7 @@ describe("exoscale adapter", () => {
     const oldSecret = process.env.EXOSCALE_API_SECRET;
     delete process.env.EXOSCALE_API_KEY;
     delete process.env.EXOSCALE_API_SECRET;
+
     try {
       expect(() => exoscale({ bucket: "uploads", region: "ch-gva-2" })).toThrow(
         /credentials/u
@@ -86,6 +91,7 @@ describe("exoscale adapter", () => {
       if (oldKey) {
         process.env.EXOSCALE_API_KEY = oldKey;
       }
+
       if (oldSecret) {
         process.env.EXOSCALE_API_SECRET = oldSecret;
       }
@@ -97,11 +103,13 @@ describe("exoscale adapter", () => {
     const oldSecret = process.env.EXOSCALE_API_SECRET;
     process.env.EXOSCALE_API_KEY = "ENV_KEY";
     process.env.EXOSCALE_API_SECRET = "ENV_SECRET";
+
     try {
       const adapter = exoscale({
         bucket: "uploads",
         region: "ch-gva-2",
       });
+
       const client = adapter.raw as S3Client;
       const creds = await client.config.credentials();
       expect(creds.accessKeyId).toBe("ENV_KEY");
@@ -112,6 +120,7 @@ describe("exoscale adapter", () => {
       } else {
         process.env.EXOSCALE_API_KEY = oldKey;
       }
+
       if (oldSecret === undefined) {
         delete process.env.EXOSCALE_API_SECRET;
       } else {
@@ -127,6 +136,7 @@ describe("exoscale adapter", () => {
       region: "ch-gva-2",
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -142,6 +152,7 @@ describe("exoscale adapter", () => {
       region: "ch-gva-2",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -153,6 +164,7 @@ describe("exoscale adapter", () => {
       region: "ch-gva-2",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
   });
 
@@ -161,6 +173,7 @@ describe("exoscale adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: exoscale({
         accessKeyId: "AKID",
@@ -169,6 +182,7 @@ describe("exoscale adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -178,6 +192,7 @@ describe("exoscale adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: exoscale({
         accessKeyId: "AKID",
@@ -202,12 +217,14 @@ describe("exoscale adapter", () => {
 
   test("default error messages from the inner s3 adapter are relabeled as 'Exoscale error'", async () => {
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const exoMessages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "Exoscale error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error({ $metadata: { httpStatusCode: 500 } }, exoMessages);
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("Exoscale error");

@@ -43,9 +43,11 @@ export const resolveReceiptsConfig = (
   if (!receipts) {
     return { enabled: false, sha256: false };
   }
+
   if (receipts === true) {
     return { enabled: true, sha256: false };
   }
+
   return { enabled: true, sha256: receipts.sha256 === true };
 };
 
@@ -157,11 +159,14 @@ export const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
     "SHA-256",
     bytes as Uint8Array<ArrayBuffer>
   );
+
   const view = new Uint8Array(digest);
   let hex = "";
+
   for (const byte of view) {
     hex += byte.toString(16).padStart(2, "0");
   }
+
   return hex;
 };
 
@@ -179,17 +184,22 @@ export const bufferedBodyBytes = async (
   if (isString(body)) {
     return new TextEncoder().encode(body);
   }
+
   if (body instanceof Uint8Array) {
     return body;
   }
+
   if (body instanceof ArrayBuffer) {
     return new Uint8Array(body);
   }
+
   if (ArrayBuffer.isView(body)) {
     return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
   }
+
   if (body instanceof Blob) {
     return new Uint8Array(await body.arrayBuffer());
   }
+
   return undefined;
 };

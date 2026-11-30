@@ -36,17 +36,21 @@ export const statusError = (
   const text = detail
     ? `${message} (HTTP ${status}): ${detail}`
     : `${message} (HTTP ${status}).`;
+
   if (status === 404 || status === 410) {
     return new FilesError("NotFound", text, undefined, { permanent: true });
   }
+
   if (status === 401 || status === 403) {
     return new FilesError("Unauthorized", text, undefined, {
       permanent: true,
     });
   }
+
   if (status === 409 || status === 412) {
     return new FilesError("Conflict", text, undefined, { permanent: true });
   }
+
   return new FilesError("Provider", text);
 };
 
@@ -72,6 +76,7 @@ export const assertSessionDiscarded = (
   ) {
     return;
   }
+
   throw statusError(res.status, message);
 };
 
@@ -91,12 +96,15 @@ export const createOffsetHttpDriver = (params: {
   const { partSize, open, resume, parseResult, wrapErr } = params;
   let uri: string | undefined;
   let finalResult: UploadResult | undefined;
+
   const requireUri = (): string => {
     if (!uri) {
       throw new FilesError("Provider", "resumable upload has no session.");
     }
+
     return uri;
   };
+
   return {
     adopt(session: ResumableUploadSession) {
       uri = resume(session);
@@ -105,6 +113,7 @@ export const createOffsetHttpDriver = (params: {
       try {
         const opened = await open(meta);
         ({ uri } = opened);
+
         return opened.session;
       } catch (error) {
         throw wrapErr(error);
@@ -114,12 +123,14 @@ export const createOffsetHttpDriver = (params: {
       if (!finalResult) {
         throw new FilesError("Provider", "resumable upload did not finalize.");
       }
+
       return Promise.resolve(finalResult);
     },
     async discard() {
       if (!uri) {
         return;
       }
+
       try {
         const res = await fetch(uri, { method: "DELETE" });
         assertSessionDiscarded(res, "resumable session cancel failed");
@@ -135,14 +146,18 @@ export const createOffsetHttpDriver = (params: {
           headers: { "Content-Range": "bytes */*" },
           method: "PUT",
         });
+
         if (res.status === 308) {
           return { nextOffset: nextFromRange(res.headers.get("range"), 0) };
         }
+
         if (res.ok) {
           // The session already finalized server-side — nothing left to send.
           finalResult = await parseResult(res);
+
           return { nextOffset: Number.MAX_SAFE_INTEGER };
         }
+
         throw statusError(res.status, "resume status check failed");
       } catch (error) {
         throw wrapErr(error);
@@ -153,10 +168,12 @@ export const createOffsetHttpDriver = (params: {
     }> {
       try {
         const rangeTotal = isLast ? total : "*";
+
         const contentRange =
           data.byteLength === 0
             ? `bytes */${total}`
             : `bytes ${offset}-${offset + data.byteLength - 1}/${rangeTotal}`;
+
         // SAFETY: `data` is a chunk sliced by `toByteSource`, always backed by
         // a plain `ArrayBuffer` (never shared memory); DOM's `BodyInit` only
         // pins the backing type, and `fetch` accepts the view at runtime.
@@ -166,17 +183,23 @@ export const createOffsetHttpDriver = (params: {
           method: "PUT",
           ...(signal && { signal }),
         });
+
         if (isLast) {
           if (!res.ok) {
             throw statusError(res.status, "upload failed");
           }
+
           finalResult = await parseResult(res);
+
           return { nextOffset: total };
         }
+
         if (res.status !== 308) {
           throw statusError(res.status, "chunk upload failed");
         }
+
         const range = res.headers.get("range");
+
         if (range === null) {
           // In this protocol a 308 *without* a Range header means the server
           // has persisted no bytes (it's the same answer probe() maps to
@@ -188,6 +211,7 @@ export const createOffsetHttpDriver = (params: {
             "chunk acknowledged without a Range header — the server reports no bytes persisted."
           );
         }
+
         return {
           nextOffset: nextFromRange(range, offset + data.byteLength),
         };

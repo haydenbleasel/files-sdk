@@ -10,11 +10,13 @@ import { fakeAdapter } from "./fake-adapter.js";
 /** Every raw key in storage, straight from the adapter (no plugin filtering). */
 const rawKeys = async (adapter: Adapter): Promise<string[]> => {
   const { items } = await adapter.list({ limit: 1000 });
+
   return items.map((item) => item.key).toSorted();
 };
 
 const orphans = async (adapter: Adapter): Promise<string[]> => {
   const keys = await rawKeys(adapter);
+
   return keys.filter((key) => key.startsWith(".versions/.trash/"));
 };
 
@@ -22,10 +24,12 @@ const TRASH_IGNORED: VersioningOptions = { ignore: [".trash"] };
 
 const paired = (options: VersioningOptions = TRASH_IGNORED) => {
   const adapter = fakeAdapter();
+
   const files = createFiles({
     adapter,
     plugins: [versioning(options), softDelete()],
   });
+
   return { adapter, files };
 };
 
@@ -37,10 +41,12 @@ describe("softDelete + versioning on one instance", () => {
         plugins: [softDelete(), versioning()],
       })
     ).not.toThrow();
+
     const files = createFiles({
       adapter: fakeAdapter(),
       plugins: [versioning(), softDelete()],
     });
+
     expect(typeof files.restoreVersion).toBe("function");
     expect(typeof files.restoreTrashed).toBe("function");
     expect(typeof files.versions).toBe("function");
@@ -126,10 +132,12 @@ describe("softDelete + versioning on one instance", () => {
 
   test("softDelete outermost trashes a delete but does not version it", async () => {
     const adapter = fakeAdapter();
+
     const files = createFiles({
       adapter,
       plugins: [softDelete(), versioning({ ignore: [".trash"] })],
     });
+
     await files.upload("notes.txt", "v1");
     await files.upload("notes.txt", "v2");
     await files.delete("notes.txt");

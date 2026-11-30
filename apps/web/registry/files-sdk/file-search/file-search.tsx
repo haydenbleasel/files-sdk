@@ -29,11 +29,14 @@ const formatBytes = (bytes: number): string => {
   if (bytes === 0) {
     return "0 B";
   }
+
   const units = ["B", "KB", "MB", "GB", "TB"];
+
   const exponent = Math.min(
     Math.floor(Math.log(bytes) / Math.log(1024)),
     units.length - 1
   );
+
   return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 };
 
@@ -76,9 +79,11 @@ export const FileSearch = ({
   const run = useCallback(
     async (event: React.FormEvent) => {
       event.preventDefault();
+
       if (!query.trim()) {
         return;
       }
+
       controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
@@ -87,8 +92,10 @@ export const FileSearch = ({
       setHasSearched(true);
       setResults([]);
       setSearchError(undefined);
+
       try {
         const found: FileInfo[] = [];
+
         for await (const file of filesRef.current.search(query, {
           caseInsensitive,
           match,
@@ -98,6 +105,7 @@ export const FileSearch = ({
         })) {
           found.push(file);
         }
+
         if (!controller.signal.aborted) {
           setResults(found);
         }

@@ -10,7 +10,7 @@ Bun + Turbo monorepo:
 
 | Path | What | Published? |
 | --- | --- | --- |
-| `packages/files-sdk` | The SDK, CLI, gateways, plugins. `src/index.ts` (~3.8k lines) is the core. | Yes, npm `files-sdk` |
+| `packages/files-sdk` | The SDK, CLI, gateways, plugins. `src/index.ts` (~4.9k lines) is the core. | Yes, npm `files-sdk` |
 | `apps/web` | Docs + marketing site (Blume/Astro), deployed to Cloudflare Workers. Owns the docs source. | No |
 | `skills/files-sdk` | The agent skill for SDK consumers. Must track user-facing changes. | Via the repo, not the npm tarball (`files` is `dist` + `docs`) |
 
@@ -83,7 +83,10 @@ Notes:
 - `catch (error)` is the required name; if it shadows an outer `error`, rename the outer one.
 - Suppress a rule only inline, with a reason: `// oxlint-disable-next-line <rule> -- <why>`. `biome-ignore` comments do nothing here.
 - `test/**` relaxes the type-evidence rules (mocks are casts by nature) but keeps the behavioural ones.
-- `oxfmt` is patched (`patches/oxfmt@*.patch`) to keep MDX `:::` callout fences on their own lines. Bumping oxfmt silently drops the patch and the next `bun fix` flattens every docs callout. Re-port the patch with any bump.
+- A helper that captures nothing from the function it is declared in must live outside it (`unicorn/consistent-function-scoping`). A `describe`/`test` callback counts: a helper that only uses module-level names goes at module scope, under a name that still reads well there.
+- Blank lines around multi-line declarations, control flow and `return` are required (`anti-slop/require-readable-spacing`). `bun fix` inserts them, so don't hand-format.
+- No `.filter().map()` chains (`anti-slop/no-array-filter-map`). `lib` is ES2023, so the iterator helpers the rule suggests don't type-check; use one `flatMap` or a loop. Catch a rejection with `.catch()`, not `.then(ok, fail)`.
+- `oxfmt` is patched (`patches/oxfmt@*.patch`) to keep MDX `:::` callout fences on their own lines. Bumping oxfmt silently drops the patch and the next `bun fix` flattens every docs callout. Re-port the patch with any bump, and run `bun run check` before `bun fix` to prove it: a missing or broken patch reports every callout page as unformatted. Only `.mdx` goes through the patched printer (oxfmt formats `.md` natively and keeps fences itself), and titled fences (`:::warning[Title]`) need the patch's link-reference branch.
 
 ## Testing
 

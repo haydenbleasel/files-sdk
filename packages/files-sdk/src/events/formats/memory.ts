@@ -10,13 +10,17 @@ import { malformed, toSize, toTime } from "./types.js";
 
 const toEvent = (body: JsonObject): RawEvent => {
   const { key, sequence, type } = body;
+
   if (!(isString(key) && isNumber(sequence))) {
     throw malformed("memory", "expected key and sequence");
   }
+
   if (type !== "created" && type !== "deleted") {
     throw malformed("memory", `unknown type ${String(type)}`);
   }
+
   const size = toSize(body.size);
+
   return {
     id: `${type}:${key}#${sequence}`,
     key,

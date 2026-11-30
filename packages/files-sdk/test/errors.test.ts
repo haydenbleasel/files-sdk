@@ -43,8 +43,10 @@ describe("FilesError", () => {
     const foreign = Object.create(Error.prototype, {
       [Symbol.for("files-sdk.FilesError")]: { value: true },
     });
+
     expect(foreign instanceof FilesError).toBe(true);
     const others: unknown[] = [new Error("x"), null, "FilesError"];
+
     for (const value of others) {
       expect(value instanceof FilesError).toBe(false);
     }
@@ -82,7 +84,9 @@ describe("dispositionUnsupported", () => {
       [Symbol.for("files-sdk.DispositionUnsupported")]: { value: true },
       [Symbol.for("files-sdk.FilesError")]: { value: true },
     });
+
     expect(isDispositionUnsupported(foreign)).toBe(true);
+
     const others: unknown[] = [
       new FilesError("Provider", "x: `responseContentDisposition` is not"),
       new Error("x"),
@@ -91,6 +95,7 @@ describe("dispositionUnsupported", () => {
         [Symbol.for("files-sdk.DispositionUnsupported")]: { value: true },
       }),
     ];
+
     for (const value of others) {
       expect(isDispositionUnsupported(value)).toBe(false);
     }

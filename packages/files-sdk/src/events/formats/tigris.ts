@@ -16,9 +16,11 @@ const typeOf = (eventName: string): "created" | "deleted" | undefined => {
     case "OBJECT_CREATED_COPY": {
       return "created";
     }
+
     case "OBJECT_DELETED": {
       return "deleted";
     }
+
     default: {
       // OBJECT_TRANSITIONED (a storage-class change), and OBJECT_RENAME,
       // whose payload doesn't name the old key.
@@ -31,17 +33,23 @@ const fromEvent = (event: JsonValue): RawEvent[] => {
   if (!isJsonObject(event)) {
     throw malformed("tigris", "expected an event object");
   }
+
   const { eventName, object } = event;
+
   if (!(isString(eventName) && isJsonObject(object) && isString(object.key))) {
     throw malformed("tigris", "event without eventName or object.key");
   }
+
   const type = typeOf(eventName);
+
   if (!type) {
     return [];
   }
+
   const etag = bareEtag(object.eTag);
   const size = toSize(object.size);
   const bucket = isString(event.bucket) ? event.bucket : undefined;
+
   return [
     {
       id: `${eventName}:${bucket ?? ""}/${object.key}@${stampOf(event, event.eventTime, etag)}`,
@@ -60,9 +68,11 @@ const fromBody = (body: JsonObject): RawEvent[] => {
   if (isJsonArray(body.events)) {
     return body.events.flatMap(fromEvent);
   }
+
   if (body.eventSource === "tigris") {
     return fromEvent(body);
   }
+
   throw malformed("tigris", "expected events[]");
 };
 

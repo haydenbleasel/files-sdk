@@ -23,6 +23,7 @@ const SHA256_HELLO =
 
 const streamOf = (value: string): ReadableStream<Uint8Array> => {
   const bytes = new TextEncoder().encode(value);
+
   return new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(bytes);
@@ -42,11 +43,13 @@ const receiptRecorder = (): {
 } => {
   const receipts: Receipt[] = [];
   const events: FilesActionEvent[] = [];
+
   return {
     events,
     hooks: {
       onAction(event) {
         events.push(event);
+
         if (event.receipt) {
           receipts.push(event.receipt);
         }
@@ -73,17 +76,20 @@ describe("receipts — off by default", () => {
 
   test("`receipts: false` is identical to off", async () => {
     const rec = receiptRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: rec.hooks,
       receipts: false,
     });
+
     await files.upload("a.txt", "hello");
     expect(rec.receipts).toHaveLength(0);
   });
 
   test("off-by-default never hashes the body", async () => {
     const digest = spyOn(crypto.subtle, "digest");
+
     try {
       const files = new Files({ adapter: fakeAdapter() });
       await files.upload("a.txt", "hello");
@@ -97,6 +103,7 @@ describe("receipts — off by default", () => {
 describe("receipts — on, without sha256", () => {
   test("`receipts: true` attaches a typed receipt with hook-derived fields", async () => {
     const rec = receiptRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: rec.hooks,
@@ -128,13 +135,16 @@ describe("receipts — on, without sha256", () => {
 
   test("`receipts: true` does not hash the body", async () => {
     const digest = spyOn(crypto.subtle, "digest");
+
     try {
       const rec = receiptRecorder();
+
       const files = new Files({
         adapter: fakeAdapter(),
         hooks: rec.hooks,
         receipts: true,
       });
+
       await files.upload("a.txt", "hello");
       // A receipt was produced...
       expect(rec.receipts).toHaveLength(1);
@@ -147,12 +157,14 @@ describe("receipts — on, without sha256", () => {
 
   test("`receipts: { sha256: false }` still does not hash", async () => {
     const digest = spyOn(crypto.subtle, "digest");
+
     try {
       const files = new Files({
         adapter: fakeAdapter(),
         hooks: { onAction: () => {} },
         receipts: { sha256: false },
       });
+
       await files.upload("a.txt", "hello");
       expect(digest).not.toHaveBeenCalled();
     } finally {
@@ -164,6 +176,7 @@ describe("receipts — on, without sha256", () => {
 describe("receipts — sha256 only when asked", () => {
   test("`receipts: { sha256: true }` fingerprints a buffered upload", async () => {
     const rec = receiptRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: rec.hooks,
@@ -177,12 +190,14 @@ describe("receipts — sha256 only when asked", () => {
 
   test("the hash is the only added work, computed exactly once per upload", async () => {
     const digest = spyOn(crypto.subtle, "digest");
+
     try {
       const files = new Files({
         adapter: fakeAdapter(),
         hooks: { onAction: () => {} },
         receipts: { sha256: true },
       });
+
       await files.upload("a.txt", "hello");
       expect(digest).toHaveBeenCalledTimes(1);
     } finally {
@@ -192,13 +207,16 @@ describe("receipts — sha256 only when asked", () => {
 
   test("a streaming upload is never buffered, so its receipt omits sha256", async () => {
     const digest = spyOn(crypto.subtle, "digest");
+
     try {
       const rec = receiptRecorder();
+
       const files = new Files({
         adapter: fakeAdapter(),
         hooks: rec.hooks,
         receipts: { sha256: true },
       });
+
       await files.upload("a.txt", streamOf("hello"));
       // The receipt still lands (with bytes/etag), but no hash was taken.
       expect(rec.receipts).toHaveLength(1);
@@ -211,6 +229,7 @@ describe("receipts — sha256 only when asked", () => {
 
   test("sha256 fingerprints the caller's body, not a plugin-transformed one", async () => {
     const rec = receiptRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: rec.hooks,
@@ -230,6 +249,7 @@ describe("receipts — sha256 only when asked", () => {
 
   test("the body is not hashed when there's no `onAction` consumer", async () => {
     const digest = spyOn(crypto.subtle, "digest");
+
     try {
       // sha256 is requested, but only `onError` is wired up — there's nowhere
       // for a receipt to land, so the fingerprint is never computed.
@@ -238,6 +258,7 @@ describe("receipts — sha256 only when asked", () => {
         hooks: { onError: () => {} },
         receipts: { sha256: true },
       });
+
       await files.upload("a.txt", "hello");
       expect(digest).not.toHaveBeenCalled();
     } finally {
@@ -249,13 +270,16 @@ describe("receipts — sha256 only when asked", () => {
     const digest = spyOn(crypto.subtle, "digest").mockImplementation(() =>
       Promise.reject(new Error("digest unavailable"))
     );
+
     try {
       const rec = receiptRecorder();
+
       const files = new Files({
         adapter: fakeAdapter(),
         hooks: rec.hooks,
         receipts: { sha256: true },
       });
+
       // The upload still succeeds — a receipt must never break the op it
       // observes — and its receipt simply carries no fingerprint.
       const result = await files.upload("a.txt", "hello");
@@ -269,10 +293,12 @@ describe("receipts — sha256 only when asked", () => {
 
   test("every buffered body kind is fingerprinted to the same hash", async () => {
     const helloBytes = new TextEncoder().encode("hello");
+
     const arrayBuffer = helloBytes.buffer.slice(
       helloBytes.byteOffset,
       helloBytes.byteOffset + helloBytes.byteLength
     );
+
     const bodies = {
       arrayBuffer,
       blob: new Blob(["hello"]),
@@ -281,14 +307,17 @@ describe("receipts — sha256 only when asked", () => {
       typedArrayView: new Int8Array(arrayBuffer.slice(0)),
       uint8: new Uint8Array(helloBytes),
     };
+
     await Promise.all(
       Object.entries(bodies).map(async ([name, body]) => {
         const rec = receiptRecorder();
+
         const files = new Files({
           adapter: fakeAdapter(),
           hooks: rec.hooks,
           receipts: { sha256: true },
         });
+
         await files.upload(`${name}.txt`, body);
         expect(rec.receipts[0]?.sha256).toBe(SHA256_HELLO);
       })
@@ -299,6 +328,7 @@ describe("receipts — sha256 only when asked", () => {
 describe("receipts — per-op coverage", () => {
   test("delete, copy, and move each produce a receipt; reads do not", async () => {
     const rec = receiptRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: rec.hooks,
@@ -325,6 +355,7 @@ describe("receipts — per-op coverage", () => {
       "move:moved.txt",
       "delete:moved.txt",
     ]);
+
     // Non-upload receipts carry no bytes/etag/sha256 (nothing was transferred).
     for (const r of rec.receipts) {
       expect(r.bytes).toBeUndefined();
@@ -334,22 +365,26 @@ describe("receipts — per-op coverage", () => {
 
   test("signedUploadUrl mints no receipt", async () => {
     const rec = receiptRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: rec.hooks,
       receipts: true,
     });
+
     await files.signedUploadUrl("a.txt", { expiresIn: 60 });
     expect(rec.receipts).toHaveLength(0);
   });
 
   test("a failed mutation produces no receipt", async () => {
     const rec = receiptRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: rec.hooks,
       receipts: true,
     });
+
     // Copying a missing key throws — the error event carries no receipt.
     await expect(files.copy("missing.txt", "x.txt")).rejects.toThrow();
     expect(rec.receipts).toHaveLength(0);
@@ -359,11 +394,13 @@ describe("receipts — per-op coverage", () => {
 
   test("a bulk upload aggregates into one event and emits no per-object receipt", async () => {
     const rec = receiptRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: rec.hooks,
       receipts: true,
     });
+
     await files.upload([
       { body: "hello", key: "a.txt" },
       { body: "world", key: "b.txt" },
@@ -376,11 +413,13 @@ describe("receipts — per-op coverage", () => {
 describe("receipts — config propagation", () => {
   test("a readonly() clone carries the receipts config to its allowed ops", async () => {
     const rec = receiptRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: rec.hooks,
       receipts: { sha256: true },
     });
+
     // Seed a key through the writable instance, then clone read-only.
     await files.upload("a.txt", "hello");
     expect(rec.receipts[0]?.sha256).toBe(SHA256_HELLO);

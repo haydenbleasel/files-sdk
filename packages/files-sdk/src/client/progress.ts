@@ -48,10 +48,12 @@ export const aggregate = (
 ): AggregateProgress => {
   let loaded = 0;
   let total = 0;
+
   for (const state of states) {
     loaded += state.loaded;
     total += state.total;
   }
+
   return { fraction: total === 0 ? 0 : loaded / total, loaded, total };
 };
 
@@ -59,7 +61,9 @@ const refName = (ref: NativeFileRef): string => {
   if (ref.name) {
     return ref.name;
   }
+
   const base = ref.uri.split("?")[0]?.split("/").pop();
+
   return base || "blob";
 };
 
@@ -67,6 +71,7 @@ export const fileName = (file: UploadStateBody): string => {
   if (file instanceof File) {
     return file.name;
   }
+
   return isNativeFileRef(file) ? refName(file) : "blob";
 };
 
@@ -79,14 +84,17 @@ const sizeAndType = (file: UploadStateBody): SizeAndType => {
   if (file instanceof Blob) {
     return { size: file.size, type: file.type };
   }
+
   if (isNativeFileRef(file)) {
     return { size: file.size ?? 0, type: file.type ?? "" };
   }
+
   return { size: file.byteLength, type: "" };
 };
 
 export const initialState = (file: UploadStateBody): FileUploadState => {
   const { size, type } = sizeAndType(file);
+
   return {
     file,
     loaded: 0,

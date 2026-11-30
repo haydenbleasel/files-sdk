@@ -137,6 +137,7 @@ describe("usage", () => {
   test("aborting a signalled read through the meter cancels the body", async () => {
     const cancelled: unknown[] = [];
     const base = memory();
+
     const files = createFiles({
       adapter: {
         ...base,
@@ -159,10 +160,13 @@ describe("usage", () => {
       },
       plugins: [usage()],
     });
+
     const controller = new AbortController();
+
     const pending = bufferedReads(await files.download("a.txt")).text(
       controller.signal
     );
+
     controller.abort("stop");
     await expect(pending).rejects.toMatchObject({ aborted: true });
     expect(cancelled).toEqual(["stop"]);
@@ -271,10 +275,13 @@ describe("usage", () => {
     const plugin = usage();
     const { wrap } = plugin;
     const { extend } = plugin;
+
     if (!(wrap && extend)) {
       throw new Error("usage plugin surface missing");
     }
+
     const stats = extend({} as Files);
+
     const create: Extract<
       ConditionalFilesOperation,
       { kind: "upload"; mode: "create" }
@@ -284,6 +291,7 @@ describe("usage", () => {
       kind: "upload",
       mode: "create",
     };
+
     await wrap(create, (() =>
       Promise.resolve({
         contentType: "text/plain",
@@ -291,12 +299,14 @@ describe("usage", () => {
         key: "a.txt",
         size: 5,
       })) as PluginNext);
+
     const exact: Extract<ConditionalFilesOperation, { kind: "download" }> = {
       etag: "etag-1",
       key: "a.txt",
       kind: "download",
       mode: "exact",
     };
+
     const downloaded = await wrap(exact, (() =>
       Promise.resolve(
         createStoredFile(
@@ -304,6 +314,7 @@ describe("usage", () => {
           { data: bytes("hello"), kind: "buffer" }
         )
       )) as PluginNext);
+
     expect(await downloaded.text()).toBe("hello");
 
     const deletion: Extract<ConditionalFilesOperation, { kind: "delete" }> = {
@@ -312,6 +323,7 @@ describe("usage", () => {
       kind: "delete",
       mode: "match",
     };
+
     await wrap(deletion, (() =>
       Promise.reject(
         new FilesError("Conflict", "stale ETag")

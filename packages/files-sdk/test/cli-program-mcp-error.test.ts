@@ -7,6 +7,7 @@ describe("rewrapMcpLoadError", () => {
     const original = Object.assign(new Error("Cannot find module"), {
       code: "ERR_MODULE_NOT_FOUND",
     });
+
     const result = rewrapMcpLoadError(original);
     expect(result).not.toBe(original);
     expect(result.message).toContain("@modelcontextprotocol/sdk");
@@ -19,6 +20,7 @@ describe("rewrapMcpLoadError", () => {
     const original = Object.assign(new Error("Cannot find module"), {
       code: "MODULE_NOT_FOUND",
     });
+
     const result = rewrapMcpLoadError(original);
     expect(result.message).toContain("@modelcontextprotocol/sdk");
     expect((result as Error & { cause?: unknown }).cause).toBe(original);

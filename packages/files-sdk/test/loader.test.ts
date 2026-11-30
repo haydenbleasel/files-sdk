@@ -13,11 +13,14 @@ import type { LoadFilesOptions, LoadFilesResult } from "../src/loader/index.js";
 // wrapper resolves at the source level and its type aliases stay assignable.
 
 const tmpDirs: string[] = [];
+
 const makeRoot = async (): Promise<string> => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-loader-"));
   tmpDirs.push(dir);
+
   return dir;
 };
+
 afterAll(async () => {
   await Promise.all(
     tmpDirs.map((d) => fsp.rm(d, { force: true, recursive: true }))

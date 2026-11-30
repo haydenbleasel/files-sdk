@@ -27,8 +27,10 @@ const COLLECTION_NAME = "files";
 // user-supplied `key` field; value = the simulated record + file body.
 const backing = new Map<string, StoredEntry>();
 let recordCounter = 0;
+
 const nextRecordId = (): string => {
   recordCounter += 1;
+
   return `rec-${recordCounter}`;
 };
 
@@ -80,14 +82,19 @@ const parseFilter = (filter: string): SimpleFilter | undefined => {
   const m = /^(?<field>\w+)\s*(?<op>[=~])\s*'(?<value>(?:[^'\\]|\\.)*)'$/u.exec(
     filter
   );
+
   if (!m) {
     return;
   }
+
   const [, field, op, raw] = m;
+
   if (!field || !op || raw === undefined) {
     return;
   }
+
   const value = raw.replaceAll(/\\(?<ch>.)/gu, "$1");
+
   return { field, op: op as "=" | "~", value };
 };
 
@@ -95,17 +102,21 @@ const findRecord = (key: string): StoredEntry | undefined => backing.get(key);
 
 const getFirstListItemMock = mock((filter: string) => {
   const parsed = parseFilter(filter);
+
   if (!parsed || parsed.op !== "=") {
     return Promise.reject(
       new FakeClientResponseError({ message: "bad filter", status: 400 })
     );
   }
+
   const entry = findRecord(parsed.value);
+
   if (!entry) {
     return Promise.reject(
       new FakeClientResponseError({ message: "not found", status: 404 })
     );
   }
+
   return Promise.resolve(makeRecord(parsed.value, entry));
 });
 
@@ -116,8 +127,10 @@ const getListMock = mock(
     opts?: { filter?: string; sort?: string }
   ) => {
     let keys = [...backing.keys()];
+
     if (opts?.filter) {
       const parsed = parseFilter(opts.filter);
+
       if (parsed?.op === "~") {
         // SQLite LIKE, as PocketBase runs `~` when the value already holds a
         // `%`: `%` / `_` are wildcards and ASCII matches case-insensitively.
@@ -127,27 +140,34 @@ const getListMock = mock(
               if (ch === "%") {
                 return ".*";
               }
+
               return ch === "_" ? "." : RegExp.escape(ch);
             })
             .join("")}$`,
           "iu"
         );
+
         keys = keys.filter((k) => pattern.test(k));
       } else if (parsed?.op === "=") {
         keys = keys.filter((k) => k === parsed.value);
       }
     }
+
     keys.sort();
     const totalItems = keys.length;
     const totalPages = Math.max(1, Math.ceil(totalItems / perPage));
     const start = (page - 1) * perPage;
+
     const items = keys.slice(start, start + perPage).map((k) => {
       const entry = backing.get(k);
+
       if (!entry) {
         throw new Error("inconsistent backing store");
       }
+
       return makeRecord(k, entry);
     });
+
     return Promise.resolve({ items, page, perPage, totalItems, totalPages });
   }
 );
@@ -155,37 +175,46 @@ const getListMock = mock(
 const createMock = mock(async (formData: FormData) => {
   // Find the non-"file" string field; that's the user-configured keyField.
   let key: string | undefined;
+
   for (const [name, value] of formData.entries()) {
     if (name === "file") {
       continue;
     }
+
     if (typeof value === "string") {
       key = value;
       break;
     }
   }
+
   const fileBlob = formData.get("file");
+
   if (typeof key !== "string") {
     throw new FakeClientResponseError({
       message: "missing key field",
       status: 400,
     });
   }
+
   if (backing.has(key)) {
     throw new FakeClientResponseError({
       message: "duplicate key",
       status: 409,
     });
   }
+
   if (!(fileBlob instanceof Blob)) {
     throw new FakeClientResponseError({
       message: "missing file field",
       status: 400,
     });
   }
+
   const bytes = new Uint8Array(await fileBlob.arrayBuffer());
+
   const filename =
     fileBlob instanceof File ? fileBlob.name : `${key.split("/").pop()}`;
+
   const entry: StoredEntry = {
     bytes,
     contentType: fileBlob.type || "application/octet-stream",
@@ -193,7 +222,9 @@ const createMock = mock(async (formData: FormData) => {
     recordId: nextRecordId(),
     updated: "2024-01-02T03:04:05.000Z",
   };
+
   backing.set(key, entry);
+
   return makeRecord(key, entry);
 });
 
@@ -203,12 +234,16 @@ const updateMock = mock(async (id: string, formData: FormData) => {
     if (entry.recordId !== id) {
       continue;
     }
+
     const fileBlob = formData.get("file");
+
     if (fileBlob instanceof Blob) {
       // eslint-disable-next-line no-await-in-loop -- scans backing entries for the matching record and returns on first hit
       const bytes = new Uint8Array(await fileBlob.arrayBuffer());
+
       const filename =
         fileBlob instanceof File ? fileBlob.name : entry.filename;
+
       const updated: StoredEntry = {
         bytes,
         contentType: fileBlob.type || "application/octet-stream",
@@ -216,11 +251,15 @@ const updateMock = mock(async (id: string, formData: FormData) => {
         recordId: entry.recordId,
         updated: "2024-01-03T03:04:05.000Z",
       };
+
       backing.set(key, updated);
+
       return makeRecord(key, updated);
     }
+
     return makeRecord(key, entry);
   }
+
   throw new FakeClientResponseError({ message: "not found", status: 404 });
 });
 
@@ -228,9 +267,11 @@ const deleteMock = mock((id: string) => {
   for (const [key, entry] of backing.entries()) {
     if (entry.recordId === id) {
       backing.delete(key);
+
       return Promise.resolve(true);
     }
   }
+
   return Promise.reject(
     new FakeClientResponseError({ message: "not found", status: 404 })
   );
@@ -252,16 +293,21 @@ const getURLMock = mock(
     queryParams?: Record<string, string | number | boolean>
   ) => {
     let url = `http://pb.test/api/files/${record.collectionId ?? record.collectionName ?? ""}/${record.id ?? ""}/${filename}`;
+
     if (queryParams) {
       const search = new URLSearchParams();
+
       for (const [k, v] of Object.entries(queryParams)) {
         search.set(k, String(v));
       }
+
       const qs = search.toString();
+
       if (qs) {
         url += `?${qs}`;
       }
     }
+
     return url;
   }
 );
@@ -269,6 +315,7 @@ const getURLMock = mock(
 const filterMock = mock((template: string, params: Record<string, string>) =>
   template.replaceAll(/\{:(?<name>\w+)\}/gu, (_, name: string) => {
     const v = params[name] ?? "";
+
     return `'${v.replaceAll("\\", String.raw`\\`).replaceAll("'", String.raw`\'`)}'`;
   })
 );
@@ -322,13 +369,16 @@ class FakePocketBase {
     };
     this.files = { getToken: getTokenMock, getURL: getURLMock };
     this.filter = (template, params) => filterMock(template, params);
+
     // Like the real SDK, a successful password auth saves the token into the
     // client's auth store.
     const authWithPassword = (async (email: string, password: string) => {
       const result = await authWithPasswordMock(email, password);
       this.authStore.save(result.token, result.record);
+
       return result;
     }) as typeof authWithPasswordMock;
+
     this.collection = (_name) => ({
       authWithPassword,
       create: createMock,
@@ -348,15 +398,19 @@ mock.module("pocketbase", () => ({
 // Stub global fetch — adapter calls fetch(url) for file downloads.
 const fetchMock = mock((url: string | URL | Request) => {
   const urlStr = typeof url === "string" ? url : url.toString();
+
   // Parse /api/files/<collectionId>/<recordId>/<filename>(?token=...)
   const m =
     /\/api\/files\/[^/]+\/(?<collection>[^/]+)\/(?<filename>[^?]+)/u.exec(
       urlStr
     );
+
   if (!m) {
     return Promise.resolve(new Response("not found", { status: 404 }));
   }
+
   const [, recordId] = m;
+
   for (const entry of backing.values()) {
     if (entry.recordId === recordId) {
       return Promise.resolve(
@@ -367,6 +421,7 @@ const fetchMock = mock((url: string | URL | Request) => {
       );
     }
   }
+
   return Promise.resolve(new Response("not found", { status: 404 }));
 });
 
@@ -399,6 +454,51 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
+const makeFiles = () =>
+  new Files({
+    adapter: pocketbase({ collection: "files", url: "http://pb.test" }),
+  });
+
+// The real SDK, through its CommonJS entry: `mock.module` above replaces
+// only the default one.
+const realClient = async () => {
+  const { default: RealPocketBase } = await import("pocketbase/cjs");
+  const seen: (AbortSignal | undefined)[] = [];
+  globalThis.fetch = ((_url: string, init?: RequestInit) => {
+    seen.push(init?.signal ?? undefined);
+
+    // oxlint-disable-next-line promise/avoid-new -- a delayed, abortable response
+    return new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          resolve(
+            Response.json({
+              items: [],
+              page: 1,
+              perPage: 30,
+              totalItems: 0,
+              totalPages: 1,
+            })
+          ),
+        5
+      );
+
+      init?.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  }) as typeof fetch;
+
+  // The same client class as the default entry; the two builds just
+  // carry separate declarations.
+  const client = new RealPocketBase(
+    "http://pb.test"
+  ) as unknown as PocketBaseClient;
+
+  return { adapter: pocketbase({ client, collection: "files" }), seen };
+};
+
 describe("pocketbase adapter", () => {
   test("missing collection throws at construction", () => {
     expect(() => pocketbase({ collection: "", url: "http://pb.test" })).toThrow(
@@ -422,10 +522,12 @@ describe("pocketbase adapter", () => {
 
   test("accepts an existing client without instantiating a new one", () => {
     const client = new FakePocketBase("http://pb.test");
+
     const adapter = pocketbase({
       client: client as unknown as Parameters<typeof pocketbase>[0]["client"],
       collection: "files",
     });
+
     expect(adapter.raw as unknown as FakePocketBase).toBe(client);
   });
 
@@ -433,17 +535,21 @@ describe("pocketbase adapter", () => {
     const files = new Files({
       adapter: pocketbase({ collection: "files", url: "http://pb.test" }),
     });
+
     const result = await files.upload("docs/a.txt", "hello", {
       contentType: "text/plain",
     });
+
     expect(result.key).toBe("docs/a.txt");
     expect(result.size).toBe(5);
     expect(result.contentType).toBe("text/plain");
     expect(createMock).toHaveBeenCalledTimes(1);
     const [createCall] = createMock.mock.calls;
+
     if (!createCall) {
       throw new Error("expected create to have been called");
     }
+
     const formData = createCall[0] as FormData;
     expect(formData.get("key")).toBe("docs/a.txt");
     const blob = formData.get("file");
@@ -455,15 +561,18 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     createMock.mockClear();
     await adapter.upload("a.txt", "world");
     expect(createMock).not.toHaveBeenCalled();
     expect(updateMock).toHaveBeenCalledTimes(1);
     const entry = backing.get("a.txt");
+
     if (!entry) {
       throw new Error("expected entry");
     }
+
     expect(new TextDecoder().decode(entry.bytes)).toBe("world");
   });
 
@@ -473,6 +582,7 @@ describe("pocketbase adapter", () => {
     const files = new Files({
       adapter: pocketbase({ collection: "files", url: "http://pb.test" }),
     });
+
     await expect(
       files.upload("a.txt", "hello", { cacheControl: "max-age=60" })
     ).rejects.toThrow(/cacheControl.*not supported/u);
@@ -482,6 +592,7 @@ describe("pocketbase adapter", () => {
     const files = new Files({
       adapter: pocketbase({ collection: "files", url: "http://pb.test" }),
     });
+
     await expect(
       files.upload("a.txt", "hello", { metadata: { author: "me" } })
     ).rejects.toThrow(/metadata.*not supported/u);
@@ -492,6 +603,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello", { contentType: "text/plain" });
     const file = await adapter.download("a.txt");
     expect(await file.text()).toBe("hello");
@@ -506,6 +618,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.bin", "hello");
     globalThis.fetch = (() =>
       Promise.resolve(
@@ -522,10 +635,12 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "0123456789", { contentType: "text/plain" });
     let seenRange: string | null | undefined;
     globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) => {
       seenRange = new Headers(init?.headers).get("range");
+
       return Promise.resolve(
         new Response("234", {
           headers: { "Content-Type": "text/plain" },
@@ -533,9 +648,11 @@ describe("pocketbase adapter", () => {
         })
       );
     }) as unknown as typeof fetch;
+
     const file = await adapter.download("a.txt", {
       range: { end: 4, start: 2 },
     });
+
     expect(seenRange).toBe("bytes=2-4");
     expect(await file.text()).toBe("234");
     expect(file.size).toBe(3);
@@ -543,28 +660,34 @@ describe("pocketbase adapter", () => {
 
   test("download includes a file token when auth store is valid", async () => {
     process.env.POCKETBASE_AUTH_TOKEN = "user-token";
+
     const adapter = pocketbase({
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     fetchMock.mockClear();
     getTokenMock.mockClear();
     await adapter.download("a.txt");
     expect(getTokenMock).toHaveBeenCalledTimes(1);
     const [fetchCall] = fetchMock.mock.calls;
+
     if (!fetchCall) {
       throw new Error("expected fetch to have been called");
     }
+
     expect(String(fetchCall[0])).toContain("token=mock-file-token");
   });
 
   test("download falls back to unsigned URL when token issuance fails", async () => {
     process.env.POCKETBASE_AUTH_TOKEN = "user-token";
+
     const adapter = pocketbase({
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     getTokenMock.mockImplementationOnce(() =>
       Promise.reject(new Error("nope"))
@@ -578,6 +701,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     fetchMock.mockClear();
     const info = await adapter.head("a.txt");
@@ -593,6 +717,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     await expect(adapter.exists("a.txt")).resolves.toBe(true);
     await expect(adapter.exists("missing.txt")).resolves.toBe(false);
@@ -603,6 +728,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     await adapter.delete("a.txt");
     expect(backing.has("a.txt")).toBe(false);
@@ -614,6 +740,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await expect(adapter.delete("missing.txt")).resolves.toBeUndefined();
   });
 
@@ -622,13 +749,16 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     await adapter.copy("a.txt", "b.txt");
     expect(backing.has("b.txt")).toBe(true);
     const copied = backing.get("b.txt");
+
     if (!copied) {
       throw new Error("expected copy");
     }
+
     expect(new TextDecoder().decode(copied.bytes)).toBe("hello");
   });
 
@@ -637,6 +767,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     await adapter.upload("b.txt", "old");
     const target = backing.get("b.txt");
@@ -656,6 +787,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     await adapter.copy("a.txt", "a.txt");
     const entry = backing.get("a.txt");
@@ -667,6 +799,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("b.txt", "b");
     await adapter.upload("a.txt", "a");
     await adapter.upload("c.txt", "c");
@@ -679,6 +812,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("docs/a.txt", "a");
     await adapter.upload("docs/b.txt", "b");
     await adapter.upload("other.txt", "x");
@@ -697,6 +831,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("A_1.txt", "1");
     await adapter.upload("Ab2.txt", "2");
     await adapter.upload("a_3.txt", "3");
@@ -713,10 +848,12 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     for (let i = 0; i < 5; i += 1) {
       // eslint-disable-next-line no-await-in-loop -- seeds records in insertion order for the position-based cursor assertions
       await adapter.upload(`f-${i}.txt`, String(i));
     }
+
     const page1 = await adapter.list({ limit: 2 });
     expect(page1.items).toHaveLength(2);
     expect(page1.cursor).toBe("2");
@@ -733,6 +870,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     const url = await adapter.url("a.txt");
     expect(url).toContain("/api/files/");
@@ -745,6 +883,7 @@ describe("pocketbase adapter", () => {
       publicBaseUrl: "https://cdn.example.com",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
   });
@@ -757,6 +896,7 @@ describe("pocketbase adapter", () => {
         url: "http://pb.test",
       }),
     });
+
     expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     await expect(files.url("a.txt", { expiresIn: 60 })).rejects.toMatchObject({
       code: "Unsupported",
@@ -770,6 +910,7 @@ describe("pocketbase adapter", () => {
       publicBaseUrl: "https://cdn.example.com",
       url: "http://pb.test",
     });
+
     expect(await adapter.url("docs/2024/a b.txt")).toBe(
       "https://cdn.example.com/docs/2024/a%20b.txt"
     );
@@ -780,6 +921,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     await expect(
       adapter.url("a.txt", { responseContentDisposition: "attachment" })
@@ -798,6 +940,7 @@ describe("pocketbase adapter", () => {
     const { capabilities } = new Files({
       adapter: pocketbase({ collection: "files", url: "http://pb.test" }),
     });
+
     expect(capabilities).toMatchObject({
       cacheControl: false,
       delimiter: false,
@@ -809,6 +952,7 @@ describe("pocketbase adapter", () => {
       signedUrl: { disposition: false, expiry: "provider", supported: true },
       uploadProgress: false,
     });
+
     // A publicBaseUrl hands out permanent, unsigned links instead.
     const pub = new Files({
       adapter: pocketbase({
@@ -817,6 +961,7 @@ describe("pocketbase adapter", () => {
         url: "http://pb.test",
       }),
     });
+
     expect(pub.capabilities.signedUrl).toEqual({
       contentType: false,
       disposition: false,
@@ -831,6 +976,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await expect(
       adapter.signedUploadUrl("a.txt", { expiresIn: 60 })
     ).rejects.toMatchObject({
@@ -846,6 +992,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     await adapter.upload("b.txt", "world");
     expect(authWithPasswordMock).toHaveBeenCalledTimes(1);
@@ -859,6 +1006,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await Promise.all([
       adapter.upload("a.txt", "hello"),
       adapter.upload("b.txt", "world"),
@@ -875,6 +1023,7 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     expect(adapter.raw.authStore.isValid).toBe(true);
     // Expiry: the store now reports the token invalid.
@@ -892,18 +1041,21 @@ describe("pocketbase adapter", () => {
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     expect(authWithPasswordMock).not.toHaveBeenCalled();
   });
 
   test("admin credentials passed as options win over POCKETBASE_AUTH_TOKEN", async () => {
     process.env.POCKETBASE_AUTH_TOKEN = "stale-env-token";
+
     const adapter = pocketbase({
       adminEmail: "admin@test",
       adminPassword: "pw",
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     expect(authWithPasswordMock).toHaveBeenCalledWith("admin@test", "pw");
     expect(adapter.raw.authStore.token).not.toBe("stale-env-token");
@@ -912,11 +1064,13 @@ describe("pocketbase adapter", () => {
   test("one admin credential as an option, completed from the env, still beats the env token", async () => {
     process.env.POCKETBASE_AUTH_TOKEN = "stale-env-token";
     process.env.POCKETBASE_ADMIN_PASSWORD = "env-pw";
+
     const adapter = pocketbase({
       adminEmail: "admin@test",
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     expect(authWithPasswordMock).toHaveBeenCalledWith("admin@test", "env-pw");
   });
@@ -933,11 +1087,13 @@ describe("pocketbase adapter", () => {
 
   test("POCKETBASE_AUTH_TOKEN is used when an option names only half an admin pair", async () => {
     process.env.POCKETBASE_AUTH_TOKEN = "env-token";
+
     const adapter = pocketbase({
       adminEmail: "admin@test",
       collection: "files",
       url: "http://pb.test",
     });
+
     await adapter.upload("a.txt", "hello");
     expect(authWithPasswordMock).not.toHaveBeenCalled();
     expect(adapter.raw.authStore.token).toBe("env-token");
@@ -949,11 +1105,14 @@ describe("pocketbase adapter", () => {
       keyField: "path",
       url: "http://pb.test",
     });
+
     await adapter.upload("docs/a.txt", "hello");
     const [createCall] = createMock.mock.calls;
+
     if (!createCall) {
       throw new Error("expected create to have been called");
     }
+
     const formData = createCall[0] as FormData;
     expect(formData.get("path")).toBe("docs/a.txt");
     expect(formData.get("key")).toBeNull();
@@ -964,6 +1123,7 @@ describe("pocketbase adapter", () => {
       const err = mapPocketBaseError(
         new FakeClientResponseError({ message: "missing", status: 404 })
       );
+
       expect(err.code).toBe("NotFound");
       expect(err.message).toBe("missing");
     });
@@ -972,6 +1132,7 @@ describe("pocketbase adapter", () => {
       const err = mapPocketBaseError(
         new FakeClientResponseError({ message: "forbidden", status: 403 })
       );
+
       expect(err.code).toBe("Unauthorized");
     });
 
@@ -979,6 +1140,7 @@ describe("pocketbase adapter", () => {
       const err = mapPocketBaseError(
         new FakeClientResponseError({ message: "dup", status: 409 })
       );
+
       expect(err.code).toBe("Conflict");
     });
 
@@ -986,6 +1148,7 @@ describe("pocketbase adapter", () => {
       const err = mapPocketBaseError(
         new FakeClientResponseError({ message: "boom", status: 500 })
       );
+
       expect(err.code).toBe("Provider");
     });
 
@@ -999,6 +1162,7 @@ describe("pocketbase adapter", () => {
       const err = mapPocketBaseError(
         Object.assign(new Error("transport"), { status: 401 })
       );
+
       expect(err.code).toBe("Unauthorized");
       expect(err.message).toBe("transport");
     });
@@ -1021,6 +1185,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       await expect(adapter.copy("missing.txt", "b.txt")).rejects.toMatchObject({
         code: "NotFound",
       });
@@ -1034,6 +1199,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       createMock.mockImplementationOnce((() =>
         Promise.resolve({
           collectionId: COLLECTION_ID,
@@ -1047,9 +1213,11 @@ describe("pocketbase adapter", () => {
 
       await adapter.upload("b.txt", "world");
       const entry = backing.get("b.txt");
+
       if (!entry) {
         throw new Error("expected entry");
       }
+
       backing.set("b.txt", {
         ...entry,
         updated: undefined as unknown as string,
@@ -1066,6 +1234,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       await expect(
         adapter.upload(
           "a.txt",
@@ -1083,6 +1252,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       await adapter.upload("a.txt", "hello");
       fetchMock.mockImplementationOnce(() =>
         Promise.resolve(new Response("server error", { status: 500 }))
@@ -1097,6 +1267,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       await adapter.upload("a.txt", "hello");
       fetchMock.mockImplementationOnce(() =>
         Promise.resolve(new Response("missing", { status: 404 }))
@@ -1111,7 +1282,9 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       await adapter.upload("a.txt", "hello");
+
       for (const status of [401, 403]) {
         fetchMock.mockImplementationOnce(() =>
           Promise.resolve(new Response("denied", { status }))
@@ -1129,6 +1302,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       // Inject a record whose `file` field is empty so filenameOf() throws.
       backing.set("ghost.txt", {
         bytes: new Uint8Array(),
@@ -1152,6 +1326,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       getFirstListItemMock.mockImplementationOnce(() =>
         Promise.reject(
           new FakeClientResponseError({ message: "boom", status: 500 })
@@ -1167,6 +1342,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       createMock.mockImplementationOnce(() =>
         Promise.reject(
           new FakeClientResponseError({ message: "duplicate", status: 409 })
@@ -1182,6 +1358,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       await adapter.upload("a.txt", "hello");
       deleteMock.mockImplementationOnce(() =>
         Promise.reject(
@@ -1198,6 +1375,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       getFirstListItemMock.mockImplementationOnce(() =>
         Promise.reject(
           new FakeClientResponseError({ message: "boom", status: 500 })
@@ -1213,6 +1391,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       await expect(adapter.list({ cursor: "not-a-number" })).rejects.toThrow(
         /invalid list cursor/u
       );
@@ -1223,6 +1402,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       await expect(adapter.list({ cursor: "-1" })).rejects.toMatchObject({
         code: "Invalid",
         message: expect.stringMatching(/invalid list cursor/u),
@@ -1234,6 +1414,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       getListMock.mockImplementationOnce(() =>
         Promise.reject(
           new FakeClientResponseError({ message: "boom", status: 500 })
@@ -1246,10 +1427,12 @@ describe("pocketbase adapter", () => {
 
     test("url() falls back to unsigned when getToken fails for authenticated client", async () => {
       process.env.POCKETBASE_AUTH_TOKEN = "user-token";
+
       const adapter = pocketbase({
         collection: "files",
         url: "http://pb.test",
       });
+
       await adapter.upload("a.txt", "hello");
       getTokenMock.mockImplementationOnce(() =>
         Promise.reject(new Error("nope"))
@@ -1265,16 +1448,19 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       await anonymous.upload("a.txt", "hello");
       await expect(
         anonymous.url("a.txt", { expiresIn: 60 })
       ).rejects.toMatchObject({ code: "Unsupported" });
       // Authenticated, but the token request fails: that failure surfaces.
       process.env.POCKETBASE_AUTH_TOKEN = "user-token";
+
       const authed = pocketbase({
         collection: "files",
         url: "http://pb.test",
       });
+
       getTokenMock.mockImplementationOnce(() =>
         Promise.reject(new Error("token service down"))
       );
@@ -1289,10 +1475,12 @@ describe("pocketbase adapter", () => {
 
     test("url() includes a file token when auth store is valid", async () => {
       process.env.POCKETBASE_AUTH_TOKEN = "user-token";
+
       const adapter = pocketbase({
         collection: "files",
         url: "http://pb.test",
       });
+
       await adapter.upload("a.txt", "hello");
       getTokenMock.mockClear();
       const url = await adapter.url("a.txt");
@@ -1305,6 +1493,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       getFirstListItemMock.mockImplementationOnce(() =>
         Promise.reject(
           new FakeClientResponseError({ message: "boom", status: 500 })
@@ -1321,6 +1510,7 @@ describe("pocketbase adapter", () => {
         publicBaseUrl: "https://cdn.example.com/",
         url: "http://pb.test",
       });
+
       await adapter.upload("a.txt", "hello");
       expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     });
@@ -1332,6 +1522,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       authWithPasswordMock.mockImplementationOnce(() =>
         Promise.reject(new Error("bad password"))
       );
@@ -1356,6 +1547,7 @@ describe("pocketbase adapter", () => {
         collection: "files",
         url: "http://pb.test",
       });
+
       await adapter.upload("a.txt", "hello");
       expect(requestKeyOf(getFirstListItemMock, 1)).toBeNull();
       expect(requestKeyOf(createMock, 1)).toBeNull();
@@ -1372,42 +1564,6 @@ describe("pocketbase adapter", () => {
       expect(requestKeyOf(deleteMock, 1)).toBeNull();
     });
 
-    // The real SDK, through its CommonJS entry: `mock.module` above replaces
-    // only the default one.
-    const realClient = async () => {
-      const { default: RealPocketBase } = await import("pocketbase/cjs");
-      const seen: (AbortSignal | undefined)[] = [];
-      globalThis.fetch = ((_url: string, init?: RequestInit) => {
-        seen.push(init?.signal ?? undefined);
-        // oxlint-disable-next-line promise/avoid-new -- a delayed, abortable response
-        return new Promise<Response>((resolve, reject) => {
-          const timer = setTimeout(
-            () =>
-              resolve(
-                Response.json({
-                  items: [],
-                  page: 1,
-                  perPage: 30,
-                  totalItems: 0,
-                  totalPages: 1,
-                })
-              ),
-            5
-          );
-          init?.signal?.addEventListener("abort", () => {
-            clearTimeout(timer);
-            reject(new DOMException("aborted", "AbortError"));
-          });
-        });
-      }) as typeof fetch;
-      // The same client class as the default entry; the two builds just
-      // carry separate declarations.
-      const client = new RealPocketBase(
-        "http://pb.test"
-      ) as unknown as PocketBaseClient;
-      return { adapter: pocketbase({ client, collection: "files" }), seen };
-    };
-
     test("concurrent calls on the real SDK don't cancel each other", async () => {
       const { adapter } = await realClient();
       const results = await Promise.all([adapter.list(), adapter.list()]);
@@ -1423,11 +1579,6 @@ describe("pocketbase adapter", () => {
   });
 
   describe("signal forwarding", () => {
-    const makeFiles = () =>
-      new Files({
-        adapter: pocketbase({ collection: "files", url: "http://pb.test" }),
-      });
-
     test("upload forwards the signal to create", async () => {
       const { signal } = new AbortController();
       await makeFiles().upload("a.txt", "hello", { signal });

@@ -44,18 +44,22 @@ const harness = (
 ): Harness => {
   const hot = fakeAdapter(opts.hot);
   const coldBase = fakeAdapter(opts.cold);
+
   const cold = (opts.coldOverride ? opts.coldOverride(coldBase) : coldBase) as
     | FakeAdapter
     | Adapter;
+
   const tierOpts: TieringOptions = {
     cold,
     route,
     ...(opts.fallback && { fallback: true }),
   };
+
   const files = createFiles({
     adapter: hot,
     plugins: [tiering(tierOpts)],
   }) as Harness["files"];
+
   return { cold: coldBase, files, hot };
 };
 
@@ -63,6 +67,7 @@ const harness = (
 // seeding hundreds of objects.
 const pagedAdapter = (config?: { supportsDelimiter?: boolean }): Adapter => {
   const inner = fakeAdapter(config);
+
   return {
     ...inner,
     list(o?: ListOptions): Promise<ListResult> {
@@ -75,6 +80,7 @@ const pagedAdapter = (config?: { supportsDelimiter?: boolean }): Adapter => {
 // and a folder.
 const twoPerPage = (): Adapter => {
   const inner = fakeAdapter({ supportsDelimiter: true });
+
   return {
     ...inner,
     list(o?: ListOptions): Promise<ListResult> {
@@ -159,10 +165,13 @@ describe("tiering — prefix routing (deterministic)", () => {
           }),
       }),
     });
+
     const hotSign = await files.signedUploadUrl("a.txt", { expiresIn: 60 });
+
     const coldSign = await files.signedUploadUrl("cold/a.txt", {
       expiresIn: 60,
     });
+
     expect(hotSign.url).toContain("fake.local");
     expect(coldSign.url).toBe("https://cold.example/signed");
   });
@@ -200,8 +209,10 @@ describe("tiering — copy / move", () => {
     const original = hot.download.bind(hot);
     hot.download = (key, opts) => {
       seen.push(opts);
+
       return original(key, opts);
     };
+
     await files.copy("a.txt", "cold/a.txt");
     expect(seen).toHaveLength(1);
     expect(seen[0]?.as).toBe("stream");
@@ -291,29 +302,35 @@ describe("tiering — merged listing", () => {
   test("paginates the two tiers independently to exhaustion", async () => {
     const hot = pagedAdapter();
     const cold = pagedAdapter();
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold, route: prefixRoute })],
     });
+
     // Two hot items, one cold item.
     await files.upload("a.txt", "1");
     await files.upload("b.txt", "2");
     await files.upload("cold/z.txt", "3");
 
     const keys: string[] = [];
+
     for await (const file of files.listAll()) {
       keys.push(file.key);
     }
+
     expect(keys.toSorted()).toEqual(["a.txt", "b.txt", "cold/z.txt"]);
   });
 
   test("merges delimiter prefixes from both tiers", async () => {
     const hot = fakeAdapter({ supportsDelimiter: true });
     const cold = fakeAdapter({ supportsDelimiter: true });
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold, route: prefixRoute })],
     });
+
     await files.upload("photos/x.jpg", "1");
     await files.upload("cold/docs/y.pdf", "2");
 
@@ -342,20 +359,25 @@ describe("tiering — merged listing", () => {
     // cold's k5 arrives on page 1, hot's k5 only on page 5.
     const hot = pagedAdapter();
     const cold = pagedAdapter();
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold, fallback: true, route: prefixRoute })],
     });
+
     for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
       // eslint-disable-next-line no-await-in-loop -- seeds a fixed per-page order the merge assertion depends on
       await hot.upload(`k${n}`, `hot-${n}`);
     }
+
     await cold.upload("k5", "cold-5");
 
     const keys: string[] = [];
+
     for await (const file of files.listAll()) {
       keys.push(file.key);
     }
+
     expect(keys).toEqual([
       "k1",
       "k2",
@@ -372,10 +394,12 @@ describe("tiering — merged listing", () => {
   test("paginated delimiter listing emits each prefix exactly once", async () => {
     const hot = pagedAdapter({ supportsDelimiter: true });
     const cold = pagedAdapter({ supportsDelimiter: true });
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold, fallback: true, route: prefixRoute })],
     });
+
     // "docs/" exists in both tiers, so it surfaces from both streams.
     await hot.upload("docs/a.txt", "1");
     await hot.upload("pics/b.jpg", "2");
@@ -385,16 +409,19 @@ describe("tiering — merged listing", () => {
     const prefixes: string[] = [];
     const keys: string[] = [];
     let cursor: string | undefined;
+
     do {
       // eslint-disable-next-line no-await-in-loop -- pagination follows the previous page's cursor
       const page = await files.list({
         delimiter: "/",
         ...(cursor !== undefined && { cursor }),
       });
+
       prefixes.push(...(page.prefixes ?? []));
       keys.push(...page.items.map((f) => f.key));
       ({ cursor } = page);
     } while (cursor !== undefined);
+
     expect(prefixes).toEqual(["docs/", "pics/"]);
     expect(keys).toEqual(["zzz.txt"]);
   });
@@ -405,10 +432,12 @@ describe("tiering — merged listing", () => {
     // comes from whichever entry sorts last on each page.
     const hot = twoPerPage();
     const cold = twoPerPage();
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold, fallback: true, route: prefixRoute })],
     });
+
     await hot.upload("a.txt", "1");
     await hot.upload("docs/x.txt", "2");
     await hot.upload("zz.txt", "3");
@@ -419,16 +448,19 @@ describe("tiering — merged listing", () => {
     const prefixes: string[] = [];
     const keys: string[] = [];
     let cursor: string | undefined;
+
     do {
       // eslint-disable-next-line no-await-in-loop -- pagination follows the previous page's cursor
       const page = await files.list({
         delimiter: "/",
         ...(cursor !== undefined && { cursor }),
       });
+
       prefixes.push(...(page.prefixes ?? []));
       keys.push(...page.items.map((f) => f.key));
       ({ cursor } = page);
     } while (cursor !== undefined);
+
     expect(prefixes.toSorted()).toEqual(["d/", "docs/"]);
     expect(keys.toSorted()).toEqual(["a.txt", "e.txt", "zz.txt", "zzz.txt"]);
   });
@@ -438,31 +470,40 @@ describe("tiering — merged listing", () => {
     // its coverage is unknowable and nothing can safely be emitted that round.
     const inner = fakeAdapter();
     let stuttered = false;
+
     const hot: Adapter = {
       ...inner,
       list(o?: ListOptions): Promise<ListResult> {
         if (!stuttered && o?.cursor === undefined) {
           stuttered = true;
+
           return Promise.resolve({ cursor: "real-start", items: [] });
         }
+
         const cursor = o?.cursor === "real-start" ? undefined : o?.cursor;
+
         return inner.list({ ...o, cursor, limit: 1 });
       },
     };
+
     const cold = pagedAdapter();
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold, fallback: true, route: prefixRoute })],
     });
+
     await inner.upload("a.txt", "1");
     await inner.upload("b.txt", "2");
     await cold.upload("b.txt", "stale-shadow");
     await cold.upload("c.txt", "3");
 
     const keys: string[] = [];
+
     for await (const file of files.listAll()) {
       keys.push(file.key);
     }
+
     expect(keys).toEqual(["a.txt", "b.txt", "c.txt"]);
   });
 
@@ -472,20 +513,25 @@ describe("tiering — merged listing", () => {
     // emitted again — and hot's k9 must not duplicate it either.
     const hot = pagedAdapter();
     const cold = pagedAdapter();
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold, fallback: true, route: prefixRoute })],
     });
+
     for (const n of [1, 2, 3, 4, 5, 9]) {
       // eslint-disable-next-line no-await-in-loop -- seeds a fixed per-page order the merge assertion depends on
       await hot.upload(`k${n}`, `hot-${n}`);
     }
+
     await cold.upload("k9", "cold-9");
 
     const keys: string[] = [];
+
     for await (const file of files.listAll()) {
       keys.push(file.key);
     }
+
     expect(keys).toEqual(["k1", "k2", "k3", "k4", "k5", "k9"]);
   });
 });
@@ -534,6 +580,7 @@ describe("tiering — size routing with fallback", () => {
     // a dead hot-tier link.
     const hot = fakeAdapter();
     const cold = fakeAdapter();
+
     const files = createFiles({
       adapter: presigning("hot", hot),
       plugins: [
@@ -544,6 +591,7 @@ describe("tiering — size routing with fallback", () => {
         }),
       ],
     });
+
     // Size-routed cold on upload; a sizeless url() decision would guess hot.
     await files.upload("big.txt", big);
     expect(await files.url("big.txt")).toBe("https://cold.example/big.txt");
@@ -581,6 +629,7 @@ describe("tiering — size routing with fallback", () => {
     // The guessed tier for a sizeless read is hot; a non-NotFound error there
     // must propagate rather than fall through to cold.
     const hot = fakeAdapter();
+
     const files = createFiles({
       adapter: {
         ...hot,
@@ -592,6 +641,7 @@ describe("tiering — size routing with fallback", () => {
         tiering({ cold: fakeAdapter(), fallback: true, route: sizeRoute }),
       ],
     });
+
     await files.upload("k", "tiny");
     await expect(files.download("k")).rejects.toThrow(/boom/u);
   });
@@ -625,8 +675,10 @@ describe("tiering — tier() / tierOf()", () => {
     const original = hot.download.bind(hot);
     hot.download = (key, opts) => {
       seen.push(opts);
+
       return original(key, opts);
     };
+
     await files.tier("k", "cold");
     expect(seen).toHaveLength(1);
     expect(seen[0]?.as).toBe("stream");
@@ -679,6 +731,7 @@ describe("tiering — tier() / tierOf()", () => {
   test("tierOf()/tier() honor the instance prefix", async () => {
     const hot = fakeAdapter();
     const cold = fakeAdapter();
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold, route: prefixRoute })],
@@ -717,6 +770,7 @@ describe("tiering — instance defaults reach the cold tier", () => {
       plugins: [tiering({ cold: hangingCold(), route: () => "cold" })],
       timeout: 20,
     });
+
     // The cold tier's internal Files must inherit the constructor timeout, or
     // a hung cold backend stalls the operation forever.
     const err = await files.download("a.txt").catch((error: unknown) => error);
@@ -726,17 +780,21 @@ describe("tiering — instance defaults reach the cold tier", () => {
 
   test("the instance timeout reaches tier() streaming from the cold tier", async () => {
     const cold = hangingCold();
+
     const files = createFiles({
       adapter: fakeAdapter(),
       plugins: [tiering({ cold, route: () => "cold" })],
       timeout: 20,
     }) as Harness["files"];
+
     await cold.upload("a.txt", "x");
+
     // tier() reads through the extend-built runners, which must carry the
     // defaults just like the wrap path does.
     const err = await files
       .tier("a.txt", "hot")
       .catch((error: unknown) => error);
+
     expect(err).toBeInstanceOf(FilesError);
     expect((err as FilesError).timedOut).toBe(true);
   });
@@ -754,16 +812,20 @@ describe("tiering — per-call options reach a cross-tier copy", () => {
           );
         }),
     };
+
     const files = createFiles({
       adapter: fakeAdapter(),
       plugins: [tiering({ cold, route: prefixRoute })],
     });
+
     await files.upload("a.txt", "hot bytes");
+
     // The copy's own `timeout` must govern the upload leg too, not just the
     // source read — otherwise the call hangs on the cold tier forever.
     const err = await files
       .copy("a.txt", "cold/a.txt", { timeout: 20 })
       .catch((error: unknown) => error);
+
     expect(err).toBeInstanceOf(FilesError);
     expect((err as FilesError).timedOut).toBe(true);
   });
@@ -772,16 +834,19 @@ describe("tiering — per-call options reach a cross-tier copy", () => {
     const seen: (number | undefined)[] = [];
     const cold = fakeAdapter();
     const hot = fakeAdapter();
+
     const files = createFiles({
       adapter: {
         ...hot,
         delete: (key, opts) => {
           seen.push(opts?.signal === undefined ? undefined : 1);
+
           return hot.delete(key, opts);
         },
       },
       plugins: [tiering({ cold, fallback: true, route: prefixRoute })],
     });
+
     await files.upload("cold/a.txt", "x");
     seen.length = 0;
     await files.copy("cold/a.txt", "cold/b.txt", { timeout: 5000 });
@@ -795,12 +860,14 @@ describe("tiering — per-call options reach a cross-tier copy", () => {
 const liveHot = (): { adapter: Adapter; cancelled: () => number } => {
   const inner = fakeAdapter();
   let cancelled = 0;
+
   return {
     adapter: {
       ...inner,
       async download(key, opts) {
         const file = await inner.download(key, opts);
         const bytes = new Uint8Array(await file.arrayBuffer());
+
         const body = new ReadableStream<Uint8Array>(
           {
             cancel() {
@@ -812,6 +879,7 @@ const liveHot = (): { adapter: Adapter; cancelled: () => number } => {
           },
           { highWaterMark: 0 }
         );
+
         return createStoredFile(
           { contentType: file.contentType, key, size: file.size },
           { factory: () => body, kind: "stream" }
@@ -825,14 +893,17 @@ const liveHot = (): { adapter: Adapter; cancelled: () => number } => {
 describe("tiering — a failed cross-tier transfer releases the source", () => {
   test("the source body is cancelled when the destination refuses the upload", async () => {
     const hot = liveHot();
+
     const cold: Adapter = {
       ...fakeAdapter(),
       upload: () => Promise.reject(new FilesError("Provider", "cold is down")),
     };
+
     const files = createFiles({
       adapter: hot.adapter,
       plugins: [tiering({ cold, route: prefixRoute })],
     });
+
     await files.upload("a.txt", "hot bytes");
     await expect(
       files.copy("a.txt", "cold/a.txt", { retries: 0 })
@@ -843,18 +914,22 @@ describe("tiering — a failed cross-tier transfer releases the source", () => {
 
   test("a source the destination still holds is left to it", async () => {
     const hot = liveHot();
+
     const cold: Adapter = {
       ...fakeAdapter(),
       upload: (_key, body) => {
         // The adapter took the stream (and its lock) before failing.
         (body as ReadableStream<Uint8Array>).getReader();
+
         return Promise.reject(new FilesError("Provider", "cold is down"));
       },
     };
+
     const files = createFiles({
       adapter: hot.adapter,
       plugins: [tiering({ cold, route: prefixRoute })],
     });
+
     await files.upload("a.txt", "hot bytes");
     await expect(
       files.copy("a.txt", "cold/a.txt", { retries: 0 })
@@ -875,17 +950,20 @@ const strictDelete = (base: FakeAdapter): Adapter => ({
       : Promise.reject(new FilesError("NotFound", `strict: ${key} not found`)),
 });
 
+const strictTiers = (route: TierRouter = sizeRoute) => {
+  const hot = fakeAdapter();
+  const cold = fakeAdapter();
+
+  const files = createFiles({
+    adapter: strictDelete(hot),
+    plugins: [tiering({ cold: strictDelete(cold), fallback: true, route })],
+  });
+
+  return { cold, files, hot };
+};
+
 describe("tiering — fallback over tiers whose delete throws NotFound", () => {
   const big = "x".repeat(50);
-  const strictTiers = (route: TierRouter = sizeRoute) => {
-    const hot = fakeAdapter();
-    const cold = fakeAdapter();
-    const files = createFiles({
-      adapter: strictDelete(hot),
-      plugins: [tiering({ cold: strictDelete(cold), fallback: true, route })],
-    });
-    return { cold, files, hot };
-  };
 
   test("a first upload lands without the eviction failing it", async () => {
     const { cold, files, hot } = strictTiers();
@@ -927,11 +1005,13 @@ describe("tiering — fallback over tiers whose delete throws NotFound", () => {
         }),
       ],
     });
+
     await files.delete("ghost");
   });
 
   test("a non-NotFound eviction failure still surfaces", async () => {
     const hot = fakeAdapter();
+
     const files = createFiles({
       adapter: {
         ...hot,
@@ -941,6 +1021,7 @@ describe("tiering — fallback over tiers whose delete throws NotFound", () => {
         tiering({ cold: fakeAdapter(), fallback: true, route: sizeRoute }),
       ],
     });
+
     await expect(files.upload("big.txt", big)).rejects.toThrow(/hot down/u);
   });
 
@@ -985,11 +1066,14 @@ describe("tiering — capabilities", () => {
         replace: () => Promise.reject(new Error("unused")),
       },
     };
+
     expect(createFiles({ adapter }).capabilities.conditional.create).toBe(true);
+
     const files = createFiles({
       adapter,
       plugins: [tiering({ cold: fakeAdapter(), route: prefixRoute })],
     });
+
     expect(files.capabilities.conditional).toEqual({
       copy: {
         atomicSourceDestination: false,
@@ -1024,14 +1108,17 @@ const event = (key: string): FileEvent => ({
 describe("tiering — capabilities across tiers", () => {
   test("advertises only what both tiers can do", () => {
     const hot = fakeAdapter({ supportsDelimiter: true, supportsRange: true });
+
     const cold = withCapabilities(fakeAdapter(), {
       cacheControl: false,
       signedUrl: { expiry: "provider", supported: true },
     });
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold, route: prefixRoute })],
     });
+
     const caps = files.capabilities;
     expect(caps.delimiter).toBe(false);
     expect(caps.rangeRead).toBe(false);
@@ -1048,10 +1135,12 @@ describe("tiering — capabilities across tiers", () => {
   test("refuses an option the cold tier can't honor, even on hot-routed keys", async () => {
     const hot = fakeAdapter({ supportsDelimiter: true, supportsRange: true });
     await hot.upload("a.txt", "hello");
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold: fakeAdapter(), route: prefixRoute })],
     });
+
     await expect(files.list({ delimiter: "/" })).rejects.toMatchObject({
       code: "Unsupported",
       message:
@@ -1064,13 +1153,16 @@ describe("tiering — capabilities across tiers", () => {
 
   test("narrows delimiter support to the weaker tier", async () => {
     const hot = fakeAdapter({ supportsDelimiter: true });
+
     const cold = withCapabilities(fakeAdapter({ supportsDelimiter: true }), {
       delimiter: "slash",
     });
+
     const files = createFiles({
       adapter: hot,
       plugins: [tiering({ cold, route: prefixRoute })],
     });
+
     expect(files.capabilities.delimiter).toBe("slash");
     await files.upload("photos/x.jpg", "1");
     const listed = await files.list({ delimiter: "/" });
@@ -1085,6 +1177,7 @@ describe("tiering — capabilities across tiers", () => {
       adapter: serverSide(),
       plugins: [tiering({ cold: serverSide(), route: prefixRoute })],
     });
+
     expect(files.capabilities.serverSideCopy).toBe(false);
   });
 
@@ -1093,13 +1186,16 @@ describe("tiering — capabilities across tiers", () => {
       adapter: memory(),
       plugins: [tiering({ cold: memory(), route: prefixRoute })],
     });
+
     expect(deterministic.capabilities.events).toEqual({ format: "memory" });
+
     const discoverable = createFiles({
       adapter: memory(),
       plugins: [
         tiering({ cold: memory(), fallback: true, route: prefixRoute }),
       ],
     });
+
     expect(discoverable.capabilities.events).toBe(false);
   });
 
@@ -1107,11 +1203,13 @@ describe("tiering — capabilities across tiers", () => {
     const { event: hook } = tiering({ cold: memory(), route: prefixRoute });
     expect(hook?.(event("a.txt"))).toEqual(event("a.txt"));
     expect(hook?.(event("cold/a.txt"))).toBeNull();
+
     const fallback = tiering({
       cold: memory(),
       fallback: true,
       route: prefixRoute,
     });
+
     expect(() => fallback.event?.(event("a.txt"))).toThrow(
       expect.objectContaining({ code: "Unsupported" })
     );
@@ -1122,14 +1220,19 @@ describe("tiering — conditional policy", () => {
   test("rejects every conditional primitive before touching either tier", async () => {
     const plugin = tiering({ cold: fakeAdapter(), route: prefixRoute });
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("tiering wrap missing");
     }
+
     let nextCalls = 0;
+
     const next = (() => {
       nextCalls += 1;
+
       return Promise.resolve();
     }) as PluginNext;
+
     const operations: ConditionalFilesOperation[] = [
       { body: "x", key: "a.txt", kind: "upload", mode: "create" },
       {
@@ -1161,10 +1264,12 @@ describe("tiering — conditional policy", () => {
       const failure = await Promise.resolve()
         .then(() => wrap(operation, next))
         .catch((error: unknown) => error);
+
       expect(failure).toBeInstanceOf(FilesError);
       expect((failure as FilesError).permanent).toBe(true);
       expect((failure as Error).message).toMatch(/native compare-and-set/u);
     }
+
     expect(nextCalls).toBe(0);
   });
 });

@@ -26,14 +26,17 @@ const serve = (router: FilesApi): Promise<string> => {
     const addr = s.address() as AddressInfo;
     ready.resolve(`http://127.0.0.1:${addr.port}/api/files`);
   });
+
   return ready.promise;
 };
 
 afterEach(async () => {
   const s = server;
+
   if (!s) {
     return;
   }
+
   server = undefined;
   const closed = Promise.withResolvers<null>();
   s.close(() => {
@@ -48,6 +51,7 @@ describe("files-sdk/koa", () => {
       files: createFiles({ adapter: memory() }),
       operations: ["capabilities"],
     });
+
     const url = await serve(router);
 
     const res = await fetch(url, {
@@ -55,6 +59,7 @@ describe("files-sdk/koa", () => {
       headers: { "content-type": "application/json" },
       method: "POST",
     });
+
     expect(res.status).toBe(200);
     const body = (await res.json()) as { capabilities: { rangeRead: boolean } };
     expect(typeof body.capabilities.rangeRead).toBe("boolean");
@@ -64,6 +69,7 @@ describe("files-sdk/koa", () => {
     const router: FilesApi = {
       handle: (req) => Promise.resolve(new Response(new URL(req.url).pathname)),
     };
+
     const app = new Koa();
     const files = createRouteHandler(router);
     // What koa-mount does: strip the mount prefix from `ctx.path` (and with
@@ -72,7 +78,9 @@ describe("files-sdk/koa", () => {
       if (!ctx.path.startsWith("/mounted")) {
         return next();
       }
+
       ctx.path = ctx.path.slice("/mounted".length) || "/";
+
       return ctx.path === "/api/files" ? files(ctx) : next();
     });
     const s = app.listen(0, "127.0.0.1");
@@ -90,12 +98,14 @@ describe("files-sdk/koa", () => {
     const router: FilesApi = {
       handle: async (req) => new Response(`${req.method}:${await req.text()}`),
     };
+
     const url = await serve(router);
 
     const res = await fetch(`${url}?op=upload&key=a.txt`, {
       body: "the-bytes",
       method: "PUT",
     });
+
     expect(await res.text()).toBe("PUT:the-bytes");
   });
 });

@@ -47,6 +47,7 @@ const SLOTS: Slot[] = [
 ];
 
 const START = 8;
+
 // Within each step the command types out (TYPE frames), pauses, then the store
 // reacts REACT_DELAY frames in — the gap is what reads as cause → effect.
 const TYPE = 30;
@@ -89,9 +90,12 @@ const Row = ({ slot, frame }: { slot: Slot; frame: number }) => {
 
   const renamed =
     slot.renamedBy !== undefined && frame >= reactFrame(slot.renamedBy);
+
   const key = renamed && slot.renameTo ? slot.renameTo : slot.key;
+
   const deleted =
     slot.deletedBy !== undefined && frame >= reactFrame(slot.deletedBy);
+
   const matched =
     slot.matchBy !== undefined && frame >= reactFrame(slot.matchBy);
 
@@ -99,6 +103,7 @@ const Row = ({ slot, frame }: { slot: Slot; frame: number }) => {
   // rename (move), or deletion (delete) — fading out over 22 frames. Gated on the
   // op having fired so the clamped interpolate doesn't pin it to 0.16 beforehand.
   const glowBy = slot.renamedBy ?? slot.createdBy ?? slot.deletedBy;
+
   const glow =
     glowBy === undefined || frame < reactFrame(glowBy)
       ? 0
@@ -107,6 +112,7 @@ const Row = ({ slot, frame }: { slot: Slot; frame: number }) => {
           [reactFrame(glowBy), reactFrame(glowBy) + 22],
           [0.16, 0]
         );
+
   const glowColor = glowBy === undefined ? "" : VERB_GLOW[OPS[glowBy].verb];
 
   return (
@@ -148,6 +154,7 @@ export const Methods = () => {
     OPS.length - 1,
     Math.max(0, Math.floor((frame - START) / STEP))
   );
+
   const op = OPS[active];
 
   // Each command is cleared and typed out fresh from the moment its op fires —
@@ -156,6 +163,7 @@ export const Methods = () => {
   const local = frame - opFrame(active);
   const typed = Math.round(interpolate(local, [0, TYPE], [0, full.length]));
   const verbShown = op.verb.slice(0, Math.max(0, typed - PREFIX.length));
+
   const callShown = op.call.slice(
     0,
     Math.max(0, typed - PREFIX.length - op.verb.length)

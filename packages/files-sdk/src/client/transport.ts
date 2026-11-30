@@ -40,6 +40,7 @@ const bodySize = (body: SendBody): number => {
   if (body instanceof Blob) {
     return body.size;
   }
+
   return isNativeFileRef(body) ? (body.size ?? 0) : body.byteLength;
 };
 
@@ -55,6 +56,7 @@ const asFilePart = (body: SendBody): Blob => {
     // typings demand a Blob; on the web `body` is a real Blob here.
     return body as Blob;
   }
+
   return new Blob([body]);
 };
 
@@ -69,20 +71,25 @@ const asRawBody = (
       "a NativeFileRef body requires a presigned-POST target; resolve it to a Blob first"
     );
   }
+
   return body;
 };
 
 const buildBody = (req: SendRequest): XMLHttpRequestBodyInit | null => {
   if (req.method === "POST" && req.fields) {
     const form = new FormData();
+
     for (const [key, value] of Object.entries(req.fields)) {
       form.append(key, value);
     }
+
     if (req.body) {
       form.append("file", asFilePart(req.body));
     }
+
     return form;
   }
+
   return asRawBody(req.body);
 };
 
@@ -94,10 +101,13 @@ export const xhrTransport: Transport = (req) =>
     // promise would hang forever.
     if (req.signal?.aborted) {
       reject(abortError(req.signal.reason));
+
       return;
     }
+
     const xhr = new XMLHttpRequest();
     xhr.open(req.method, req.url, true);
+
     // A presigned POST sets Content-Type via the multipart boundary; only set
     // explicit headers for the PUT / through-endpoint paths.
     if (req.headers && !(req.method === "POST" && req.fields)) {
@@ -105,6 +115,7 @@ export const xhrTransport: Transport = (req) =>
         xhr.setRequestHeader(key, value);
       }
     }
+
     if (req.onProgress) {
       xhr.upload.addEventListener("progress", (event) => {
         if (event.lengthComputable) {
@@ -112,6 +123,7 @@ export const xhrTransport: Transport = (req) =>
         }
       });
     }
+
     // Detached once the request settles, so a long-lived signal shared across
     // many uploads doesn't keep every finished XHR (and its response) alive.
     const onAbort = () => xhr.abort();
@@ -139,18 +151,23 @@ export const fetchTransport =
     const total = req.body ? bodySize(req.body) : 0;
     req.onProgress?.(0, total);
     let body: BodyInit | null;
+
     if (req.method === "POST" && req.fields) {
       const form = new FormData();
+
       for (const [key, value] of Object.entries(req.fields)) {
         form.append(key, value);
       }
+
       if (req.body) {
         form.append("file", asFilePart(req.body));
       }
+
       body = form;
     } else {
       body = asRawBody(req.body);
     }
+
     try {
       const res = await fetchImpl(req.url, {
         body,
@@ -158,7 +175,9 @@ export const fetchTransport =
         method: req.method,
         signal: req.signal,
       });
+
       req.onProgress?.(total, total);
+
       return { status: res.status, text: await res.text() };
     } catch (error) {
       // Settle like the XHR transport: a cancelled request is an `aborted`

@@ -104,6 +104,7 @@ export interface GoogleDriveAdapterOptions {
 }
 
 export type GoogleDriveClient = drive_v3.Drive;
+
 export type GoogleDriveAdapter = Adapter<GoogleDriveClient> & {
   readonly rootFolderId: string;
 };
@@ -112,10 +113,13 @@ const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
 const OCTET_STREAM = "application/octet-stream";
 const PROVIDER = "google-drive";
 const DEFAULT_CACHE_SIZE = 1024;
+
 // `files.list` rejects a `pageSize` above this with a 400.
 const MAX_LIST_PAGE_SIZE = 1000;
+
 const RESUMABLE_INITIATE_URL =
   "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true";
+
 /**
  * Session initiation for a key that already has a file: a `PATCH` against
  * that fileId updates it in place. A `POST` (create) would strand a
@@ -135,6 +139,7 @@ const RESERVED_METADATA_PREFIX = "fsdk";
 
 const FILE_FIELDS =
   "id, name, size, mimeType, md5Checksum, modifiedTime, appProperties";
+
 // `files.get` by id still answers for a trashed file, so the per-key reads
 // also ask for `trashed` and treat a trashed file as gone (`files.list`
 // queries filter on `trashed=false` instead).
@@ -143,6 +148,7 @@ const GET_FIELDS = `${FILE_FIELDS}, trashed`;
 const NOT_FOUND_STATUS = new Set([404]);
 const UNAUTH_STATUS = new Set([401, 403]);
 const CONFLICT_STATUS = new Set([409, 412]);
+
 // Drive answers rate limiting with a 403, not a 429; Google's guidance for
 // these reasons is to retry with exponential backoff, so they stay
 // retryable `Provider` errors rather than `Unauthorized`.
@@ -150,6 +156,7 @@ const RATE_LIMIT_REASONS = new Set([
   "rateLimitExceeded",
   "userRateLimitExceeded",
 ]);
+
 // A rejected OAuth grant — a revoked refresh token, a bad or deleted
 // service-account key — comes back from Google's token endpoint as a 400
 // whose `error` is an RFC 6749 code string rather than Drive's error object.
@@ -167,18 +174,23 @@ const classifyDriveError = (
   if (NOT_FOUND_STATUS.has(status ?? 0)) {
     return "NotFound";
   }
+
   if (oauthError !== undefined && OAUTH_REJECTED_ERRORS.has(oauthError)) {
     return "Unauthorized";
   }
+
   if (reasons.some((reason) => RATE_LIMIT_REASONS.has(reason))) {
     return "Provider";
   }
+
   if (UNAUTH_STATUS.has(status ?? 0)) {
     return "Unauthorized";
   }
+
   if (CONFLICT_STATUS.has(status ?? 0)) {
     return "Conflict";
   }
+
   return "Provider";
 };
 
@@ -196,6 +208,7 @@ const driveErrorReasons = (data: JsonObject): string[] => {
     isJsonObject(data.error) && isJsonArray(data.error.errors)
       ? data.error.errors
       : [];
+
   return details.flatMap((detail) =>
     isJsonObject(detail) && isString(detail.reason) ? [detail.reason] : []
   );
@@ -208,10 +221,14 @@ export const mapDriveError = (cause: unknown): FilesError => {
   if (cause instanceof FilesError) {
     return cause;
   }
+
   const source = isObject(cause) ? cause : {};
+
   const response =
     "response" in source && isObject(source.response) ? source.response : {};
+
   let status: number | undefined;
+
   if ("code" in source && isNumber(source.code)) {
     status = source.code;
   } else if ("status" in source && isNumber(source.status)) {
@@ -219,24 +236,30 @@ export const mapDriveError = (cause: unknown): FilesError => {
   } else if ("status" in response && isNumber(response.status)) {
     ({ status } = response);
   }
+
   const data =
     "data" in response && isJsonObject(response.data) ? response.data : {};
+
   const errorCode = classifyDriveError(
     status,
     driveErrorReasons(data),
     isString(data.error) ? data.error : undefined
   );
+
   const nestedMessage = isJsonObject(data.error)
     ? data.error.message
     : undefined;
+
   const ownMessage =
     "message" in source && isString(source.message)
       ? source.message
       : undefined;
+
   const message =
     (isString(nestedMessage) ? nestedMessage : undefined) ??
     ownMessage ??
     DEFAULT_MESSAGES[errorCode];
+
   return new FilesError(errorCode, message, cause);
 };
 
@@ -248,12 +271,15 @@ const initiationError = async (res: Response): Promise<FilesError> => {
   // oxlint-disable-next-line github/no-then -- best-effort read: swallow the body-read error and use "" when building the failure message
   const text = await res.text().catch(() => "");
   let data: unknown;
+
   try {
     data = JSON.parse(text);
   } catch {
     // Not JSON — classify by status alone.
   }
+
   const { code } = mapDriveError({ response: { data, status: res.status } });
+
   return new FilesError(
     code,
     `google-drive: resumable session initiation failed: ${res.status} ${res.statusText} ${text}`.trim()
@@ -266,6 +292,7 @@ const escapeQueryValue = (value: string): string =>
 
 const basename = (key: string): string => {
   const idx = key.lastIndexOf("/");
+
   return idx === -1 ? key : key.slice(idx + 1);
 };
 
@@ -275,6 +302,7 @@ const assertNoReservedMetadata = (
   if (!metadata) {
     return;
   }
+
   for (const k of Object.keys(metadata)) {
     if (k.startsWith(RESERVED_METADATA_PREFIX)) {
       throw new FilesError(
@@ -297,6 +325,7 @@ const utf8Length = (value: string): number =>
 const assertAppPropertiesFit = (props: Record<string, string>): void => {
   for (const [name, value] of Object.entries(props)) {
     const size = utf8Length(name) + utf8Length(value);
+
     if (size > MAX_APP_PROPERTY_BYTES) {
       throw new FilesError(
         "Invalid",
@@ -314,20 +343,26 @@ class LRU<V> {
   }
   get(key: string): V | undefined {
     const v = this.#map.get(key);
+
     if (v === undefined) {
       return undefined;
     }
+
     this.#map.delete(key);
     this.#map.set(key, v);
+
     return v;
   }
   set(key: string, value: V): void {
     if (this.#map.has(key)) {
       this.#map.delete(key);
     }
+
     this.#map.set(key, value);
+
     if (this.#map.size > this.#cap) {
       const oldest = this.#map.keys().next().value;
+
       if (oldest !== undefined) {
         this.#map.delete(oldest);
       }
@@ -350,44 +385,54 @@ const normalizeBody = async (
 ): Promise<NormalizedBody> => {
   if (isString(body)) {
     const buf = Buffer.from(body, "utf-8");
+
     return {
       contentLength: buf.byteLength,
       contentType: contentTypeHint ?? "text/plain; charset=utf-8",
       stream: Readable.from(buf),
     };
   }
+
   if (body instanceof Uint8Array) {
     const buf = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+
     return {
       contentLength: buf.byteLength,
       contentType: contentTypeHint ?? OCTET_STREAM,
       stream: Readable.from(buf),
     };
   }
+
   if (body instanceof ArrayBuffer) {
     const buf = Buffer.from(body);
+
     return {
       contentLength: buf.byteLength,
       contentType: contentTypeHint ?? OCTET_STREAM,
       stream: Readable.from(buf),
     };
   }
+
   if (ArrayBuffer.isView(body)) {
     const buf = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+
     return {
       contentLength: buf.byteLength,
       contentType: contentTypeHint ?? OCTET_STREAM,
       stream: Readable.from(buf),
     };
   }
+
   if (body instanceof Blob) {
     const buf = Buffer.from(await body.arrayBuffer());
+
     return {
       contentLength: buf.byteLength,
       contentType: contentTypeHint ?? (body.type || OCTET_STREAM),
       stream: Readable.from(buf),
     };
   }
+
   return {
     contentType: contentTypeHint ?? OCTET_STREAM,
     stream: toNodeReadable(body),
@@ -413,16 +458,20 @@ const toUint8 = (data: DriveMediaPayload): Uint8Array => {
   if (data instanceof Uint8Array) {
     return data;
   }
+
   if (data instanceof ArrayBuffer) {
     return new Uint8Array(data);
   }
+
   // Any other view, a Node Buffer included.
   if (ArrayBuffer.isView(data)) {
     return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   }
+
   if (isString(data)) {
     return new TextEncoder().encode(data);
   }
+
   throw new FilesError(
     "Provider",
     "google-drive: unexpected response payload shape"
@@ -442,12 +491,15 @@ const overwriteProps = (
   existing: Record<string, string>
 ) => {
   const merged: Record<string, string | null> = {};
+
   for (const k of Object.keys(existing)) {
     if (!(k in next)) {
       merged[k] = null;
     }
   }
+
   Object.assign(merged, next);
+
   // SAFETY: the generated Drive types declare appProperties values as
   // `string`, but the API documents `null` as the clear-on-update sentinel,
   // so the request body legitimately carries the nulls the type forbids.
@@ -477,15 +529,19 @@ interface ResumableUploadResult {
 const fileToMeta = (file: drive_v3.Schema$File): FileMeta => {
   const props: Record<string, string> = file.appProperties ?? {};
   const userMeta: Record<string, string> = {};
+
   for (const [k, v] of Object.entries(props)) {
     if (k.startsWith(RESERVED_METADATA_PREFIX)) {
       continue;
     }
+
     if (isString(v)) {
       userMeta[k] = v;
     }
   }
+
   const ct = props[CONTENT_TYPE_PROP] ?? file.mimeType ?? OCTET_STREAM;
+
   return {
     contentType: ct,
     ...(file.md5Checksum && { etag: file.md5Checksum }),
@@ -509,6 +565,7 @@ interface SharedDriveParams {
 
 const buildAuth = (opts: GoogleDriveAdapterOptions): AuthHandle | undefined => {
   const subject = opts.subject ?? readEnv("GOOGLE_DRIVE_SUBJECT");
+
   if (opts.credentials) {
     return new JWT({
       email: opts.credentials.client_email,
@@ -517,6 +574,7 @@ const buildAuth = (opts: GoogleDriveAdapterOptions): AuthHandle | undefined => {
       ...(subject && { subject }),
     });
   }
+
   if (opts.keyFilename) {
     return new GoogleAuth({
       keyFile: opts.keyFilename,
@@ -524,16 +582,21 @@ const buildAuth = (opts: GoogleDriveAdapterOptions): AuthHandle | undefined => {
       ...(subject && { clientOptions: { subject } }),
     });
   }
+
   if (opts.oauth) {
     const o = new OAuth2Client({
       clientId: opts.oauth.clientId,
       clientSecret: opts.oauth.clientSecret,
     });
+
     o.setCredentials({ refresh_token: opts.oauth.refreshToken });
+
     return o;
   }
+
   const envEmail = readEnv("GOOGLE_DRIVE_CLIENT_EMAIL");
   const envKey = readEnv("GOOGLE_DRIVE_PRIVATE_KEY");
+
   if (envEmail && envKey) {
     return new JWT({
       email: envEmail,
@@ -544,7 +607,9 @@ const buildAuth = (opts: GoogleDriveAdapterOptions): AuthHandle | undefined => {
       ...(subject && { subject }),
     });
   }
+
   const envKeyFile = readEnv("GOOGLE_DRIVE_KEY_FILE");
+
   if (envKeyFile) {
     return new GoogleAuth({
       keyFile: envKeyFile,
@@ -552,6 +617,7 @@ const buildAuth = (opts: GoogleDriveAdapterOptions): AuthHandle | undefined => {
       ...(subject && { clientOptions: { subject } }),
     });
   }
+
   return undefined;
 };
 
@@ -560,6 +626,7 @@ export const googleDrive = (
 ): GoogleDriveAdapter => {
   let driveClient: drive_v3.Drive;
   let authForTokens: AuthHandle | undefined;
+
   if (opts.client) {
     driveClient = opts.client;
     // No reliable public surface to recover the auth from a pre-built
@@ -568,12 +635,14 @@ export const googleDrive = (
     authForTokens = undefined;
   } else {
     const built = buildAuth(opts);
+
     if (!built) {
       throw new FilesError(
         "Invalid",
         "google-drive adapter: missing auth. Pass `credentials`, `keyFilename`, `oauth`, or `client`. Env fallbacks: GOOGLE_DRIVE_CLIENT_EMAIL + GOOGLE_DRIVE_PRIVATE_KEY, or GOOGLE_DRIVE_KEY_FILE."
       );
     }
+
     authForTokens = built;
     // SAFETY: `@googleapis/drive` accepts a google-auth-library
     // `JWT`/`GoogleAuth`/`OAuth2Client` as `auth`, but resolves its own nested
@@ -583,12 +652,15 @@ export const googleDrive = (
   }
 
   const driveId = opts.driveId ?? readEnv("GOOGLE_DRIVE_ID");
+
   const rootFolderId =
     opts.rootFolderId ??
     readEnv("GOOGLE_DRIVE_ROOT_FOLDER_ID") ??
     driveId ??
     "root";
+
   const publicByDefault = opts.publicByDefault ?? false;
+
   const fileIdCache = new LRU<string>(
     opts.fileIdCacheSize ?? DEFAULT_CACHE_SIZE
   );
@@ -616,6 +688,7 @@ export const googleDrive = (
   > => {
     const q = `appProperties has { key='${KEY_PROP}' and value='${escapeQueryValue(key)}' } and '${escapeQueryValue(rootFolderId)}' in parents and trashed=false`;
     let res: { data: drive_v3.Schema$FileList };
+
     try {
       res = await driveClient.files.list(
         {
@@ -629,24 +702,31 @@ export const googleDrive = (
     } catch (error) {
       throw mapDriveError(error);
     }
+
     const files = res.data.files ?? [];
+
     if (files.length === 0) {
       return undefined;
     }
+
     if (files.length > 1) {
       throw new FilesError(
         "Conflict",
         `google-drive: multiple files share virtual key '${key}'. Resolve via raw client.`
       );
     }
+
     const id = files[0]?.id;
+
     if (!id) {
       throw new FilesError(
         "Provider",
         `google-drive: list returned no fileId for ${key}`
       );
     }
+
     fileIdCache.set(key, id);
+
     return {
       appProperties: files[0]?.appProperties ?? {},
       id,
@@ -658,6 +738,7 @@ export const googleDrive = (
     signal?: AbortSignal
   ): Promise<string | undefined> => {
     const found = await lookupFile(key, signal);
+
     return found?.id;
   };
 
@@ -672,6 +753,7 @@ export const googleDrive = (
       { ...sharedDriveParams, fields: "id, trashed", fileId },
       signalOpts(signal)
     );
+
     assertNotTrashed(res.data, key);
   };
 
@@ -691,24 +773,31 @@ export const googleDrive = (
     { verify = false }: { verify?: boolean } = {}
   ): Promise<T> => {
     const cached = fileIdCache.get(key);
+
     if (cached !== undefined) {
       try {
         if (verify) {
           await assertLiveFileId(key, cached, signal);
         }
+
         return await fn(cached);
       } catch (error) {
         const mapped = mapDriveError(error);
+
         if (mapped.code !== "NotFound") {
           throw mapped;
         }
+
         fileIdCache.delete(key);
       }
     }
+
     const id = await lookupFileId(key, signal);
+
     if (id === undefined) {
       throw new FilesError("NotFound", `Not found: ${key}`);
     }
+
     return await fn(id);
   };
 
@@ -741,30 +830,37 @@ export const googleDrive = (
     ): OffsetResumableDriver => {
       let contentType = OCTET_STREAM;
       let total = 0;
+
       return createOffsetHttpDriver({
         async open(meta) {
           assertNoReservedMetadata(resumableOpts.metadata);
           ({ contentType } = meta);
           ({ total } = meta);
+
           const nextProps = {
             [KEY_PROP]: key,
             [CONTENT_TYPE_PROP]: meta.contentType,
             ...resumableOpts.metadata,
           };
+
           assertAppPropertiesFit(nextProps);
           const tokenResp = await tokens.getAccessToken();
           const token = isString(tokenResp) ? tokenResp : tokenResp?.token;
+
           if (!token) {
             throw new FilesError(
               "Provider",
               "google-drive: failed to mint access token for resumable upload session"
             );
           }
+
           const existing = await lookupFile(key);
           const existingId = existing?.id;
+
           const fields = `&fields=${encodeURIComponent(
             "id,size,md5Checksum,mimeType,modifiedTime"
           )}`;
+
           const initBody = {
             appProperties: existing
               ? overwriteProps(nextProps, existing.appProperties)
@@ -772,6 +868,7 @@ export const googleDrive = (
             mimeType: meta.contentType,
             name: basename(key),
           };
+
           const res = await fetch(
             existingId === undefined
               ? `${RESUMABLE_INITIATE_URL}${fields}`
@@ -790,22 +887,27 @@ export const googleDrive = (
               method: existingId === undefined ? "POST" : "PATCH",
             }
           );
+
           if (!res.ok) {
             throw await initiationError(res);
           }
+
           const uri =
             res.headers.get("location") ?? res.headers.get("Location");
+
           if (!uri) {
             throw new FilesError(
               "Provider",
               "google-drive: resumable session response missing Location header"
             );
           }
+
           const trustedUri = trustedHttpsSessionUrl(
             uri,
             "google-drive resumable session URL",
             ["googleapis.com"]
           );
+
           return {
             session: { key, provider: PROVIDER, uri: trustedUri },
             uri: trustedUri,
@@ -816,6 +918,7 @@ export const googleDrive = (
           // response is a `files` resource restricted to the `fields` requested
           // at initiation, and every field is read optional-guarded.
           const data = (await res.json()) as ResumableUploadResult;
+
           return {
             contentType: data.mimeType ?? contentType,
             ...(data.md5Checksum && { etag: data.md5Checksum }),
@@ -835,12 +938,14 @@ export const googleDrive = (
               `Cannot resume a ${session.provider} session on a google-drive adapter.`
             );
           }
+
           if (session.key !== key) {
             throw new FilesError(
               "Invalid",
               "Resume token does not match this upload's key."
             );
           }
+
           return trustedHttpsSessionUrl(
             session.uri,
             "google-drive resumable session URL",
@@ -882,6 +987,7 @@ export const googleDrive = (
     async copy(from, to, operationOpts) {
       assertAppPropertiesFit({ [KEY_PROP]: to });
       const signal = operationOpts?.signal;
+
       try {
         // Verified: copying a stale cached id would resurrect a trashed
         // file's bytes under `to`.
@@ -894,6 +1000,7 @@ export const googleDrive = (
             // otherwise duplicate the key and wedge later reads with a
             // Conflict).
             const clobberedId = await lookupFileId(to, signal);
+
             const copied = await driveClient.files.copy(
               {
                 ...sharedDriveParams,
@@ -907,7 +1014,9 @@ export const googleDrive = (
               },
               signalOpts(signal)
             );
+
             const newId = copied.data.id;
+
             if (clobberedId && clobberedId !== newId) {
               try {
                 await driveClient.files.delete(
@@ -921,6 +1030,7 @@ export const googleDrive = (
                 }
               }
             }
+
             if (newId) {
               fileIdCache.set(to, newId);
             }
@@ -933,6 +1043,7 @@ export const googleDrive = (
     },
     async delete(key, operationOpts) {
       const signal = operationOpts?.signal;
+
       try {
         // Verified: deleting a stale cached id — a file someone trashed and
         // then replaced under the same key — would purge the trashed copy
@@ -950,6 +1061,7 @@ export const googleDrive = (
         );
       } catch (error) {
         const mapped = mapDriveError(error);
+
         // Idempotent: a missing file is not an error on delete.
         if (mapped.code !== "NotFound") {
           throw mapped;
@@ -963,11 +1075,13 @@ export const googleDrive = (
       const range = downloadOpts?.range;
       // Drive's alt=media download honors a Range header and replies 206.
       const rangeHeaders = range && { headers: rangeRequestHeaders(range) };
+
       const metaGet = (fileId: string) =>
         driveClient.files.get(
           { ...sharedDriveParams, fields: GET_FIELDS, fileId },
           signalOpts(signal)
         );
+
       try {
         if (downloadOpts?.as === "stream") {
           return await withFileId(key, signal, async (fileId) => {
@@ -982,18 +1096,23 @@ export const googleDrive = (
                 }
               ),
             ]);
+
             // SAFETY: with `alt: "media"` + `responseType: "stream"` gaxios
             // resolves `data` with a Node Readable of the file's bytes, not
             // the `Schema$File` the generated types declare.
             const node = mediaRes.data as Readable;
+
             if (metaRes.data.trashed) {
               node.destroy();
               assertNotTrashed(metaRes.data, key);
             }
+
             if (range) {
               assertRangeHonored(mediaRes.status, PROVIDER);
             }
+
             const m = fileToMeta(metaRes.data);
+
             return createStoredFile(
               { key, ...m, ...(range && { size: rangedSize(m.size, range) }) },
               {
@@ -1003,6 +1122,7 @@ export const googleDrive = (
             );
           });
         }
+
         return await withFileId(key, signal, async (fileId) => {
           const [metaRes, mediaRes] = await Promise.all([
             metaGet(fileId),
@@ -1015,16 +1135,20 @@ export const googleDrive = (
               }
             ),
           ]);
+
           assertNotTrashed(metaRes.data, key);
+
           if (range) {
             assertRangeHonored(mediaRes.status, PROVIDER);
           }
+
           const m = fileToMeta(metaRes.data);
           // SAFETY: with `alt: "media"` + `responseType: "arraybuffer"` gaxios
           // resolves `data` with the file's bytes, not the `Schema$File` the
           // generated types declare; `toUint8` checks the shape at runtime.
           const payload = mediaRes.data as DriveMediaPayload;
           const bytes = toUint8(payload);
+
           return createStoredFile(
             { key, ...m, size: bytes.byteLength },
             { data: bytes, kind: "buffer" }
@@ -1036,6 +1160,7 @@ export const googleDrive = (
     },
     exists(key, operationOpts) {
       const signal = operationOpts?.signal;
+
       return existsByProbe(
         () =>
           withFileId(key, signal, (fileId) =>
@@ -1046,13 +1171,16 @@ export const googleDrive = (
     },
     async head(key, operationOpts) {
       const signal = operationOpts?.signal;
+
       try {
         return await withFileId(key, signal, async (fileId) => {
           const res = await driveClient.files.get(
             { ...sharedDriveParams, fields: GET_FIELDS, fileId },
             signalOpts(signal)
           );
+
           assertNotTrashed(res.data, key);
+
           return { key, ...fileToMeta(res.data) };
         });
       } catch (error) {
@@ -1062,14 +1190,18 @@ export const googleDrive = (
     async list(options): Promise<ListResult> {
       try {
         const q = `'${escapeQueryValue(rootFolderId)}' in parents and trashed=false`;
+
         const toItem = (f: drive_v3.Schema$File, fsdkKey: string): FileInfo => {
           if (f.id) {
             fileIdCache.set(fsdkKey, f.id);
           }
+
           return { key: fsdkKey, ...fileToMeta(f) };
         };
+
         const keyOf = (f: drive_v3.Schema$File): string | undefined =>
           f.appProperties?.[KEY_PROP];
+
         // Drive stores every object flat under rootFolderId, keyed by the
         // fsdkKey appProperty (the Drive `name` is just the leaf). It can't
         // sort/group by appProperty, so gather all keys and synthesize the
@@ -1078,6 +1210,7 @@ export const googleDrive = (
         const listFolded = async (delimiter: string): Promise<ListResult> => {
           const fileByKey = new Map<string, drive_v3.Schema$File>();
           let pageToken: string | undefined;
+
           do {
             // eslint-disable-next-line no-await-in-loop -- pagination: each page uses the pageToken from the previous response
             const res = await driveClient.files.list(
@@ -1089,21 +1222,27 @@ export const googleDrive = (
               },
               signalOpts(options?.signal)
             );
+
             for (const f of res.data.files ?? []) {
               const key = keyOf(f);
+
               if (key) {
                 fileByKey.set(key, f);
               }
             }
+
             pageToken = res.data.nextPageToken ?? undefined;
           } while (pageToken);
+
           const sortedKeys = [...fileByKey.keys()].toSorted(compareKeys);
+
           const page = paginateHierarchy(sortedKeys, {
             delimiter,
             ...(options?.limit !== undefined && { limit: options.limit }),
             ...(options?.prefix !== undefined && { prefix: options.prefix }),
             ...(options?.cursor !== undefined && { cursor: options.cursor }),
           });
+
           // SAFETY: `page.items` is a subset of `sortedKeys`, which are exactly
           // `fileByKey`'s keys, so every lookup hits.
           return {
@@ -1114,9 +1253,11 @@ export const googleDrive = (
             ...(page.prefixes.length && { prefixes: page.prefixes }),
           };
         };
+
         if (options?.delimiter) {
           return await listFolded(options.delimiter);
         }
+
         const res = await driveClient.files.list(
           {
             ...sharedDriveParams,
@@ -1131,19 +1272,25 @@ export const googleDrive = (
           },
           signalOpts(options?.signal)
         );
+
         const driveFiles = res.data.files ?? [];
         const items: FileInfo[] = [];
+
         for (const f of driveFiles) {
           const fsdkKey = keyOf(f);
+
           if (
             !fsdkKey ||
             (options?.prefix && !fsdkKey.startsWith(options.prefix))
           ) {
             continue;
           }
+
           items.push(toItem(f, fsdkKey));
         }
+
         const cursor = res.data.nextPageToken ?? undefined;
+
         return { items, ...(cursor && { cursor }) };
       } catch (error) {
         throw mapDriveError(error);
@@ -1162,30 +1309,37 @@ export const googleDrive = (
           "google-drive: `maxSize` and `minSize` are not supported for signed upload URLs. Drive resumable upload sessions do not enforce a server-side content-length-range policy; enforce size limits at your application gateway / proxy before issuing the session URL."
         );
       }
+
       if (!authForTokens) {
         throw new FilesError(
           "Unsupported",
           "google-drive: signedUploadUrl() requires `credentials`, `keyFilename`, or `oauth` — not the pre-built `client` escape hatch."
         );
       }
+
       const nextProps = { [KEY_PROP]: key };
       assertAppPropertiesFit(nextProps);
       const tokenResp = await authForTokens.getAccessToken();
       const token = isString(tokenResp) ? tokenResp : tokenResp?.token;
+
       if (!token) {
         throw new FilesError(
           "Provider",
           "google-drive: failed to mint access token for resumable upload session"
         );
       }
+
       const headers: Record<string, string> = {};
       headers.Authorization = `Bearer ${token}`;
       headers["Content-Type"] = "application/json; charset=UTF-8";
+
       if (signOpts.contentType) {
         headers["X-Upload-Content-Type"] = signOpts.contentType;
       }
+
       const existing = await lookupFile(key, signOpts.signal);
       const existingId = existing?.id;
+
       // Drive merges appProperties on update, so an overwrite must clear the
       // previous upload's content type / metadata (and any legacy
       // `fsdkCacheControl`) — otherwise head() keeps reporting the old ones.
@@ -1196,7 +1350,9 @@ export const googleDrive = (
         name: basename(key),
         ...(existingId === undefined && { parents: [rootFolderId] }),
       };
+
       let res: Response;
+
       try {
         res = await fetch(
           existingId === undefined
@@ -1212,17 +1368,21 @@ export const googleDrive = (
       } catch (error) {
         throw mapDriveError(error);
       }
+
       if (!res.ok) {
         throw await initiationError(res);
       }
+
       const sessionUrl =
         res.headers.get("location") ?? res.headers.get("Location");
+
       if (!sessionUrl) {
         throw new FilesError(
           "Provider",
           "google-drive: resumable session response missing Location header"
         );
       }
+
       return {
         method: "PUT",
         url: sessionUrl,
@@ -1233,23 +1393,28 @@ export const googleDrive = (
     },
     async upload(key, body, options): Promise<UploadResult> {
       assertNoReservedMetadata(options?.metadata);
+
       try {
         const normalized = await normalizeBody(body, options?.contentType);
+
         const appProperties = {
           [KEY_PROP]: key,
           [CONTENT_TYPE_PROP]: normalized.contentType,
           ...options?.metadata,
         };
+
         assertAppPropertiesFit(appProperties);
         // Drive has no unique-name constraint, so an unconditional create
         // would strand a duplicate per overwrite and wedge every later read
         // on that key with a Conflict. Look the key up fresh and update the
         // existing file in place (`parents` is create-only).
         const existing = await lookupFile(key, options?.signal);
+
         const media = {
           body: normalized.stream,
           mimeType: normalized.contentType,
         };
+
         const res =
           existing === undefined
             ? await driveClient.files.create(
@@ -1283,14 +1448,18 @@ export const googleDrive = (
                 },
                 signalOpts(options?.signal)
               );
+
         const { data } = res;
         const fileId = data.id;
+
         if (fileId) {
           fileIdCache.set(key, fileId);
         }
+
         if (publicByDefault && fileId) {
           await grantPublicRead(fileId, options?.signal);
         }
+
         return {
           contentType: normalized.contentType,
           ...(data.md5Checksum && { etag: data.md5Checksum }),
@@ -1310,13 +1479,16 @@ export const googleDrive = (
           "google-drive: `responseContentDisposition` is not supported. Drive's webContentLink has no Content-Disposition override."
         );
       }
+
       if (!publicByDefault) {
         throw new FilesError(
           "Unsupported",
           "google-drive: url() requires the adapter to be constructed with `publicByDefault: true`. Drive has no signed URL primitive — use download() for private files."
         );
       }
+
       const signal = urlOpts?.signal;
+
       try {
         // Verified: a stale cached id would hand out a link to a trashed
         // file while the key lives on under a new one.
@@ -1330,6 +1502,7 @@ export const googleDrive = (
             // before handing out a link that would otherwise ask for a Google
             // sign-in.
             await grantPublicRead(fileId, signal);
+
             return `https://drive.google.com/uc?export=download&id=${fileId}`;
           },
           { verify: true }

@@ -48,6 +48,7 @@ const seedVersioned = async () => {
   await files.upload("notes.txt", "v1");
   // The second upload snapshots "v1" first.
   await files.upload("notes.txt", "v2");
+
   return files;
 };
 
@@ -60,6 +61,7 @@ const seedTrashed = async (keys: string[]) => {
       await files.delete(key);
     })
   );
+
   return files;
 };
 
@@ -69,9 +71,11 @@ describe("gateway — versioning ops", () => {
     const r = router(files, ["versions"]);
     const res = await r.handle(post({ key: "notes.txt", op: "versions" }));
     expect(res.status).toBe(200);
+
     const body = await readJson<{
       versions: { versionId: string; size: number; lastModified: number }[];
     }>(res);
+
     expect(body.versions.length).toBe(1);
     expect(body.versions[0]?.versionId).toBeTruthy();
     expect(body.versions[0]?.size).toBe(2);
@@ -80,14 +84,17 @@ describe("gateway — versioning ops", () => {
   test("restore-version rolls back, with and without an explicit id", async () => {
     const files = await seedVersioned();
     const r = router(files, ["versions", "restoreVersion"]);
+
     const list = await readJson<{ versions: { versionId: string }[] }>(
       await r.handle(post({ key: "notes.txt", op: "versions" }))
     );
+
     const { versionId } = list.versions[0] as { versionId: string };
 
     const byId = await r.handle(
       post({ key: "notes.txt", op: "restore-version", versionId })
     );
+
     expect(byId.status).toBe(200);
     expect((await readJson<{ file: { key: string } }>(byId)).file.key).toBe(
       "notes.txt"
@@ -97,6 +104,7 @@ describe("gateway — versioning ops", () => {
     const newest = await r.handle(
       post({ key: "notes.txt", op: "restore-version" })
     );
+
     expect(newest.status).toBe(200);
   });
 
@@ -129,9 +137,11 @@ describe("gateway — versioning ops", () => {
     await files.upload("tenant/notes.txt", "a");
     await files.upload("tenant/notes.txt", "b");
     const r = router(files, ["versions"], () => ({ keyPrefix: "tenant" }));
+
     const body = await readJson<{ versions: unknown[] }>(
       await r.handle(post({ key: "notes.txt", op: "versions" }))
     );
+
     expect(body.versions.length).toBe(1);
   });
 });
@@ -142,9 +152,11 @@ describe("gateway — softDelete ops", () => {
     const r = router(files, ["trashed"]);
     const res = await r.handle(post({ op: "trashed" }));
     expect(res.status).toBe(200);
+
     const body = await readJson<{ trashed: { key: string; size: number }[] }>(
       res
     );
+
     expect(body.trashed.map((t) => t.key)).toEqual(["a.txt"]);
   });
 
@@ -156,9 +168,11 @@ describe("gateway — softDelete ops", () => {
     expect((await readJson<{ file: { key: string } }>(res)).file.key).toBe(
       "a.txt"
     );
+
     const after = await readJson<{ trashed: unknown[] }>(
       await r.handle(post({ op: "trashed" }))
     );
+
     expect(after.trashed.length).toBe(0);
   });
 
@@ -168,9 +182,11 @@ describe("gateway — softDelete ops", () => {
     expect((await r.handle(post({ key: "a.txt", op: "purge" }))).status).toBe(
       200
     );
+
     const after = await readJson<{ trashed: { key: string }[] }>(
       await r.handle(post({ op: "trashed" }))
     );
+
     expect(after.trashed.map((t) => t.key)).toEqual(["b.txt"]);
   });
 
@@ -178,9 +194,11 @@ describe("gateway — softDelete ops", () => {
     const files = await seedTrashed(["a.txt", "b.txt"]);
     const r = router(files, ["purge", "trashed"]);
     expect((await r.handle(post({ op: "purge" }))).status).toBe(200);
+
     const after = await readJson<{ trashed: unknown[] }>(
       await r.handle(post({ op: "trashed" }))
     );
+
     expect(after.trashed.length).toBe(0);
   });
 
@@ -205,20 +223,25 @@ describe("gateway — softDelete ops", () => {
   test("trashed hides other tenants under a keyPrefix scope", async () => {
     const files = await seedTrashed(["tenant/a.txt", "other/b.txt"]);
     const r = router(files, ["trashed"], () => ({ keyPrefix: "tenant" }));
+
     const body = await readJson<{ trashed: { key: string }[] }>(
       await r.handle(post({ op: "trashed" }))
     );
+
     expect(body.trashed.map((t) => t.key)).toEqual(["a.txt"]);
   });
 
   test("trashed honors a bulk filterKeys", async () => {
     const files = await seedTrashed(["a.txt", "c.txt"]);
+
     const r = router(files, ["trashed"], () => ({
       filterKeys: (key) => key !== "a.txt",
     }));
+
     const body = await readJson<{ trashed: { key: string }[] }>(
       await r.handle(post({ op: "trashed" }))
     );
+
     expect(body.trashed.map((t) => t.key)).toEqual(["c.txt"]);
   });
 
@@ -228,25 +251,31 @@ describe("gateway — softDelete ops", () => {
     expect((await r.handle(post({ op: "purge" }))).status).toBe(200);
     // "other/b.txt" is still trashed — listed by an unscoped router.
     const unscoped = router(files, ["trashed"]);
+
     const body = await readJson<{ trashed: { key: string }[] }>(
       await unscoped.handle(post({ op: "trashed" }))
     );
+
     expect(body.trashed.map((t) => t.key)).toEqual(["other/b.txt"]);
   });
 
   test("purge with a key rejects entries hidden by filterKeys", async () => {
     const files = await seedTrashed(["a.txt", "c.txt"]);
+
     const r = router(files, ["purge", "trashed"], () => ({
       filterKeys: (key) => key !== "a.txt",
     }));
+
     expect((await r.handle(post({ key: "a.txt", op: "purge" }))).status).toBe(
       403
     );
 
     const unscoped = router(files, ["trashed"]);
+
     const body = await readJson<{ trashed: { key: string }[] }>(
       await unscoped.handle(post({ op: "trashed" }))
     );
+
     expect(body.trashed.map((t) => t.key).toSorted()).toEqual([
       "a.txt",
       "c.txt",
@@ -255,30 +284,38 @@ describe("gateway — softDelete ops", () => {
 
   test("scoped purge-all honors filterKeys", async () => {
     const files = await seedTrashed(["tenant/a.txt", "tenant/c.txt"]);
+
     const r = router(files, ["purge", "trashed"], () => ({
       filterKeys: (key) => key !== "a.txt",
       keyPrefix: "tenant",
     }));
+
     expect((await r.handle(post({ op: "purge" }))).status).toBe(200);
 
     const unscoped = router(files, ["trashed"]);
+
     const body = await readJson<{ trashed: { key: string }[] }>(
       await unscoped.handle(post({ op: "trashed" }))
     );
+
     expect(body.trashed.map((t) => t.key)).toEqual(["tenant/a.txt"]);
   });
 
   test("purge-all under filterKeys alone (no keyPrefix) keeps hidden entries", async () => {
     const files = await seedTrashed(["a.txt", "b.txt", "c.txt"]);
+
     const r = router(files, ["purge", "trashed"], () => ({
       filterKeys: (key) => key !== "a.txt",
     }));
+
     expect((await r.handle(post({ op: "purge" }))).status).toBe(200);
 
     const unscoped = router(files, ["trashed"]);
+
     const body = await readJson<{ trashed: { key: string }[] }>(
       await unscoped.handle(post({ op: "trashed" }))
     );
+
     expect(body.trashed.map((t) => t.key)).toEqual(["a.txt"]);
   });
 });
@@ -297,9 +334,11 @@ const seedBoth = async () => {
     adapter: memory(),
     plugins: [versioning({ ignore: [".trash"] }), softDelete()],
   });
+
   await files.upload("notes.txt", "v1");
   await files.upload("notes.txt", "v2");
   await files.delete("notes.txt");
+
   return files;
 };
 
@@ -345,6 +384,7 @@ describe("gateway — plugin storage is off-limits to core verbs", () => {
       { op: "search", pattern: "*", prefix: ".trash/" },
       { expiresIn: 60, key: ".versions/x", op: "signed-upload-url" },
     ];
+
     for (const body of refused) {
       // oxlint-disable-next-line no-await-in-loop -- one request per case, in order
       const res = await r.handle(post(body));
@@ -355,18 +395,22 @@ describe("gateway — plugin storage is off-limits to core verbs", () => {
         reason: "forbidden",
       });
     }
+
     const download = await r.handle(
       new Request(
         `${ENDPOINT}?op=download&key=${encodeURIComponent(versionKey)}`
       )
     );
+
     expect(download.status).toBe(403);
+
     const forged = await r.handle(
       new Request(`${ENDPOINT}?op=upload&key=.versions/notes.txt/9`, {
         body: "forged",
         method: "PUT",
       })
     );
+
     expect(forged.status).toBe(403);
 
     // Nothing moved: the trashed copy and the history are intact.
@@ -377,27 +421,32 @@ describe("gateway — plugin storage is off-limits to core verbs", () => {
   test("a glob head that walks into plugin storage matches nothing there", async () => {
     const files = await seedBoth();
     const r = router(files, ["search"]);
+
     for (const pattern of [".versions/**", ".trash/*", "**"]) {
       // oxlint-disable-next-line no-await-in-loop -- one request per case, in order
       const body = await readJson<{ matches: { key: string }[] }>(
         // oxlint-disable-next-line no-await-in-loop -- one request per case, in order
         await r.handle(post({ op: "search", pattern }))
       );
+
       expect(body.matches).toEqual([]);
     }
   });
 
   test("a tenant's own folders named like the plugin prefixes stay usable", async () => {
     const files = await seedBoth();
+
     const r = router(files, ["upload", "list", "delete"], () => ({
       keyPrefix: "users/u1/",
     }));
+
     const res = await r.handle(
       new Request(`${ENDPOINT}?op=upload&key=.trash/mine.txt`, {
         body: "mine",
         method: "PUT",
       })
     );
+
     expect(res.status).toBe(200);
     expect(await files.exists("users/u1/.trash/mine.txt")).toBe(true);
     expect(await status(r, { op: "list", prefix: ".trash/" })).toBe(200);
@@ -406,12 +455,14 @@ describe("gateway — plugin storage is off-limits to core verbs", () => {
   test("a keyPrefix inside plugin storage can't mint upload keys there", async () => {
     const files = await seedBoth();
     const r = router(files, ["upload"], () => ({ keyPrefix: ".versions" }));
+
     const res = await r.handle(
       post({
         files: [{ name: "a.txt", size: 1, type: "text/plain" }],
         op: "presign",
       })
     );
+
     expect(res.status).toBe(403);
   });
 
@@ -433,6 +484,7 @@ describe("gateway — plugin storage is off-limits to core verbs", () => {
         softDelete({ prefix: "_bin" }),
       ],
     });
+
     expect(reservedKeyPrefixes(files).toSorted()).toEqual(["_bin", "_history"]);
     const r = router(files, ["head"]);
     expect(await status(r, { key: "_bin/a", op: "head" })).toBe(403);
@@ -442,6 +494,7 @@ describe("gateway — plugin storage is off-limits to core verbs", () => {
 
   test("reservedKeyPrefixes ignores foreign symbols and non-string markers", () => {
     const target = createFiles({ adapter: memory() });
+
     for (const [symbol, value] of [
       [Symbol.for("files-sdk.reservedKeyPrefix:weird"), 42],
       [Symbol.for("something-else"), ".nope"],
@@ -449,6 +502,7 @@ describe("gateway — plugin storage is off-limits to core verbs", () => {
     ] as const) {
       Object.defineProperty(target, symbol, { value });
     }
+
     reserveKeyPrefix(target, "blank", "");
     reserveKeyPrefix(target, "kept", ".kept");
     expect(reservedKeyPrefixes(target)).toEqual([".kept"]);
@@ -464,19 +518,23 @@ describe("gateway — filterKeys on the single-key plugin verbs", () => {
       adapter: memory(),
       plugins: [versioning({ ignore: [".trash"] }), softDelete()],
     });
+
     await files.upload("secret.txt", "v1");
     await files.upload("secret.txt", "v2");
     await files.delete("secret.txt");
+
     const r = router(
       files,
       ["versions", "restoreVersion", "restoreTrashed"],
       () => ({ filterKeys: (key) => key !== "secret.txt" })
     );
+
     for (const op of ["versions", "restore-version", "restore-trashed"]) {
       // oxlint-disable-next-line no-await-in-loop -- one request per case, in order
       const res = await r.handle(post({ key: "secret.txt", op }));
       expect(res.status).toBe(403);
     }
+
     expect(await files.exists("secret.txt")).toBe(false);
     // A visible key still works.
     await files.upload("open.txt", "a");
@@ -489,33 +547,43 @@ describe("gateway — trash ops read only the caller's trash", () => {
   test("trashed and scoped purge list under the tenant's trash prefix", async () => {
     const prefixes: (string | undefined)[] = [];
     const base = memory();
+
     const adapter: Adapter = {
       ...base,
       list: (opts) => {
         prefixes.push(opts?.prefix);
+
         return base.list(opts);
       },
     };
+
     const files = createFiles({ adapter, plugins: [softDelete()] });
+
     for (const key of ["tenant/a.txt", "other/b.txt"]) {
       // oxlint-disable-next-line no-await-in-loop -- seed in order
       await files.upload(key, key);
       // oxlint-disable-next-line no-await-in-loop -- seed in order
       await files.delete(key);
     }
+
     const r = router(files, ["trashed", "purge"], () => ({
       keyPrefix: "tenant",
     }));
+
     prefixes.length = 0;
+
     const body = await readJson<{ trashed: { key: string }[] }>(
       await r.handle(post({ op: "trashed" }))
     );
+
     expect(body.trashed.map((t) => t.key)).toEqual(["a.txt"]);
     expect(await status(r, { op: "purge" })).toBe(200);
     expect(prefixes.length).toBeGreaterThan(0);
+
     for (const prefix of prefixes) {
       expect(prefix?.startsWith(".trash/tenant/")).toBe(true);
     }
+
     expect((await files.trashed()).map((t) => t.key)).toEqual(["other/b.txt"]);
   });
 
@@ -523,15 +591,18 @@ describe("gateway — trash ops read only the caller's trash", () => {
     // A purge-only plugin: without `trashed()` the gateway can't tell which
     // entries belong to the caller, so it refuses rather than purge them all.
     const purged: (string | undefined)[] = [];
+
     const purgeOnly: FilesPlugin<{ purge: (key?: string) => Promise<void> }> = {
       extend: () => ({
         purge: (key) => {
           purged.push(key);
+
           return Promise.resolve();
         },
       }),
       name: "purge-only",
     };
+
     const files = createFiles({ adapter: memory(), plugins: [purgeOnly] });
     const r = router(files, ["purge"], () => ({ keyPrefix: "tenant" }));
     expect(await status(r, { op: "purge" })).toBe(422);
@@ -540,10 +611,12 @@ describe("gateway — trash ops read only the caller's trash", () => {
 
   test("a trash plugin that ignores the prefix is still filtered per tenant", async () => {
     const purged: (string | undefined)[] = [];
+
     const entries = [
       { key: "tenant/a.txt", size: 1 },
       { key: "other/b.txt", size: 1 },
     ];
+
     const legacyTrash: FilesPlugin<{
       trashed: () => Promise<{ key: string; size: number }[]>;
       purge: (key?: string) => Promise<void>;
@@ -552,6 +625,7 @@ describe("gateway — trash ops read only the caller's trash", () => {
       extend: () => ({
         purge: (key) => {
           purged.push(key);
+
           return Promise.resolve();
         },
         restoreTrashed: () => Promise.reject(new Error("unused")),
@@ -559,13 +633,17 @@ describe("gateway — trash ops read only the caller's trash", () => {
       }),
       name: "legacy-trash",
     };
+
     const files = createFiles({ adapter: memory(), plugins: [legacyTrash] });
+
     const r = router(files, ["trashed", "purge"], () => ({
       keyPrefix: "tenant",
     }));
+
     const body = await readJson<{ trashed: { key: string }[] }>(
       await r.handle(post({ op: "trashed" }))
     );
+
     expect(body.trashed.map((t) => t.key)).toEqual(["a.txt"]);
     expect(await status(r, { op: "purge" })).toBe(200);
     expect(purged).toEqual(["tenant/a.txt"]);

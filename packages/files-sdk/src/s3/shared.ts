@@ -16,6 +16,7 @@ const AWS_HOST_SUFFIXES = ["amazonaws.com", "amazonaws.com.cn"];
 /** Whether `hostname` is AWS S3 (`amazonaws.com`, `amazonaws.com.cn`, or a subdomain). */
 export const isAwsHost = (hostname: string): boolean => {
   const host = hostname.toLowerCase();
+
   return AWS_HOST_SUFFIXES.some(
     (suffix) => host === suffix || host.endsWith(`.${suffix}`)
   );
@@ -36,6 +37,7 @@ export const isAwsEndpoint = (endpoint: string): boolean => {
 
 // An HTTP field name is an RFC 9110 token.
 const HTTP_TOKEN = /^[\w!#$%&'*+.^`|~-]+$/u;
+
 // Tab and printable ASCII: the only header-value bytes every S3 path sends
 // and signs the same way. Node and fetch put a Latin-1 character (U+0080 to
 // U+00FF) on the wire as its single byte, but both SigV4 signers (the AWS
@@ -65,6 +67,7 @@ export const assertHeaderSafeMetadata = (
         `${label}: metadata key ${JSON.stringify(name)} can't be sent as an HTTP header name. S3 carries user metadata in x-amz-meta-* headers, so keys must be HTTP tokens (letters, digits, and !#$%&'*+-.^_\`|~).`
       );
     }
+
     if (INVALID_HEADER_VALUE.test(value)) {
       throw new FilesError(
         "Invalid",
@@ -100,6 +103,7 @@ export const assertHeaderSafeUploadOptions = (
 ): void => {
   for (const [field, header] of HEADER_BOUND_FIELDS) {
     const value = options?.[field];
+
     if (value !== undefined && INVALID_HEADER_VALUE.test(value)) {
       throw new FilesError(
         "Invalid",
@@ -107,6 +111,7 @@ export const assertHeaderSafeUploadOptions = (
       );
     }
   }
+
   assertHeaderSafeMetadata(label, options?.metadata);
 };
 
@@ -135,12 +140,14 @@ export const sigV4ExpiresInError = (
       `${label}: presigned URLs must expire within ${SIGV4_MAX_EXPIRES_IN} seconds (7 days), the SigV4 limit; got expiresIn ${expiresIn}.`
     );
   }
+
   if (!(Number.isInteger(expiresIn) && expiresIn >= 1)) {
     return new FilesError(
       "Invalid",
       `${label}: a presigned URL's expiry must be a whole number of seconds, at least 1; got expiresIn ${expiresIn}.`
     );
   }
+
   return undefined;
 };
 
@@ -150,6 +157,7 @@ export const assertSigV4ExpiresIn = (
   expiresIn: number
 ): void => {
   const error = sigV4ExpiresInError(label, expiresIn);
+
   if (error) {
     throw error;
   }
@@ -205,6 +213,7 @@ export interface CopyPart {
 export const copyParts = (size: number): CopyPart[] => {
   const partSize = Math.max(COPY_PART_SIZE, Math.ceil(size / S3_MAX_PARTS));
   const parts: CopyPart[] = [];
+
   for (let start = 0; start < size; start += partSize) {
     parts.push({
       end: Math.min(start + partSize, size) - 1,
@@ -212,6 +221,7 @@ export const copyParts = (size: number): CopyPart[] => {
       start,
     });
   }
+
   return parts;
 };
 
@@ -234,6 +244,7 @@ export const assertNoPostPolicy = (
       `${label}: \`maxSize\` is not supported. ${provider} does not implement the S3 POST Object API (browser POST uploads), so it has no server-enforced upload size limit equivalent to S3's content-length-range policy. Enforce the limit at your application gateway before issuing the URL, or omit \`maxSize\` and accept the unbounded presigned PUT.`
     );
   }
+
   if (signOpts.minSize !== undefined && signOpts.minSize > 0) {
     throw new FilesError(
       "Unsupported",

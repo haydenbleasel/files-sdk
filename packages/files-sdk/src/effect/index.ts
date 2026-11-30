@@ -67,6 +67,7 @@ import { combineSignals } from "../internal/retry.js";
 import { bufferedReads } from "../internal/stored-file.js";
 
 export type { FileEvent, FileEventType } from "../internal/events.js";
+
 export type { EventTypeFilter } from "../events/index.js";
 
 // Errors: one tagged `FilesError` whose `reason` is the SDK's code as its own
@@ -177,6 +178,7 @@ const REASONS = {
 const fromCause = (cause: unknown): FilesError => {
   const error = SdkFilesError.wrap(cause);
   const Reason = REASONS[error.code];
+
   return new FilesError({
     reason: new Reason({
       aborted: error.aborted,
@@ -382,6 +384,7 @@ const withSignal = <O extends OperationOptions>(
   const merged = opts?.signal
     ? (combineSignals([opts.signal, signal]) ?? signal)
     : signal;
+
   // SAFETY: every SDK option bag is all-optional except `SignUploadOptions`,
   // which `signedUploadUrl` always passes in full, so `{ signal }` alone is a
   // valid `O` and spreading a passed `O` keeps every field it had.
@@ -402,11 +405,13 @@ const abortable = <A>(
   [Symbol.asyncIterator]: () => {
     const controller = new AbortController();
     const iterator = open(controller.signal)[Symbol.asyncIterator]();
+
     return {
       next: () => iterator.next(),
       return: async () => {
         controller.abort();
         await iterator.return?.();
+
         return { done: true, value: undefined };
       },
     };
@@ -422,6 +427,7 @@ const iterate = <A>(
 // body read once no other reader is waiting on it.
 const toDownloadedFile = (file: StoredFile): DownloadedFile => {
   const reads = bufferedReads(file);
+
   return {
     arrayBuffer: attempt((signal) => reads.arrayBuffer(signal)),
     blob: attempt((signal) => reads.blob(signal)),
@@ -500,6 +506,7 @@ const makeEvents = (client: FilesClient): FileEventsService => {
     ...args: [FileEventHandler<E, R>] | [string, FileEventHandler<E, R>]
   ): Effect.Effect<void, FilesError, R | Scope.Scope> {
     const [pattern, handler] = args.length === 1 ? [undefined, ...args] : args;
+
     return Effect.gen(function* subscribe() {
       const events = yield* eventsOf(client);
       // Handler fibers belong to the scope: closing it interrupts any still
@@ -577,12 +584,15 @@ export const make = <F extends FilesClient>(client: F): FilesService<F> => {
     if (isString(keyOrItems)) {
       // SAFETY: the single-object overloads take the body second.
       const body = bodyOrOpts as Body;
+
       return attempt((signal) =>
         client.upload(keyOrItems, body, withSignal(opts, signal))
       );
     }
+
     // SAFETY: the array overload takes its options second.
     const manyOpts = bodyOrOpts as UploadManyOptions | undefined;
+
     return attempt(() => client.upload(keyOrItems, manyOpts));
   }
 
@@ -606,6 +616,7 @@ export const make = <F extends FilesClient>(client: F): FilesService<F> => {
         toDownloadedFile
       );
     }
+
     return Effect.map(
       attempt(() => client.download(keyOrKeys, opts)),
       (result) => ({ ...result, results: result.results.map(toDownloadedFile) })

@@ -106,6 +106,7 @@ export const rustfs = (opts: RustfsAdapterOptions): RustfsAdapter => {
     opts.accessKeyId ??
     readEnv("RUSTFS_ACCESS_KEY_ID") ??
     readEnv("RUSTFS_ACCESS_KEY");
+
   const secretAccessKey =
     opts.secretAccessKey ??
     readEnv("RUSTFS_SECRET_ACCESS_KEY") ??
@@ -117,6 +118,7 @@ export const rustfs = (opts: RustfsAdapterOptions): RustfsAdapter => {
       "rustfs adapter: missing endpoint. Pass `endpoint` (e.g. http://localhost:9000)."
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

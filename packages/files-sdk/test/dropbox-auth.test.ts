@@ -39,12 +39,15 @@ describe("dropbox auth construction", () => {
 
   test("accessToken (function) is awaited on each call", async () => {
     let n = 0;
+
     const adapter = dropbox({
       accessToken: () => {
         n += 1;
+
         return Promise.resolve(`tok-${n}`);
       },
     });
+
     expect(await handleOf(adapter).getAccessToken()).toBe("tok-1");
     expect(await handleOf(adapter).getAccessToken()).toBe("tok-2");
     expect(n).toBe(2);
@@ -65,6 +68,7 @@ describe("dropbox auth construction", () => {
         expect(body.get("refresh_token")).toBe("rt-1");
         expect(body.get("client_id")).toBe("ak-1");
         expect(body.get("client_secret")).toBe("as-1");
+
         return Promise.resolve(
           Response.json(
             {
@@ -77,12 +81,15 @@ describe("dropbox auth construction", () => {
         );
       }
     );
+
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+
     const adapter = dropbox({
       appKey: "ak-1",
       appSecret: "as-1",
       refreshToken: "rt-1",
     });
+
     expect(await handleOf(adapter).getAccessToken()).toBe("minted-tok");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -94,6 +101,7 @@ describe("dropbox auth construction", () => {
       init?: RequestInit
     ) => {
       capturedBody = init?.body as URLSearchParams;
+
       return Promise.resolve(
         Response.json(
           { access_token: "tok", expires_in: 3600 },
@@ -116,6 +124,7 @@ describe("dropbox auth construction", () => {
         )
       )
     );
+
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const adapter = dropbox({ appKey: "ak", refreshToken: "rt" });
     expect(await handleOf(adapter).getAccessToken()).toBe("cached-tok");
@@ -127,9 +136,11 @@ describe("dropbox auth construction", () => {
   test("refreshToken shares one in-flight exchange across a cold burst, and retries after a failure", async () => {
     let call = 0;
     const gate = Promise.withResolvers<null>();
+
     const fetchMock = mock(async () => {
       call += 1;
       await gate.promise;
+
       return call === 1
         ? new Response("try later", { status: 503 })
         : Response.json(
@@ -137,17 +148,20 @@ describe("dropbox auth construction", () => {
             { status: 200 }
           );
     });
+
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const handle = handleOf(dropbox({ appKey: "ak", refreshToken: "rt" }));
 
     const failed = Array.from({ length: 5 }, async () => {
       try {
         await handle.getAccessToken();
+
         return "ok";
       } catch (error) {
         return (error as { code?: string }).code;
       }
     });
+
     gate.resolve(null);
     expect(await Promise.all(failed)).toEqual(
       Array.from({ length: 5 }, () => "Provider")
@@ -159,14 +173,17 @@ describe("dropbox auth construction", () => {
     const tokens = await Promise.all(
       Array.from({ length: 5 }, () => handle.getAccessToken())
     );
+
     expect(tokens).toEqual(Array.from({ length: 5 }, () => "burst-tok"));
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   test("refreshToken re-fetches once the cached token is near expiry", async () => {
     let call = 0;
+
     const fetchMock = mock(() => {
       call += 1;
+
       // First response expires almost immediately (1s). The cache window
       // subtracts 60s from the expiry, so the next call falls outside the
       // window and triggers a re-fetch.
@@ -180,6 +197,7 @@ describe("dropbox auth construction", () => {
         )
       );
     });
+
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const adapter = dropbox({ appKey: "ak", refreshToken: "rt" });
     expect(await handleOf(adapter).getAccessToken()).toBe("old-tok");
@@ -213,6 +231,7 @@ describe("dropbox auth construction", () => {
         code: "Provider",
       });
     }
+
     globalThis.fetch = (() =>
       Promise.resolve(
         new Response("invalid_grant", { status: 400 })
@@ -236,6 +255,7 @@ describe("dropbox auth construction", () => {
   test("env-var fallback uses DROPBOX_ACCESS_TOKEN when no opts are passed", async () => {
     const prev = process.env.DROPBOX_ACCESS_TOKEN;
     process.env.DROPBOX_ACCESS_TOKEN = "env-tok";
+
     try {
       const adapter = dropbox({});
       expect(await handleOf(adapter).getAccessToken()).toBe("env-tok");
@@ -274,12 +294,15 @@ describe("dropbox auth construction", () => {
 
   test("ensureAccessToken on a callable-token adapter awaits and applies the source", async () => {
     let calls = 0;
+
     const adapter = dropbox({
       accessToken: () => {
         calls += 1;
+
         return Promise.resolve(`callable-${calls}`);
       },
     });
+
     await handleOf(adapter).ensureAccessToken();
     await handleOf(adapter).ensureAccessToken();
     // ensureAccessToken must invoke the source each time — no caching.
@@ -288,8 +311,10 @@ describe("dropbox auth construction", () => {
 
   test("ensureAccessToken on a refresh-token adapter performs the OAuth exchange", async () => {
     let calls = 0;
+
     const fetchMock = mock(() => {
       calls += 1;
+
       return Promise.resolve(
         Response.json(
           { access_token: "refresh-tok", expires_in: 3600 },
@@ -297,6 +322,7 @@ describe("dropbox auth construction", () => {
         )
       );
     });
+
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const adapter = dropbox({ appKey: "ak", refreshToken: "rt" });
     await handleOf(adapter).ensureAccessToken();
@@ -313,6 +339,7 @@ describe("dropbox auth construction", () => {
         setAccessToken: () => {},
       },
     } as unknown as Dropbox;
+
     const adapter = dropbox({ client: fakeClient });
     expect(await handleOf(adapter).getAccessToken()).toBe("preset-from-sdk");
     // ensureAccessToken on a pre-built client is a no-op (the caller owns
@@ -333,6 +360,7 @@ describe("dropbox auth construction", () => {
       init?: RequestInit
     ) => {
       capturedBody = init?.body as URLSearchParams;
+
       return Promise.resolve(
         Response.json(
           { access_token: "env-minted", expires_in: 3600 },
@@ -340,6 +368,7 @@ describe("dropbox auth construction", () => {
         )
       );
     }) as typeof fetch;
+
     try {
       const adapter = dropbox({});
       expect(await handleOf(adapter).getAccessToken()).toBe("env-minted");

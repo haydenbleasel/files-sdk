@@ -148,11 +148,13 @@ export const signedUrlPolicy = (
     // direct upload the policy guarantees will throw.
     capabilities: (caps) => {
       let { publicUrl, signedUpload, signedUrl } = caps;
+
       if (disposition !== false) {
         // Every `url()` carries a disposition, which only a signed URL can
         // bind: never the permanent link, and nothing at all where the
         // adapter can't bind one (its `url()` throws).
         publicUrl = false;
+
         if (!signedUrl.disposition) {
           signedUrl = {
             contentType: false,
@@ -162,19 +164,23 @@ export const signedUrlPolicy = (
           };
         }
       }
+
       if (maxExpiresIn !== undefined && signedUrl.supported) {
         // A plain `url()` is pinned to the cap, so it signs too.
         publicUrl = false;
       }
+
       if (maxUploadSize !== undefined && !signedUpload.maxSize) {
         // Every `signedUploadUrl()` carries a `maxSize` this adapter can't
         // enforce, so it fails closed on every call.
         signedUpload = { contentType: false, maxSize: false, supported: false };
       }
+
       return { ...caps, publicUrl, signedUpload, signedUrl };
     },
     extend: (files) => {
       instance = files;
+
       return {};
     },
     name: "signed-url-policy",
@@ -184,22 +190,27 @@ export const signedUrlPolicy = (
         // mandatory), so the op always carries a `SignUploadOptions`; the spread
         // copies it so the clamps below never mutate the caller's object.
         const opts = { ...op.options } as SignUploadOptions;
+
         if (maxExpiresIn !== undefined) {
           opts.expiresIn = clampToCap(opts.expiresIn, maxExpiresIn);
         }
+
         if (maxUploadSize !== undefined) {
           opts.maxSize = clampToCap(opts.maxSize, maxUploadSize);
         }
+
         return next({ ...op, options: opts });
       },
       url: (op, next) => {
         const opts: UrlOptions = { ...op.options };
+
         if (
           disposition !== false &&
           !isAttachmentDisposition(opts.responseContentDisposition)
         ) {
           opts.responseContentDisposition = disposition;
         }
+
         if (
           maxExpiresIn !== undefined &&
           (opts.expiresIn !== undefined ||
@@ -207,6 +218,7 @@ export const signedUrlPolicy = (
         ) {
           opts.expiresIn = clampToCap(opts.expiresIn, maxExpiresIn);
         }
+
         return next({ ...op, options: opts });
       },
     }),

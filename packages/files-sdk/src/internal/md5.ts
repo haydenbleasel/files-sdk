@@ -103,6 +103,7 @@ const SHIFTS = Uint8Array.of(
 );
 
 const BLOCK_BYTES = 64;
+
 // The last block keeps 8 bytes for the message length, so a tail of 56 or
 // more leftover bytes (plus the 0x80 terminator) spills into a second block.
 const LENGTH_OFFSET = 56;
@@ -121,11 +122,13 @@ interface Md5State {
 /** Fold the 64-byte block at `offset` of `view` into `state`. */
 const compress = (state: Md5State, view: DataView, offset: number): void => {
   let { a, b, c, d } = state;
+
   for (let step = 0; step < 64; step += 1) {
     const round = step >>> 4;
     // Each round has its own mixing function and order of message words.
     let mixed: number;
     let word: number;
+
     if (round === 0) {
       mixed = (b & c) | (~b & d);
       word = step;
@@ -139,6 +142,7 @@ const compress = (state: Md5State, view: DataView, offset: number): void => {
       mixed = c ^ (b | ~d);
       word = (7 * step) & 15;
     }
+
     // SAFETY: `step` is 0..63 and SINES has 64 entries.
     const sine = SINES[step] as number;
     // SAFETY: `round` is 0..3, so the index is 0..15 and SHIFTS has 16 entries.
@@ -151,6 +155,7 @@ const compress = (state: Md5State, view: DataView, offset: number): void => {
     c = b;
     b = add32(b, (sum << shift) | (sum >>> (32 - shift)));
   }
+
   state.a = add32(state.a, a);
   state.b = add32(state.b, b);
   state.c = add32(state.c, c);
@@ -164,9 +169,11 @@ export const md5Hex = (bytes: Uint8Array): string => {
     c: 0x98_ba_dc_fe,
     d: 0x10_32_54_76,
   };
+
   // Whole blocks are read in place, so hashing never copies the body.
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const whole = bytes.byteLength - (bytes.byteLength % BLOCK_BYTES);
+
   for (let offset = 0; offset < whole; offset += BLOCK_BYTES) {
     compress(state, view, offset);
   }
@@ -174,9 +181,11 @@ export const md5Hex = (bytes: Uint8Array): string => {
   // Padding: the leftover bytes, a 0x80 terminator, zero fill, then the
   // message length in bits as a little-endian 64-bit integer.
   const leftover = bytes.byteLength - whole;
+
   const tail = new Uint8Array(
     leftover < LENGTH_OFFSET ? BLOCK_BYTES : BLOCK_BYTES * 2
   );
+
   tail.set(bytes.subarray(whole));
   tail[leftover] = 0x80;
   const tailView = new DataView(tail.buffer);
@@ -184,6 +193,7 @@ export const md5Hex = (bytes: Uint8Array): string => {
   // `setUint32` stores its argument modulo 2^32, which is the low word.
   tailView.setUint32(tail.byteLength - 8, bits, true);
   tailView.setUint32(tail.byteLength - 4, Math.floor(bits / 2 ** 32), true);
+
   for (let offset = 0; offset < tail.byteLength; offset += BLOCK_BYTES) {
     compress(state, tailView, offset);
   }
@@ -195,8 +205,10 @@ export const md5Hex = (bytes: Uint8Array): string => {
   digest.setUint32(8, state.c, true);
   digest.setUint32(12, state.d, true);
   let hex = "";
+
   for (let at = 0; at < digest.byteLength; at += 1) {
     hex += digest.getUint8(at).toString(16).padStart(2, "0");
   }
+
   return hex;
 };

@@ -175,6 +175,7 @@ export interface CacheStats {
 /** A bounded, least-recently-used in-memory {@link CacheStore}. */
 const createMemoryStore = (max: number): CacheStore => {
   const map = new Map<string, CacheRecord>();
+
   return {
     clear: () => map.clear(),
     delete: (key) => {
@@ -182,17 +183,20 @@ const createMemoryStore = (max: number): CacheStore => {
     },
     get: (key) => {
       const record = map.get(key);
+
       if (record !== undefined) {
         // Re-insert to mark most-recently-used: Map preserves insertion order,
         // so the first key is always the LRU victim.
         map.delete(key);
         map.set(key, record);
       }
+
       return record;
     },
     set: (key, record) => {
       map.delete(key);
       map.set(key, record);
+
       while (map.size > max) {
         // SAFETY: the loop only runs while the map is non-empty, so the oldest
         // key (insertion-order first) is always present.
@@ -238,13 +242,16 @@ const DIGITS = /^\d+$/u;
  */
 const signedLifetimeMs = (url: string): number | undefined => {
   let params: URLSearchParams;
+
   try {
     params = new URL(url).searchParams;
   } catch {
     return;
   }
+
   for (const name of SIGNED_LIFETIME_PARAMS) {
     const raw = params.get(name);
+
     if (raw !== null && DIGITS.test(raw)) {
       return Number(raw) * 1000;
     }
@@ -359,9 +366,11 @@ const scopeOf = (namespace: string, prefix: string): string =>
  */
 export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
   const { namespace } = options;
+
   if (namespace !== undefined && !isString(namespace)) {
     throw new FilesError("Invalid", "cache: `namespace` must be a string");
   }
+
   if (
     options.store !== undefined &&
     (namespace === undefined || namespace === "")
@@ -371,14 +380,19 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
       "cache: a custom `store` needs a `namespace` — every cache() sharing a store and namespace serves the others' cached bytes, and the plugin can't tell which bucket an adapter points at; name the bucket (e.g. `namespace: \"uploads-prod\"`)"
     );
   }
+
   const ttl = options.ttl ?? DEFAULT_TTL;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+
   const defaultUrlExpiresIn =
     options.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
+
   const clock = options.clock ?? Date.now;
+
   const store =
     options.store ??
     createMemoryStore(options.maxEntries ?? DEFAULT_MAX_ENTRIES);
+
   const enabled = new Set(options.operations ?? DEFAULT_OPERATIONS);
 
   const stats: CacheStats = { hits: 0, misses: 0 };
@@ -394,6 +408,7 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
   /** Compute an absolute expiry, optionally capped by a verb-specific window. */
   const expiryFrom = (now: number, capMs?: number): number => {
     const base = ttl > 0 ? now + ttl : Number.POSITIVE_INFINITY;
+
     return capMs === undefined ? base : Math.min(base, now + capMs);
   };
 
@@ -418,6 +433,7 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
   /** Note a write to `storeKey` for any read miss of it still in flight. */
   const noteWrite = (storeKey: string): void => {
     const entry = inFlight.get(storeKey);
+
     if (entry) {
       entry.writes += 1;
     }
@@ -443,19 +459,24 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
     inFlight.set(storeKey, watched);
     watched.reads += 1;
     const start = watched.writes;
+
     try {
       const { update, value } = await run();
+
       if (update && watched.writes === start) {
         await putRecord(storeKey, update);
+
         // A write that began during the store round-trip may have dropped
         // the record before this set landed.
         if (watched.writes !== start) {
           await store.delete(storeKey);
         }
       }
+
       return value;
     } finally {
       watched.reads -= 1;
+
       if (watched.reads === 0) {
         inFlight.delete(storeKey);
       }
@@ -475,6 +496,7 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
       keys.map(async (key) => {
         const storeKey = keyOf(key);
         noteWrite(storeKey);
+
         try {
           await store.delete(storeKey);
         } catch (error) {
@@ -503,13 +525,16 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
   ): Promise<T> => {
     await drop(keys, true);
     let result: T;
+
     try {
       result = await run();
     } catch (error) {
       await drop(failureKeys, true);
       throw error;
     }
+
     await drop(keys, false);
+
     return result;
   };
 
@@ -520,14 +545,19 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
     const now = clock();
     const record = await store.get(keyOf(op.key));
     const entry = record?.head;
+
     if (entry && entry.expiresAt > now) {
       stats.hits += 1;
+
       return cloneMeta(entry.meta);
     }
+
     stats.misses += 1;
+
     return watchedMiss(op.key, async () => {
       const file = await next(op);
       const meta = metaOf(file);
+
       return {
         update: (prev) => ({
           ...prev,
@@ -546,13 +576,18 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
     const now = clock();
     const record = await store.get(keyOf(op.key));
     const entry = record?.urls?.[signature];
+
     if (entry && entry.expiresAt > now) {
       stats.hits += 1;
+
       return entry.value;
     }
+
     stats.misses += 1;
+
     return watchedMiss(op.key, async () => {
       const value = await next(op);
+
       // The signature-lifetime cap must apply even when the caller omits
       // `expiresIn` — the adapter still signs with a finite default — or a
       // long/disabled `ttl` would keep serving the URL past its signature.
@@ -562,6 +597,7 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
         (op.options?.expiresIn ?? defaultUrlExpiresIn) * 1000,
         signedLifetimeMs(value) ?? Number.POSITIVE_INFINITY
       );
+
       return {
         update: (prev) => ({
           ...prev,
@@ -583,8 +619,10 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
     const now = clock();
     const record = await store.get(keyOf(op.key));
     const entry = record?.downloads?.[signature];
+
     if (entry && entry.expiresAt > now) {
       stats.hits += 1;
+
       // Hand out copies: `stream()` enqueues the buffer itself, so a consumer
       // mutating a chunk would otherwise rewrite every later hit.
       return createStoredFile(cloneMeta(entry.meta), {
@@ -592,17 +630,22 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
         kind: "buffer",
       });
     }
+
     stats.misses += 1;
+
     return watchedMiss(op.key, async () => {
       const file = await next(op);
+
       // Buffering an unknown-length or large body would break streaming, so
       // only small, known-length responses are cached — the rest passes
       // through as-is.
       if (!isNumber(file.size) || file.size > maxBytes) {
         return { value: file };
       }
+
       const bytes = new Uint8Array(await file.arrayBuffer());
       const meta = metaOf(file);
+
       return {
         // The cache keeps its own copy, so the caller's bytes stay theirs to
         // mutate.
@@ -637,9 +680,11 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
       case "head": {
         return enabled.has("head") ? cachedHead(op, next) : next(op);
       }
+
       case "url": {
         return enabled.has("url") ? cachedUrl(op, next) : next(op);
       }
+
       case "download": {
         // An exact read is a provider precondition, not a cache validator. A
         // cached body may predate the supplied ETag (or have no trustworthy
@@ -655,8 +700,10 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
             throw error;
           }
         }
+
         return enabled.has("download") ? cachedDownload(op, next) : next(op);
       }
+
       // Writes always invalidate, regardless of which reads are cached — drop
       // the affected key(s) before and after the mutation, and after a failed
       // one too (see `invalidating`).
@@ -664,6 +711,7 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
       case "delete": {
         return invalidating([op.key], [op.key], () => next(op));
       }
+
       case "copy": {
         // A conditional copy can fail on its *source* predicate too, so a
         // stale cached source ETag would replay the same conflict; drop both
@@ -671,12 +719,16 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
         const failureKeys = isConditionalOperation(op)
           ? [op.from, op.to]
           : [op.to];
+
         return invalidating([op.to], failureKeys, () => next(op));
       }
+
       case "move": {
         const keys = [op.from, op.to];
+
         return invalidating(keys, keys, () => next(op));
       }
+
       default: {
         return next(op);
       }
@@ -693,6 +745,7 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
     // The change the event reports may postdate what a read miss still in
     // flight fetched, so that read must not record it.
     noteWrite(storeKey);
+
     try {
       // Called synchronously up to its first `await`, so a sync store's
       // delete lands before the event moves on.
@@ -710,10 +763,12 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
       // Fire-and-forget: the hook is synchronous, and `dropQuietly` never
       // rejects.
       void dropQuietly(event.key);
+
       return event;
     },
     extend: (files) => {
       const { adapter, prefix } = files;
+
       // A read-only view re-runs `extend` with the same adapter and prefix,
       // which is fine; anything else would share one wrap (and store) across
       // two scopes and serve one instance's entries to the other.
@@ -723,8 +778,10 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
           "cache: this cache() is already installed on a Files instance with a different adapter or prefix, and sharing it would serve one instance's cached entries to the other; create a cache() per instance (pass the same `store` and `namespace` to share entries)"
         );
       }
+
       bound = { adapter, prefix };
       scope = scopeOf(namespace ?? "", prefix);
+
       return {
         cacheStats: () => ({ ...stats }),
         invalidateCache: async (key?: string) => {
@@ -735,9 +792,12 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
             for (const watched of inFlight.values()) {
               watched.writes += 1;
             }
+
             await store.clear();
+
             return;
           }
+
           await drop([key], false);
         },
         resetCacheStats: () => {

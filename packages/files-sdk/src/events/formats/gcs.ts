@@ -27,11 +27,14 @@ const decodeData = (
   data: JsonValue | Uint8Array | undefined
 ): JsonObject | undefined => {
   const text = pubsubText(data, "gcs");
+
   if (text === undefined) {
     return undefined;
   }
+
   try {
     const parsed: unknown = JSON.parse(text);
+
     return isJsonObject(parsed) ? parsed : undefined;
   } catch {
     throw malformed("gcs", "message data is not a JSON object resource");
@@ -86,6 +89,7 @@ const toEvent = (change: ObjectChange): RawEvent => {
   const size = toSize(resource?.size);
   const etag = bareEtag(resource?.etag);
   const contentType = resource?.contentType;
+
   return {
     id: `${change.kind}:${change.bucket ?? ""}/${change.name}#${change.generation ?? stampOf(change.identity, change.sentAt)}`,
     key: change.name,
@@ -116,12 +120,14 @@ const pubsubType = (
   if (eventType === "OBJECT_FINALIZE") {
     return "created";
   }
+
   if (
     (eventType === "OBJECT_DELETE" || eventType === "OBJECT_ARCHIVE") &&
     attributes.overwrittenByGeneration === undefined
   ) {
     return "deleted";
   }
+
   return undefined;
 };
 
@@ -130,20 +136,26 @@ const fromPubSub = (
   attributes: JsonObject
 ): RawEvent[] => {
   const { bucketId, eventType, objectGeneration, objectId } = attributes;
+
   if (!(isString(eventType) && isString(objectId))) {
     throw malformed("gcs", "attributes without eventType or objectId");
   }
+
   const type = pubsubType(eventType, attributes);
+
   if (!type) {
     return [];
   }
+
   const resource = decodeData(message.data);
+
   if (
     eventType === "OBJECT_DELETE" &&
     wasNoncurrent(resource, attributes.eventTime)
   ) {
     return [];
   }
+
   return [
     toEvent({
       bucket: isString(bucketId) ? bucketId : undefined,
@@ -170,6 +182,7 @@ const cloudEventType = (ceType: string): "created" | "deleted" | undefined => {
   if (ceType === `${CE_PREFIX}finalized`) {
     return "created";
   }
+
   return ceType === `${CE_PREFIX}deleted` ? "deleted" : undefined;
 };
 
@@ -185,25 +198,33 @@ const fromCloudEvent = (
   raw: JsonValue
 ): RawEvent[] => {
   const type = cloudEventType(attrs.type);
+
   if (!type) {
     return [];
   }
+
   const resource = isJsonObject(data) ? data : undefined;
+
   if (type === "deleted" && wasNoncurrent(resource, attrs.time)) {
     return [];
   }
+
   const fromSubject =
     isString(attrs.subject) && attrs.subject.startsWith("objects/")
       ? attrs.subject.slice("objects/".length)
       : undefined;
+
   const name = isString(resource?.name) ? resource.name : fromSubject;
+
   if (name === undefined) {
     throw malformed("gcs", "CloudEvent without an object name");
   }
+
   const bucketFromSource =
     isString(attrs.source) && attrs.source.includes("/buckets/")
       ? attrs.source.slice(attrs.source.lastIndexOf("/buckets/") + 9)
       : undefined;
+
   return [
     toEvent({
       bucket: isString(resource?.bucket) ? resource.bucket : bucketFromSource,
@@ -226,8 +247,10 @@ const fromValue = (value: JsonValue, headers?: Headers): RawEvent[] => {
   if (!isJsonObject(value)) {
     throw malformed("gcs", "expected an object");
   }
+
   // Binary-mode CloudEvent: the attributes ride in `ce-*` headers.
   const ceType = headers?.get("ce-type");
+
   if (ceType?.startsWith(CE_PREFIX)) {
     return fromCloudEvent(
       {
@@ -241,6 +264,7 @@ const fromValue = (value: JsonValue, headers?: Headers): RawEvent[] => {
       value
     );
   }
+
   if (isString(value.specversion) && isString(value.type)) {
     return fromCloudEvent(
       {
@@ -254,16 +278,20 @@ const fromValue = (value: JsonValue, headers?: Headers): RawEvent[] => {
       value
     );
   }
+
   if (isJsonObject(value.attributes)) {
     return fromPubSub(value, value.attributes);
   }
+
   // A push delivery or a pulled `receivedMessages[]` entry wraps `message`.
   if (isJsonObject(value.message)) {
     return fromValue(value.message);
   }
+
   if (isJsonArray(value.receivedMessages)) {
     return value.receivedMessages.flatMap((item) => fromValue(item));
   }
+
   throw malformed("gcs", "no Pub/Sub attributes or CloudEvent type");
 };
 

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { md5Hex } from "../src/internal/md5.js";
 
 const encoder = new TextEncoder();
+
 const nodeMd5 = (bytes: Uint8Array): string =>
   createHash("md5").update(bytes).digest("hex");
 

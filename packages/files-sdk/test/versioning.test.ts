@@ -48,6 +48,7 @@ const bodyOf = (files: Files, key: string): Promise<string> =>
 // cursor loop in versions() without seeding 1000+ snapshots.
 const pagedAdapter = (): Adapter => {
   const inner = fakeAdapter();
+
   return {
     ...inner,
     list(opts?: ListOptions): Promise<ListResult> {
@@ -216,6 +217,7 @@ describe("versioning plugin — objects without an ETag or mtime", () => {
   test("the version id tags them `x` and falls back to the snapshot time", async () => {
     // A backend that reports neither an ETag nor a last-modified time.
     const base = fakeAdapter();
+
     const adapter: Adapter = {
       ...base,
       head: async (key, opts) => {
@@ -224,9 +226,11 @@ describe("versioning plugin — objects without an ETag or mtime", () => {
           lastModified: _modified,
           ...info
         } = await base.head(key, opts);
+
         return info;
       },
     };
+
     const files = withVersioning({}, adapter);
     await files.upload("n.txt", "v1");
     await files.upload("n.txt", "v2");
@@ -242,25 +246,32 @@ describe("versioning plugin — objects without an ETag or mtime", () => {
 // moved-in bytes carries an *older* mtime than the snapshot taken before it.
 const movedOlderObject = async (limit?: number) => {
   const adapter = memory();
+
   const files = createFiles({
     adapter,
     plugins: [versioning(limit === undefined ? {} : { limit })],
   });
+
   await files.upload("a", "A");
   await files.upload("b", "B1");
+
   const entryOf = (key: string) => {
     const entry = adapter.raw.get(key);
+
     if (!entry) {
       throw new Error(`missing ${key}`);
     }
+
     return entry;
   };
+
   entryOf("a").lastModified = 2_000_000;
   entryOf("b").lastModified = 1_000_000;
   // Snapshots "A"; "a" is now "B1", still stamped 1_000_000.
   await files.move("b", "a");
   // Snapshots "B1".
   await files.upload("a", "C");
+
   return files;
 };
 
@@ -387,10 +398,12 @@ describe("versioning plugin — version store is inert", () => {
 describe("versioning plugin — limit", () => {
   test("prunes the oldest versions beyond the limit", async () => {
     const files = withVersioning({ limit: 2 });
+
     for (const value of ["1", "2", "3", "4", "5"]) {
       // eslint-disable-next-line no-await-in-loop -- sequential overwrites build ordered version history
       await files.upload("k", value);
     }
+
     const versions = await files.versions("k");
     expect(versions).toHaveLength(2);
     const bodies = await Promise.all(versions.map((v) => bodyOf(files, v.key)));
@@ -421,10 +434,12 @@ describe("versioning plugin — limit", () => {
 
   test("restoring the oldest kept version under a limit works", async () => {
     const files = withVersioning({ limit: 2 });
+
     for (const value of ["v1", "v2", "v3"]) {
       // eslint-disable-next-line no-await-in-loop -- sequential overwrites build ordered version history
       await files.upload("k", value);
     }
+
     const before = await files.versions("k");
     expect(before).toHaveLength(2);
     const oldest = before.at(-1);
@@ -440,6 +455,7 @@ describe("versioning plugin — limit", () => {
   test("a failed write doesn't evict history", async () => {
     const base = fakeAdapter();
     let failUploads = false;
+
     const flaky: Adapter = {
       ...base,
       upload: (key, body, opts) =>
@@ -447,18 +463,23 @@ describe("versioning plugin — limit", () => {
           ? Promise.reject(new FilesError("Provider", "storage hiccup"))
           : base.upload(key, body, opts),
     };
+
     const files = withVersioning({ limit: 2 }, flaky);
+
     for (const value of ["v1", "v2", "v3"]) {
       // eslint-disable-next-line no-await-in-loop -- sequential overwrites build ordered version history
       await files.upload("k", value);
     }
+
     failUploads = true;
+
     for (const attempt of ["x1", "x2"]) {
       // eslint-disable-next-line no-await-in-loop -- sequential failing writes
       await expect(files.upload("k", attempt)).rejects.toThrow(
         "storage hiccup"
       );
     }
+
     failUploads = false;
     // The real versions are still there ("v2", "v1"), alongside the copies of
     // "v3" the failed writes snapshotted; nothing was pruned for a failure.
@@ -500,6 +521,7 @@ describe("versioning plugin — paginated history", () => {
       adapter: pagedAdapter(),
       plugins: [versioning()],
     });
+
     await files.upload("k", "1");
     await files.upload("k", "2");
     // Two snapshots, returned one page at a time.
@@ -516,10 +538,12 @@ describe("versioning plugin — paginated history", () => {
       adapter: pagedAdapter(),
       plugins: [versioning({ limit: 2 })],
     });
+
     for (const value of ["1", "2", "3", "4", "5"]) {
       // eslint-disable-next-line no-await-in-loop -- sequential overwrites build ordered version history
       await files.upload("k", value);
     }
+
     const versions = await files.versions("k");
     expect(versions).toHaveLength(2);
     const bodies = await Promise.all(versions.map((v) => bodyOf(files, v.key)));
@@ -611,6 +635,7 @@ describe("versioning plugin — nested keys", () => {
     await files.upload("users/2/secret", "theirs-v1");
     await files.upload("users/2/secret", "theirs-v2");
     const [theirs] = await files.versions("users/2/secret");
+
     const id = /[/\\]$/u.test(spelling)
       ? `${spelling}${theirs?.versionId}`
       : spelling;
@@ -624,12 +649,14 @@ describe("versioning plugin — nested keys", () => {
 
   test("pruning a key leaves a nested key's snapshots alone", async () => {
     const files = withVersioning({ limit: 1 });
+
     // a/b accrues two snapshots first, so they'd be counted (and the parent's
     // own snapshot pruned) if the nested dir leaked into a's listing.
     for (const value of ["1", "2", "3"]) {
       // eslint-disable-next-line no-await-in-loop -- sequential overwrites build ordered version history
       await files.upload("a/b", value);
     }
+
     await files.upload("a", "a-v1");
     await files.upload("a", "a-v2");
 
@@ -646,12 +673,14 @@ describe("versioning plugin — nested keys", () => {
 describe("versioning plugin — error propagation", () => {
   test("surfaces a non-NotFound error from the snapshot head", async () => {
     const inner = fakeAdapter();
+
     const broken: Adapter = {
       ...inner,
       head() {
         return Promise.reject(new Error("boom"));
       },
     };
+
     const files = createFiles({ adapter: broken, plugins: [versioning()] });
     await expect(files.upload("a.txt", "x")).rejects.toThrow(/boom/u);
   });
@@ -683,14 +712,19 @@ describe("versioning plugin — conditional policy", () => {
   test("rejects conditional mutations before snapshot or provider I/O", async () => {
     const plugin = versioning();
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("versioning wrap missing");
     }
+
     let nextCalls = 0;
+
     const next = (() => {
       nextCalls += 1;
+
       return Promise.resolve();
     }) as PluginNext;
+
     const operations: ConditionalFilesOperation[] = [
       { body: "v2", key: "notes.txt", kind: "upload", mode: "create" },
       { etag: "etag-1", key: "notes.txt", kind: "delete", mode: "match" },
@@ -709,10 +743,12 @@ describe("versioning plugin — conditional policy", () => {
       const failure = await wrap(operation, next).catch(
         (error: unknown) => error
       );
+
       expect(failure).toBeInstanceOf(FilesError);
       expect((failure as FilesError).permanent).toBe(true);
       expect((failure as Error).message).toMatch(/native compare-and-set/u);
     }
+
     expect(nextCalls).toBe(0);
 
     await wrap(

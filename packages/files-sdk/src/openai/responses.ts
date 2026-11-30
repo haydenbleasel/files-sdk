@@ -154,66 +154,90 @@ const dispatch = async (
   switch (name) {
     case "copyFile": {
       const v = TOOL_SCHEMAS.copyFile.input.safeParse(args);
+
       if (!v.success) {
         return { issues: v.error.issues, ok: false };
       }
+
       return { ok: true, output: await executors.copyFile(files, v.data) };
     }
+
     case "deleteFile": {
       const v = TOOL_SCHEMAS.deleteFile.input.safeParse(args);
+
       if (!v.success) {
         return { issues: v.error.issues, ok: false };
       }
+
       return { ok: true, output: await executors.deleteFile(files, v.data) };
     }
+
     case "downloadFile": {
       const v = TOOL_SCHEMAS.downloadFile.input.safeParse(args);
+
       if (!v.success) {
         return { issues: v.error.issues, ok: false };
       }
+
       return { ok: true, output: await executors.downloadFile(files, v.data) };
     }
+
     case "getFileMetadata": {
       const v = TOOL_SCHEMAS.getFileMetadata.input.safeParse(args);
+
       if (!v.success) {
         return { issues: v.error.issues, ok: false };
       }
+
       return {
         ok: true,
         output: await executors.getFileMetadata(files, v.data),
       };
     }
+
     case "getFileUrl": {
       const v = TOOL_SCHEMAS.getFileUrl.input.safeParse(args);
+
       if (!v.success) {
         return { issues: v.error.issues, ok: false };
       }
+
       return { ok: true, output: await executors.getFileUrl(files, v.data) };
     }
+
     case "listFiles": {
       const v = TOOL_SCHEMAS.listFiles.input.safeParse(args);
+
       if (!v.success) {
         return { issues: v.error.issues, ok: false };
       }
+
       return { ok: true, output: await executors.listFiles(files, v.data) };
     }
+
     case "signUploadUrl": {
       const v = TOOL_SCHEMAS.signUploadUrl.input.safeParse(args);
+
       if (!v.success) {
         return { issues: v.error.issues, ok: false };
       }
+
       return {
         ok: true,
         output: await executors.signUploadUrl(files, v.data),
       };
     }
+
     case "uploadFile": {
       const v = TOOL_SCHEMAS.uploadFile.input.safeParse(args);
+
       if (!v.success) {
         return { issues: v.error.issues, ok: false };
       }
+
       return { ok: true, output: await executors.uploadFile(files, v.data) };
     }
+
     default: {
       const _exhaustive: never = name;
       throw new Error(`Unhandled tool: ${String(_exhaustive)}`);
@@ -270,6 +294,7 @@ export const createResponsesFileTools = ({
     if (!isWriteTool(name)) {
       return false;
     }
+
     return resolveApproval(name, requireApproval);
   };
 
@@ -277,6 +302,7 @@ export const createResponsesFileTools = ({
     const schema = TOOL_SCHEMAS[name];
     const override = overrides?.[name];
     const strict = override?.strict ?? false;
+
     return {
       description: override?.description ?? schema.description,
       name,
@@ -291,6 +317,7 @@ export const createResponsesFileTools = ({
   });
 
   const includedSet: ReadonlySet<string> = new Set(includedNames);
+
   const isIncluded = (name: string): name is FileToolName =>
     includedSet.has(name);
 
@@ -311,6 +338,7 @@ export const createResponsesFileTools = ({
     }
 
     const toolName = call.name;
+
     if (approvalFor(toolName) && !options.approved) {
       return wrap({
         approvalRequired: true,
@@ -320,23 +348,27 @@ export const createResponsesFileTools = ({
     }
 
     let parsedArgs: JsonValue;
+
     try {
       parsedArgs = JSON.parse(call.arguments);
     } catch (error) {
       // `JSON.parse` only ever throws a SyntaxError.
       const message = error instanceof Error ? error.message : String(error);
+
       return wrap({ error: `Invalid JSON in arguments: ${message}` });
     }
 
     // Strict-mode schemas make optional fields nullable rather than
     // omittable; a `null` means "absent" to the underlying Zod schema.
     const result = await dispatch(files, toolName, stripNullArgs(parsedArgs));
+
     if (!result.ok) {
       return wrap({
         error: "Argument validation failed",
         issues: result.issues,
       });
     }
+
     return wrap(result.output);
   };
 

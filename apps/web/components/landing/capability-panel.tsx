@@ -34,7 +34,9 @@ const CapabilityPanel = ({ panel }: { panel: string }) => {
   if (!isPanelKey(panel)) {
     return null;
   }
+
   const Panel = PANELS[panel];
+
   return <Panel />;
 };
 

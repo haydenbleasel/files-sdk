@@ -96,6 +96,7 @@ export type MinioAdapter = Adapter<S3Client | AwsClient>;
 
 export const minio = (opts: MinioAdapterOptions): MinioAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("MINIO_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("MINIO_SECRET_ACCESS_KEY");
 
@@ -105,6 +106,7 @@ export const minio = (opts: MinioAdapterOptions): MinioAdapter => {
       "minio adapter: missing endpoint. Pass `endpoint` (e.g. http://localhost:9000)."
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

@@ -13,11 +13,14 @@ import { Files } from "../src/index.js";
 import { FilesError } from "../src/internal/errors.js";
 
 const tmpDirs: string[] = [];
+
 const makeRoot = async (): Promise<string> => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-cli-load-"));
   tmpDirs.push(dir);
+
   return dir;
 };
+
 afterAll(async () => {
   await Promise.all(
     tmpDirs.map((d) => fsp.rm(d, { force: true, recursive: true }))
@@ -32,6 +35,7 @@ describe("cli/loader pickProvider", () => {
   test("falls back to FILES_SDK_PROVIDER env var", () => {
     const prev = process.env.FILES_SDK_PROVIDER;
     process.env.FILES_SDK_PROVIDER = "fs";
+
     try {
       expect(describeProvider({ root: "/tmp" })).toBe("fs");
     } finally {
@@ -46,13 +50,16 @@ describe("cli/loader pickProvider", () => {
   test("missing provider throws FilesError listing known names", () => {
     const prev = process.env.FILES_SDK_PROVIDER;
     delete process.env.FILES_SDK_PROVIDER;
+
     try {
       let caught: unknown;
+
       try {
         describeProvider({});
       } catch (error) {
         caught = error;
       }
+
       expect(caught).toBeInstanceOf(FilesError);
       expect((caught as FilesError).message).toContain(
         "--provider is required"
@@ -67,11 +74,13 @@ describe("cli/loader pickProvider", () => {
 
   test("unknown provider throws FilesError", () => {
     let caught: unknown;
+
     try {
       describeProvider({ provider: "not-a-real-provider" });
     } catch (error) {
       caught = error;
     }
+
     expect(caught).toBeInstanceOf(FilesError);
     expect((caught as FilesError).message).toContain("unknown provider");
   });
@@ -115,11 +124,13 @@ describe("cli/loader loadFiles", () => {
     // or via --config-json's extra blob. The typed flag wins on conflict;
     // here we just confirm the extra path is wired in.
     const root = await makeRoot();
+
     const result = await loadFiles({
       configJson: { defaultUrlExpiresIn: 42 },
       provider: "fs",
       root,
     });
+
     expect(result.provider).toBe("fs");
   });
 
@@ -131,6 +142,7 @@ describe("cli/loader loadFiles", () => {
 
   test("threads --key-prefix / --timeout / --retries into the Files instance", async () => {
     const root = await makeRoot();
+
     const { files } = await loadFiles({
       prefix: "scoped",
       provider: "fs",
@@ -138,14 +150,17 @@ describe("cli/loader loadFiles", () => {
       root,
       timeout: 5000,
     });
+
     // The instance prefix scopes writes: the key lands under scoped/ on disk,
     // and reads report the prefix-stripped key.
     const result = await files.upload("note.txt", "hi");
     expect(result.key).toBe("note.txt");
+
     const onDisk = await fsp.readFile(
       path.join(root, "scoped", "note.txt"),
       "utf-8"
     );
+
     expect(onDisk).toBe("hi");
   });
 });
@@ -156,17 +171,21 @@ const withLoad = async (
   fn: () => Promise<void>
 ): Promise<void> => {
   const entry = PROVIDERS[provider];
+
   if (!entry) {
     throw new Error(`no registry entry for ${provider}`);
   }
+
   const original = entry.load;
   entry.load = load;
+
   try {
     await fn();
   } finally {
     entry.load = original;
   }
 };
+
 const notFound = (): Promise<never> =>
   Promise.reject(
     Object.assign(new Error("Cannot find package 'dropbox'"), {
@@ -182,6 +201,7 @@ describe("cli/loader missing provider SDK", () => {
       const error = await loadFiles({ provider: "dropbox" }).catch(
         (error_: unknown) => error_
       );
+
       expect(error).toBeInstanceOf(FilesError);
       expect(error).toMatchObject({ code: "Unsupported" });
       expect((error as Error).message).toContain("npm install dropbox");
@@ -193,6 +213,7 @@ describe("cli/loader missing provider SDK", () => {
       const error = await loadFiles({ provider: "fs", root: "/tmp" }).catch(
         (error_: unknown) => error_
       );
+
       expect(error).toMatchObject({ code: "Unsupported" });
       expect((error as Error).message).not.toContain("npm install");
     });

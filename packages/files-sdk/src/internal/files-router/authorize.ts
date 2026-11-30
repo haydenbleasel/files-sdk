@@ -92,6 +92,7 @@ export const runAuthorize = async <TContext>(
         "forbidden"
       );
     }
+
     if (operations && !operations.has(ctx.operation)) {
       throw new RouterError(
         "Forbidden",
@@ -102,6 +103,7 @@ export const runAuthorize = async <TContext>(
   }
 
   let result: AuthorizeResult<TContext> | undefined;
+
   try {
     result = authorize ? await authorize(ctx) : undefined;
   } catch (error) {
@@ -109,7 +111,9 @@ export const runAuthorize = async <TContext>(
     // in"), so its message reaches the client whatever its code.
     throw markClientFacing(error);
   }
+
   const patch = result ?? {};
+
   // It becomes a response header (proxied) or a signed override (redirected),
   // so a list, a control character, or a non-string from a plain-JS hook is
   // refused on both paths alike.
@@ -122,6 +126,7 @@ export const runAuthorize = async <TContext>(
       `authorize: responseContentType must be exactly one media type, in ASCII; got ${JSON.stringify(patch.responseContentType)}`
     );
   }
+
   return {
     context: patch.context,
     disposition: patch.disposition,

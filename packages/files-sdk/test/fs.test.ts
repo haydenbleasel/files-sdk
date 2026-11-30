@@ -16,6 +16,7 @@ const tmpRoots: string[] = [];
 const makeRoot = async (): Promise<string> => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-fs-"));
   tmpRoots.push(root);
+
   return root;
 };
 
@@ -31,23 +32,29 @@ const drainStream = async (
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+
   while (true) {
     // eslint-disable-next-line no-await-in-loop -- stream reader pulls are inherently sequential
     const { value, done } = await reader.read();
+
     if (done) {
       break;
     }
+
     if (value) {
       chunks.push(value);
       total += value.byteLength;
     }
   }
+
   const out = new Uint8Array(total);
   let offset = 0;
+
   for (const c of chunks) {
     out.set(c, offset);
     offset += c.byteLength;
   }
+
   return out;
 };
 
@@ -56,6 +63,7 @@ const drainStream = async (
 const settledOutcome = async (upload: Promise<unknown>): Promise<unknown> => {
   try {
     await upload;
+
     return "stored";
   } catch (error) {
     return error;
@@ -92,10 +100,12 @@ describe("fs adapter", () => {
 
     test("declares its capabilities", async () => {
       const root = await makeRoot();
+
       for (const urlBaseUrl of [undefined, "https://static.example.com"]) {
         const caps = new Files({
           adapter: fsAdapter({ root, ...(urlBaseUrl && { urlBaseUrl }) }),
         }).capabilities;
+
         expect(caps.cacheControl).toBe(true);
         expect(caps.delimiter).toBe("any");
         expect(caps.metadata).toBe(true);
@@ -244,9 +254,11 @@ describe("fs adapter", () => {
     test("explicit contentType overrides body-derived default", async () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
+
       const result = await files.upload("a.txt", "hi", {
         contentType: "application/json",
       });
+
       expect(result.contentType).toBe("application/json");
     });
 
@@ -274,9 +286,11 @@ describe("fs adapter", () => {
         contentType: "text/plain",
         metadata: { x: "y" },
       });
+
       const sidecar = JSON.parse(
         await fsp.readFile(path.join(root, "a.txt.meta.json"), "utf-8")
       );
+
       expect(sidecar.contentType).toBe("text/plain");
       expect(sidecar.cacheControl).toBe("max-age=60");
       expect(sidecar.metadata).toEqual({ x: "y" });
@@ -287,6 +301,7 @@ describe("fs adapter", () => {
     test("ReadableStream upload writes via temp file and round-trips", async () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
+
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(new TextEncoder().encode("part1-"));
@@ -294,6 +309,7 @@ describe("fs adapter", () => {
           controller.close();
         },
       });
+
       const result = await files.upload("streamed.txt", stream);
       expect(result.size).toBe(11);
       const got = await files.download("streamed.txt");
@@ -322,9 +338,11 @@ describe("fs adapter", () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
       await files.upload("r.txt", "0123456789");
+
       const got = await files.download("r.txt", {
         range: { end: 5, start: 3 },
       });
+
       expect(await got.text()).toBe("345");
       expect(got.size).toBe(3);
     });
@@ -333,10 +351,12 @@ describe("fs adapter", () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
       await files.upload("r.txt", "0123456789");
+
       const got = await files.download("r.txt", {
         as: "stream",
         range: { start: 6 },
       });
+
       expect(got.size).toBe(4);
       const bytes = await drainStream(got.stream());
       expect(new TextDecoder().decode(bytes)).toBe("6789");
@@ -368,11 +388,13 @@ describe("fs adapter", () => {
       // file: one rename ENOENTed (surfacing as a bogus NotFound) and the
       // survivor's sidecar etag came from the other call.
       const bodies = ["aaaa", "bbbb", "cccc"];
+
       for (let round = 0; round < 5; round += 1) {
         // eslint-disable-next-line no-await-in-loop -- rounds are sequential on purpose; each one races its own uploads.
         const results = await Promise.all(
           bodies.map((body) => files.upload("race.txt", body))
         );
+
         expect(results).toHaveLength(bodies.length);
         // eslint-disable-next-line no-await-in-loop -- see above
         const got = await files.download("race.txt");
@@ -384,6 +406,7 @@ describe("fs adapter", () => {
         const hex = createHash("sha1").update(body).digest("hex").slice(0, 16);
         expect(info.etag).toBe(`"${hex}"`);
       }
+
       // No staging files left behind.
       const remaining = await fsp.readdir(root);
       expect(remaining.toSorted()).toEqual(["race.txt", "race.txt.meta.json"]);
@@ -403,8 +426,10 @@ describe("fs adapter", () => {
         ...args: Parameters<typeof fsp.writeFile>
       ) => {
         await originalWriteFile(...args);
+
         if (String(args[0]).includes(".meta.json.")) {
           stagedSidecars += 1;
+
           if (stagedSidecars === 2) {
             setTimeout(() => queued.resolve(), 0);
           }
@@ -416,14 +441,17 @@ describe("fs adapter", () => {
         ...args: Parameters<typeof fsp.rename>
       ) => {
         renames += 1;
+
         if (renames === 1) {
           await queued.promise;
           throw Object.assign(new Error("rename denied"), { code: "EACCES" });
         }
+
         await originalRename(...args);
       }) as typeof fsp.rename);
       const bodies = ["first", "second"];
       let results: PromiseSettledResult<unknown>[];
+
       try {
         results = await Promise.allSettled(
           bodies.map((body) => adapter.upload("k.txt", body))
@@ -432,6 +460,7 @@ describe("fs adapter", () => {
         writeSpy.mockRestore();
         renameSpy.mockRestore();
       }
+
       const rejected = results.filter((r) => r.status === "rejected");
       expect(rejected).toHaveLength(1);
       expect(rejected[0]).toMatchObject({
@@ -440,10 +469,12 @@ describe("fs adapter", () => {
       const winner = bodies[results.findIndex((r) => r.status === "fulfilled")];
       const got = await adapter.download("k.txt");
       expect(await got.text()).toBe(winner as string);
+
       const hex = createHash("sha1")
         .update(winner as string)
         .digest("hex")
         .slice(0, 16);
+
       expect(got.etag).toBe(`"${hex}"`);
     });
 
@@ -547,12 +578,14 @@ describe("fs adapter", () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }), retries: 0 });
       await files.upload("a.txt", "keep");
+
       for (const key of ["dir/", "dir//", "dir/.", "dir/x/..", "a.txt/"]) {
         // eslint-disable-next-line no-await-in-loop -- sequential negative assertions per folder-shaped key
         await expect(files.upload(key, "z")).rejects.toMatchObject({
           code: "Invalid",
         });
       }
+
       await expect(files.head("a.txt/")).rejects.toMatchObject({
         code: "Invalid",
       });
@@ -593,6 +626,7 @@ describe("fs adapter", () => {
       const files = new Files({ adapter: fsAdapter({ root }), retries: 0 });
       await files.upload("plain.txt", "x");
       await files.upload("src.txt", "y");
+
       // A file sits where each key needs a folder: the write can't succeed on
       // any attempt, and nothing the caller named is missing.
       for (const key of ["plain.txt/child", "plain.txt/child/leaf"]) {
@@ -613,6 +647,7 @@ describe("fs adapter", () => {
           files.upload(key, "z", { control: new UploadControl() })
         ).rejects.toMatchObject({ code: "Conflict" });
       }
+
       // A source under a file is still just missing.
       await expect(
         files.move("plain.txt/child/leaf", "dst.txt")
@@ -641,9 +676,11 @@ describe("fs adapter", () => {
     test("surfaces non-ENOENT stat errors as FilesError", async () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
+
       const lstat = spyOn(fsp, "lstat").mockRejectedValueOnce(
         Object.assign(new Error("io"), { code: "EIO" })
       );
+
       try {
         await expect(files.delete("d.txt")).rejects.toMatchObject({
           code: "Provider",
@@ -695,6 +732,7 @@ describe("fs adapter", () => {
       const victimMeta = path.join(outside, "victim.json");
       await fsp.writeFile(victim, "untouched");
       await fsp.writeFile(victimMeta, "{}");
+
       try {
         await fsp.symlink(victim, path.join(root, "link.txt"));
         await fsp.symlink(victimMeta, path.join(root, "meta.txt.meta.json"));
@@ -707,8 +745,10 @@ describe("fs adapter", () => {
         ) {
           return;
         }
+
         throw error;
       }
+
       const files = new Files({ adapter: fsAdapter({ root }) });
       await files.upload("src.txt", "copied", { metadata: { v: "1" } });
 
@@ -849,10 +889,12 @@ describe("fs adapter", () => {
       await expect(files.move("src.txt", "dst.txt")).rejects.toMatchObject({
         code: "Conflict",
       });
+
       // The metadata is still on disk at the source sidecar, not discarded.
       const sidecar = JSON.parse(
         await fsp.readFile(path.join(root, "src.txt.meta.json"), "utf-8")
       );
+
       expect(sidecar.metadata).toEqual({ v: "1" });
     });
   });
@@ -920,6 +962,7 @@ describe("fs adapter", () => {
         // No FIFOs on Windows.
         return;
       }
+
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
       await files.upload("a.txt", "x");
@@ -948,6 +991,7 @@ describe("fs adapter", () => {
         os.tmpdir(),
         `files-sdk-fs-missing-${Date.now()}-${process.pid}`
       );
+
       tmpRoots.push(root);
       const files = new Files({ adapter: fsAdapter({ root }) });
       const result = await files.list();
@@ -969,12 +1013,15 @@ describe("fs adapter", () => {
       statSpy.mockImplementation(((p: Parameters<typeof fsp.stat>[0]) => {
         if (!consumed) {
           consumed = true;
+
           return Promise.reject(
             Object.assign(new Error("vanished"), { code: "ENOENT" })
           );
         }
+
         return originalStat(p);
       }) as typeof fsp.stat);
+
       try {
         const result = await files.list();
         expect(result.items.map((i) => i.key)).toEqual(["b.txt", "c.txt"]);
@@ -1003,6 +1050,7 @@ describe("fs adapter", () => {
               Object.assign(new Error("vanished"), { code: "ENOENT" })
             )
           : originalReaddir(p, o)) as typeof fsp.readdir);
+
       try {
         const result = await files.list();
         expect(result.items.map((i) => i.key)).toEqual(["a/1.txt", "z/3.txt"]);
@@ -1019,6 +1067,7 @@ describe("fs adapter", () => {
         // chmod is a no-op for root on POSIX and isn't meaningful on Windows.
         return;
       }
+
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
       await files.upload("ok.txt", "hi");
@@ -1026,6 +1075,7 @@ describe("fs adapter", () => {
       await fsp.mkdir(blocked);
       await fsp.writeFile(path.join(blocked, "inner.txt"), "x");
       await fsp.chmod(blocked, 0o000);
+
       try {
         await expect(files.list()).rejects.toBeInstanceOf(FilesError);
       } finally {
@@ -1067,10 +1117,12 @@ describe("fs adapter", () => {
       await new Files({ adapter: fsAdapter({ root }) }).upload("a.txt", "hi");
       const fsRoot = path.parse(root).root;
       const files = new Files({ adapter: fsAdapter({ root: fsRoot }) });
+
       const key = path
         .relative(fsRoot, path.join(root, "a.txt"))
         .split(path.sep)
         .join("/");
+
       const info = await files.head(key);
       expect(info.size).toBe(2);
       const got = await files.download(key);
@@ -1090,6 +1142,7 @@ describe("fs adapter", () => {
       const outside = await makeRoot();
       const secretPath = path.join(outside, "secret.txt");
       await fsp.writeFile(secretPath, "secret");
+
       try {
         await fsp.symlink(secretPath, path.join(root, "link.txt"));
       } catch (error) {
@@ -1101,8 +1154,10 @@ describe("fs adapter", () => {
         ) {
           return;
         }
+
         throw error;
       }
+
       const files = new Files({ adapter: fsAdapter({ root }) });
 
       await expect(files.download("link.txt")).rejects.toMatchObject({
@@ -1119,6 +1174,7 @@ describe("fs adapter", () => {
     test("rejects writes through a symlinked directory that resolves outside root", async () => {
       const root = await makeRoot();
       const outside = await makeRoot();
+
       try {
         await fsp.symlink(outside, path.join(root, "link"));
       } catch (error) {
@@ -1130,8 +1186,10 @@ describe("fs adapter", () => {
         ) {
           return;
         }
+
         throw error;
       }
+
       await fsp.writeFile(path.join(outside, "victim.txt"), "v");
       const files = new Files({ adapter: fsAdapter({ root }) });
       await files.upload("safe.txt", "ok");
@@ -1172,6 +1230,7 @@ describe("fs adapter", () => {
       const root = await makeRoot();
       await fsp.mkdir(path.join(root, "tenant-b"), { recursive: true });
       await fsp.writeFile(path.join(root, "tenant-b", "secret.txt"), "secret");
+
       const files = new Files({
         adapter: fsAdapter({ root }),
         prefix: "tenant-a",
@@ -1197,6 +1256,7 @@ describe("fs adapter", () => {
       const outside = await makeRoot();
       await fsp.writeFile(path.join(outside, "secret.txt"), "secret");
       let symlinked = true;
+
       try {
         await fsp.symlink(
           path.join(outside, "secret.txt"),
@@ -1214,21 +1274,26 @@ describe("fs adapter", () => {
           throw error;
         }
       }
+
       const adapter = fsAdapter({ root });
       let calls = 0;
       const { download } = adapter;
       adapter.download = (key, opts) => {
         calls += 1;
+
         return download(key, opts);
       };
+
       const files = new Files({ adapter });
       const retries = { backoff: () => 0, max: 3 };
+
       const keys = [
         "../outside.txt",
         "a/../..",
         "x.meta.json",
         ...(symlinked ? ["link.txt"] : []),
       ];
+
       for (const key of keys) {
         calls = 0;
         // eslint-disable-next-line no-await-in-loop -- each key's single attempt is asserted in turn
@@ -1238,6 +1303,7 @@ describe("fs adapter", () => {
         });
         expect(calls).toBe(1);
       }
+
       // A key resolving to the root itself is permanent too.
       await expect(adapter.head("sub/..")).rejects.toMatchObject({
         code: "Invalid",
@@ -1317,6 +1383,7 @@ describe("fs adapter", () => {
     test("rejects sidecar-suffix variants that alias on the host filesystem", async () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
+
       // A literal `endsWith(".meta.json")` check leaves the namespace open
       // on the platforms this dev adapter mostly runs on: case-insensitive
       // volumes (APFS/NTFS) alias `x.txt.META.JSON` onto `x.txt.meta.json`,
@@ -1331,6 +1398,7 @@ describe("fs adapter", () => {
         "x.txt.meta.json ",
         "x.txt.meta.json/",
       ];
+
       for (const variant of variants) {
         // eslint-disable-next-line no-await-in-loop -- sequential negative assertions per sidecar-collision variant
         await expect(files.upload(variant, "x")).rejects.toMatchObject({
@@ -1360,6 +1428,7 @@ describe("fs adapter", () => {
       const root = await makeRoot();
       const files = createFiles({ adapter: fsAdapter({ root }) });
       await files.upload("docs/a.pdf", "hello");
+
       for (const extra of [
         { authorize: () => ({ disposition: "inline" as const }) },
         { authorize: () => {}, forceDownloadDisposition: false },
@@ -1370,10 +1439,12 @@ describe("fs adapter", () => {
           secret: "s",
           ...extra,
         });
+
         // oxlint-disable-next-line no-await-in-loop -- two configs checked in turn
         const res = await router.handle(
           new Request("https://app.test/api/files?op=download&key=docs/a.pdf")
         );
+
         expect(res.status).toBe(200);
         expect(res.headers.get("location")).toBeNull();
         // oxlint-disable-next-line no-await-in-loop -- body of the response above
@@ -1383,19 +1454,24 @@ describe("fs adapter", () => {
 
     test("a gateway redirects to the urlBaseUrl link when one is configured", async () => {
       const root = await makeRoot();
+
       const files = createFiles({
         adapter: fsAdapter({ root, urlBaseUrl: "https://static.example.com" }),
       });
+
       await files.upload("docs/a.pdf", "hello");
+
       const router = createFilesRouter({
         authorize: () => ({ disposition: "inline" as const }),
         files,
         operations: ["download"],
         secret: "s",
       });
+
       const res = await router.handle(
         new Request("https://app.test/api/files?op=download&key=docs/a.pdf")
       );
+
       expect(res.status).toBe(302);
       expect(res.headers.get("location")).toBe(
         "https://static.example.com/docs/a.pdf"
@@ -1414,9 +1490,11 @@ describe("fs adapter", () => {
 
     test("uses urlBaseUrl when configured", async () => {
       const root = await makeRoot();
+
       const files = new Files({
         adapter: fsAdapter({ root, urlBaseUrl: "http://localhost:3000/files" }),
       });
+
       await files.upload("a/b.txt", "x");
       const u = await files.url("a/b.txt");
       expect(u).toBe("http://localhost:3000/files/a/b.txt");
@@ -1424,21 +1502,25 @@ describe("fs adapter", () => {
 
     test("trims trailing slash on urlBaseUrl", async () => {
       const root = await makeRoot();
+
       const files = new Files({
         adapter: fsAdapter({
           root,
           urlBaseUrl: "http://localhost:3000/files/",
         }),
       });
+
       const u = await files.url("a.txt");
       expect(u).toBe("http://localhost:3000/files/a.txt");
     });
 
     test("throws on responseContentDisposition with urlBaseUrl", async () => {
       const root = await makeRoot();
+
       const files = new Files({
         adapter: fsAdapter({ root, urlBaseUrl: "http://localhost:3000/files" }),
       });
+
       await expect(
         files.url("a.txt", { responseContentDisposition: "attachment" })
       ).rejects.toMatchObject({ code: "Unsupported" });
@@ -1461,9 +1543,11 @@ describe("fs adapter", () => {
     for (const urlBaseUrl of [undefined, "http://localhost:3000/files"]) {
       test(`refuses expiresIn: the URL is always permanent (urlBaseUrl: ${urlBaseUrl})`, async () => {
         const root = await makeRoot();
+
         const files = new Files({
           adapter: fsAdapter({ root, ...(urlBaseUrl && { urlBaseUrl }) }),
         });
+
         await files.upload("a.txt", "x");
         await expect(
           files.url("a.txt", { expiresIn: 60 })
@@ -1486,12 +1570,14 @@ describe("fs adapter", () => {
 
     test("throws even with urlBaseUrl because upload controls are not signed", async () => {
       const root = await makeRoot();
+
       const files = new Files({
         adapter: fsAdapter({
           root,
           urlBaseUrl: "http://localhost:3000/upload",
         }),
       });
+
       await expect(
         files.signedUploadUrl("a.txt", {
           contentType: "text/plain",
@@ -1503,12 +1589,14 @@ describe("fs adapter", () => {
 
     test("validates key path even without urlBaseUrl", async () => {
       const root = await makeRoot();
+
       const files = new Files({
         adapter: fsAdapter({
           root,
           urlBaseUrl: "http://localhost:3000/upload",
         }),
       });
+
       await expect(
         files.signedUploadUrl("../escape", { expiresIn: 60 })
       ).rejects.toMatchObject({ code: "Invalid" });
@@ -1645,6 +1733,7 @@ describe("fs adapter", () => {
       const controller = new AbortController();
       let release: (() => void) | undefined;
       let cancelled = false;
+
       // One chunk now, the rest only once the test releases it — after the
       // abort, the way a slow source keeps producing past a timeout.
       const body = new ReadableStream<Uint8Array>({
@@ -1660,9 +1749,11 @@ describe("fs adapter", () => {
           streamController.close();
         },
       });
+
       const upload = adapter.upload("late.txt", body, {
         signal: controller.signal,
       });
+
       // Settled into a value up front: the upload can't finish until the test
       // releases the body below.
       const outcome = settledOutcome(upload);
@@ -1687,6 +1778,7 @@ describe("fs adapter", () => {
       spyOn(body, "arrayBuffer").mockImplementation(async () => {
         const bytes = await readBody();
         controller.abort();
+
         return bytes;
       });
       await expect(
@@ -1715,12 +1807,14 @@ describe("fs adapter", () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
       await fsp.mkdir(path.join(root, "blocker"));
+
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
           c.enqueue(new TextEncoder().encode("payload"));
           c.close();
         },
       });
+
       await expect(files.upload("blocker", stream)).rejects.toBeInstanceOf(
         FilesError
       );
@@ -1738,6 +1832,7 @@ describe("fs adapter", () => {
         Promise.reject(
           Object.assign(new Error("rm busy"), { code: "EBUSY" })
         )) as typeof fsp.rm);
+
       try {
         // The rename onto the directory is the real failure (Conflict); the
         // staging-file removals that follow also fail, and are swallowed.
@@ -1760,6 +1855,7 @@ const plantSymlink = async (
 ): Promise<boolean> => {
   try {
     await fsp.symlink(target, linkPath);
+
     return true;
   } catch (error) {
     if (
@@ -1769,21 +1865,25 @@ const plantSymlink = async (
     ) {
       return false;
     }
+
     throw error;
   }
 };
 
 const adoptedDriver = (root: string, key: string) => {
   const driver = fsAdapter({ root }).resumableUpload?.(key, {});
+
   if (driver?.mode !== "offset") {
     throw new Error("expected an offset driver");
   }
+
   driver.adopt({
     contentType: "application/octet-stream",
     key,
     provider: "fs",
     tempPath: path.join(root, `${key}.fls-part`),
   });
+
   return driver;
 };
 
@@ -1792,11 +1892,13 @@ describe("fs resumable uploads", () => {
     const root = await makeRoot();
     const files = new Files({ adapter: fsAdapter({ root }) });
     const control = new UploadControl();
+
     const result = await files.upload("big.bin", "abcdefghijkl", {
       contentType: "text/plain",
       control,
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     expect(control.status).toBe("completed");
     const got = await files.download("big.bin");
@@ -1814,6 +1916,7 @@ describe("fs resumable uploads", () => {
     const writer = new Files({ adapter: fsAdapter({ root }) });
     const control = new UploadControl();
     let paused = false;
+
     const pending = writer
       .upload("r.bin", "abcdefghijkl", {
         control,
@@ -1828,6 +1931,7 @@ describe("fs resumable uploads", () => {
       .catch(() => {
         // Abandoned — a "new process" resumes below.
       });
+
     await delay(0);
     await delay(0);
     const token = structuredClone(control.toJSON()) as ResumableUploadSession;
@@ -1835,10 +1939,12 @@ describe("fs resumable uploads", () => {
 
     // A fresh adapter on the same root resumes from the partial file on disk.
     const resumer = new Files({ adapter: fsAdapter({ root }) });
+
     const result = await resumer.upload("r.bin", "abcdefghijkl", {
       control: UploadControl.from(token),
       multipart: { concurrency: 1, partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     const got = await resumer.download("r.bin");
     expect(await got.text()).toBe("abcdefghijkl");
@@ -1851,6 +1957,7 @@ describe("fs resumable uploads", () => {
     const files = new Files({ adapter: fsAdapter({ root }) });
     const control = new UploadControl();
     let paused = false;
+
     const pending = files
       .upload("hidden.bin", "abcdefghijkl", {
         control,
@@ -1865,6 +1972,7 @@ describe("fs resumable uploads", () => {
       .catch(() => {
         // Abandoned below.
       });
+
     await delay(0);
     await delay(0);
     const { items } = await files.list();
@@ -1878,6 +1986,7 @@ describe("fs resumable uploads", () => {
     const files = new Files({ adapter: fsAdapter({ root }) });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("a.bin", "abcdefghijkl", {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -1887,6 +1996,7 @@ describe("fs resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     await expect(fsp.stat(path.join(root, "a.bin.fls-part"))).rejects.toThrow();
@@ -1903,9 +2013,11 @@ describe("fs resumable uploads", () => {
     });
     const info = await files.head("m.bin");
     expect(info.metadata).toEqual({ v: "1" });
+
     const sidecar = JSON.parse(
       await fsp.readFile(path.join(root, "m.bin.meta.json"), "utf-8")
     );
+
     expect(sidecar.cacheControl).toBe("max-age=60");
     expect(sidecar.metadata).toEqual({ v: "1" });
   });
@@ -1924,9 +2036,11 @@ describe("fs resumable uploads", () => {
   test("uses the default part size when multipart is unset", async () => {
     const root = await makeRoot();
     const files = new Files({ adapter: fsAdapter({ root }) });
+
     const result = await files.upload("d.bin", "hello", {
       control: new UploadControl(),
     });
+
     expect(result.size).toBe(5);
     const got = await files.download("d.bin");
     expect(await got.text()).toBe("hello");
@@ -1935,6 +2049,7 @@ describe("fs resumable uploads", () => {
   test("resuming a token whose partial was cleaned up restarts from zero", async () => {
     const root = await makeRoot();
     const files = new Files({ adapter: fsAdapter({ root }) });
+
     // The partial file never existed, so probe reports offset 0 and the upload
     // re-sends every chunk, creating the partial on first write.
     const token: ResumableUploadSession = {
@@ -1943,10 +2058,12 @@ describe("fs resumable uploads", () => {
       provider: "fs",
       tempPath: path.join(root, "z.bin.fls-part"),
     };
+
     const result = await files.upload("z.bin", "abcdefghijkl", {
       control: UploadControl.from(token),
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     const got = await files.download("z.bin");
     expect(await got.text()).toBe("abcdefghijkl");
@@ -1955,12 +2072,14 @@ describe("fs resumable uploads", () => {
   test("resuming a token for a different key throws", async () => {
     const root = await makeRoot();
     const files = new Files({ adapter: fsAdapter({ root }) });
+
     const token: ResumableUploadSession = {
       contentType: "text/plain",
       key: "other.bin",
       provider: "fs",
       tempPath: path.join(root, "other.bin.fls-part"),
     };
+
     await expect(
       files.upload("mine.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toThrow(/does not match/u);
@@ -1973,12 +2092,14 @@ describe("fs resumable uploads", () => {
     // anywhere but `<root>/<key>.fls-part` must be rejected, or uploadAt/
     // complete/discard would write, rename, and delete at that path.
     const outside = path.join(root, "..", "escape.fls-part");
+
     const token: ResumableUploadSession = {
       contentType: "text/plain",
       key: "mine.bin",
       provider: "fs",
       tempPath: outside,
     };
+
     await expect(
       files.upload("mine.bin", "data", {
         control: UploadControl.from(token),
@@ -1991,12 +2112,14 @@ describe("fs resumable uploads", () => {
   test("resuming a non-fs token throws", async () => {
     const root = await makeRoot();
     const files = new Files({ adapter: fsAdapter({ root }) });
+
     const token = {
       bucket: "b",
       key: "a.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("a.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -2010,13 +2133,17 @@ describe("fs resumable uploads", () => {
     const outside = await makeRoot();
     const victim = path.join(outside, "victim.txt");
     await fsp.writeFile(victim, "SECRET-CONTENT");
+
     if (!(await plantSymlink(victim, path.join(root, "victim.fls-part")))) {
       return;
     }
+
     const files = new Files({ adapter: fsAdapter({ root }) });
+
     const result = await files.upload("victim", "hello", {
       control: new UploadControl(),
     });
+
     expect(result.size).toBe(5);
     // The outside file is neither truncated nor overwritten, and what landed
     // at the key is a regular file holding the upload.
@@ -2032,9 +2159,11 @@ describe("fs resumable uploads", () => {
     const outside = await makeRoot();
     const victim = path.join(outside, "victim.txt");
     await fsp.writeFile(victim, "SECRET-CONTENT");
+
     if (!(await plantSymlink(victim, path.join(root, "r.bin.fls-part")))) {
       return;
     }
+
     // An adopted session skips begin(), so uploadAt is the first write.
     const failure = adoptedDriver(root, "r.bin").uploadAt({
       data: new TextEncoder().encode("XX"),
@@ -2042,6 +2171,7 @@ describe("fs resumable uploads", () => {
       offset: 0,
       total: 4,
     });
+
     await expect(failure).rejects.toMatchObject({ code: "Conflict" });
     expect(await fsp.readFile(victim, "utf-8")).toBe("SECRET-CONTENT");
   });
@@ -2051,9 +2181,11 @@ describe("fs resumable uploads", () => {
     const outside = await makeRoot();
     const victim = path.join(outside, "victim.txt");
     await fsp.writeFile(victim, "SECRET-CONTENT");
+
     if (!(await plantSymlink(victim, path.join(root, "c.bin.fls-part")))) {
       return;
     }
+
     await expect(
       adoptedDriver(root, "c.bin").complete([])
     ).rejects.toMatchObject({ code: "Conflict" });
@@ -2066,9 +2198,11 @@ describe("fs resumable uploads", () => {
     const outside = await makeRoot();
     const victim = path.join(outside, "x.bin.fls-part");
     await fsp.writeFile(victim, "someone else's partial");
+
     if (!(await plantSymlink(outside, path.join(root, "link")))) {
       return;
     }
+
     const files = new Files({ adapter: fsAdapter({ root }) });
     // A persisted token is outside the trust boundary; its key resolves
     // through the link, like the writes that are already refused.
@@ -2087,6 +2221,7 @@ describe("fs resumable uploads", () => {
     const loop = Object.assign(new Error("ELOOP: too many symbolic links"), {
       code: "ELOOP",
     });
+
     expect(mapFsError(loop)).toMatchObject({ code: "Conflict" });
   });
 
@@ -2106,21 +2241,25 @@ describe("fs resumable uploads", () => {
     const adapter = fsAdapter({ root });
     const key = "sub/x.bin";
     const driver = adapter.resumableUpload?.(key, {});
+
     if (driver?.mode !== "offset") {
       throw new Error("expected an offset driver");
     }
+
     driver.adopt({
       contentType: "application/octet-stream",
       key,
       provider: "fs",
       tempPath: path.join(root, "sub", "x.bin.fls-part"),
     });
+
     const failure = driver.uploadAt({
       data: new Uint8Array([1, 2, 3]),
       isLast: true,
       offset: 0,
       total: 3,
     });
+
     await expect(failure).rejects.toBeInstanceOf(FilesError);
     await expect(failure).rejects.toMatchObject({ code: "NotFound" });
   });

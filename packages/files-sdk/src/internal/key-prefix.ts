@@ -11,6 +11,7 @@
  */
 export const resolvedKeySegments = (key: string): string[] => {
   const segments: string[] = [];
+
   for (const segment of key.toLowerCase().split(/[/\\]/u)) {
     if (segment === "..") {
       segments.pop();
@@ -18,6 +19,7 @@ export const resolvedKeySegments = (key: string): string[] => {
       segments.push(segment);
     }
   }
+
   return segments;
 };
 
@@ -29,9 +31,12 @@ export const resolvedKeySegments = (key: string): string[] => {
  */
 export const resolvesUnder = (key: string, dir: string): boolean => {
   const dirSegments = resolvedKeySegments(dir);
+
   if (dirSegments.length === 0) {
     return false;
   }
+
   const segments = resolvedKeySegments(key);
+
   return dirSegments.every((segment, index) => segments[index] === segment);
 };

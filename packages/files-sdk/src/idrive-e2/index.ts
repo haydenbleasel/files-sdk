@@ -56,6 +56,7 @@ export type IdriveE2Adapter = Adapter<S3Client>;
 
 export const idriveE2 = (opts: IdriveE2AdapterOptions): IdriveE2Adapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("IDRIVE_E2_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("IDRIVE_E2_SECRET_ACCESS_KEY");
 
@@ -65,6 +66,7 @@ export const idriveE2 = (opts: IdriveE2AdapterOptions): IdriveE2Adapter => {
       "idrive-e2 adapter: missing endpoint. Pass `endpoint` (copy it from the iDrive e2 dashboard under Access Keys → Endpoint)."
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

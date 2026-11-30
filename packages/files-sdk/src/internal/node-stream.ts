@@ -13,6 +13,7 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 /** View a Node `Readable` as the web `ReadableStream` the SDK's `Body` speaks. */
 export const toWebStream = (readable: Readable): ReadableStream<Uint8Array> => {
   const stream: AsyncIterable<Uint8Array> = Readable.toWeb(readable);
+
   // SAFETY: `Readable.toWeb` returns the platform `ReadableStream` (see
   // above); only its declared type differs.
   return stream as ReadableStream<Uint8Array>;
@@ -21,6 +22,7 @@ export const toWebStream = (readable: Readable): ReadableStream<Uint8Array> => {
 /** Wrap a web `ReadableStream` as a Node `Readable` so it can be piped. */
 export const toNodeReadable = (web: ReadableStream<Uint8Array>): Readable => {
   const stream: AsyncIterable<Uint8Array> = web;
+
   // SAFETY: `stream` is the platform `ReadableStream` `Readable.fromWeb`
   // consumes (see above); only its declared type differs.
   return Readable.fromWeb(stream as NodeReadableStream<Uint8Array>);

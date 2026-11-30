@@ -70,6 +70,7 @@ export const oracleCloud = (
   opts: OracleCloudAdapterOptions
 ): OracleCloudAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("OCI_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("OCI_SECRET_ACCESS_KEY");
 
@@ -79,12 +80,14 @@ export const oracleCloud = (
       "oracle-cloud adapter: missing namespace. Pass `namespace` (find it under Profile → Tenancy → Object Storage Namespace, or via `oci os ns get`)."
     );
   }
+
   if (!opts.region) {
     throw new FilesError(
       "Invalid",
       'oracle-cloud adapter: missing region. Pass `region` (e.g. "us-ashburn-1").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

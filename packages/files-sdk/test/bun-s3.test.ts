@@ -27,21 +27,27 @@ const toBytes = async (body: BunS3WritableBody): Promise<Uint8Array> => {
   if (typeof body === "string") {
     return encoder.encode(body);
   }
+
   if (body instanceof Uint8Array) {
     return body;
   }
+
   if (body instanceof ArrayBuffer) {
     return new Uint8Array(body);
   }
+
   if (ArrayBuffer.isView(body)) {
     return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
   }
+
   if (body instanceof Response) {
     return new Uint8Array(await body.arrayBuffer());
   }
+
   if (body instanceof Request) {
     return new Uint8Array(await body.arrayBuffer());
   }
+
   return new Uint8Array(await body.arrayBuffer());
 };
 
@@ -52,11 +58,13 @@ class FakeBunS3Client implements BunS3ClientLike {
 
   file(path: string): BunS3FileLike {
     const stat = (): Promise<BunS3Stats> => this.stat(path);
+
     // `build` recurses through slice() so a sliced handle reads only its
     // sub-range — Blob-style exclusive end, matching Bun's S3File.slice.
     const build = (read: () => Promise<Uint8Array>): BunS3FileLike => ({
       async arrayBuffer(): Promise<ArrayBuffer> {
         const data = await read();
+
         return data.buffer.slice(
           data.byteOffset,
           data.byteOffset + data.byteLength
@@ -66,6 +74,7 @@ class FakeBunS3Client implements BunS3ClientLike {
       slice: (begin?: number, end?: number) =>
         build(async () => {
           const data = await read();
+
           return data.subarray(begin, end);
         }),
       stat,
@@ -77,17 +86,20 @@ class FakeBunS3Client implements BunS3ClientLike {
           },
         }),
     });
+
     return build(() => Promise.resolve(this.mustGet(path).bytes));
   }
 
   mustGet(key: string): Entry {
     const entry = this.entries.get(key);
+
     if (!entry) {
       throw Object.assign(new Error("missing"), {
         code: "NoSuchKey",
         status: 404,
       });
     }
+
     return entry;
   }
 
@@ -104,11 +116,13 @@ class FakeBunS3Client implements BunS3ClientLike {
       type: options?.type ?? "application/octet-stream",
     });
     this.writes.push({ key: path, options });
+
     return bytes.byteLength;
   }
 
   delete(path: string): Promise<void> {
     this.entries.delete(path);
+
     return Promise.resolve();
   }
 
@@ -118,6 +132,7 @@ class FakeBunS3Client implements BunS3ClientLike {
 
   stat(path: string): Promise<BunS3Stats> {
     const entry = this.mustGet(path);
+
     return Promise.resolve({
       etag: entry.etag,
       lastModified: entry.lastModified,
@@ -128,34 +143,45 @@ class FakeBunS3Client implements BunS3ClientLike {
 
   list(input?: BunS3ListObjectsOptions | null) {
     const prefix = input?.prefix ?? "";
+
     const matching = [...this.entries.keys()]
       .filter((key) => key.startsWith(prefix))
       .toSorted();
+
     // Mirror S3: with a delimiter, keys past the next delimiter roll up into
     // commonPrefixes instead of appearing in contents.
     const commonPrefixes = new Set<string>();
+
     const keys = matching.filter((key) => {
       const cut = input?.delimiter
         ? key.indexOf(input.delimiter, prefix.length)
         : -1;
+
       if (cut === -1) {
         return true;
       }
+
       commonPrefixes.add(key.slice(0, cut + (input?.delimiter?.length ?? 0)));
+
       return false;
     });
+
     const startIndex = input?.continuationToken
       ? Math.max(0, keys.indexOf(input.continuationToken) + 1)
       : 0;
+
     const endIndex =
       input?.maxKeys === undefined ? keys.length : startIndex + input.maxKeys;
+
     const page = keys.slice(startIndex, endIndex);
+
     return Promise.resolve({
       ...(commonPrefixes.size > 0 && {
         commonPrefixes: [...commonPrefixes].map((p) => ({ prefix: p })),
       }),
       contents: page.map((key) => {
         const entry = this.mustGet(key);
+
         return {
           eTag: entry.etag,
           key,
@@ -173,12 +199,15 @@ class FakeBunS3Client implements BunS3ClientLike {
       expires: String(options?.expiresIn ?? ""),
       method: options?.method ?? "GET",
     });
+
     if (options?.type) {
       params.set("type", options.type);
     }
+
     if (options?.contentDisposition) {
       params.set("content-disposition", options.contentDisposition);
     }
+
     return `${this.signingOrigin}/${encodeURIComponent(path)}?${params}`;
   };
 }
@@ -191,6 +220,7 @@ describe("bun-s3 adapter", () => {
     const result = await files.upload("a.txt", "hello", {
       contentType: "text/plain",
     });
+
     expect(result).toMatchObject({
       contentType: "text/plain",
       etag: "etag-a.txt",
@@ -208,6 +238,7 @@ describe("bun-s3 adapter", () => {
   test("upload accepts ReadableStream bodies by wrapping them for Bun.s3", async () => {
     const client = new FakeBunS3Client();
     const adapter = bunS3({ client });
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(encoder.encode("streamed"));
@@ -273,8 +304,10 @@ describe("bun-s3 adapter", () => {
     const list = client.list.bind(client);
     client.list = (input) => {
       listCalls.push(input);
+
       return list(input);
     };
+
     const files = new Files({ adapter: bunS3({ client }) });
     expect(files.capabilities.delimiter).toBe("any");
     await files.upload("top.txt", "t");
@@ -299,6 +332,7 @@ describe("bun-s3 adapter", () => {
 
   test("url returns publicBaseUrl unless responseContentDisposition forces signing", async () => {
     const client = new FakeBunS3Client();
+
     const adapter = bunS3({
       client,
       publicBaseUrl: "https://cdn.example.com/",
@@ -307,9 +341,11 @@ describe("bun-s3 adapter", () => {
     expect(await adapter.url("a b.txt")).toBe(
       "https://cdn.example.com/a%20b.txt"
     );
+
     const signed = await adapter.url("a b.txt", {
       responseContentDisposition: "attachment",
     });
+
     expect(signed).toContain("https://signed.example.com/");
     expect(signed).toContain("content-disposition=attachment");
   });
@@ -319,9 +355,11 @@ describe("bun-s3 adapter", () => {
       client: new FakeBunS3Client(),
       publicBaseUrl: "https://cdn.example.com/",
     });
+
     const signed = new URL(
       await adapter.url("a.pdf", { responseContentType: "application/pdf" })
     );
+
     expect(signed.origin).toBe("https://signed.example.com");
     expect(signed.searchParams.get("type")).toBe("application/pdf");
     expect(signed.searchParams.get("method")).toBe("GET");
@@ -337,12 +375,14 @@ describe("bun-s3 adapter", () => {
       region: "us-east-1",
       secretAccessKey: "SECRET",
     });
+
     const signed = new URL(
       // `BunS3ClientLike` types `write` more narrowly than bun-types does.
       await bunS3({ client: client as never }).url("a.pdf", {
         responseContentType: "application/pdf",
       })
     );
+
     expect(signed.searchParams.get("response-content-type")).toBe(
       "application/pdf"
     );
@@ -358,6 +398,7 @@ describe("bun-s3 adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     expect(await files.url("k.txt")).toBe("https://cdn.example.com/k.txt");
     expect(await files.url("k.txt", { expiresIn: 90 })).toBe(
@@ -369,6 +410,7 @@ describe("bun-s3 adapter", () => {
     const files = new Files({
       adapter: bunS3({ client: new FakeBunS3Client() }),
     });
+
     expect(files.capabilities).toMatchObject({
       cacheControl: false,
       delimiter: "any",
@@ -385,6 +427,7 @@ describe("bun-s3 adapter", () => {
     const files = new Files({
       adapter: bunS3({ client: new FakeBunS3Client() }),
     });
+
     expect(files.capabilities.signedUpload).toEqual({
       contentType: false,
       maxExpiresIn: 604_800,
@@ -426,8 +469,10 @@ describe("bun-s3 adapter", () => {
       options
     ) => {
       presigned += 1;
+
       return presign(path, options);
     };
+
     const adapter = bunS3({ client });
     const eightDays = 8 * 24 * 60 * 60;
     expect(new Files({ adapter }).capabilities.signedUrl).toEqual({
@@ -438,10 +483,11 @@ describe("bun-s3 adapter", () => {
       supported: true,
     });
 
-    const urlError = await adapter.url("k.txt", { expiresIn: eightDays }).then(
-      () => null,
-      (error_: unknown) => error_
-    );
+    const urlError = await adapter
+      .url("k.txt", { expiresIn: eightDays })
+      .then(() => null)
+      .catch((error_: unknown) => error_);
+
     expect(urlError).toBeInstanceOf(FilesError);
     expect((urlError as FilesError).code).toBe("Invalid");
     expect((urlError as FilesError).permanent).toBe(true);
@@ -482,8 +528,10 @@ describe("bun-s3 adapter", () => {
       options
     ) => {
       presigned += 1;
+
       return presign(path, options);
     };
+
     const adapter = bunS3({ client });
     let pending: Promise<unknown> | undefined;
     expect(() => {
@@ -492,10 +540,11 @@ describe("bun-s3 adapter", () => {
         expiresIn: 60,
       });
     }).not.toThrow();
-    const error = await (pending as Promise<unknown>).then(
-      () => null,
-      (error_: unknown) => error_
-    );
+
+    const error = await (pending as Promise<unknown>)
+      .then(() => null)
+      .catch((error_: unknown) => error_);
+
     expect(error).toBeInstanceOf(FilesError);
     expect((error as FilesError).code).toBe("Unsupported");
     expect((error as FilesError).permanent).toBe(true);
@@ -586,6 +635,7 @@ describe("bun-s3 adapter", () => {
     ]) {
       const s3Error = () =>
         Object.assign(new Error(`${code} from S3`), { code, name: "S3Error" });
+
       expect(mapBunS3Error(s3Error())).toMatchObject({
         code: "Unauthorized",
         permanent: false,
@@ -598,14 +648,18 @@ describe("bun-s3 adapter", () => {
         type: "text/plain",
       });
       let calls = 0;
+
       const reject = () => {
         calls += 1;
+
         return Promise.reject(s3Error());
       };
+
       client.list = reject;
       client.write = reject;
       client.delete = reject;
       const files = new Files({ adapter: bunS3({ client }), retries: 3 });
+
       for (const run of [
         () => files.list(),
         () => files.upload("b.txt", "x"),
@@ -627,12 +681,14 @@ describe("bun-s3 adapter", () => {
     const { file } = client;
     client.file = (path) => {
       const handle = file.call(client, path);
+
       return {
         ...handle,
         slice: () => ({
           ...handle,
           bytes: () => {
             reads += 1;
+
             return Promise.reject(
               Object.assign(
                 new Error("The requested range is not satisfiable"),
@@ -646,6 +702,7 @@ describe("bun-s3 adapter", () => {
         }),
       };
     };
+
     const files = new Files({ adapter: bunS3({ client }), retries: 3 });
     await expect(
       files.download("small.txt", { range: { start: 10 } })
@@ -671,9 +728,12 @@ describe("bun-s3 adapter", () => {
       options
     ) => {
       presigned += 1;
+
       return presign(path, options);
     };
+
     const adapter = bunS3({ client });
+
     for (const expiresIn of [0, -5, 1.5, Number.NaN]) {
       const invalid = {
         code: "Invalid",
@@ -681,6 +741,7 @@ describe("bun-s3 adapter", () => {
           /^Bun S3 error: a presigned URL's expiry must be a whole number of seconds, at least 1/u
         ),
       };
+
       // oxlint-disable-next-line no-await-in-loop -- one value at a time
       await expect(adapter.url("k.txt", { expiresIn })).rejects.toMatchObject(
         invalid
@@ -694,6 +755,7 @@ describe("bun-s3 adapter", () => {
         adapter.signedUploadUrl("k.txt", { expiresIn })
       ).rejects.toMatchObject(invalid);
     }
+
     expect(presigned).toBe(0);
     expect(await adapter.url("k.txt", { expiresIn: 1 })).toContain("expires=1");
   });
@@ -701,6 +763,7 @@ describe("bun-s3 adapter", () => {
   test("a contentType that can't be a header is refused before the write", async () => {
     const client = new FakeBunS3Client();
     const adapter = bunS3({ client });
+
     for (const contentType of ["text/plain\r\nx-evil: 1", "text/é"]) {
       // oxlint-disable-next-line no-await-in-loop -- one value at a time
       await expect(
@@ -717,6 +780,7 @@ describe("bun-s3 adapter", () => {
         driver?.begin({ contentType, total: 1 })
       ).rejects.toMatchObject({ code: "Invalid" });
     }
+
     expect(client.writes).toHaveLength(0);
   });
 
@@ -739,22 +803,28 @@ describe("bun-s3 adapter", () => {
     expect(got.size).toBe(9);
     const reader = got.stream().getReader();
     const chunks: Uint8Array[] = [];
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop
       const { done, value } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         chunks.push(value);
       }
     }
+
     const flat = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
     let offset = 0;
+
     for (const c of chunks) {
       flat.set(c, offset);
       offset += c.byteLength;
     }
+
     expect(new TextDecoder().decode(flat)).toBe("stream me");
   });
 
@@ -788,11 +858,13 @@ describe("bun-s3 adapter", () => {
         return this.#entry.type;
       }
     }
+
     class GetterStatClient extends FakeBunS3Client {
       override stat(path: string): Promise<BunS3Stats> {
         return Promise.resolve(new GetterStats(this.mustGet(path)));
       }
     }
+
     const client = new GetterStatClient();
     const files = new Files({ adapter: bunS3({ client }) });
     await files.upload("r.txt", "0123456789", { contentType: "text/plain" });
@@ -803,6 +875,7 @@ describe("bun-s3 adapter", () => {
     const buffered = await files.download("r.txt", {
       range: { end: 4, start: 2 },
     });
+
     expect(await buffered.text()).toBe("234");
     expect(buffered.size).toBe(3);
     expect(buffered.type).toBe("text/plain");
@@ -813,6 +886,7 @@ describe("bun-s3 adapter", () => {
       as: "stream",
       range: { start: 7 },
     });
+
     expect(streamed.size).toBe(3);
     expect(streamed.type).toBe("text/plain");
     expect(await streamed.text()).toBe("789");
@@ -822,29 +896,37 @@ describe("bun-s3 adapter", () => {
     const client = new FakeBunS3Client();
     const files = new Files({ adapter: bunS3({ client }) });
     await files.upload("r.txt", "0123456789", { contentType: "text/plain" });
+
     const got = await files.download("r.txt", {
       as: "stream",
       range: { start: 7 },
     });
+
     expect(got.size).toBe(3);
     const reader = got.stream().getReader();
     const chunks: Uint8Array[] = [];
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
       const { done, value } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         chunks.push(value);
       }
     }
+
     const flat = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
     let offset = 0;
+
     for (const c of chunks) {
       flat.set(c, offset);
       offset += c.byteLength;
     }
+
     expect(new TextDecoder().decode(flat)).toBe("789");
   });
 
@@ -871,8 +953,10 @@ describe("bun-s3 adapter", () => {
     const origFile = client.file.bind(client);
     client.file = (path) => {
       fileCalls += 1;
+
       return origFile(path);
     };
+
     const meta = await adapter.head("h-meta.txt");
     expect(meta.contentType).toBe("text/plain");
     expect(fileCalls).toBe(0);
@@ -958,9 +1042,11 @@ describe("bun-s3 adapter", () => {
       "missing.txt",
       "garbled.txt",
     ]);
+
     for (const item of items) {
       expect(item.lastModified).toBeUndefined();
     }
+
     // A missing size still reports as zero rather than undefined.
     expect(items[1]?.size).toBe(0);
   });
@@ -972,9 +1058,11 @@ describe("bun-s3 adapter", () => {
     await adapter.upload("docs/photo.png", "x");
     await adapter.upload("docs/blob", "y");
     const { items } = await adapter.list({ prefix: "docs/" });
+
     const types = Object.fromEntries(
       items.map((item) => [item.key, item.contentType])
     );
+
     expect(types["docs/report.csv"]).toBe("text/csv; charset=utf-8");
     expect(types["docs/photo.png"]).toBe("image/png");
     // No extension to go on, so the generic fallback still applies.
@@ -995,9 +1083,11 @@ describe("bun-s3 adapter", () => {
     const adapter = bunS3({ client: new FakeBunS3Client() });
     const out = await adapter.signedUploadUrl("up.txt", { expiresIn: 60 });
     expect(out.method).toBe("PUT");
+
     if (out.method !== "PUT") {
       throw new Error("expected PUT");
     }
+
     expect(out.headers).toBeUndefined();
     expect(out.url).toContain("method=PUT");
     expect(out.url).not.toContain("type=");
@@ -1012,6 +1102,7 @@ describe("bun-s3 adapter", () => {
           code: "ERR_S3_INVALID_SIGNATURE",
         });
       };
+
     const adapter = bunS3({ client });
     await expect(
       adapter.signedUploadUrl("up.txt", { expiresIn: 60 })
@@ -1038,6 +1129,7 @@ describe("bun-s3 adapter", () => {
       () => {
         throw new Error("boom");
       };
+
     const adapter = bunS3({ client });
     await expect(adapter.url("k")).rejects.toMatchObject({ code: "Provider" });
   });
@@ -1059,14 +1151,18 @@ describe("bun-s3 adapter", () => {
     let statCalls = 0;
     client.stat = (path) => {
       statCalls += 1;
+
       if (statCalls === 1) {
         return Promise.reject(new Error("stat unavailable"));
       }
+
       return origStat(path);
     };
+
     const result = await adapter.upload("f.txt", "hello", {
       contentType: "text/plain",
     });
+
     expect(result).toEqual({
       contentType: "text/plain",
       key: "f.txt",
@@ -1100,11 +1196,15 @@ describe("bun-s3 adapter", () => {
         S3Client?: unknown;
       };
     };
+
     const originalS3Client = g.Bun?.S3Client;
+
     if (!g.Bun) {
       g.Bun = {};
     }
+
     const captured: BunS3OperationOptions[] = [];
+
     const FakeCtor = function FakeS3Client(
       this: unknown,
       options?: BunS3OperationOptions
@@ -1113,7 +1213,9 @@ describe("bun-s3 adapter", () => {
         captured.push(options);
       }
     } as unknown as new (options?: BunS3OperationOptions) => BunS3ClientLike;
+
     g.Bun.S3Client = FakeCtor;
+
     try {
       const adapter = bunS3({
         accessKeyId: "AKIA",
@@ -1124,6 +1226,7 @@ describe("bun-s3 adapter", () => {
         sessionToken: "session",
         virtualHostedStyle: true,
       });
+
       expect(adapter.bucket).toBe("b");
       expect(captured[0]).toEqual({
         accessKeyId: "AKIA",
@@ -1143,11 +1246,15 @@ describe("bun-s3 adapter", () => {
     const g = globalThis as unknown as {
       Bun?: { S3Client?: unknown };
     };
+
     const originalS3Client = g.Bun?.S3Client;
+
     if (!g.Bun) {
       g.Bun = {};
     }
+
     g.Bun.S3Client = undefined;
+
     try {
       expect(() => bunS3()).toThrow(/only available in the Bun runtime/u);
     } finally {
@@ -1161,10 +1268,12 @@ describe("bun-s3 resumable uploads (in-process)", () => {
     const client = new FakeBunS3Client();
     const files = new Files({ adapter: bunS3({ client }) });
     const control = new UploadControl();
+
     const result = await files.upload("big.bin", "abcdefghijkl", {
       control,
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     expect(control.status).toBe("completed");
     const got = await files.download("big.bin");
@@ -1177,6 +1286,7 @@ describe("bun-s3 resumable uploads (in-process)", () => {
     const files = new Files({ adapter: bunS3({ client }) });
     const control = new UploadControl();
     let paused = false;
+
     const promise = files.upload("p.bin", new Uint8Array(12).fill(7), {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -1187,6 +1297,7 @@ describe("bun-s3 resumable uploads (in-process)", () => {
         }
       },
     });
+
     await delay(0);
     await delay(0);
     expect(control.status).toBe("paused");
@@ -1200,6 +1311,7 @@ describe("bun-s3 resumable uploads (in-process)", () => {
     const files = new Files({ adapter: bunS3({ client }) });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("a.bin", new Uint8Array(12).fill(9), {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -1209,6 +1321,7 @@ describe("bun-s3 resumable uploads (in-process)", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(control.status).toBe("aborted");
@@ -1219,12 +1332,14 @@ describe("bun-s3 resumable uploads (in-process)", () => {
     const files = new Files({
       adapter: bunS3({ client: new FakeBunS3Client() }),
     });
+
     const token: ResumableUploadSession = {
       contentType: "text/plain",
       key: "x.bin",
       provider: "bun-s3",
       uploadId: "bun-1",
     };
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -1237,6 +1352,7 @@ describe("bun-s3 resumable uploads (in-process)", () => {
     const files = new Files({
       adapter: bunS3({ client: new FakeBunS3Client() }),
     });
+
     await expect(
       files.upload("m.bin", "data", {
         control: new UploadControl(),
@@ -1255,12 +1371,14 @@ describe("bun-s3 resumable uploads (in-process)", () => {
     const files = new Files({
       adapter: bunS3({ client: new FakeBunS3Client() }),
     });
+
     const token = {
       bucket: "b",
       key: "x.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -1272,12 +1390,14 @@ describe("bun-s3 resumable uploads (in-process)", () => {
   test("a bun-s3 token for another key is refused before any write", async () => {
     const client = new FakeBunS3Client();
     const files = new Files({ adapter: bunS3({ client }) });
+
     const token: ResumableUploadSession = {
       contentType: "text/plain",
       key: "other.bin",
       provider: "bun-s3",
       uploadId: "bun-1",
     };
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -1300,11 +1420,13 @@ describe("bun-s3 resumable uploads (in-process)", () => {
       Promise.reject(Object.assign(new Error("denied"), { status: 403 }));
     const files = new Files({ adapter: bunS3({ client }) });
     const control = new UploadControl();
+
     const result = await files.upload("s.bin", "abcdefgh", {
       contentType: "text/plain",
       control,
       multipart: { partSize: 4 },
     });
+
     expect(result).toMatchObject({
       contentType: "text/plain",
       key: "s.bin",
@@ -1349,45 +1471,51 @@ const unknownError = () =>
     name: "S3Error",
   });
 
-describe("bun-s3 status-less HEAD failures", () => {
-  // A fake whose HEAD (`stat` / `exists`) fails the way Bun's does and whose
-  // presigned URLs point at a local server answering with `status`.
-  const failingHeads = (status: number) => {
-    let probes = 0;
-    const server = Bun.serve({
-      fetch(req) {
-        probes += 1;
-        expect(req.method).toBe("HEAD");
-        return new Response(null, { status });
-      },
-      port: 0,
-    });
-    const client = new FakeBunS3Client();
-    client.entries.set("k", {
-      bytes: new Uint8Array([1]),
-      etag: '"e"',
-      lastModified: new Date(0),
-      type: "text/plain",
-    });
-    client.stat = () => Promise.reject(unknownError());
-    client.exists = () => Promise.reject(unknownError());
-    const file = client.file.bind(client);
-    client.file = (path) => ({ ...file(path), stat: () => client.stat(path) });
-    const presign = client.presign.bind(client);
-    // oxlint-disable-next-line typescript/no-explicit-any -- the fake's readonly arrow is swapped per test
-    (client as any).presign = (path: string, options?: BunS3PresignOptions) =>
-      presign(path, options).replace(
-        client.signingOrigin,
-        `http://localhost:${server.port}`
-      );
-    return { client, probes: () => probes, stop: () => server.stop(true) };
-  };
+// A fake whose HEAD (`stat` / `exists`) fails the way Bun's does and whose
+// presigned URLs point at a local server answering with `status`.
+const failingHeads = (status: number) => {
+  let probes = 0;
 
+  const server = Bun.serve({
+    fetch(req) {
+      probes += 1;
+      expect(req.method).toBe("HEAD");
+
+      return new Response(null, { status });
+    },
+    port: 0,
+  });
+
+  const client = new FakeBunS3Client();
+  client.entries.set("k", {
+    bytes: new Uint8Array([1]),
+    etag: '"e"',
+    lastModified: new Date(0),
+    type: "text/plain",
+  });
+  client.stat = () => Promise.reject(unknownError());
+  client.exists = () => Promise.reject(unknownError());
+  const file = client.file.bind(client);
+  client.file = (path) => ({ ...file(path), stat: () => client.stat(path) });
+  const presign = client.presign.bind(client);
+  // oxlint-disable-next-line typescript/no-explicit-any -- the fake's readonly arrow is swapped per test
+  (client as any).presign = (path: string, options?: BunS3PresignOptions) =>
+    presign(path, options).replace(
+      client.signingOrigin,
+      `http://localhost:${server.port}`
+    );
+
+  return { client, probes: () => probes, stop: () => server.stop(true) };
+};
+
+describe("bun-s3 status-less HEAD failures", () => {
   test("a 401/403 is re-read from a presigned HEAD and surfaces as Unauthorized", async () => {
     for (const status of [401, 403]) {
       const { client, probes, stop } = failingHeads(status);
+
       try {
         const adapter = bunS3({ client });
+
         for (const run of [
           () => adapter.head("k"),
           () => adapter.download("k"),
@@ -1395,10 +1523,10 @@ describe("bun-s3 status-less HEAD failures", () => {
           () => adapter.copy("k", "to"),
         ]) {
           // oxlint-disable-next-line no-await-in-loop -- sequential cases against one server
-          const rejection = await run().then(
-            () => null,
-            (error: unknown) => error
-          );
+          const rejection = await run()
+            .then(() => null)
+            .catch((error: unknown) => error);
+
           expect(rejection).toBeInstanceOf(FilesError);
           expect((rejection as FilesError).code).toBe("Unauthorized");
           // The original Bun error stays on the chain.
@@ -1406,6 +1534,7 @@ describe("bun-s3 status-less HEAD failures", () => {
             code: "UnknownError",
           });
         }
+
         expect(probes()).toBe(4);
       } finally {
         stop();
@@ -1415,6 +1544,7 @@ describe("bun-s3 status-less HEAD failures", () => {
 
   test("a probe answering 404 makes exists() false and head() NotFound", async () => {
     const { client, probes, stop } = failingHeads(404);
+
     try {
       const adapter = bunS3({ client });
       expect(await adapter.exists("k")).toBe(false);
@@ -1429,6 +1559,7 @@ describe("bun-s3 status-less HEAD failures", () => {
 
   test("Files does not retry the re-classified auth failure", async () => {
     const { client, probes, stop } = failingHeads(403);
+
     try {
       const files = new Files({ adapter: bunS3({ client }), retries: 2 });
       await expect(files.download("k")).rejects.toMatchObject({
@@ -1443,6 +1574,7 @@ describe("bun-s3 status-less HEAD failures", () => {
   test("a 5xx, or a HEAD that now succeeds, keeps the retryable Provider error", async () => {
     for (const status of [500, 200]) {
       const { client, stop } = failingHeads(status);
+
       try {
         // oxlint-disable-next-line no-await-in-loop -- sequential cases
         await expect(bunS3({ client }).head("k")).rejects.toMatchObject({
@@ -1462,6 +1594,7 @@ describe("bun-s3 status-less HEAD failures", () => {
     (client as any).presign = () => {
       throw new Error("no credentials");
     };
+
     const adapter = bunS3({ client });
     await expect(adapter.head("k")).rejects.toMatchObject({
       code: "Provider",
@@ -1480,13 +1613,16 @@ describe("bun-s3 status-less HEAD failures", () => {
 
   test("end to end on Bun's own S3Client: a bodyless 403 HEAD is Unauthorized", async () => {
     let requests = 0;
+
     const server = Bun.serve({
       fetch() {
         requests += 1;
+
         return new Response(null, { status: 403 });
       },
       port: 0,
     });
+
     try {
       const files = new Files({
         adapter: bunS3({
@@ -1498,6 +1634,7 @@ describe("bun-s3 status-less HEAD failures", () => {
         }),
         retries: 2,
       });
+
       await expect(files.head("k")).rejects.toMatchObject({
         code: "Unauthorized",
       });

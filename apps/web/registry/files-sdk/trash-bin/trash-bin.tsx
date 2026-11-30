@@ -32,11 +32,14 @@ const formatBytes = (bytes: number): string => {
   if (bytes === 0) {
     return "0 B";
   }
+
   const units = ["B", "KB", "MB", "GB", "TB"];
+
   const exponent = Math.min(
     Math.floor(Math.log(bytes) / Math.log(1024)),
     units.length - 1
   );
+
   return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 };
 
@@ -58,6 +61,7 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
 
   const refresh = useCallback(async () => {
     setIsLoading(true);
+
     try {
       setTrashed(await filesRef.current.trashed());
     } catch {
@@ -74,6 +78,7 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
   const restore = useCallback(
     async (key: string) => {
       setBusy(key);
+
       try {
         await filesRef.current.restoreTrashed(key);
         await refresh();
@@ -91,7 +96,9 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
     if (!pending) {
       return;
     }
+
     setBusy(pending.key ?? "all");
+
     try {
       await filesRef.current.purge(pending.key);
       setPending(null);

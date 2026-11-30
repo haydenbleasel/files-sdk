@@ -33,6 +33,7 @@ describe("isAttachmentDisposition", () => {
     ]) {
       expect(isAttachmentDisposition(value)).toBe(false);
     }
+
     expect(isAttachmentDisposition()).toBe(false);
   });
 

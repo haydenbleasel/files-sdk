@@ -41,6 +41,7 @@ import { createStoredFile } from "../internal/stored-file.js";
 // fetch paths never pulls in @aws-sdk/client-s3 (~500KB+).
 
 const DEFAULT_CONTENT_TYPE = "application/octet-stream";
+
 // The Workers binding's `delete()` accepts at most 1000 keys per call.
 const DELETE_BATCH_SIZE = 1000;
 
@@ -188,6 +189,7 @@ export type R2Adapter = Adapter<S3Client | R2Bucket | AwsClient>;
 const copyToArrayBuffer = (view: ArrayBufferView): ArrayBuffer => {
   const copy = new Uint8Array(view.byteLength);
   copy.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+
   return copy.buffer;
 };
 
@@ -206,6 +208,7 @@ const normalizeForR2 = async (
       data: body,
     };
   }
+
   if (body instanceof ArrayBuffer) {
     return {
       contentLength: body.byteLength,
@@ -213,22 +216,27 @@ const normalizeForR2 = async (
       data: body,
     };
   }
+
   if (ArrayBuffer.isView(body)) {
     const buf = copyToArrayBuffer(body);
+
     return {
       contentLength: buf.byteLength,
       contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: buf,
     };
   }
+
   if (body instanceof Blob) {
     const buf = await body.arrayBuffer();
+
     return {
       contentLength: buf.byteLength,
       contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
       data: buf,
     };
   }
+
   // Passed through as-is: the binding accepts a stream only when workerd
   // knows its length (a request/response body or a FixedLengthStream) and
   // rejects one of unknown length. Documented on `R2BindingOptions.binding`.
@@ -253,12 +261,14 @@ const r2ObjectToStoredFile = (
   downloadOpts?: DownloadOptions
 ): StoredFile => {
   const range = downloadOpts?.range;
+
   const meta = {
     ...r2ObjectInfo(obj),
     // `obj.size` is the full object size even on a ranged get; the body holds
     // only the slice, so report the slice length to match.
     size: range ? rangedSize(obj.size, range) : obj.size,
   };
+
   if ("body" in obj && obj.body) {
     if (downloadOpts?.as === "stream") {
       // workers-types declares the body as its own `ReadableStream`, which TS
@@ -268,13 +278,16 @@ const r2ObjectToStoredFile = (
       // SAFETY: the same platform class (see above); only its declared type
       // differs.
       const stream = body as ReadableStream<Uint8Array>;
+
       return createStoredFile(meta, { factory: () => stream, kind: "stream" });
     }
+
     return createStoredFile(meta, {
       factory: async () => new Uint8Array(await obj.arrayBuffer()),
       kind: "lazy",
     });
   }
+
   // An `R2ObjectBody` always carries a body; defend against a get() result
   // without one by reading it as empty rather than throwing or hanging.
   return createStoredFile(meta, { data: new Uint8Array(), kind: "buffer" });
@@ -300,13 +313,16 @@ interface R2BindingErrorFields {
 const R2_NOT_FOUND_CODES: ReadonlySet<number> = new Set([
   10_006, 10_007, 10_024,
 ]);
+
 // 10002 Unauthorized (401); 10003 AccessDenied, 10018 ExpiredRequest,
 // 10035 SignatureDoesNotMatch (403).
 const R2_UNAUTHORIZED_CODES: ReadonlySet<number> = new Set([
   10_002, 10_003, 10_018, 10_035,
 ]);
+
 // 10031 PreconditionFailed (412), 10008 BucketNotEmpty (409).
 const R2_CONFLICT_CODES: ReadonlySet<number> = new Set([10_008, 10_031]);
+
 // 10039 InvalidRange (416): a range that starts past the end of the object.
 const R2_INVALID_RANGE_CODE = 10_039;
 
@@ -322,13 +338,16 @@ const mapR2Error = (cause: unknown): FilesError => {
   if (cause instanceof FilesError) {
     return cause;
   }
+
   // SAFETY: every field is read optionally; a thrown value that is not a
   // binding error (or not even an object) yields no name/code and falls back
   // to its own Error message.
   const e = cause as R2BindingErrorFields | null | undefined;
   const name = e?.name ?? "";
+
   const message =
     e?.message ?? (cause instanceof Error ? cause.message : String(cause));
+
   const code = r2ErrorCode(e, message);
 
   if (
@@ -338,9 +357,11 @@ const mapR2Error = (cause: unknown): FilesError => {
   ) {
     return new FilesError("NotFound", message, cause);
   }
+
   if (name.includes("Precondition") || R2_CONFLICT_CODES.has(code)) {
     return new FilesError("Conflict", message, cause);
   }
+
   if (
     name.includes("Forbidden") ||
     name.includes("Unauthorized") ||
@@ -348,11 +369,13 @@ const mapR2Error = (cause: unknown): FilesError => {
   ) {
     return new FilesError("Unauthorized", message, cause);
   }
+
   // A provider answer, so still `Provider`, but reissuing the same range can
   // only fail the same way, so `retries` must not.
   if (name.includes("InvalidRange") || code === R2_INVALID_RANGE_CODE) {
     return new FilesError("Provider", message, cause, { permanent: true });
   }
+
   return new FilesError("Provider", message, cause);
 };
 
@@ -371,6 +394,7 @@ const assertNoSizeLimits = (signOpts: SignUploadOptions): void => {
       "r2: `maxSize` is not supported. Cloudflare R2 does not implement the S3 POST Object API, so it has no server-enforced upload size limit equivalent to S3's content-length-range policy. Enforce the limit at your application gateway before issuing the URL, or omit `maxSize` and accept the unbounded presigned PUT."
     );
   }
+
   if (signOpts.minSize !== undefined && signOpts.minSize > 0) {
     throw new FilesError(
       "Unsupported",
@@ -395,6 +419,7 @@ const withoutMaxSize = (
 const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
   const bucket = opts.binding;
   const { publicBaseUrl } = opts;
+
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
 
@@ -403,6 +428,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
   // go through the binding — only signing delegates. Pure Web Crypto, so a
   // hybrid Worker needs no `@aws-sdk/*` packages at all.
   const httpBucket = opts.bucket;
+
   // An explicit `endpoint` stands in for `accountId`, which only ever feeds
   // the default signing hostname.
   const signerEndpoint =
@@ -410,6 +436,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
     (opts.accountId
       ? `https://${opts.accountId}.r2.cloudflarestorage.com`
       : undefined);
+
   const hybrid =
     // oxlint-disable-next-line sonarjs/expression-complexity -- the inline && chain is what narrows each opt to a non-undefined string inside the branch; extracting the guard loses that narrowing
     signerEndpoint && opts.accessKeyId && opts.secretAccessKey && httpBucket
@@ -424,6 +451,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
           secretAccessKey: opts.secretAccessKey,
         })
       : null;
+
   const getSigner = (): S3FetchAdapter => {
     if (!hybrid) {
       throw new FilesError(
@@ -431,6 +459,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
         "r2 binding: signing requires either `publicBaseUrl` (for url()) or HTTP credentials (`accountId` or `endpoint`, plus `accessKeyId`, `secretAccessKey`, `bucket`) for presigned URLs. See https://developers.cloudflare.com/r2/api/s3/tokens/."
       );
     }
+
     return hybrid;
   };
 
@@ -466,14 +495,17 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
       // memory limit. Source and destination are not atomic; concurrent
       // mutations to `from` between the get and put are not detected.
       let obj: Awaited<ReturnType<typeof bucket.get>>;
+
       try {
         obj = await bucket.get(from);
       } catch (error) {
         throw mapR2Error(error);
       }
+
       if (!obj) {
         throw new FilesError("NotFound", `Object not found: ${from}`);
       }
+
       try {
         await bucket.put(to, obj.body, {
           customMetadata: obj.customMetadata,
@@ -494,6 +526,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
       if (keys.length === 0) {
         return { results: [] };
       }
+
       if (deleteOpts?.stopOnError) {
         return deleteManyWithFallback(
           keys,
@@ -502,12 +535,15 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
           mapR2Error
         );
       }
+
       // The binding only reports that a whole call failed, so a failure is
       // mapped onto every key in its batch.
       const results: string[] = [];
       const errors: BulkError[] = [];
+
       for (let start = 0; start < keys.length; start += DELETE_BATCH_SIZE) {
         const batch = keys.slice(start, start + DELETE_BATCH_SIZE);
+
         try {
           // A repeated key only needs deleting once, so the binding gets each
           // key once; every occurrence is still reported in `results`.
@@ -516,15 +552,18 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
           results.push(...batch);
         } catch (error) {
           const mapped = mapR2Error(error);
+
           for (const key of batch) {
             errors.push({ error: mapped, key });
           }
         }
       }
+
       return { ...(errors.length > 0 && { errors }), results };
     },
     async download(key, downloadOpts) {
       const range = downloadOpts?.range;
+
       // R2's binding takes a native range option (offset + optional length);
       // an omitted `end` becomes an open-ended read from `offset`.
       const getOpts = range
@@ -537,15 +576,19 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
             },
           }
         : undefined;
+
       let obj: Awaited<ReturnType<typeof bucket.get>>;
+
       try {
         obj = await bucket.get(key, getOpts);
       } catch (error) {
         throw mapR2Error(error);
       }
+
       if (!obj) {
         throw new FilesError("NotFound", `Object not found: ${key}`);
       }
+
       return r2ObjectToStoredFile(obj, downloadOpts);
     },
     async exists(key) {
@@ -556,26 +599,32 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
         return (await bucket.head(key)) !== null;
       } catch (error) {
         const mapped = mapR2Error(error);
+
         if (mapped.code === "NotFound") {
           return false;
         }
+
         throw mapped;
       }
     },
     async head(key) {
       let obj: Awaited<ReturnType<typeof bucket.head>>;
+
       try {
         obj = await bucket.head(key);
       } catch (error) {
         throw mapR2Error(error);
       }
+
       if (!obj) {
         throw new FilesError("NotFound", `Object not found: ${key}`);
       }
+
       return r2ObjectInfo(obj);
     },
     async list(options) {
       let result: Awaited<ReturnType<typeof bucket.list>>;
+
       try {
         result = await bucket.list({
           ...(options?.prefix && { prefix: options.prefix }),
@@ -591,6 +640,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
       } catch (error) {
         throw mapR2Error(error);
       }
+
       return {
         cursor: result.truncated ? result.cursor : undefined,
         items: result.objects.map(r2ObjectInfo),
@@ -611,6 +661,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
       // which is the more fundamental thing to fix than `maxSize`.
       const signer = getSigner();
       assertNoSizeLimits(signOpts);
+
       return await signer.signedUploadUrl(key, signOpts);
     },
     async upload(key, body, options) {
@@ -618,11 +669,13 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
         body,
         options?.contentType
       );
+
       try {
         // SAFETY: `data` is a string, an ArrayBuffer, or the platform
         // `ReadableStream` — all accepted by `put`; only the stream's declared
         // type (DOM vs workers-types) differs.
         const value = data as Parameters<typeof bucket.put>[1];
+
         const result = await bucket.put(key, value, {
           httpMetadata: {
             contentType,
@@ -632,6 +685,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
           },
           ...(options?.metadata && { customMetadata: options.metadata }),
         });
+
         return {
           contentType,
           etag: result?.etag,
@@ -655,22 +709,26 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
       const wantsDisposition = Boolean(urlOpts.responseContentDisposition);
       const wantsExpiry = urlOpts.expiresIn !== undefined;
       const wantsContentType = urlOpts.responseContentType !== undefined;
+
       if (wantsDisposition && !hybrid) {
         throw dispositionUnsupported(
           "r2 binding: `responseContentDisposition` requires signing, which a Workers binding cannot do alone. Pass HTTP credentials (`accountId` + `accessKeyId` + `secretAccessKey` + `bucket`) to enable hybrid signing."
         );
       }
+
       if (wantsContentType && !hybrid) {
         throw contentTypeUnsupported(
           "r2 binding: `responseContentType` requires signing, which a Workers binding cannot do alone. Pass HTTP credentials (`accountId` + `accessKeyId` + `secretAccessKey` + `bucket`) to enable hybrid signing."
         );
       }
+
       if (wantsExpiry && !hybrid) {
         throw new FilesError(
           "Unsupported",
           "r2 binding: an expiring url() (`expiresIn`) requires signing, which a Workers binding cannot do alone. Pass HTTP credentials (`accountId` + `accessKeyId` + `secretAccessKey` + `bucket`) to enable hybrid signing."
         );
       }
+
       // Order: explicit `publicBaseUrl` wins (cheapest, no network call) —
       // unless the caller asked for `responseContentDisposition`,
       // `responseContentType`, or an explicit `expiresIn`, which force
@@ -684,6 +742,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
       ) {
         return joinPublicUrl(publicBaseUrl, key);
       }
+
       if (hybrid) {
         return await hybrid.url(key, {
           expiresIn: urlOpts.expiresIn ?? defaultUrlExpiresIn,
@@ -695,6 +754,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
           }),
         });
       }
+
       throw new FilesError(
         "Unsupported",
         "r2 binding: url() requires either `publicBaseUrl` (e.g. an r2.dev or custom domain bound to the bucket) or HTTP credentials for presigned URLs. See https://developers.cloudflare.com/r2/buckets/public-buckets/."
@@ -706,6 +766,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
 const r2FromHttp = (opts: R2HttpOptions): R2Adapter => {
   const accountId = opts.accountId ?? readEnv("R2_ACCOUNT_ID");
   const accessKeyId = opts.accessKeyId ?? readEnv("R2_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("R2_SECRET_ACCESS_KEY");
 
@@ -714,12 +775,14 @@ const r2FromHttp = (opts: R2HttpOptions): R2Adapter => {
   const endpoint =
     opts.endpoint ??
     (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : undefined);
+
   if (!endpoint) {
     throw new FilesError(
       "Invalid",
       "r2 adapter: missing accountId. Pass `accountId`, set R2_ACCOUNT_ID, or pass an explicit `endpoint`."
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",
@@ -748,6 +811,7 @@ const r2FromHttp = (opts: R2HttpOptions): R2Adapter => {
       region: "auto",
       secretAccessKey,
     });
+
     return {
       ...inner,
       capabilities: {
@@ -759,6 +823,7 @@ const r2FromHttp = (opts: R2HttpOptions): R2Adapter => {
       // binding mode and every other adapter method.
       async signedUploadUrl(key, signOpts) {
         assertNoSizeLimits(signOpts);
+
         return await inner.signedUploadUrl(key, signOpts);
       },
     };
@@ -807,6 +872,7 @@ const r2FromHttp = (opts: R2HttpOptions): R2Adapter => {
       // Reject before loading the inner s3 adapter — `maxSize` is
       // unsupported on R2 regardless of whether the import has resolved.
       assertNoSizeLimits(signOpts);
+
       return await inner.signedUploadUrl(key, signOpts);
     },
   };
@@ -816,6 +882,7 @@ export const r2 = (opts: R2AdapterOptions): R2Adapter => {
   if ("binding" in opts && opts.binding) {
     return r2FromBinding(opts);
   }
+
   // SAFETY: the union is discriminated by `binding`; an options object that
   // carries no usable binding is the HTTP form, which validates its own
   // `bucket` / credentials.

@@ -24,11 +24,13 @@ export interface FilesStore {
 export const createStore = (): FilesStore => {
   let state: FilesStoreState = INITIAL_STATE;
   const listeners = new Set<() => void>();
+
   const emit = (): void => {
     for (const listener of listeners) {
       listener();
     }
   };
+
   return {
     getState: () => state,
     patch(next) {
@@ -41,6 +43,7 @@ export const createStore = (): FilesStore => {
     },
     subscribe(listener) {
       listeners.add(listener);
+
       return () => {
         listeners.delete(listener);
       };

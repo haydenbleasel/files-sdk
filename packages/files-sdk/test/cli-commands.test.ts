@@ -23,6 +23,7 @@ import type { CommonRunOpts } from "../src/cli/commands.js";
 import { FilesError } from "../src/internal/errors.js";
 
 type WriteFn = typeof process.stdout.write;
+
 type ExitFn = typeof process.exit;
 
 interface Capture {
@@ -47,16 +48,19 @@ const capture = (): Capture => {
   const origExitCode = process.exitCode;
   (process.stdout as { write: WriteFn }).write = ((chunk: unknown) => {
     stdout.push(toStr(chunk));
+
     return true;
   }) as WriteFn;
   (process.stderr as { write: WriteFn }).write = ((chunk: unknown) => {
     stderr.push(toStr(chunk));
+
     return true;
   }) as WriteFn;
   (process as { exit: ExitFn }).exit = ((code?: number): never => {
     exits.push(code ?? 0);
     throw new Error(`__exit:${code ?? 0}`);
   }) as ExitFn;
+
   return {
     exits,
     restore() {
@@ -78,18 +82,22 @@ const takeExitCode = (): number => {
   const code = typeof process.exitCode === "number" ? process.exitCode : 0;
   // Bun ignores assigning `undefined` to process.exitCode; reset with 0.
   process.exitCode = 0;
+
   return code;
 };
 
 const lastJson = (chunks: string[]): Record<string, unknown> => {
   const lines = chunks.join("").trim().split("\n");
+
   return JSON.parse(lines.at(-1) ?? "") as Record<string, unknown>;
 };
 
 const tmpDirs: string[] = [];
+
 const makeRoot = async (): Promise<string> => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-cli-cmd-"));
   tmpDirs.push(dir);
+
   return dir;
 };
 
@@ -313,23 +321,25 @@ describe("cli/commands dry-run", () => {
   });
 });
 
-describe("cli/commands real (fs adapter)", () => {
-  const uploadFile = async (
-    key: string,
-    body: string,
-    file: string
-  ): Promise<void> => {
-    await fsp.writeFile(file, body);
-    await runUpload({ ...baseOpts(), file, key });
-  };
+const uploadFile = async (
+  key: string,
+  body: string,
+  file: string
+): Promise<void> => {
+  await fsp.writeFile(file, body);
+  await runUpload({ ...baseOpts(), file, key });
+};
 
+describe("cli/commands real (fs adapter)", () => {
   test("upload from --file writes through to the fs root", async () => {
     const local = path.join(root, "input.txt");
     await uploadFile("docs/note.txt", "hello fs", local);
+
     const written = await fsp.readFile(
       path.join(root, "docs/note.txt"),
       "utf-8"
     );
+
     expect(written).toBe("hello fs");
     const result = lastJson(cap.stdout);
     expect(result.key).toBe("docs/note.txt");
@@ -385,10 +395,12 @@ describe("cli/commands real (fs adapter)", () => {
     await uploadFile("hp.txt", "x", local);
     cap.stdout.length = 0;
     await runHead({ ...baseOpts(), keys: ["hp.txt", "nope.txt"] });
+
     const out = lastJson(cap.stdout) as {
       errors: { key: string }[];
       results: { key: string }[];
     };
+
     expect(out.results.map((f) => f.key)).toEqual(["hp.txt"]);
     expect(out.errors.map((e) => e.key)).toEqual(["nope.txt"]);
     // NotFound maps to exit code 1, signalled via process.exitCode so
@@ -508,9 +520,11 @@ describe("cli/commands real (fs adapter)", () => {
     await uploadFile("other", "c", local);
     cap.stdout.length = 0;
     await runList({ ...baseOpts(), prefix: "docs/" });
+
     const out = lastJson(cap.stdout) as {
       items: { key: string }[];
     };
+
     expect(out.items.map((i) => i.key)).toEqual(["docs/a", "docs/b"]);
   });
 
@@ -545,10 +559,12 @@ describe("cli/commands real (fs adapter)", () => {
 
   test("search honors --max-results", async () => {
     const local = path.join(root, "in.txt");
+
     for (const name of ["m/1.txt", "m/2.txt", "m/3.txt"]) {
       // eslint-disable-next-line no-await-in-loop -- uploads reuse one shared local scratch file
       await uploadFile(name, "x", local);
     }
+
     cap.stdout.length = 0;
     await runSearch({ ...baseOpts(), maxResults: 2, pattern: "m/*.txt" });
     const out = lastJson(cap.stdout) as { items: { key: string }[] };
@@ -617,12 +633,14 @@ describe("cli/commands real (fs adapter)", () => {
     });
     // Body should land on stdout untouched (raw stream, no JSON wrapper).
     expect(cap.stdout.join("")).toContain("verbose-body");
+
     // Metadata envelope should land on stderr so it doesn't pollute the byte
     // stream — same JSON shape as the `--out` path emits to stdout.
     const meta = JSON.parse(cap.stderr.join("").trim()) as {
       key: string;
       size: number;
     };
+
     expect(meta.key).toBe("v.txt");
     expect(meta.size).toBe("verbose-body".length);
   });
@@ -803,18 +821,18 @@ describe("cli/commands conditional flags", () => {
   });
 });
 
-describe("cli/commands new surface", () => {
-  // Write the upload source OUTSIDE the fs root — a file under the root would
-  // itself show up as a stray object key in list/transfer results.
-  const write = async (key: string, body: string): Promise<void> => {
-    const src = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-src-"));
-    tmpDirs.push(src);
-    const file = path.join(src, "body");
-    await fsp.writeFile(file, body);
-    await runUpload({ ...baseOpts(), file, key });
-    cap.stdout.length = 0;
-  };
+// Write the upload source OUTSIDE the fs root — a file under the root would
+// itself show up as a stray object key in list/transfer results.
+const writeObject = async (key: string, body: string): Promise<void> => {
+  const src = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-src-"));
+  tmpDirs.push(src);
+  const file = path.join(src, "body");
+  await fsp.writeFile(file, body);
+  await runUpload({ ...baseOpts(), file, key });
+  cap.stdout.length = 0;
+};
 
+describe("cli/commands new surface", () => {
   test("upload --multipart dry-run echoes multipart: true", async () => {
     await runUpload({
       ...baseOpts({ dryRun: true }),
@@ -860,14 +878,17 @@ describe("cli/commands new surface", () => {
     const localDir = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dir-")
     );
+
     tmpDirs.push(localDir);
     await fsp.mkdir(path.join(localDir, "sub"), { recursive: true });
     await fsp.writeFile(path.join(localDir, "a.json"), '{"x":1}');
     await fsp.writeFile(path.join(localDir, "sub", "b.txt"), "hello");
     await runUpload({ ...baseOpts(), dir: localDir });
+
     const out = lastJson(cap.stdout) as {
       results: { key: string; contentType: string }[];
     };
+
     expect(out.results.map((u) => u.key)).toEqual(["a.json", "sub/b.txt"]);
     expect(out.results[0]?.contentType).toBe("application/json");
     expect(await fsp.readFile(path.join(root, "sub/b.txt"), "utf-8")).toBe(
@@ -876,7 +897,7 @@ describe("cli/commands new surface", () => {
   });
 
   test("download --range slices a single key", async () => {
-    await write("r.txt", "downloaded");
+    await writeObject("r.txt", "downloaded");
     const dest = path.join(root, "slice.bin");
     await runDownload({
       ...baseOpts(),
@@ -898,8 +919,8 @@ describe("cli/commands new surface", () => {
   });
 
   test("download many --out-dir writes each key under the dir", async () => {
-    await write("docs/a.txt", "AAA");
-    await write("docs/b.txt", "BBBB");
+    await writeObject("docs/a.txt", "AAA");
+    await writeObject("docs/b.txt", "BBBB");
     const outDir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-out-"));
     tmpDirs.push(outDir);
     await runDownload({
@@ -918,14 +939,16 @@ describe("cli/commands new surface", () => {
   });
 
   test("download many reports per-key errors and exits non-zero", async () => {
-    await write("ok.txt", "present");
+    await writeObject("ok.txt", "present");
     const outDir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-out-"));
     tmpDirs.push(outDir);
     await runDownload({ ...baseOpts(), keys: ["ok.txt", "gone.txt"], outDir });
+
     const out = lastJson(cap.stdout) as {
       errors: { key: string }[];
       results: { key: string }[];
     };
+
     expect(out.results.map((d) => d.key)).toEqual(["ok.txt"]);
     expect(out.errors.map((e) => e.key)).toEqual(["gone.txt"]);
     expect(takeExitCode()).toBe(1);
@@ -962,8 +985,8 @@ describe("cli/commands new surface", () => {
   });
 
   test("delete many threads --concurrency / --stop-on-error", async () => {
-    await write("d-a.txt", "a");
-    await write("d-b.txt", "b");
+    await writeObject("d-a.txt", "a");
+    await writeObject("d-b.txt", "b");
     await runDelete({
       ...baseOpts(),
       concurrency: 1,
@@ -974,13 +997,15 @@ describe("cli/commands new surface", () => {
   });
 
   test("list --all walks every page and omits the cursor", async () => {
-    await write("all/a", "a");
-    await write("all/b", "b");
+    await writeObject("all/a", "a");
+    await writeObject("all/b", "b");
     await runList({ ...baseOpts(), all: true, prefix: "all/" });
+
     const out = lastJson(cap.stdout) as {
       items: { key: string }[];
       cursor?: string;
     };
+
     expect(out.items.map((i) => i.key).toSorted()).toEqual(["all/a", "all/b"]);
     expect(out).not.toHaveProperty("cursor");
   });
@@ -991,22 +1016,24 @@ describe("cli/commands new surface", () => {
   });
 
   test("list --delimiter returns direct files in items, subfolders in prefixes", async () => {
-    await write("photos/cover.jpg", "x");
-    await write("photos/2023/a.jpg", "x");
-    await write("photos/2024/b.jpg", "x");
+    await writeObject("photos/cover.jpg", "x");
+    await writeObject("photos/2023/a.jpg", "x");
+    await writeObject("photos/2024/b.jpg", "x");
     cap.stdout.length = 0;
     await runList({ ...baseOpts(), delimiter: "/", prefix: "photos/" });
+
     const out = lastJson(cap.stdout) as {
       items: { key: string }[];
       prefixes?: string[];
     };
+
     expect(out.items.map((i) => i.key)).toEqual(["photos/cover.jpg"]);
     expect(out.prefixes?.toSorted()).toEqual(["photos/2023/", "photos/2024/"]);
   });
 
   test("list omits prefixes when a delimiter turns up no folders", async () => {
-    await write("flat/a.txt", "x");
-    await write("flat/b.txt", "x");
+    await writeObject("flat/a.txt", "x");
+    await writeObject("flat/b.txt", "x");
     cap.stdout.length = 0;
     await runList({ ...baseOpts(), delimiter: "/", prefix: "flat/" });
     const out = lastJson(cap.stdout) as { items: { key: string }[] };
@@ -1024,11 +1051,13 @@ describe("cli/commands new surface", () => {
   });
 
   test("transfer copies every object to another provider", async () => {
-    await write("t/a.txt", "one");
-    await write("t/b.txt", "two");
+    await writeObject("t/a.txt", "one");
+    await writeObject("t/b.txt", "two");
+
     const destRoot = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dst-")
     );
+
     tmpDirs.push(destRoot);
     await runTransfer({
       ...baseOpts(),
@@ -1042,10 +1071,12 @@ describe("cli/commands new surface", () => {
   });
 
   test("transfer --no-overwrite skips keys already present", async () => {
-    await write("s.txt", "x");
+    await writeObject("s.txt", "x");
+
     const destRoot = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dst-")
     );
+
     tmpDirs.push(destRoot);
     const to = JSON.stringify({ provider: "fs", root: destRoot });
     await runTransfer({ ...baseOpts(), to });
@@ -1080,10 +1111,12 @@ describe("cli/commands new surface", () => {
   });
 
   test("transfer surfaces verbose per-key progress on stderr", async () => {
-    await write("p.txt", "data");
+    await writeObject("p.txt", "data");
+
     const destRoot = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dst-")
     );
+
     tmpDirs.push(destRoot);
     cap.stderr.length = 0;
     await runTransfer({
@@ -1094,11 +1127,13 @@ describe("cli/commands new surface", () => {
   });
 
   test("sync mirrors new objects to another provider", async () => {
-    await write("m/a.txt", "one");
-    await write("m/b.txt", "two");
+    await writeObject("m/a.txt", "one");
+    await writeObject("m/b.txt", "two");
+
     const destRoot = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dst-")
     );
+
     tmpDirs.push(destRoot);
     await runSync({
       ...baseOpts(),
@@ -1112,10 +1147,12 @@ describe("cli/commands new surface", () => {
   });
 
   test("sync --prune deletes destination keys absent from the source", async () => {
-    await write("keep.txt", "fresh");
+    await writeObject("keep.txt", "fresh");
+
     const destRoot = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dst-")
     );
+
     tmpDirs.push(destRoot);
     await fsp.writeFile(path.join(destRoot, "stale.txt"), "gone");
     await runSync({
@@ -1131,10 +1168,12 @@ describe("cli/commands new surface", () => {
   });
 
   test("sync --compare size skips destination objects of the same length", async () => {
-    await write("s.txt", "alpha");
+    await writeObject("s.txt", "alpha");
+
     const destRoot = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dst-")
     );
+
     tmpDirs.push(destRoot);
     // Same length as the source body, different bytes.
     await fsp.writeFile(path.join(destRoot, "s.txt"), "OLD!!");
@@ -1154,10 +1193,12 @@ describe("cli/commands new surface", () => {
   });
 
   test("sync dry-run returns the real plan from both sides without mutating", async () => {
-    await write("new.txt", "n");
+    await writeObject("new.txt", "n");
+
     const destRoot = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dst-")
     );
+
     tmpDirs.push(destRoot);
     await fsp.writeFile(path.join(destRoot, "stale.txt"), "gone");
     await runSync({
@@ -1181,10 +1222,12 @@ describe("cli/commands new surface", () => {
   });
 
   test("sync surfaces verbose per-key progress on stderr", async () => {
-    await write("p.txt", "data");
+    await writeObject("p.txt", "data");
+
     const destRoot = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dst-")
     );
+
     tmpDirs.push(destRoot);
     cap.stderr.length = 0;
     await runSync({
@@ -1215,29 +1258,22 @@ const deniedS3 = (): CommonRunOpts["global"] => ({
   secretAccessKey: "secret",
 });
 
+// A destination fs root holding a regular file at `blocker`, so any key
+// under `blocker/` fails to write (mkdir EEXIST → Conflict).
+const blockedRoot = async (): Promise<string> => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-blk-"));
+  tmpDirs.push(dir);
+  await fsp.writeFile(path.join(dir, "blocker"), "not a directory");
+
+  return dir;
+};
+
 describe("cli/commands partial failures and remaining paths", () => {
-  const write = async (key: string, body: string): Promise<void> => {
-    const src = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-src-"));
-    tmpDirs.push(src);
-    const file = path.join(src, "body");
-    await fsp.writeFile(file, body);
-    await runUpload({ ...baseOpts(), file, key });
-    cap.stdout.length = 0;
-  };
-
-  // A destination fs root holding a regular file at `blocker`, so any key
-  // under `blocker/` fails to write (mkdir EEXIST → Conflict).
-  const blockedRoot = async (): Promise<string> => {
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-blk-"));
-    tmpDirs.push(dir);
-    await fsp.writeFile(path.join(dir, "blocker"), "not a directory");
-    return dir;
-  };
-
   test("upload --dir reports per-file errors and exits with the first error's code", async () => {
     const localDir = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dir-")
     );
+
     tmpDirs.push(localDir);
     await fsp.mkdir(path.join(localDir, "blocker"), { recursive: true });
     await fsp.writeFile(path.join(localDir, "blocker", "x.txt"), "x");
@@ -1247,10 +1283,12 @@ describe("cli/commands partial failures and remaining paths", () => {
       ...baseOpts({ global: { provider: "fs", root: dest } }),
       dir: localDir,
     });
+
     const out = lastJson(cap.stdout) as {
       errors: { key: string }[];
       results: { key: string }[];
     };
+
     expect(out.results.map((r) => r.key)).toEqual(["ok.txt"]);
     expect(out.errors.map((e) => e.key)).toEqual(["blocker/x.txt"]);
     // Conflict → 4.
@@ -1266,7 +1304,7 @@ describe("cli/commands partial failures and remaining paths", () => {
   });
 
   test("transfer reports per-key errors and exits with the first error's code", async () => {
-    await write("blocker/t.txt", "one");
+    await writeObject("blocker/t.txt", "one");
     const dest = await blockedRoot();
     await runTransfer({
       ...baseOpts(),
@@ -1278,7 +1316,7 @@ describe("cli/commands partial failures and remaining paths", () => {
   });
 
   test("sync reports per-key errors and exits with the first error's code", async () => {
-    await write("blocker/s.txt", "one");
+    await writeObject("blocker/s.txt", "one");
     const dest = await blockedRoot();
     await runSync({
       ...baseOpts(),
@@ -1295,18 +1333,20 @@ describe("cli/commands partial failures and remaining paths", () => {
       expiresIn: 60,
       key: "up.bin",
     });
+
     const out = lastJson(cap.stdout) as {
       key: string;
       method: string;
       url: string;
     };
+
     expect(out.key).toBe("up.bin");
     expect(out.method).toBe("PUT");
     expect(out.url).toContain("X-Amz-Expires=60");
   });
 
   test("download --stdout --verbose --pretty pretty-prints the JSON metadata on stderr", async () => {
-    await write("pv.txt", "pretty");
+    await writeObject("pv.txt", "pretty");
     cap.stderr.length = 0;
     await runDownload({
       ...baseOpts({ pretty: true, verbose: true }),

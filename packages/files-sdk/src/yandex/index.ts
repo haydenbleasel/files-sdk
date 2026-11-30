@@ -59,6 +59,7 @@ export type YandexAdapter = Adapter<S3Client>;
 
 export const yandex = (opts: YandexAdapterOptions): YandexAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("YANDEX_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("YANDEX_SECRET_ACCESS_KEY");
 

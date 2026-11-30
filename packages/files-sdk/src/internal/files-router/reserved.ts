@@ -34,10 +34,13 @@ export const reserveKeyPrefix = (
 export const reservedKeyPrefixes = (files: Files): string[] =>
   Object.getOwnPropertySymbols(files).flatMap((symbol) => {
     const name = Symbol.keyFor(symbol);
+
     if (!name?.startsWith(RESERVED_PREFIX_KEY)) {
       return [];
     }
+
     const dir: unknown = Object.getOwnPropertyDescriptor(files, symbol)?.value;
+
     return isString(dir) && dir !== "" ? [dir] : [];
   });
 

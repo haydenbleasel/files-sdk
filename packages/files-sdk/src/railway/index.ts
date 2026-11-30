@@ -67,16 +67,21 @@ export type RailwayAdapter = Adapter<S3Client> & {
 /** Maps Railway's `AWS_S3_URL_STYLE` onto `forcePathStyle`. */
 const urlStyleFromEnv = (): boolean | undefined => {
   const style = readEnv("AWS_S3_URL_STYLE");
+
   if (!style) {
     return;
   }
+
   const normalized = style.trim().toLowerCase();
+
   if (normalized === "path") {
     return true;
   }
+
   if (normalized === "virtual") {
     return false;
   }
+
   throw new FilesError(
     "Invalid",
     `railway adapter: AWS_S3_URL_STYLE must be "path" or "virtual", got "${style}".`
@@ -85,6 +90,7 @@ const urlStyleFromEnv = (): boolean | undefined => {
 
 export const railway = (opts: RailwayAdapterOptions = {}): RailwayAdapter => {
   const bucket = opts.bucket ?? readEnv("AWS_S3_BUCKET_NAME");
+
   if (!bucket) {
     throw new FilesError(
       "Invalid",
@@ -100,9 +106,12 @@ export const railway = (opts: RailwayAdapterOptions = {}): RailwayAdapter => {
       "railway adapter: pass `accessKeyId` and `secretAccessKey` together, or neither to read AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY."
     );
   }
+
   const accessKeyId = opts.accessKeyId ?? readEnv("AWS_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("AWS_SECRET_ACCESS_KEY");
+
   // No AWS credential chain: a shared profile or instance role would sign
   // with AWS keys that Railway rejects, so missing keys fail here instead.
   if (!(accessKeyId && secretAccessKey)) {

@@ -21,24 +21,29 @@ const serve = (
   prepare?: (req: ExpressLikeRequest) => void
 ): Promise<string> => {
   const handler = createRouteHandler(router);
+
   const s = createServer((req, res) => {
     prepare?.(req);
     void handler(req, res);
   });
+
   server = s;
   const ready = Promise.withResolvers<string>();
   s.listen(0, "127.0.0.1", () => {
     const addr = s.address() as AddressInfo;
     ready.resolve(`http://127.0.0.1:${addr.port}/api/files`);
   });
+
   return ready.promise;
 };
 
 afterEach(async () => {
   const s = server;
+
   if (!s) {
     return;
   }
+
   server = undefined;
   const closed = Promise.withResolvers<null>();
   s.close(() => {
@@ -53,6 +58,7 @@ describe("files-sdk/express", () => {
       files: createFiles({ adapter: memory() }),
       operations: ["capabilities"],
     });
+
     const url = await serve(router);
 
     const res = await fetch(url, {
@@ -60,6 +66,7 @@ describe("files-sdk/express", () => {
       headers: { "content-type": "application/json" },
       method: "POST",
     });
+
     expect(res.status).toBe(200);
     const body = (await res.json()) as { capabilities: { rangeRead: boolean } };
     expect(typeof body.capabilities.rangeRead).toBe("boolean");
@@ -72,6 +79,7 @@ describe("files-sdk/express", () => {
           new Response(`method=${req.method} path=${new URL(req.url).pathname}`)
         ),
     };
+
     const url = await serve(router);
 
     const res = await fetch(`${url}?op=download&key=a.txt`);
@@ -83,6 +91,7 @@ describe("files-sdk/express", () => {
     const router: FilesApi = {
       handle: () => Promise.resolve(new Response(null, { status: 204 })),
     };
+
     const url = await serve(router);
 
     const res = await fetch(url, { body: "{}", method: "POST" });
@@ -94,16 +103,19 @@ describe("files-sdk/express", () => {
     const router: FilesApi = {
       handle: (req) => {
         const url = new URL(req.url);
+
         return Promise.resolve(
           new Response(`${url.protocol}|${req.headers.get("x-custom")}`)
         );
       },
     };
+
     const url = await serve(router);
 
     const res = await fetch(url, {
       headers: { "x-custom": "hi", "x-forwarded-proto": "https" },
     });
+
     // The URL is rebuilt as https so a signed proxy-upload target is correct
     // behind a TLS-terminating proxy; the custom header rides through verbatim.
     expect(await res.text()).toBe("https:|hi");
@@ -119,6 +131,7 @@ describe("files-sdk/express", () => {
           })
         ),
     };
+
     const url = await serve(router);
 
     const res = await fetch(url);
@@ -131,15 +144,18 @@ describe("files-sdk/express", () => {
     const router: FilesApi = {
       handle: async (req) => {
         const body = await req.text();
+
         return new Response(`${req.method}:${body}`);
       },
     };
+
     const url = await serve(router);
 
     const res = await fetch(`${url}?op=upload&key=a.txt`, {
       body: "the-bytes",
       method: "PUT",
     });
+
     expect(await res.text()).toBe("PUT:the-bytes");
   });
 
@@ -147,6 +163,7 @@ describe("files-sdk/express", () => {
     const router: FilesApi = {
       handle: (req) => Promise.resolve(new Response(new URL(req.url).pathname)),
     };
+
     // Express rewrites `req.url` to the post-mount path; `originalUrl` keeps the
     // full path the client hit, which is what the proxy-upload URL must echo.
     const url = await serve(router, (req) => {
@@ -161,6 +178,7 @@ describe("files-sdk/express", () => {
     const router: FilesApi = {
       handle: () => Promise.reject(new Error("boom")),
     };
+
     const url = await serve(router);
 
     const res = await fetch(url);
@@ -169,6 +187,7 @@ describe("files-sdk/express", () => {
 
   test("aborts the upstream signal when the client disconnects mid-stream", async () => {
     const upstreamAborted = Promise.withResolvers<null>();
+
     const router: FilesApi = {
       handle: (req) =>
         Promise.resolve(
@@ -178,6 +197,7 @@ describe("files-sdk/express", () => {
                 controller.enqueue(new Uint8Array([1]));
                 req.signal.addEventListener("abort", () => {
                   upstreamAborted.resolve(null);
+
                   // The binding may already have cancelled the stream when it
                   // tore down the response (Bun does); closing again throws.
                   try {
@@ -191,6 +211,7 @@ describe("files-sdk/express", () => {
           )
         ),
     };
+
     const url = await serve(router);
 
     const ac = new AbortController();

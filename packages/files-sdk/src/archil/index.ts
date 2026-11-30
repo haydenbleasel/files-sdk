@@ -24,15 +24,19 @@ const ENDPOINT_OVERRIDES = new Map<string, string>([
  */
 const endpointForRegion = (region: string): string | undefined => {
   const override = ENDPOINT_OVERRIDES.get(region);
+
   if (override) {
     return override;
   }
+
   const dash = region.indexOf("-");
   const cloud = dash > 0 ? region.slice(0, dash) : "";
   const geo = dash > 0 ? region.slice(dash + 1) : "";
+
   if (!(cloud && geo)) {
     return;
   }
+
   return `https://s3.green.${geo}.${cloud}.prod.archil.com`;
 };
 
@@ -118,6 +122,7 @@ const resolveConfig = (opts: ArchilAdapterOptions): ResolvedConfig => {
   const diskId = opts.bucket ?? opts.disk?.id;
   const region = opts.region ?? opts.disk?.region ?? readEnv("ARCHIL_REGION");
   const accessKeyId = opts.accessKeyId ?? readEnv("ARCHIL_S3_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("ARCHIL_S3_SECRET_ACCESS_KEY");
 
@@ -127,34 +132,42 @@ const resolveConfig = (opts: ArchilAdapterOptions): ResolvedConfig => {
       "archil adapter: missing `bucket` (disk id) or a `disk` instance."
     );
   }
+
   if (!region) {
     throw new FilesError(
       "Invalid",
       "archil adapter: missing `region`. Pass `region` (e.g. aws-us-east-1), a `disk` instance, or set ARCHIL_REGION."
     );
   }
+
   const endpoint = endpointForRegion(region);
+
   if (!endpoint) {
     throw new FilesError(
       "Invalid",
       `archil adapter: unknown region "${region}". Expected the form <cloud>-<geo>, e.g. aws-us-east-1.`
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",
       "archil adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set ARCHIL_S3_ACCESS_KEY_ID + ARCHIL_S3_SECRET_ACCESS_KEY."
     );
   }
+
   const { branch } = opts;
+
   if (branch !== undefined && (branch === "" || branch.includes("/"))) {
     throw new FilesError(
       "Invalid",
       `archil adapter: invalid branch ${JSON.stringify(branch)} (must be non-empty and contain no "/").`
     );
   }
+
   // Archil routes to a branch via the bucket name: `<diskId>.<branch>`.
   const bucket = branch ? `${diskId}.${branch}` : diskId;
+
   return { accessKeyId, bucket, diskId, endpoint, region, secretAccessKey };
 };
 

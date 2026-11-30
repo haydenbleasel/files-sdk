@@ -16,6 +16,7 @@ const entries = Object.entries(pkg.exports).map(([subpath, value]) => {
   const src = value.import
     .replace(/^\.\/dist\//u, "src/")
     .replace(/\.js$/u, ".ts");
+
   return {
     src,
     subpath: subpath === "." ? "files-sdk" : `files-sdk${subpath.slice(1)}`,
@@ -48,6 +49,7 @@ for (const { subpath, src } of entries) {
 
     let minified = 0;
     let gzipped = 0;
+
     for (const output of built.outputs) {
       // eslint-disable-next-line no-await-in-loop -- outputs read sequentially to accumulate the running byte totals
       const bytes = new Uint8Array(await output.arrayBuffer());
@@ -72,9 +74,11 @@ const fmt = (bytes: number) => {
   if (bytes < 1024) {
     return `${bytes} B`;
   }
+
   if (bytes < 1024 * 1024) {
     return `${(bytes / 1024).toFixed(2)} KB`;
   }
+
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 };
 
@@ -87,6 +91,7 @@ const pad = (s: string, w: number) => s + " ".repeat(Math.max(0, w - s.length));
 console.log(
   `${pad("Entry", nameWidth)}  ${pad("Minified", minWidth)}  ${pad("Gzipped", gzWidth)}`
 );
+
 console.log(
   `${"-".repeat(nameWidth)}  ${"-".repeat(minWidth)}  ${"-".repeat(gzWidth)}`
 );
@@ -98,6 +103,7 @@ for (const row of results) {
     );
     continue;
   }
+
   console.log(
     `${pad(row.entry, nameWidth)}  ${pad(fmt(row.minified), minWidth)}  ${pad(fmt(row.gzipped), gzWidth)}`
   );
@@ -105,12 +111,15 @@ for (const row of results) {
 
 const totalMin = results.reduce((s, r) => s + r.minified, 0);
 const totalGz = results.reduce((s, r) => s + r.gzipped, 0);
+
 console.log(
   `${"-".repeat(nameWidth)}  ${"-".repeat(minWidth)}  ${"-".repeat(gzWidth)}`
 );
+
 console.log(
   `${pad("Total", nameWidth)}  ${pad(fmt(totalMin), minWidth)}  ${pad(fmt(totalGz), gzWidth)}`
 );
+
 console.log(
   `\nNote: peer dependencies (${peerExternals.join(", ")}) are treated as external.`
 );

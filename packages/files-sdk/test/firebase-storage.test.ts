@@ -20,17 +20,22 @@ const baseMetadata = (name: string) => ({
 const downloadMock = mock(() =>
   Promise.resolve([Buffer.from("hello")] as [Buffer])
 );
+
 const existsMock = mock(() => Promise.resolve([true] as [boolean]));
+
 const getMetadataMock = mock(() =>
   Promise.resolve([baseMetadata("a.txt")] as const)
 );
+
 const deleteMock = mock(async () => {});
 const copyMock = mock(async (_dest: unknown) => {});
+
 const getSignedUrlMock = mock((opts: { action?: string; version?: string }) =>
   Promise.resolve([
     `https://signed.example.com/${opts.action ?? "read"}?v=${opts.version}`,
   ] as [string])
 );
+
 const generateSignedPostPolicyV4Mock = mock((_opts: unknown) =>
   Promise.resolve([
     {
@@ -39,19 +44,25 @@ const generateSignedPostPolicyV4Mock = mock((_opts: unknown) =>
     },
   ])
 );
+
 const createReadStreamMock = mock(() => Readable.from([Buffer.from("hello")]));
+
 // The adapter writes every upload through `createWriteStream`; the default
 // stream drains what it receives.
 const drainingStream = () => {
   const pt = new PassThrough();
   pt.resume();
+
   return pt;
 };
+
 const createWriteStreamMock = mock((_opts?: unknown) => drainingStream());
+
 // The object resource the "server" answers an upload with. The real SDK stores
 // it on `file.metadata` before the write stream finishes.
 let uploadResponse = (name: string): Record<string, unknown> =>
   baseMetadata(name);
+
 const createResumableUploadMock = mock(() =>
   Promise.resolve([
     "https://storage.googleapis.com/upload/storage/v1/b/uploads/o?upload_id=fb-uri",
@@ -68,6 +79,7 @@ const makeFile = (name: string, populateMetadata = false) => {
       stream.once("finish", () => {
         file.metadata = uploadResponse(name);
       });
+
       return stream;
     },
     delete: deleteMock,
@@ -82,10 +94,12 @@ const makeFile = (name: string, populateMetadata = false) => {
     >,
     name,
   };
+
   return file;
 };
 
 const bucketFileMock = mock((name: string) => makeFile(name));
+
 const getFilesMock = mock((_opts?: unknown) =>
   Promise.resolve([
     [makeFile("a/1.txt", true), makeFile("a/2.txt", true)],
@@ -106,21 +120,28 @@ interface FakeApp {
 }
 
 const initializedApps: FakeApp[] = [];
+
 const initializeAppMock = mock(
   (options: FakeApp["options"], appName?: string): FakeApp => {
     const app: FakeApp = { name: appName ?? "[DEFAULT]", options };
     initializedApps.push(app);
+
     return app;
   }
 );
+
 const getAppsMock = mock(() => initializedApps);
+
 const getAppMock = mock((name?: string): FakeApp => {
   const found = initializedApps.find((a) => a.name === (name ?? "[DEFAULT]"));
+
   if (!found) {
     throw new Error(`no app found: ${name}`);
   }
+
   return found;
 });
+
 const certMock = mock(
   (
     input:
@@ -128,6 +149,7 @@ const certMock = mock(
       | { clientEmail?: string; privateKey?: string; projectId?: string }
   ) => ({ _kind: "cert", input })
 );
+
 const applicationDefaultMock = mock(() => ({ _kind: "adc" }));
 
 const loadFirebaseAdminAppMock = mock(() => ({
@@ -140,6 +162,7 @@ const loadFirebaseAdminAppMock = mock(() => ({
 
 // `getStorage(app).bucket(name)` — records the bucket name the adapter picked.
 const storageBucketMock = mock((_name?: string) => fakeBucket);
+
 const getStorageMock = mock((_app?: FakeApp) => ({
   bucket: storageBucketMock,
 }));
@@ -257,13 +280,16 @@ describe("firebase-storage adapter", () => {
     expect(adapter.bucket).toBe("uploads.firebasestorage.app");
     expect(initializeAppMock).toHaveBeenCalledTimes(1);
     const [initCall] = initializeAppMock.mock.calls;
+
     if (!initCall) {
       throw new Error("expected initializeApp to have been called");
     }
+
     const initOpts = initCall[0] as {
       projectId?: string;
       storageBucket: string;
     };
+
     expect(initOpts.projectId).toBe("my-proj");
     expect(initOpts.storageBucket).toBe("my-proj.firebasestorage.app");
   });
@@ -271,9 +297,11 @@ describe("firebase-storage adapter", () => {
   test("explicit bucket is forwarded to initializeApp", () => {
     firebaseStorage({ bucket: "explicit.appspot.com", projectId: "p" });
     const [initCall] = initializeAppMock.mock.calls;
+
     if (!initCall) {
       throw new Error("expected initializeApp to have been called");
     }
+
     const initOpts = initCall[0] as { storageBucket: string };
     expect(initOpts.storageBucket).toBe("explicit.appspot.com");
   });
@@ -290,14 +318,17 @@ describe("firebase-storage adapter", () => {
     });
     expect(certMock).toHaveBeenCalledTimes(1);
     const [certCall] = certMock.mock.calls;
+
     if (!certCall) {
       throw new Error("expected cert to have been called");
     }
+
     const arg = certCall[0] as {
       clientEmail: string;
       privateKey: string;
       projectId?: string;
     };
+
     expect(arg.clientEmail).toBe("sa@p.iam.gserviceaccount.com");
     expect(arg.projectId).toBe("p");
     expect(arg.privateKey).toContain("BEGIN PRIVATE KEY");
@@ -313,9 +344,11 @@ describe("firebase-storage adapter", () => {
       projectId: "p",
     });
     const [certCall] = certMock.mock.calls;
+
     if (!certCall) {
       throw new Error("expected cert to have been called");
     }
+
     const arg = certCall[0] as { privateKey: string };
     expect(arg.privateKey).toContain("\n");
     expect(arg.privateKey).not.toContain(String.raw`\n`);
@@ -345,13 +378,16 @@ describe("firebase-storage adapter", () => {
     process.env.FIREBASE_STORAGE_BUCKET = "env-bucket.firebasestorage.app";
     firebaseStorage();
     const [initCall] = initializeAppMock.mock.calls;
+
     if (!initCall) {
       throw new Error("expected initializeApp to have been called");
     }
+
     const initOpts = initCall[0] as {
       projectId?: string;
       storageBucket: string;
     };
+
     expect(initOpts.projectId).toBe("from-env");
     expect(initOpts.storageBucket).toBe("env-bucket.firebasestorage.app");
   });
@@ -421,6 +457,7 @@ describe("firebase-storage adapter", () => {
       name: "external",
       options: { storageBucket: "external.firebasestorage.app" },
     };
+
     firebaseStorage({
       app: app as unknown as NonNullable<
         Parameters<typeof firebaseStorage>[0]
@@ -444,11 +481,13 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     const result = await files.upload("a.txt", "hello", {
       cacheControl: "public, max-age=60",
       contentType: "text/plain",
       metadata: { author: "me" },
     });
+
     expect(result.key).toBe("a.txt");
     expect(result.size).toBe(5);
     expect(result.contentType).toBe("text/plain");
@@ -457,11 +496,13 @@ describe("firebase-storage adapter", () => {
     // From the upload response — no second read of the object.
     expect(getMetadataMock).not.toHaveBeenCalled();
     expect(createWriteStreamMock).toHaveBeenCalledTimes(1);
+
     const o = createWriteStreamMock.mock.calls[0]?.[0] as {
       contentType: string;
       resumable: boolean;
       metadata: { cacheControl?: string; metadata?: Record<string, string> };
     };
+
     expect(o.contentType).toBe("text/plain");
     expect(o.resumable).toBe(false);
     expect(o.metadata.cacheControl).toBe("public, max-age=60");
@@ -470,12 +511,14 @@ describe("firebase-storage adapter", () => {
 
   test("upload of a ReadableStream pipes through createWriteStream and reports authoritative size", async () => {
     const adapter = firebaseStorage({ projectId: "p" });
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new TextEncoder().encode("hello"));
         c.close();
       },
     });
+
     const result = await adapter.upload("s.txt", stream);
     expect(createWriteStreamMock).toHaveBeenCalledTimes(1);
     expect(result.size).toBe(5);
@@ -490,6 +533,7 @@ describe("firebase-storage adapter", () => {
         written += chunk.length;
         pt.emit("progress", { bytesWritten: written });
       });
+
       return pt;
     });
     const adapter = firebaseStorage({ projectId: "p" });
@@ -509,15 +553,18 @@ describe("firebase-storage adapter", () => {
         written += chunk.length;
         pt.emit("progress", { bytesWritten: written });
       });
+
       return pt;
     });
     const adapter = firebaseStorage({ projectId: "p" });
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new TextEncoder().encode("hello"));
         c.close();
       },
     });
+
     const events: { loaded: number; total?: number }[] = [];
     await adapter.upload("s.txt", stream, {
       onProgress: (p) => events.push(p),
@@ -529,9 +576,11 @@ describe("firebase-storage adapter", () => {
     const adapter = firebaseStorage({ projectId: "p" });
     const result = await adapter.upload("a.txt", "hello", { multipart: true });
     expect(createWriteStreamMock).toHaveBeenCalledTimes(1);
+
     const opts = (createWriteStreamMock.mock.calls as unknown[][])[0]?.[0] as
       | { resumable: boolean; chunkSize?: number }
       | undefined;
+
     expect(opts?.resumable).toBe(true);
     expect(result.size).toBe(5);
   });
@@ -541,9 +590,11 @@ describe("firebase-storage adapter", () => {
     await adapter.upload("a.txt", "hello", {
       multipart: { partSize: 700 * 1024 },
     });
+
     const opts = (createWriteStreamMock.mock.calls as unknown[][])[0]?.[0] as
       | { chunkSize?: number }
       | undefined;
+
     // 700 KiB rounds down to the nearest 256 KiB multiple → 512 KiB.
     expect(opts?.chunkSize).toBe(512 * 1024);
   });
@@ -552,10 +603,12 @@ describe("firebase-storage adapter", () => {
     getMetadataMock.mockImplementation(() =>
       Promise.reject(Object.assign(new Error("denied"), { code: 403 }))
     );
+
     const result = await firebaseStorage({ projectId: "p" }).upload(
       "a.txt",
       "hello"
     );
+
     expect(result).toEqual({
       contentType: "text/plain; charset=utf-8",
       etag: "etag-a.txt",
@@ -587,15 +640,18 @@ describe("firebase-storage adapter", () => {
         // an upload request still in flight: never completes
       },
     });
+
     createWriteStreamMock.mockImplementationOnce(
       () => stalled as unknown as PassThrough
     );
     const controller = new AbortController();
+
     const pending = firebaseStorage({ projectId: "p" }).upload(
       "a.txt",
       "hello",
       { signal: controller.signal }
     );
+
     await Bun.sleep(5);
     controller.abort(new Error("stop"));
     await expect(pending).rejects.toMatchObject({
@@ -609,6 +665,7 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     const got = await files.download("a.txt");
     expect(await got.text()).toBe("hello");
     expect(got.size).toBe(5);
@@ -620,21 +677,26 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     const got = await files.download("a.txt", { as: "stream" });
     expect(downloadMock).not.toHaveBeenCalled();
     const reader = got.stream().getReader();
     expect(createReadStreamMock).toHaveBeenCalledTimes(1);
     let total = 0;
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
       const { value, done } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         total += value.byteLength;
       }
     }
+
     expect(total).toBe(5);
   });
 
@@ -642,10 +704,12 @@ describe("firebase-storage adapter", () => {
     downloadMock.mockImplementationOnce(
       (opts?: { start?: number; end?: number }) => {
         const full = Buffer.from("hello");
+
         const slice = full.subarray(
           opts?.start ?? 0,
           opts?.end === undefined ? undefined : opts.end + 1
         );
+
         return Promise.resolve([slice] as [Buffer]);
       }
     );
@@ -658,10 +722,12 @@ describe("firebase-storage adapter", () => {
 
   test("open-ended range streams from start and sizes via metadata", async () => {
     const files = new Files({ adapter: firebaseStorage({ projectId: "p" }) });
+
     const got = await files.download("a.txt", {
       as: "stream",
       range: { start: 2 },
     });
+
     expect(got.size).toBe(3);
     got.stream().getReader();
     expect(createReadStreamMock).toHaveBeenCalledWith({ start: 2 });
@@ -671,6 +737,7 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     const info = await files.head("a.txt");
     expect(info.size).toBe(5);
     expect(info.contentType).toBe("text/plain");
@@ -683,6 +750,7 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     await expect(files.exists("a.txt")).resolves.toBe(true);
     existsMock.mockImplementationOnce(() =>
       Promise.resolve([false] as [boolean])
@@ -694,9 +762,11 @@ describe("firebase-storage adapter", () => {
     existsMock.mockImplementationOnce(() =>
       Promise.reject(Object.assign(new Error("not found"), { code: 404 }))
     );
+
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     await expect(files.exists("missing.txt")).resolves.toBe(false);
   });
 
@@ -704,6 +774,7 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     await files.delete("a.txt");
     expect(deleteMock).toHaveBeenCalledTimes(1);
   });
@@ -712,6 +783,7 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     await files.copy("a.txt", "b.txt");
     expect(copyMock).toHaveBeenCalledTimes(1);
     const fileNames = bucketFileMock.mock.calls.map((c) => c[0]);
@@ -723,18 +795,22 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     const out = await files.list({ cursor: "tok-1", limit: 10, prefix: "a/" });
     expect(out.items.map((i) => i.key)).toEqual(["a/1.txt", "a/2.txt"]);
     const [getFilesCall] = getFilesMock.mock.calls;
+
     if (!getFilesCall) {
       throw new Error("expected getFiles to have been called");
     }
+
     const opts = getFilesCall[0] as {
       autoPaginate: boolean;
       prefix: string;
       maxResults: number;
       pageToken: string;
     };
+
     expect(opts.autoPaginate).toBe(false);
     expect(opts.prefix).toBe("a/");
     expect(opts.maxResults).toBe(10);
@@ -754,9 +830,11 @@ describe("firebase-storage adapter", () => {
     expect(out.items.map((i) => i.key)).toEqual(["a/1.txt"]);
     expect(out.prefixes).toEqual(["a/b/", "a/c/"]);
     const call = getFilesMock.mock.calls.at(-1);
+
     if (!call) {
       throw new Error("expected getFiles to have been called");
     }
+
     expect((call[0] as { delimiter?: string }).delimiter).toBe("/");
   });
 
@@ -767,6 +845,7 @@ describe("firebase-storage adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     expect(getSignedUrlMock).not.toHaveBeenCalled();
   });
@@ -778,15 +857,18 @@ describe("firebase-storage adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     expect(getSignedUrlMock).not.toHaveBeenCalled();
     const before = Date.now();
     const url = await files.url("a.txt", { expiresIn: 60 });
     expect(url).toBe("https://signed.example.com/read?v=v4");
     const [signCall] = getSignedUrlMock.mock.calls;
+
     if (!signCall) {
       throw new Error("expected getSignedUrl to have been called");
     }
+
     const { expires } = signCall[0] as { expires: number };
     expect(expires).toBeLessThanOrEqual(before + 60_000 + 5000);
   });
@@ -795,6 +877,7 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     const url = await files.url("a.txt");
     expect(url).toBe("https://signed.example.com/read?v=v4");
   });
@@ -806,14 +889,18 @@ describe("firebase-storage adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     const url = await files.url("a.txt", {
       responseContentDisposition: "attachment",
     });
+
     expect(url).toContain("https://signed.example.com/read");
     const [signCall] = getSignedUrlMock.mock.calls;
+
     if (!signCall) {
       throw new Error("expected getSignedUrl to have been called");
     }
+
     const opts = signCall[0] as { responseDisposition: string };
     expect(opts.responseDisposition).toBe("attachment");
   });
@@ -825,18 +912,23 @@ describe("firebase-storage adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     const url = await files.url("a.pdf", {
       responseContentType: "application/pdf",
     });
+
     expect(url).toContain("https://signed.example.com/read");
     const [signCall] = getSignedUrlMock.mock.calls;
+
     if (!signCall) {
       throw new Error("expected getSignedUrl to have been called");
     }
+
     const opts = signCall[0] as {
       responseDisposition?: string;
       responseType: string;
     };
+
     expect(opts.responseType).toBe("application/pdf");
     expect(opts.responseDisposition).toBeUndefined();
   });
@@ -845,14 +937,18 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     const out = await files.signedUploadUrl("a.txt", {
       contentType: "image/png",
       expiresIn: 60,
     });
+
     expect(out.method).toBe("PUT");
+
     if (out.method !== "PUT") {
       throw new Error("expected PUT");
     }
+
     expect(out.url).toContain("https://signed.example.com/write");
     expect(out.headers).toEqual({ "Content-Type": "image/png" });
   });
@@ -869,11 +965,13 @@ describe("firebase-storage adapter", () => {
       message: expect.stringContaining("firebase-storage: `minSize`"),
     });
     expect(getSignedUrlMock).not.toHaveBeenCalled();
+
     // `minSize: 0` asks for nothing, so the PUT is still signed.
     const out = await files.signedUploadUrl("a.txt", {
       expiresIn: 60,
       minSize: 0,
     });
+
     expect(out.method).toBe("PUT");
   });
 
@@ -881,22 +979,28 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     const out = await files.signedUploadUrl("a.txt", {
       contentType: "image/png",
       expiresIn: 60,
       maxSize: 5_000_000,
     });
+
     expect(out.method).toBe("POST");
+
     if (out.method !== "POST") {
       throw new Error("expected POST");
     }
+
     expect(out.url).toBe("https://firebase.example.com/policy");
     const [policyCall] = generateSignedPostPolicyV4Mock.mock.calls;
+
     if (!policyCall) {
       throw new Error(
         "expected generateSignedPostPolicyV4 to have been called"
       );
     }
+
     const opts = policyCall[0] as { conditions: unknown[][] };
     expect(opts.conditions[0]).toEqual(["content-length-range", 1, 5_000_000]);
   });
@@ -907,6 +1011,7 @@ describe("firebase-storage adapter", () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),
     });
+
     expect(files.capabilities.signedUrl).toEqual({
       contentType: true,
       disposition: true,
@@ -930,7 +1035,9 @@ describe("firebase-storage adapter", () => {
       adapter: firebaseStorage({ projectId: "p" }),
       retries: 2,
     });
+
     const tooLong = 604_801;
+
     for (const call of [
       () => files.url("a.txt", { expiresIn: tooLong }),
       () => files.signedUploadUrl("a.txt", { expiresIn: tooLong }),
@@ -949,6 +1056,7 @@ describe("firebase-storage adapter", () => {
         message: expect.stringMatching(/within 604800 seconds \(7 days\)/u),
       });
     }
+
     expect(getSignedUrlMock).not.toHaveBeenCalled();
     expect(generateSignedPostPolicyV4Mock).not.toHaveBeenCalled();
     // Exactly 7 days is still signed.
@@ -977,6 +1085,7 @@ describe("firebase-storage adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     expect(files.capabilities.signedUrl.supported).toBe(true);
   });
@@ -986,6 +1095,7 @@ describe("firebase-storage adapter", () => {
       const err = mapFirebaseStorageError(
         Object.assign(new Error("nope"), { code: 404 })
       );
+
       expect(err.code).toBe("NotFound");
       expect(err.message).toBe("nope");
     });
@@ -994,6 +1104,7 @@ describe("firebase-storage adapter", () => {
       const err = mapFirebaseStorageError(
         Object.assign(new Error("denied"), { code: 403 })
       );
+
       expect(err.code).toBe("Unauthorized");
     });
 
@@ -1001,6 +1112,7 @@ describe("firebase-storage adapter", () => {
       const err = mapFirebaseStorageError(
         Object.assign(new Error("conflict"), { code: 409 })
       );
+
       expect(err.code).toBe("Conflict");
     });
 
@@ -1008,6 +1120,7 @@ describe("firebase-storage adapter", () => {
       const err = mapFirebaseStorageError(
         Object.assign(new Error("oops"), { code: 500 })
       );
+
       expect(err.code).toBe("Provider");
     });
 
@@ -1031,6 +1144,7 @@ describe("firebase-storage adapter", () => {
       const err = mapFirebaseStorageError(
         Object.assign(new Error("missing"), { status: 404 })
       );
+
       expect(err.code).toBe("NotFound");
     });
 
@@ -1038,6 +1152,7 @@ describe("firebase-storage adapter", () => {
       const err = mapFirebaseStorageError(
         Object.assign(new Error("boom"), { code: "ENOTFOUND" })
       );
+
       expect(err.code).toBe("Provider");
       expect(err.message).toBe("boom");
     });
@@ -1090,6 +1205,7 @@ describe("firebase-storage adapter", () => {
         queueMicrotask(() =>
           stream.destroy(Object.assign(new Error("boom"), { code: 500 }))
         );
+
         return stream;
       });
       const adapter = firebaseStorage({ projectId: "p" });
@@ -1149,10 +1265,12 @@ describe("firebase-storage adapter", () => {
 
     test("a pre-built App's own storageBucket beats FIREBASE_STORAGE_BUCKET", () => {
       process.env.FIREBASE_STORAGE_BUCKET = "env-bucket.firebasestorage.app";
+
       const app: FakeApp = {
         name: "other-project",
         options: { storageBucket: "other.firebasestorage.app" },
       };
+
       firebaseStorage({
         app: app as unknown as NonNullable<
           Parameters<typeof firebaseStorage>[0]
@@ -1181,6 +1299,7 @@ describe("firebase-storage adapter", () => {
         name: "external",
         options: { storageBucket: "from-app.firebasestorage.app" },
       };
+
       firebaseStorage({
         app: app as unknown as NonNullable<
           Parameters<typeof firebaseStorage>[0]
@@ -1197,11 +1316,13 @@ describe("firebase-storage adapter", () => {
         name: "external",
         options: { storageBucket: "from-app.firebasestorage.app" },
       };
+
       const adapter = firebaseStorage({
         app: app as unknown as NonNullable<
           Parameters<typeof firebaseStorage>[0]
         >["app"],
       });
+
       expect(adapter.bucket).toBe("uploads.firebasestorage.app");
       // The mock's bucket() returns the same fakeBucket regardless of
       // name, but the wiring path (getStorage(app).bucket(<derived name>))
@@ -1222,6 +1343,7 @@ describe("firebase-storage resumable uploads", () => {
     restoreFetch = () => {
       globalThis.fetch = original;
     };
+
     globalThis.fetch = (() =>
       Promise.resolve(
         Response.json({

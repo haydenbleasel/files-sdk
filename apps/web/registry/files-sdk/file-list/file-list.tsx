@@ -37,11 +37,14 @@ const formatBytes = (bytes: number): string => {
   if (bytes === 0) {
     return "0 B";
   }
+
   const units = ["B", "KB", "MB", "GB", "TB"];
+
   const exponent = Math.min(
     Math.floor(Math.log(bytes) / Math.log(1024)),
     units.length - 1
   );
+
   return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 };
 
@@ -67,11 +70,14 @@ const IMAGE_EXTENSIONS = new Set([
 
 const isImageFile = (file: FileInfo): boolean => {
   const type = file.contentType.replace(/;.*/su, "").trim().toLowerCase();
+
   if (!GENERIC_TYPES.has(type)) {
     return type.startsWith("image/");
   }
+
   const name = file.key.slice(file.key.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
+
   return dot > 0 && IMAGE_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
 };
 
@@ -94,6 +100,7 @@ const Thumbnail = ({
     if (!isImage || canSign === undefined) {
       return;
     }
+
     // Prefer a signed/direct URL when the adapter can mint one — some dev
     // servers (e.g. TanStack Start's nitro dev middleware) treat any
     // `Sec-Fetch-Dest: image` request to a catch-all route as a static asset
@@ -101,23 +108,31 @@ const Thumbnail = ({
     // proxy never loads there. Fall back to the proxy, which works on every
     // adapter — even ones that can't sign.
     const proxy = `${endpoint}${endpoint.includes("?") ? "&" : "?"}op=download&key=${encodeURIComponent(file.key)}`;
+
     if (!canSign) {
       setSrc(proxy);
+
       return;
     }
+
     let cancelled = false;
+
     const resolve = async () => {
       let next = proxy;
+
       try {
         next = await filesRef.current.url(file.key);
       } catch {
         next = proxy;
       }
+
       if (!cancelled) {
         setSrc(next);
       }
     };
+
     void resolve();
+
     return () => {
       cancelled = true;
     };
@@ -137,6 +152,7 @@ const Thumbnail = ({
       />
     );
   }
+
   return (
     <span className="bg-muted text-muted-foreground flex size-10 shrink-0 items-center justify-center rounded">
       <FileIcon className="size-4" />
@@ -181,10 +197,12 @@ export const FileList = ({
     requestRef.current += 1;
     const request = requestRef.current;
     setIsLoading(true);
+
     try {
       const result = await filesRef.current.list(
         prefix ? { prefix } : undefined
       );
+
       if (request === requestRef.current) {
         setItems(result.items);
       }
@@ -205,9 +223,11 @@ export const FileList = ({
   // Resolved once per mount: whether thumbnails can use signed/direct URLs.
   useEffect(() => {
     let cancelled = false;
+
     const resolve = async () => {
       try {
         const caps = await filesRef.current.capabilities();
+
         if (!cancelled) {
           setCanSign(caps.signedUrl.supported);
         }
@@ -218,7 +238,9 @@ export const FileList = ({
         }
       }
     };
+
     void resolve();
+
     return () => {
       cancelled = true;
     };
@@ -230,6 +252,7 @@ export const FileList = ({
   const remove = useCallback(
     async (key: string) => {
       setActionError(undefined);
+
       try {
         await filesRef.current.delete(key);
         setItems((prev) => prev.filter((item) => item.key !== key));
@@ -245,6 +268,7 @@ export const FileList = ({
 
   const download = useCallback(async (file: FileInfo) => {
     setActionError(undefined);
+
     try {
       const downloaded = await filesRef.current.download(file.key);
       const blob = await downloaded.blob();

@@ -156,11 +156,13 @@ beforeEach(() => {
   // Default fetch mock: 200 with body "hello", surfaces typical headers.
   globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
     const u = typeof url === "string" ? url : url.toString();
+
     if (u.includes("/missing")) {
       return Promise.resolve(
         new Response(null, { status: 404, statusText: "Not Found" })
       );
     }
+
     if (init?.method === "HEAD") {
       return Promise.resolve(
         new Response(null, {
@@ -174,6 +176,7 @@ beforeEach(() => {
         })
       );
     }
+
     return Promise.resolve(
       new Response("hello", {
         headers: {
@@ -220,6 +223,7 @@ describe("uploadthing adapter", () => {
     const { atob } = globalThis;
     // Simulate a runtime without the global.
     globalThis.atob = undefined as unknown as typeof globalThis.atob;
+
     try {
       expect(uploadthing().name).toBe("uploadthing");
     } finally {
@@ -244,9 +248,11 @@ describe("uploadthing adapter", () => {
 
   test("upload calls utapi.uploadFiles with key as customId and configured ACL", async () => {
     const files = new Files({ adapter: uploadthing() });
+
     const result = await files.upload("avatars/abc.png", "hello", {
       contentType: "text/plain",
     });
+
     expect(result.key).toBe("avatars/abc.png");
     expect(result.size).toBe(5);
     // Bun's Blob normalizes string-part types to include `;charset=utf-8`.
@@ -255,9 +261,11 @@ describe("uploadthing adapter", () => {
     expect(result.etag).toBe("hash-123");
     expect(uploadFilesMock).toHaveBeenCalledTimes(1);
     const [firstCall] = uploadFilesMock.mock.calls;
+
     if (!firstCall) {
       throw new Error("expected uploadFiles to have been called");
     }
+
     const [file, opts] = firstCall;
     expect(file.name).toBe("abc.png");
     expect(file.customId).toBe("avatars/abc.png");
@@ -289,6 +297,7 @@ describe("uploadthing adapter", () => {
       })
     );
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.upload("a.txt", "hi");
       throw new Error("should have thrown");
@@ -304,6 +313,7 @@ describe("uploadthing adapter", () => {
     globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
       void url;
       seenSignal = init?.signal ?? undefined;
+
       return Promise.resolve(
         new Response("hello", {
           headers: {
@@ -329,6 +339,7 @@ describe("uploadthing adapter", () => {
     let observedUrl = "";
     globalThis.fetch = ((url: string | URL | Request) => {
       observedUrl = typeof url === "string" ? url : url.toString();
+
       return Promise.resolve(new Response("hello", { status: 200 }));
     }) as typeof fetch;
     const files = new Files({ adapter: uploadthing() });
@@ -352,16 +363,20 @@ describe("uploadthing adapter", () => {
     const got = await files.download("a.txt", { as: "stream" });
     const reader = got.stream().getReader();
     let total = 0;
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- stream reader pulls are inherently sequential
       const { value, done } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         total += value.byteLength;
       }
     }
+
     expect(total).toBe(5);
   });
 
@@ -370,6 +385,7 @@ describe("uploadthing adapter", () => {
     globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
       void url;
       seenRange = new Headers(init?.headers).get("range");
+
       return Promise.resolve(
         new Response("234", {
           headers: { "content-length": "3", "content-type": "text/plain" },
@@ -404,6 +420,7 @@ describe("uploadthing adapter", () => {
         new Response(null, { status: 404, statusText: "Not Found" })
       )) as unknown as typeof fetch;
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.download("a.txt");
       throw new Error("should have thrown");
@@ -417,6 +434,7 @@ describe("uploadthing adapter", () => {
     let observedMethod = "";
     globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) => {
       observedMethod = init?.method ?? "GET";
+
       return Promise.resolve(
         new Response(null, {
           headers: {
@@ -480,10 +498,12 @@ describe("uploadthing adapter", () => {
     const result = await files.delete(["a.txt", "b.txt"]);
     expect(result.results).toEqual([]);
     expect(result.errors?.map((e) => e.key)).toEqual(["a.txt", "b.txt"]);
+
     for (const entry of result.errors ?? []) {
       expect(entry.error).toBeInstanceOf(FilesError);
       expect(entry.error.code).toBe("Unauthorized");
     }
+
     // One batched call, not one per key.
     expect(deleteFilesMock).toHaveBeenCalledTimes(1);
   });
@@ -499,9 +519,11 @@ describe("uploadthing adapter", () => {
         Promise.reject(new Error("file not found"))
       );
     const files = new Files({ adapter: uploadthing() });
+
     const result = await files.delete(["a.txt", "b.txt", "c.txt"], {
       stopOnError: true,
     });
+
     expect(result.results).toEqual(["a.txt"]);
     expect(result.errors?.map((e) => [e.key, e.error.code])).toEqual([
       ["b.txt", "NotFound"],
@@ -520,12 +542,15 @@ describe("uploadthing adapter", () => {
         Promise.reject(new Error("file not found"))
       );
     const adapter = uploadthing();
+
     const result = await adapter.deleteMany?.(["a.txt", "b.txt", "c.txt"], {
       stopOnError: true,
     });
+
     if (!result) {
       throw new Error("expected a deleteMany result");
     }
+
     expect(result.results).toEqual(["a.txt"]);
     expect(result.errors).toHaveLength(1);
     expect(result.errors?.[0]?.key).toBe("b.txt");
@@ -612,9 +637,11 @@ describe("uploadthing adapter", () => {
     // The permanent CDN URL can't expire, so the core gate refuses rather
     // than handing back a link that silently ignores `expiresIn`.
     const files = new Files({ adapter: uploadthing() });
+
     const err = await files
       .url("a.txt", { expiresIn: 60 })
       .catch((error: unknown) => error);
+
     expect(err).toBeInstanceOf(FilesError);
     expect((err as FilesError).code).toBe("Unsupported");
     expect(generateSignedURLMock).not.toHaveBeenCalled();
@@ -622,6 +649,7 @@ describe("uploadthing adapter", () => {
 
   test("url throws on responseContentDisposition (no override)", async () => {
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.url("a.txt", { responseContentDisposition: "attachment" });
       throw new Error("should have thrown");
@@ -632,6 +660,7 @@ describe("uploadthing adapter", () => {
         /responseContentDisposition/u
       );
     }
+
     await expectDispositionRefusal(
       files.url("a.txt", { responseContentDisposition: "attachment" })
     );
@@ -641,6 +670,7 @@ describe("uploadthing adapter", () => {
     const files = new Files({
       adapter: uploadthing({ acl: "private", defaultUrlExpiresIn: 60 }),
     });
+
     const url = await files.url("a.txt");
     expect(url).toBe("https://signed.ufs.sh/f/a.txt?expires=60");
     expect(generateSignedURLMock).toHaveBeenCalledTimes(1);
@@ -714,15 +744,18 @@ describe("uploadthing adapter", () => {
       adapter: uploadthing({ acl: "private" }),
       retries: 2,
     });
+
     await expect(
       files.url("a.txt", { expiresIn: 604_801 })
     ).rejects.toMatchObject({
       code: "Invalid",
       message: expect.stringMatching(/within 604800 seconds \(7 days\)/u),
     });
+
     const tooLongDefault = new Files({
       adapter: uploadthing({ acl: "private", defaultUrlExpiresIn: 604_801 }),
     });
+
     await expect(tooLongDefault.url("a.txt")).rejects.toMatchObject({
       code: "Invalid",
     });
@@ -748,6 +781,7 @@ describe("uploadthing adapter", () => {
 
   test("direct-fetch reads classify statuses with the standard buckets", async () => {
     const files = new Files({ adapter: uploadthing(), retries: 0 });
+
     for (const [status, code] of [
       [401, "Unauthorized"],
       [403, "Unauthorized"],
@@ -764,6 +798,7 @@ describe("uploadthing adapter", () => {
       // oxlint-disable-next-line no-await-in-loop -- each status is checked in turn.
       await expect(files.download("a.txt")).rejects.toMatchObject({ code });
     }
+
     globalThis.fetch = (() =>
       Promise.resolve(
         new Response(null, { status: 500 })
@@ -781,6 +816,7 @@ describe("uploadthing adapter", () => {
       )
     );
     const files = new Files({ adapter: uploadthing({ acl: "private" }) });
+
     try {
       await files.url("a.txt");
       throw new Error("should have thrown");
@@ -794,14 +830,18 @@ describe("uploadthing adapter", () => {
     const files = new Files({
       adapter: uploadthing({ slug: "mediaUploader" }),
     });
+
     const out = await files.signedUploadUrl("uploads/x.png", {
       contentType: "image/png",
       expiresIn: 60,
     });
+
     expect(out.method).toBe("PUT");
+
     if (out.method !== "PUT") {
       throw new Error("expected PUT");
     }
+
     const u = new URL(out.url);
     expect(u.host).toBe("sea1.ingest.uploadthing.com");
     expect(u.searchParams.get("x-ut-identifier")).toBe("myapp");
@@ -817,6 +857,7 @@ describe("uploadthing adapter", () => {
     // Verify the signature is HMAC-SHA256(url-without-signature, apiKey).
     u.searchParams.delete("signature");
     const enc = new TextEncoder();
+
     const key = await crypto.subtle.importKey(
       "raw",
       enc.encode("sk_test"),
@@ -824,10 +865,13 @@ describe("uploadthing adapter", () => {
       false,
       ["sign"]
     );
+
     const sig = await crypto.subtle.sign("HMAC", key, enc.encode(u.toString()));
+
     const expected = `hmac-sha256=${[...new Uint8Array(sig)]
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("")}`;
+
     expect(signature).toBe(expected);
   });
 
@@ -835,6 +879,7 @@ describe("uploadthing adapter", () => {
     const files = new Files({
       adapter: uploadthing({ slug: "mediaUploader" }),
     });
+
     await expect(
       files.signedUploadUrl("uploads/x.png", {
         expiresIn: 60,
@@ -850,13 +895,16 @@ describe("uploadthing adapter", () => {
     const files = new Files({
       adapter: uploadthing({ slug: "mediaUploader" }),
     });
+
     await expect(
       files.signedUploadUrl("uploads/x.png", { expiresIn: 60, minSize: 1 })
     ).rejects.toThrow(/minSize.*not supported/u);
+
     const out = await files.signedUploadUrl("uploads/x.png", {
       expiresIn: 60,
       minSize: 0,
     });
+
     expect(out.method).toBe("PUT");
   });
 
@@ -864,10 +912,13 @@ describe("uploadthing adapter", () => {
     const files = new Files({
       adapter: uploadthing({ region: "fra1" }),
     });
+
     const out = await files.signedUploadUrl("a.txt", { expiresIn: 60 });
+
     if (out.method !== "PUT") {
       throw new Error("expected PUT");
     }
+
     expect(new URL(out.url).host).toBe("fra1.ingest.uploadthing.com");
   });
 
@@ -878,12 +929,14 @@ describe("uploadthing adapter", () => {
     // underlying buffer to the view's window, not include unrelated bytes.
     const wrapped = new Uint8Array(new ArrayBuffer(10), 2, 3);
     wrapped.set([7, 8, 9]);
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new TextEncoder().encode("hello"));
         c.close();
       },
     });
+
     const inputs: { name: string; body: Body }[] = [
       { body: "hello", name: "string" },
       { body: bytes, name: "Uint8Array" },
@@ -892,6 +945,7 @@ describe("uploadthing adapter", () => {
       { body: new Blob(["hello"], { type: "text/plain" }), name: "Blob" },
       { body: stream, name: "ReadableStream" },
     ];
+
     for (const { body } of inputs) {
       uploadFilesMock.mockClear();
       // eslint-disable-next-line no-await-in-loop -- shared mock is cleared+asserted per body, so uploads must run sequentially
@@ -945,6 +999,7 @@ describe("uploadthing adapter", () => {
       )
     );
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.upload("a.txt", "hi");
       throw new Error("should have thrown");
@@ -961,6 +1016,7 @@ describe("uploadthing adapter", () => {
       )
     );
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.delete("a.txt");
       throw new Error("should have thrown");
@@ -975,6 +1031,7 @@ describe("uploadthing adapter", () => {
       Promise.reject(new Error("file not found"))
     );
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.delete("missing.txt");
       throw new Error("should have thrown");
@@ -988,6 +1045,7 @@ describe("uploadthing adapter", () => {
     globalThis.fetch = (() =>
       Promise.reject(new Error("connection reset"))) as unknown as typeof fetch;
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.download("a.txt");
       throw new Error("should have thrown");
@@ -1003,6 +1061,7 @@ describe("uploadthing adapter", () => {
         new Response(null, { status: 500, statusText: "Internal" })
       )) as unknown as typeof fetch;
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.head("a.txt");
       throw new Error("should have thrown");
@@ -1018,6 +1077,7 @@ describe("uploadthing adapter", () => {
         new Response(null, { status: 404, statusText: "Not Found" })
       )) as unknown as typeof fetch;
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.head("a.txt");
       throw new Error("should have thrown");
@@ -1031,6 +1091,7 @@ describe("uploadthing adapter", () => {
     const calls: { method: string }[] = [];
     globalThis.fetch = ((_url: unknown, init?: RequestInit) => {
       calls.push({ method: init?.method ?? "GET" });
+
       return Promise.resolve(
         new Response("payload", {
           headers: {
@@ -1057,6 +1118,7 @@ describe("uploadthing adapter", () => {
       )
     );
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.list();
       throw new Error("should have thrown");
@@ -1070,6 +1132,7 @@ describe("uploadthing adapter", () => {
     const fetched: string[] = [];
     globalThis.fetch = ((url: unknown) => {
       fetched.push(typeof url === "string" ? url : (url as URL).toString());
+
       return Promise.resolve(new Response("contents", { status: 200 }));
     }) as unknown as typeof fetch;
     const files = new Files({ adapter: uploadthing() });
@@ -1083,11 +1146,14 @@ describe("uploadthing adapter", () => {
     let observedSignal: AbortSignal | null | undefined;
     globalThis.fetch = ((_url: unknown, init?: RequestInit) => {
       observedSignal = init?.signal;
+
       return Promise.resolve(new Response("hi", { status: 200 }));
     }) as unknown as typeof fetch;
+
     const files = new Files({
       adapter: uploadthing({ downloadTimeoutMs: 0 }),
     });
+
     await files.download("a.txt");
     expect(observedSignal).toBeUndefined();
   });
@@ -1128,6 +1194,7 @@ describe("uploadthing adapter", () => {
     const inner = new FilesError("NotFound", "from inside");
     deleteFilesMock.mockImplementationOnce(() => Promise.reject(inner));
     const files = new Files({ adapter: uploadthing() });
+
     try {
       await files.delete("a.txt");
       throw new Error("should have thrown");

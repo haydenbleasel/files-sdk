@@ -34,18 +34,23 @@ export const liveDescribeWithEnv = (
   if (!liveEnabled) {
     return describe.skip;
   }
+
   const haveAll = required.every((name) => {
     const value = process.env[name];
+
     return typeof value === "string" && value.length > 0;
   });
+
   return haveAll ? describe : describe.skip;
 };
 
 /** Read a required env var, throwing a clear error if it's missing. */
 export const requireEnv = (name: string): string => {
   const value = process.env[name];
+
   if (typeof value !== "string" || value.length === 0) {
     throw new Error(`Missing required env var ${name} for live test`);
   }
+
   return value;
 };

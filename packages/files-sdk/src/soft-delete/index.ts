@@ -99,12 +99,14 @@ const isNotFound = (cause: unknown): boolean =>
  */
 const normalizeDir = (prefix: string): string => {
   const normalized = prefix.replaceAll(/^\/+|(?<!\/)\/+$/gu, "");
+
   if (normalized.length === 0) {
     throw new FilesError(
       "Invalid",
       "softDelete: prefix must not be empty or all slashes"
     );
   }
+
   return normalized;
 };
 
@@ -171,6 +173,7 @@ export const softDelete = (
   const trashDir = normalizeDir(options.prefix ?? ".trash");
 
   const trashKeyFor = (key: string): string => `${trashDir}/${key}`;
+
   /**
    * Whether a key lives in the trash store — deletes of those are real. The
    * spelling must match exactly: on a case-sensitive store `.TRASH/x` is a
@@ -189,12 +192,14 @@ export const softDelete = (
    */
   const trashKeyOf = (key: string): string => {
     const trashKey = trashKeyFor(key);
+
     if (!isTrashKey(trashKey)) {
       throw new FilesError(
         "Invalid",
         `softDelete: "${key}" resolves outside the trash ("${trashDir}"); pass the original key of a trashed object`
       );
     }
+
     return trashKey;
   };
 
@@ -224,18 +229,23 @@ export const softDelete = (
   ): Promise<FilesError> => {
     try {
       const segments = key.split("/");
+
       for (let end = 1; end < segments.length; end += 1) {
         const ancestor = segments.slice(0, end).join("/");
+
         // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- nearest ancestor first; stops at the first trashed one.
         if (await next({ key: trashKeyFor(ancestor), kind: "exists" })) {
           return collision(key, ancestor, cause);
         }
       }
+
       const { items } = await next({
         kind: "list",
         options: { limit: 1, prefix: `${trashKeyFor(key)}/` },
       });
+
       const [nested] = items;
+
       return nested
         ? collision(key, nested.key.slice(trashDir.length + 1), cause)
         : cause;
@@ -256,23 +266,28 @@ export const softDelete = (
     listOptions: ListOptions | undefined
   ): ListResult => {
     const requested = listOptions?.prefix;
+
     if (
       requested !== undefined &&
       (requested === trashDir || requested.startsWith(`${trashDir}/`))
     ) {
       return result;
     }
+
     const marker = `${trashDir}/`;
     const items = result.items.filter((file) => !file.key.startsWith(marker));
+
     const prefixes = result.prefixes?.filter(
       (entry) => !entry.startsWith(marker)
     );
+
     if (
       items.length === result.items.length &&
       (prefixes?.length ?? 0) === (result.prefixes?.length ?? 0)
     ) {
       return result;
     }
+
     return {
       items,
       ...(result.cursor !== undefined && { cursor: result.cursor }),
@@ -285,6 +300,7 @@ export const softDelete = (
     keyPrefix = ""
   ): Promise<TrashedFile[]> => {
     const out: TrashedFile[] = [];
+
     for await (const item of files.listAll({
       prefix: `${trashDir}/${keyPrefix}`,
     })) {
@@ -298,20 +314,24 @@ export const softDelete = (
         ...(item.etag !== undefined && { etag: item.etag }),
       });
     }
+
     return out;
   };
 
   const restore = async (files: Files, key: string): Promise<FileInfo> => {
     const trashKey = trashKeyOf(key);
+
     if (!(await files.exists(trashKey))) {
       throw new FilesError(
         "NotFound",
         `softDelete: nothing trashed for "${key}"`
       );
     }
+
     // A move out of the trash: the source is a trash key (passed through, not
     // re-trashed), and restoring removes the copy from the trash.
     await files.move(trashKey, key);
+
     return files.head(key);
   };
 
@@ -321,6 +341,7 @@ export const softDelete = (
       // adapter may throw `NotFound` for a missing key (GCS, Firebase) rather
       // than no-op, so nothing trashed is no error either way.
       const trashKey = trashKeyOf(key);
+
       try {
         await files.delete(trashKey);
       } catch (error) {
@@ -328,15 +349,20 @@ export const softDelete = (
           throw error;
         }
       }
+
       return;
     }
+
     const keys: string[] = [];
+
     for await (const item of files.listAll({ prefix: `${trashDir}/` })) {
       keys.push(item.key);
     }
+
     if (keys.length === 0) {
       return;
     }
+
     // The bulk delete never throws — it collects per-key failures — so surface
     // them here, or a purge would resolve while trashed() still lists the key.
     // Every deletable key is still removed first (no `stopOnError`).
@@ -344,10 +370,13 @@ export const softDelete = (
     // an adapter that reports a missing key rather than no-op), which is
     // what a purge wants.
     const outcome = await files.delete(keys);
+
     const errors = (outcome.errors ?? []).filter(
       (failure) => !isNotFound(failure.error)
     );
+
     const [first] = errors;
+
     if (first) {
       throw new FilesError(
         first.error.code,
@@ -376,6 +405,7 @@ export const softDelete = (
         if (isTrashKey(op.key)) {
           return next(op);
         }
+
         // Outside the trash a delete becomes a move, and no single native
         // predicate spans that copy + delete, so the mode is vetoed.
         if (isConditionalOperation(op)) {
@@ -385,6 +415,7 @@ export const softDelete = (
             "trash routing cannot preserve the native compare-and-set"
           );
         }
+
         try {
           // Thread the caller's options through — the re-routed move IS the
           // user's delete, so its `signal`/`timeout`/`retries` must apply.
@@ -400,16 +431,21 @@ export const softDelete = (
           if (isNotFound(error)) {
             return;
           }
+
           if (error instanceof FilesError && error.code === "Conflict") {
             throw await explainConflict(op.key, next, error);
           }
+
           throw error;
         }
+
         return;
       }
+
       case "list": {
         return hideTrash(await next(op), op.options);
       }
+
       default: {
         return next(op);
       }
@@ -433,6 +469,7 @@ export const softDelete = (
       // inside it, so a gateway that allows `delete` but not `purge` can't
       // hard-delete a trashed object through the core verb.
       reserveKeyPrefix(files, "soft-delete", trashDir);
+
       return {
         purge: (key) => purge(files, key),
         restoreTrashed: (key) => restore(files, key),

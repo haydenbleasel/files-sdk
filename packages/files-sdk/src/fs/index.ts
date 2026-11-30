@@ -51,10 +51,12 @@ export type FsAdapter = Adapter<{ root: string }> & { readonly root: string };
 
 const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 const SIDECAR_SUFFIX = ".meta.json";
+
 // Partial body of an in-progress resumable upload. Reserved like the sidecar:
 // `walk()` skips it so a paused upload's partial never surfaces in `list()`,
 // and `resolveKeyPath` rejects keys that would land on one.
 const RESUMABLE_SUFFIX = ".fls-part";
+
 // Staging file for an in-flight `upload()` (body and sidecar are both written
 // here first, then renamed into place). Reserved like the other two so a
 // crash between write and rename — or a `list()` racing an upload — never
@@ -74,6 +76,7 @@ const errorCode = (cause: unknown): string | undefined => {
   if (isObject(cause) && "code" in cause && isString(cause.code)) {
     return cause.code;
   }
+
   return undefined;
 };
 
@@ -95,12 +98,15 @@ const classifyFsError = (code: string | undefined): ProviderFilesErrorCode => {
   if (code === "ENOENT" || code === "ENOTDIR") {
     return "NotFound";
   }
+
   if (code === "EACCES" || code === "EPERM") {
     return "Unauthorized";
   }
+
   if (code !== undefined && CONFLICT_CODES.has(code)) {
     return "Conflict";
   }
+
   return "Provider";
 };
 
@@ -115,11 +121,14 @@ export const mapFsError = (cause: unknown): FilesError => {
   if (cause instanceof FilesError) {
     return cause;
   }
+
   const code = classifyFsError(errorCode(cause));
+
   const message =
     cause instanceof Error
       ? cause.message
       : (DEFAULT_MESSAGES[code] ?? String(cause));
+
   return new FilesError(code, message, cause);
 };
 
@@ -133,15 +142,19 @@ const bodyToBytes = async (body: NonStreamBody): Promise<Uint8Array> => {
   if (isString(body)) {
     return stringBodyEncoder.encode(body);
   }
+
   if (body instanceof Uint8Array) {
     return body;
   }
+
   if (body instanceof ArrayBuffer) {
     return new Uint8Array(body);
   }
+
   if (ArrayBuffer.isView(body)) {
     return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
   }
+
   return new Uint8Array(await body.arrayBuffer());
 };
 
@@ -149,17 +162,21 @@ const defaultContentType = (body: Body, override?: string): string => {
   if (override) {
     return override;
   }
+
   if (isString(body)) {
     return "text/plain; charset=utf-8";
   }
+
   if (body instanceof Blob && body.type) {
     return body.type;
   }
+
   return DEFAULT_CONTENT_TYPE;
 };
 
 const sha1Etag = (bytes: Uint8Array): string => {
   const hex = createHash("sha1").update(bytes).digest("hex");
+
   return `"${hex.slice(0, ETAG_HEX_LEN)}"`;
 };
 
@@ -184,6 +201,7 @@ const aliasesSidecarPath = (resolved: string): boolean => {
     .basename(resolved)
     .replace(FS_TRAILING_NOISE, "")
     .toLowerCase();
+
   return (
     name.endsWith(SIDECAR_SUFFIX) ||
     name.endsWith(RESUMABLE_SUFFIX) ||
@@ -201,12 +219,14 @@ const aliasesSidecarPath = (resolved: string): boolean => {
 const resolveKeyPath = (root: string, key: string): string => {
   const resolved = path.resolve(root, key);
   const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
+
   if (resolved !== root && !resolved.startsWith(rootWithSep)) {
     throw new FilesError(
       "Invalid",
       `fs: key escapes adapter root: ${JSON.stringify(key)}`
     );
   }
+
   // Disallow keys that map directly to the root (empty segment after
   // resolve) — there's no meaningful body at the root path itself.
   if (resolved === root) {
@@ -215,17 +235,20 @@ const resolveKeyPath = (root: string, key: string): string => {
       "fs: key resolves to the adapter root directory"
     );
   }
+
   // `path.resolve` also drops a trailing separator and folds a final `.` or
   // `..`, so `dir/`, `dir/.`, and `dir/x/..` would all land on the file
   // `dir` — `upload("dir/")` writing a file named `dir`, `delete("a.txt/")`
   // removing `a.txt`. A key in that shape names a folder, never an object.
   const lastSegment = key.split(path.sep === "\\" ? /[/\\]/u : "/").at(-1);
+
   if (lastSegment === "" || lastSegment === "." || lastSegment === "..") {
     throw new FilesError(
       "Invalid",
       `fs: key must name a file, not a folder (it ends in a separator, "." or ".."): ${JSON.stringify(key)}`
     );
   }
+
   // The adapter stores per-object metadata in a sidecar at
   // `${bodyPath}${SIDECAR_SUFFIX}`. A key whose body path lands on another
   // key's sidecar lets a same-root caller silently rewrite that key's
@@ -238,6 +261,7 @@ const resolveKeyPath = (root: string, key: string): string => {
       `fs: keys ending in ${SIDECAR_SUFFIX}, ${RESUMABLE_SUFFIX}, or ${TEMP_SUFFIX} are reserved for adapter sidecars: ${JSON.stringify(key)}`
     );
   }
+
   return resolved;
 };
 
@@ -250,15 +274,18 @@ const realpathUnderRoot = async (
     fsp.realpath(root),
     fsp.realpath(target),
   ]);
+
   const rootWithSep = realRoot.endsWith(path.sep)
     ? realRoot
     : realRoot + path.sep;
+
   if (realTarget !== realRoot && !realTarget.startsWith(rootWithSep)) {
     throw new FilesError(
       "Invalid",
       `fs: key resolves outside adapter root: ${JSON.stringify(key)}`
     );
   }
+
   return realTarget;
 };
 
@@ -276,12 +303,14 @@ const writePathUnderRoot = async (
 ): Promise<string> => {
   const tail: string[] = [path.basename(target)];
   let dir = path.dirname(target);
+
   // `resolveKeyPath` guarantees `root` is a strict ancestor, so the loop
   // terminates there; a missing root itself is created by `ensureDirFor`.
   while (dir !== root) {
     try {
       // eslint-disable-next-line no-await-in-loop -- walks up one ancestor per iteration until one exists.
       const realDir = await realpathUnderRoot(root, dir, key);
+
       return path.join(realDir, ...tail);
     } catch (error) {
       // `ENOTDIR` is a file further up the path (`a.txt/b/c` with `a.txt` an
@@ -289,13 +318,16 @@ const writePathUnderRoot = async (
       // reaches that file and vets it. What it means is the caller's to
       // say: nothing to remove for `delete`, a `Conflict` for a write.
       const code = errorCode(error);
+
       if (code !== "ENOENT" && code !== "ENOTDIR") {
         throw error;
       }
     }
+
     tail.unshift(path.basename(dir));
     dir = path.dirname(dir);
   }
+
   return target;
 };
 
@@ -317,6 +349,7 @@ const openPartial = async (
   flags: number
 ): Promise<fsp.FileHandle> => {
   let stat: Stats | undefined;
+
   try {
     stat = await fsp.lstat(partPath);
   } catch (error) {
@@ -324,12 +357,14 @@ const openPartial = async (
       throw error;
     }
   }
+
   if (stat && !stat.isFile()) {
     throw new FilesError(
       "Conflict",
       `fs: the resumable upload's partial for ${JSON.stringify(key)} is not a regular file (a symlink or folder sits at its staging path)`
     );
   }
+
   // eslint-disable-next-line no-bitwise -- POSIX open flags are a bitmask
   return await fsp.open(partPath, flags | O_NOFOLLOW);
 };
@@ -339,8 +374,10 @@ const readPartial = async (
   key: string
 ): Promise<Uint8Array> => {
   const handle = await openPartial(partPath, key, fsConstants.O_RDONLY);
+
   try {
     const buf = await handle.readFile();
+
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   } finally {
     await handle.close();
@@ -354,12 +391,14 @@ const readPartial = async (
 // failing later with a retryable `EISDIR`.
 const statFile = async (target: string, key: string): Promise<Stats> => {
   const stat = await fsp.stat(target);
+
   if (!stat.isFile()) {
     throw new FilesError(
       "NotFound",
       `fs: no file at key (the path is a directory or other non-file): ${JSON.stringify(key)}`
     );
   }
+
   return stat;
 };
 
@@ -375,16 +414,21 @@ const hasDeletableBody = async (
 ): Promise<boolean> => {
   try {
     const stat = await fsp.lstat(bodyPath);
+
     return !stat.isDirectory();
   } catch (error) {
     const code = errorCode(error);
+
     if (code === "ENOENT") {
       return true;
     }
+
     if (code !== "ENOTDIR") {
       throw error;
     }
+
     const rootStat = await fsp.stat(root);
+
     if (!rootStat.isDirectory()) {
       throw new FilesError(
         "Invalid",
@@ -392,6 +436,7 @@ const hasDeletableBody = async (
         error
       );
     }
+
     return false;
   }
 };
@@ -405,17 +450,21 @@ const readSidecar = async (bodyPath: string): Promise<Sidecar | undefined> => {
     // that isn't JSON at all surfaces as a parse error).
     const parsed = JSON.parse(raw) as Partial<Sidecar>;
     const { contentType, etag, lastModified } = parsed;
+
     if (isString(contentType) && isString(etag) && isNumber(lastModified)) {
       return { ...parsed, contentType, etag, lastModified };
     }
+
     return undefined;
   } catch (error) {
     // `EISDIR` is a folder at the sidecar path: `report.meta.json/page.txt`
     // is an ordinary key, and its folder is not `report`'s sidecar.
     const code = errorCode(error);
+
     if (code === "ENOENT" || code === "EISDIR") {
       return undefined;
     }
+
     throw mapFsError(error);
   }
 };
@@ -425,6 +474,7 @@ const readSidecar = async (bodyPath: string): Promise<Sidecar | undefined> => {
 const isFolder = async (sidecarPath: string): Promise<boolean> => {
   try {
     const stat = await fsp.lstat(sidecarPath);
+
     return stat.isDirectory();
   } catch {
     return false;
@@ -447,6 +497,7 @@ const ensureDirFor = async (filePath: string): Promise<void> => {
         error
       );
     }
+
     throw error;
   }
 };
@@ -484,6 +535,7 @@ const withCommitLock = async <T>(
   fn: () => Promise<T>
 ): Promise<T> => {
   const previous = commitLocks.get(bodyPath);
+
   const run = async (): Promise<T> => {
     try {
       await previous;
@@ -491,10 +543,13 @@ const withCommitLock = async <T>(
       // The previous holder's failure is its own to report — we only wait
       // for it to finish before taking our turn.
     }
+
     return await fn();
   };
+
   const current = run();
   commitLocks.set(bodyPath, current);
+
   try {
     return await current;
   } finally {
@@ -515,6 +570,7 @@ const commitStaged = async (
   sidecar: Sidecar
 ): Promise<void> => {
   const sidecarPath = sidecarPathOf(bodyPath);
+
   // The sidecar is renamed into place after the body, so one that can never
   // land (a folder is in its way) would fail the write with the new body
   // already published. Refuse before anything is renamed.
@@ -524,7 +580,9 @@ const commitStaged = async (
       "fs: a folder sits where this key's sidecar belongs"
     );
   }
+
   const stagedSidecarPath = tempPathFor(sidecarPath);
+
   try {
     await fsp.writeFile(stagedSidecarPath, JSON.stringify(sidecar));
     await withCommitLock(bodyPath, async () => {
@@ -546,6 +604,7 @@ const writeStagedThenCommit = async (
   sidecar: Sidecar
 ): Promise<void> => {
   const stagedBodyPath = tempPathFor(bodyPath);
+
   try {
     await fsp.writeFile(stagedBodyPath, bytes);
     await commitStaged(bodyPath, stagedBodyPath, sidecar);
@@ -563,8 +622,10 @@ const writeStagedThenCommit = async (
 // user-visible objects.
 const walk = async function* walk(root: string): AsyncIterable<string> {
   const stack: string[] = [root];
+
   for (let dir = stack.pop(); dir !== undefined; dir = stack.pop()) {
     let entries: Dirent[];
+
     try {
       // eslint-disable-next-line no-await-in-loop -- stack-based tree walk reads one directory per iteration.
       entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -576,20 +637,26 @@ const walk = async function* walk(root: string): AsyncIterable<string> {
         if (dir === root) {
           return;
         }
+
         continue;
       }
+
       throw error;
     }
+
     // oxlint-disable-next-line sonarjs/too-many-break-or-continue-in-loop -- the guard-continues (recurse dirs, skip non-files, skip sidecars) are the clearest form of this filter.
     for (const entry of entries) {
       const abs = path.join(dir, entry.name);
+
       if (entry.isDirectory()) {
         stack.push(abs);
         continue;
       }
+
       if (!entry.isFile()) {
         continue;
       }
+
       if (
         entry.name.endsWith(SIDECAR_SUFFIX) ||
         entry.name.endsWith(RESUMABLE_SUFFIX) ||
@@ -597,6 +664,7 @@ const walk = async function* walk(root: string): AsyncIterable<string> {
       ) {
         continue;
       }
+
       // Yield posix-style keys regardless of host OS so callers see the
       // same key shape on Windows and Unix. `path.relative` returns the
       // platform separator; replace it before yielding.
@@ -606,26 +674,27 @@ const walk = async function* walk(root: string): AsyncIterable<string> {
   }
 };
 
+const infoFromSidecar = (
+  key: string,
+  sidecar: Sidecar | undefined,
+  size: number,
+  mtimeMs: number
+): FileInfo => ({
+  contentType: sidecar?.contentType ?? DEFAULT_CONTENT_TYPE,
+  ...(sidecar?.etag && { etag: sidecar.etag }),
+  key,
+  lastModified: sidecar?.lastModified ?? mtimeMs,
+  ...(sidecar?.metadata && { metadata: sidecar.metadata }),
+  size,
+});
+
 export const fs = (opts: FsAdapterOptions): FsAdapter => {
   if (!opts.root) {
     throw new FilesError("Invalid", "fs adapter: missing `root` directory.");
   }
+
   const root = path.resolve(opts.root);
   const { urlBaseUrl } = opts;
-
-  const infoFromSidecar = (
-    key: string,
-    sidecar: Sidecar | undefined,
-    size: number,
-    mtimeMs: number
-  ): FileInfo => ({
-    contentType: sidecar?.contentType ?? DEFAULT_CONTENT_TYPE,
-    ...(sidecar?.etag && { etag: sidecar.etag }),
-    key,
-    lastModified: sidecar?.lastModified ?? mtimeMs,
-    ...(sidecar?.metadata && { metadata: sidecar.metadata }),
-    size,
-  });
 
   return {
     capabilities: {
@@ -646,6 +715,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
     async copy(from, to) {
       const fromPath = resolveKeyPath(root, from);
       const toKeyPath = resolveKeyPath(root, to);
+
       try {
         const realFromPath = await realpathUnderRoot(root, fromPath, from);
         await statFile(realFromPath, from);
@@ -658,6 +728,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         // it points at — outside the root included; `rename` replaces the
         // link itself.
         const stagedBodyPath = tempPathFor(toPath);
+
         try {
           await fsp.copyFile(realFromPath, stagedBodyPath);
           // If the source had a sidecar, copy it (refreshing
@@ -688,12 +759,14 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           resolveKeyPath(root, key),
           key
         );
+
         // A directory at the key is not an object (`head` reports it as
         // `NotFound`), so deleting it is the same no-op as deleting a missing
         // key — never a recursive removal of everything under it.
         if (!(await hasDeletableBody(root, bodyPath))) {
           return;
         }
+
         // `force: true` makes both unlinks idempotent — matches the
         // silent-on-missing behavior of S3/Azure.
         await fsp.rm(bodyPath, { force: true });
@@ -704,10 +777,12 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
     },
     async download(key, downloadOpts) {
       const bodyPath = resolveKeyPath(root, key);
+
       try {
         const realBodyPath = await realpathUnderRoot(root, bodyPath, key);
         const stat = await statFile(realBodyPath, key);
         const sidecar = await readSidecar(bodyPath);
+
         const baseMeta = {
           contentType: sidecar?.contentType ?? DEFAULT_CONTENT_TYPE,
           ...(sidecar?.etag && { etag: sidecar.etag }),
@@ -715,7 +790,9 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           lastModified: sidecar?.lastModified ?? stat.mtimeMs,
           ...(sidecar?.metadata && { metadata: sidecar.metadata }),
         };
+
         const range = downloadOpts?.range;
+
         // Node's createReadStream takes inclusive `start`/`end` byte offsets,
         // matching ByteRange; an omitted `end` reads to EOF.
         const streamRange = range
@@ -724,6 +801,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
               ...(range.end !== undefined && { end: range.end }),
             }
           : undefined;
+
         if (downloadOpts?.as === "stream") {
           return createStoredFile(
             {
@@ -737,23 +815,28 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
             }
           );
         }
+
         if (range) {
           // Read just the slice off disk rather than buffering the whole file
           // and trimming — the point of a range request is to touch less data.
           const bytes = await collectStream(
             toWebStream(createReadStream(realBodyPath, streamRange))
           );
+
           return createStoredFile(
             { ...baseMeta, size: bytes.byteLength },
             { data: bytes, kind: "buffer" }
           );
         }
+
         const buf = await fsp.readFile(realBodyPath);
+
         const bytes = new Uint8Array(
           buf.buffer,
           buf.byteOffset,
           buf.byteLength
         );
+
         return createStoredFile(
           { ...baseMeta, size: bytes.byteLength },
           { data: bytes, kind: "buffer" }
@@ -765,6 +848,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
     exists(key) {
       // File-only, like head(): a directory at the key reads as absent.
       const bodyPath = resolveKeyPath(root, key);
+
       return existsByProbe(
         async () => statFile(await realpathUnderRoot(root, bodyPath, key), key),
         mapFsError
@@ -772,10 +856,12 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
     },
     async head(key) {
       const bodyPath = resolveKeyPath(root, key);
+
       try {
         const realBodyPath = await realpathUnderRoot(root, bodyPath, key);
         const stat = await statFile(realBodyPath, key);
         const sidecar = await readSidecar(bodyPath);
+
         return infoFromSidecar(key, sidecar, stat.size, stat.mtimeMs);
       } catch (error) {
         throw mapFsError(error);
@@ -786,6 +872,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       const limit = options?.limit ?? 1000;
       const cursor = options?.cursor;
       const keys: string[] = [];
+
       try {
         for await (const key of walk(root)) {
           if (key.startsWith(prefix)) {
@@ -795,7 +882,9 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       } catch (error) {
         throw mapFsError(error);
       }
+
       keys.sort(compareKeys);
+
       // Cursor is the last key returned in the previous page — start at
       // the first key strictly greater. Same scheme as the in-memory fake
       // adapter, so callers see consistent pagination semantics across
@@ -806,9 +895,12 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         ...(prefix && { prefix }),
         ...(cursor !== undefined && { cursor }),
       });
+
       const items: FileInfo[] = [];
+
       for (const key of page.keys) {
         const bodyPath = path.join(root, ...key.split("/"));
+
         try {
           // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- sequential stat per page key; small bounded page, order preserved.
           const stat = await fsp.stat(bodyPath);
@@ -822,9 +914,11 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           if (errorCode(error) === "ENOENT") {
             continue;
           }
+
           throw mapFsError(error);
         }
       }
+
       return {
         items,
         ...(page.cursor !== undefined && { cursor: page.cursor }),
@@ -837,12 +931,14 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           writePathUnderRoot(root, resolveKeyPath(root, from), from),
           writePathUnderRoot(root, resolveKeyPath(root, to), to),
         ]);
+
         // Only a file moves: `rename` on a directory would carry the whole
         // tree under it, which no other adapter's `move(key)` does.
         await statFile(fromPath, from);
         await ensureDirFor(toPath);
         // Atomic per-file rename — no byte round-trip, unlike copy()+delete().
         await fsp.rename(fromPath, toPath);
+
         // Move the sidecar alongside the body. If the source had none, mirror
         // that by clearing any stale destination sidecar from a prior upload
         // at the same key (same stance as copy()).
@@ -865,6 +961,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       const bodyPath = resolveKeyPath(root, key);
       const tempPath = bodyPath + RESUMABLE_SUFFIX;
       let contentType = DEFAULT_CONTENT_TYPE;
+
       return {
         adopt(session: ResumableUploadSession) {
           if (session.provider !== "fs") {
@@ -873,12 +970,14 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
               `Cannot resume a ${session.provider} session on an fs adapter.`
             );
           }
+
           if (session.key !== key) {
             throw new FilesError(
               "Invalid",
               "Resume token does not match this upload's key."
             );
           }
+
           // The temp path is fully derived from the traversal-checked key, so
           // never adopt the token's copy — a persisted token is outside the
           // trust boundary, and a doctored `tempPath` would otherwise hand
@@ -891,10 +990,12 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
               "Resume token's temp path does not match this adapter's root."
             );
           }
+
           ({ contentType } = session);
         },
         async begin(meta): Promise<ResumableUploadSession> {
           ({ contentType } = meta);
+
           try {
             // Guard only — the partial keeps its key-derived path (it's what
             // `adopt` checks the token against); a symlinked ancestor that
@@ -908,6 +1009,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
             // through a link that reappears in between, so nothing outside the
             // root is ever truncated or written.
             await fsp.rm(tempPath, { force: true });
+
             const handle = await fsp.open(
               tempPath,
               // eslint-disable-next-line no-bitwise -- POSIX open flags are a bitmask
@@ -916,10 +1018,12 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
                 fsConstants.O_EXCL |
                 O_NOFOLLOW
             );
+
             await handle.close();
           } catch (error) {
             throw mapFsError(error);
           }
+
           return { contentType, key, provider: "fs", tempPath };
         },
         async complete(): Promise<UploadResult> {
@@ -928,6 +1032,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
             // is neither hashed nor renamed into place.
             const bytes = await readPartial(tempPath, key);
             const lastModified = Date.now();
+
             const sidecar: Sidecar = {
               contentType,
               etag: sha1Etag(bytes),
@@ -939,6 +1044,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
                 metadata: resumableOpts.metadata,
               }),
             };
+
             // The partial is already staged next to the body, so commit it
             // like an `upload()` temp: sidecar staged, both renamed under the
             // commit lock. Same symlink guard as `begin` on the final path.
@@ -947,6 +1053,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
               tempPath,
               sidecar
             );
+
             return {
               contentType,
               etag: sidecar.etag,
@@ -967,6 +1074,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           } catch (error) {
             throw mapFsError(error);
           }
+
           await bestEffortRm(tempPath);
         },
         mode: "offset",
@@ -977,11 +1085,13 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         async probe(): Promise<{ nextOffset: number }> {
           try {
             const stat = await fsp.stat(tempPath);
+
             return { nextOffset: stat.size };
           } catch (error) {
             if (errorCode(error) === "ENOENT") {
               return { nextOffset: 0 };
             }
+
             throw mapFsError(error);
           }
         },
@@ -990,6 +1100,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
             // Re-check on every chunk: an adopted session skips `begin`, so
             // this is the first write-side guard a resumed upload hits.
             await writePathUnderRoot(root, tempPath, key);
+
             // O_RDWR | O_CREAT: positional write, creating the partial if it's
             // missing (e.g. resuming after it was cleaned up) without
             // truncating an existing one — and never through a symlink.
@@ -999,6 +1110,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
               // eslint-disable-next-line no-bitwise -- POSIX open flags are a bitmask
               fsConstants.O_RDWR | fsConstants.O_CREAT
             );
+
             try {
               await handle.write(data, 0, data.byteLength, offset);
             } finally {
@@ -1007,6 +1119,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           } catch (error) {
             throw mapFsError(error);
           }
+
           return { nextOffset: offset + data.byteLength };
         },
       };
@@ -1018,6 +1131,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       // Validate the key path even though we don't write — surfaces
       // traversal attempts before reporting unsupported capability.
       resolveKeyPath(root, key);
+
       return Promise.reject(
         new FilesError(
           "Unsupported",
@@ -1027,13 +1141,16 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
     },
     async upload(key, body, options) {
       const contentType = defaultContentType(body, options?.contentType);
+
       try {
         const bodyPath = await writePathUnderRoot(
           root,
           resolveKeyPath(root, key),
           key
         );
+
         await ensureDirFor(bodyPath);
+
         // We need both the bytes (for hashing + size) and a written file, so
         // a stream is drained into a Uint8Array first. The sole alternative —
         // pipe to disk while hashing in parallel — needs a tee, which doubles
@@ -1046,10 +1163,12 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           body instanceof ReadableStream
             ? await collectStream(body, options?.signal)
             : await bodyToBytes(body);
+
         // No request carries the signal here, so check it before the write:
         // an upload the caller was told had been aborted must not land.
         throwIfAborted(options?.signal);
         const lastModified = Date.now();
+
         const sidecar: Sidecar = {
           contentType,
           etag: sha1Etag(bytes),
@@ -1057,7 +1176,9 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           ...(options?.cacheControl && { cacheControl: options.cacheControl }),
           ...(options?.metadata && { metadata: options.metadata }),
         };
+
         await writeStagedThenCommit(bodyPath, bytes, sidecar);
+
         return {
           contentType,
           etag: sidecar.etag,
@@ -1071,14 +1192,17 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
     },
     url(key, urlOpts): Promise<string> {
       const bodyPath = resolveKeyPath(root, key);
+
       if (urlOpts?.responseContentDisposition) {
         throw dispositionUnsupported(
           "fs: `responseContentDisposition` is not supported. fs URLs are either `file://` URLs or static-server URLs, with no signature in which to bind the override."
         );
       }
+
       if (urlBaseUrl) {
         return Promise.resolve(joinPublicUrl(urlBaseUrl, key));
       }
+
       // Note: this does not check whether the file exists. file:// URLs
       // are inert (the browser/OS resolves them at fetch time), so
       // returning one for a missing key is the same behavior cloud

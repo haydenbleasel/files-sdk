@@ -65,6 +65,7 @@ describe("searchPatternProblem", () => {
     ]) {
       expect(searchPatternProblem(glob, "glob", false, LIMITS)).toBeUndefined();
     }
+
     expect(
       searchPatternProblem(/^users\/\d+\/.*\.png$/u, "glob", false, LIMITS)
     ).toBeUndefined();

@@ -44,6 +44,7 @@ const streamOf = (...chunks: Uint8Array[]): ReadableStream<Uint8Array> =>
       for (const chunk of chunks) {
         controller.enqueue(chunk);
       }
+
       controller.close();
     },
   });
@@ -56,11 +57,13 @@ const countingAdapter = (): {
 } => {
   const inner = fakeAdapter();
   const uploaded: string[] = [];
+
   return {
     adapter: {
       ...inner,
       upload(key, body, opts) {
         uploaded.push(key);
+
         return inner.upload(key, body, opts);
       },
     },
@@ -177,13 +180,16 @@ describe("dedup plugin — head and list metadata", () => {
   test("head() and list() return the content's info without fetching the blob", async () => {
     const inner = fakeAdapter();
     const downloads: string[] = [];
+
     const adapter: Adapter = {
       ...inner,
       download(key, opts) {
         downloads.push(key);
+
         return inner.download(key, opts);
       },
     };
+
     const files = createFiles({ adapter, plugins: [dedup()] });
     await files.upload("a.txt", "hello world", { metadata: { owner: "bob" } });
     const head = await files.head("a.txt");
@@ -213,16 +219,19 @@ describe("dedup plugin — head and list metadata", () => {
     // can't be recognized there: it reports the pointer's own size and ETag,
     // and a download still follows the pointer.
     const inner = fakeAdapter();
+
     const adapter: Adapter = {
       ...inner,
       async list(opts) {
         const page = await inner.list(opts);
+
         return {
           ...page,
           items: page.items.map(({ metadata: _metadata, ...file }) => file),
         };
       },
     };
+
     const files = createFiles({ adapter, plugins: [dedup()] });
     await files.upload("a.txt", "first");
     await createFiles({ adapter }).upload("b.txt", "plain");
@@ -253,9 +262,11 @@ describe("dedup plugin — etag", () => {
     expect(uploaded.etag).toBe(a.etag);
     const downloaded = await files.download("a.txt");
     expect(downloaded.etag).toBe(a.etag);
+
     const ranged = await files.download("a.txt", {
       range: { end: 1, start: 0 },
     });
+
     expect(ranged.etag).toBe(a.etag);
     const { items } = await files.list();
     expect(items.map((file) => file.etag)).toEqual([a.etag, b.etag, c.etag]);
@@ -309,6 +320,7 @@ describe("dedup plugin — capabilities", () => {
       fakeAdapter({ supportsRange: true }),
       { signedUrl: { maxExpiresIn: 3600, supported: true } }
     );
+
     const caps = withDedup({}, adapter).capabilities;
     expect(caps.signedUrl).toEqual({
       contentType: false,
@@ -337,13 +349,16 @@ describe("dedup plugin — capabilities", () => {
     const adapter: Adapter = withCapabilities(memory(), {
       signedUrl: { supported: true },
     });
+
     const files = withDedup({}, adapter);
     await files.upload("a.txt", "0123456789");
+
     const router = createFilesRouter({
       files,
       operations: ["download"],
       secret: "test-secret",
     });
+
     const endpoint = "https://app.test/api/files?op=download&key=a.txt";
 
     const full = await router.handle(new Request(endpoint));
@@ -353,6 +368,7 @@ describe("dedup plugin — capabilities", () => {
     const ranged = await router.handle(
       new Request(endpoint, { headers: { range: "bytes=2-5" } })
     );
+
     expect(ranged.status).toBe(206);
     expect(await ranged.text()).toBe("2345");
   });
@@ -372,9 +388,11 @@ describe("dedup plugin — ranged downloads", () => {
     const adapter = fakeAdapter({ supportsRange: true });
     const files = createFiles({ adapter, plugins: [dedup()] });
     await adapter.upload("foreign.txt", "0123456789");
+
     const file = await files.download("foreign.txt", {
       range: { end: 2, start: 0 },
     });
+
     expect(await file.text()).toBe("012");
   });
 });
@@ -388,12 +406,14 @@ const liveStreams = (
 ): { adapter: Adapter; released: () => string[] } => {
   const inner = fakeAdapter();
   const released: string[] = [];
+
   return {
     adapter: {
       ...inner,
       async download(key, opts) {
         const file = await inner.download(key, opts);
         const bytes = new Uint8Array(await file.arrayBuffer());
+
         // Nothing is pulled until a consumer reads, like a response body.
         const body = new ReadableStream<Uint8Array>(
           {
@@ -405,12 +425,14 @@ const liveStreams = (
               if (bytes.byteLength > 0) {
                 controller.enqueue(bytes);
               }
+
               controller.close();
               released.push(key);
             },
           },
           { highWaterMark: 0 }
         );
+
         return createStoredFile(
           {
             contentType: file.contentType,
@@ -455,6 +477,7 @@ describe("dedup plugin — pointer body", () => {
     const { adapter } = liveStreams(() => {
       throw new Error("socket already closed");
     });
+
     const files = withDedup({}, adapter);
     await files.upload("a.txt", "hello");
     expect(await bodyText(files, "a.txt")).toBe("hello");
@@ -563,6 +586,7 @@ describe("dedup plugin — store prefix is write-protected", () => {
 
   test("refuses the store however the key is spelled", async () => {
     const files = withDedup();
+
     for (const key of [
       ".dedup",
       ".dedup/abc",
@@ -576,6 +600,7 @@ describe("dedup plugin — store prefix is write-protected", () => {
       // eslint-disable-next-line no-await-in-loop -- each key is asserted independently
       await expect(files.upload(key, "x")).rejects.toThrow(/content store/u);
     }
+
     // Look-alikes outside the store are ordinary keys.
     for (const key of [".dedupe/abc", "x/.dedup/abc", "dedup/abc"]) {
       // eslint-disable-next-line no-await-in-loop -- each key is asserted independently
@@ -595,6 +620,7 @@ describe("dedup plugin — store prefix is write-protected", () => {
       { body: "ok", key: "b.txt" },
       { body: "poison", key: blobKey },
     ]);
+
     expect(bulk.results.map((item) => item.key)).toEqual(["b.txt"]);
     expect(bulk.errors?.[0]?.key).toBe(blobKey);
 
@@ -622,6 +648,7 @@ describe("dedup plugin — store prefix is write-protected", () => {
 
   test("refuses a backslash-separated spelling of the store", async () => {
     const files = withDedup();
+
     for (const key of [".dedup\\abc", "a\\..\\.dedup\\abc"]) {
       // eslint-disable-next-line no-await-in-loop -- each key is asserted independently
       await expect(files.upload(key, "x")).rejects.toThrow(/content store/u);
@@ -643,6 +670,7 @@ describe("dedup plugin — store prefix is write-protected", () => {
         permanent: true,
       });
     }
+
     expect(blobKeys(adapter)).toEqual([blobKey]);
     expect(await bodyText(files, "alice/a.txt")).toBe("shared");
     expect(await bodyText(files, "bob/b.txt")).toBe("shared");
@@ -654,6 +682,7 @@ describe("dedup plugin — store prefix is write-protected", () => {
 
 describe("dedup plugin — the gateway can't reach the store", () => {
   const ENDPOINT = "https://app.test/api/files";
+
   const post = (body: unknown): Request =>
     new Request(ENDPOINT, {
       body: JSON.stringify(body),
@@ -670,6 +699,7 @@ describe("dedup plugin — the gateway can't reach the store", () => {
     await files.upload("alice/secret.txt", "top secret");
     await files.upload("bob/copy.txt", "top secret");
     const [blobKey = ""] = blobKeys(adapter);
+
     const router = createFilesRouter({
       authorize: () => ({}),
       files,
@@ -686,15 +716,19 @@ describe("dedup plugin — the gateway can't reach the store", () => {
       "alice/secret.txt",
       "bob/copy.txt",
     ]);
+
     const read = await router.handle(
       new Request(`${ENDPOINT}?op=download&key=${encodeURIComponent(blobKey)}`)
     );
+
     expect(read.status).toBe(403);
     const deleted = await router.handle(post({ key: blobKey, op: "delete" }));
     expect(deleted.status).toBe(403);
+
     const moved = await router.handle(
       post({ from: blobKey, op: "move", to: "mine.txt" })
     );
+
     expect(moved.status).toBe(403);
 
     expect(blobKeys(adapter)).toEqual([blobKey]);
@@ -721,16 +755,20 @@ describe("dedup plugin — presigned URLs fail closed", () => {
 describe("dedup plugin — bulk operations", () => {
   test("de-duplicates and reads back bulk uploads", async () => {
     const files = withDedup();
+
     const result = await files.upload([
       { body: "one", key: "x.txt" },
       { body: "two", key: "y.txt" },
     ]);
+
     expect(result.results).toHaveLength(2);
 
     const downloaded = await files.download(["x.txt", "y.txt"]);
+
     const bodies = await Promise.all(
       downloaded.results.map((file) => file.text())
     );
+
     expect(bodies).toEqual(["one", "two"]);
   });
 
@@ -777,14 +815,19 @@ describe("dedup plugin — conditional policy", () => {
   test("rejects every conditional mode before pointer or blob I/O", async () => {
     const plugin = dedup();
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("dedup wrap missing");
     }
+
     let nextCalls = 0;
+
     const next = (() => {
       nextCalls += 1;
+
       return Promise.resolve();
     }) as PluginNext;
+
     // Uploads and exact reads span pointer + blob; delete and copy touch only
     // the pointer, but a pointer's ETag is the hash of an always-empty body —
     // identical for every key and unchanged when the pointer is rewritten to
@@ -814,10 +857,12 @@ describe("dedup plugin — conditional policy", () => {
       const failure = await wrap(operation, next).catch(
         (error: unknown) => error
       );
+
       expect(failure).toBeInstanceOf(FilesError);
       expect((failure as FilesError).permanent).toBe(true);
       expect((failure as Error).message).toMatch(/native compare-and-set/u);
     }
+
     expect(nextCalls).toBe(0);
   });
 
@@ -838,15 +883,19 @@ describe("dedup plugin — refusals are permanent", () => {
   test("an outer failover() doesn't re-send a refused call to a plugin-less secondary", async () => {
     const secondary = fakeAdapter();
     await createFiles({ adapter: secondary }).upload("a.txt", "replica");
+
     const files = createFiles({
       adapter: fakeAdapter(),
       plugins: [failover({ secondaries: secondary }), dedup()],
     });
+
     await files.upload("a.txt", "hello");
+
     const refusals = [
       () => files.url("a.txt"),
       () => files.signedUploadUrl("a.txt", { expiresIn: 60 }),
     ];
+
     for (const refused of refusals) {
       // eslint-disable-next-line no-await-in-loop -- each refusal is inspected on its own
       const failure = await refused().catch((error: unknown) => error);
@@ -909,6 +958,7 @@ describe("dedup plugin — provider events", () => {
       adapter: memory(),
       plugins: [dedup(), encryption(await generateEncryptionKey())],
     });
+
     const folded = fold(files, providerEvent("a.png", { size: 28 }));
     expect(folded?.size).toBeUndefined();
     expect(folded?.etag).toBeUndefined();

@@ -66,6 +66,7 @@ const CAPABILITIES: AdapterCapabilities = {
 };
 
 const DAY = 86_400_000;
+
 // A fixed "now" (mid-2026) keeps demo timestamps stable and current-looking.
 const NOW = 1_781_000_000_000;
 
@@ -143,6 +144,7 @@ const inferInfo = (key: string): FileInfo => sampleToInfo(inferSample(key));
 const inferStored = (key: string): StoredFile => {
   const sample = inferSample(key);
   const text = sample.text ?? "";
+
   return {
     ...sampleToInfo(sample),
     arrayBuffer: () => new Blob([text]).arrayBuffer(),
@@ -158,24 +160,30 @@ const list = (opts?: ListCallOptions): Promise<ListResult> => {
   const prefix = opts?.prefix ?? "";
   const delimiter = opts?.delimiter;
   let under = SAMPLE.filter((s) => s.key.startsWith(prefix));
+
   // Keep demos populated even when an example points at a prefix we don't seed.
   if (under.length === 0) {
     under = SAMPLE;
   }
+
   if (!delimiter) {
     return Promise.resolve({ items: under.map(sampleToInfo) });
   }
+
   const items: FileInfo[] = [];
   const prefixes = new Set<string>();
+
   for (const s of under) {
     const rest = s.key.slice(prefix.length);
     const cut = rest.indexOf(delimiter);
+
     if (cut === -1) {
       items.push(sampleToInfo(s));
     } else {
       prefixes.add(prefix + rest.slice(0, cut + 1));
     }
   }
+
   return Promise.resolve({ items, prefixes: [...prefixes] });
 };
 
@@ -209,6 +217,7 @@ function upload(
   ...args: unknown[]
 ): Promise<UploadOutcome | UploadManyResult> {
   log("upload", target, ...args);
+
   if (Array.isArray(target)) {
     return Promise.resolve({
       results: target.map(({ contentType, key }) => ({
@@ -218,6 +227,7 @@ function upload(
       })),
     });
   }
+
   return Promise.resolve({
     contentType: "text/plain",
     key: "demo/uploaded.txt",
@@ -232,6 +242,7 @@ function download(
   target: string | string[]
 ): Promise<StoredFile | DownloadManyResult> {
   log("download", target);
+
   return Promise.resolve(
     Array.isArray(target)
       ? { results: target.map(inferStored) }
@@ -243,6 +254,7 @@ function head(key: string): Promise<FileInfo>;
 function head(keys: string[]): Promise<HeadManyResult>;
 function head(target: string | string[]): Promise<FileInfo | HeadManyResult> {
   log("head", target);
+
   return Promise.resolve(
     Array.isArray(target)
       ? { results: target.map(inferInfo) }
@@ -264,6 +276,7 @@ function remove(key: string): Promise<void>;
 function remove(keys: string[]): Promise<DeleteManyResult>;
 function remove(target: string | string[]): Promise<void | DeleteManyResult> {
   log("delete", target);
+
   return Promise.resolve(
     Array.isArray(target) ? { results: target } : undefined
   );
@@ -274,6 +287,7 @@ export const demoFiles: UseFilesResult = {
   capabilities: () => Promise.resolve(CAPABILITIES),
   copy: (from: string, to: string) => {
     log("copy", from, to);
+
     return Promise.resolve();
   },
   delete: remove,
@@ -290,30 +304,36 @@ export const demoFiles: UseFilesResult = {
   },
   move: (from: string, to: string) => {
     log("move", from, to);
+
     return Promise.resolve();
   },
   progress: { fraction: 0, loaded: 0, total: 0 },
   purge: (key?: string) => {
     log("purge", key);
+
     return Promise.resolve();
   },
   reset: () => log("reset"),
   restoreTrashed: (key: string) => {
     log("restoreTrashed", key);
+
     return Promise.resolve(inferInfo(key));
   },
   restoreVersion: (key: string) => {
     log("restoreVersion", key);
+
     return Promise.resolve(inferInfo(key));
   },
   async *search() {
     for (const s of SAMPLE.slice(0, 5)) {
       yield sampleToInfo(s);
     }
+
     return { truncated: false };
   },
   signedUploadUrl: (key: string) => {
     log("signedUploadUrl", key);
+
     return Promise.resolve({ fields: {}, method: "PUT", url: "" });
   },
   trashed: () => Promise.resolve(TRASHED),
@@ -321,6 +341,7 @@ export const demoFiles: UseFilesResult = {
   uploads: [],
   url: (key: string) => {
     log("url", key);
+
     return Promise.resolve(
       `https://demo.files-sdk.dev/${key}?token=demo-signed-url`
     );

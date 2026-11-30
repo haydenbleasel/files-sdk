@@ -11,6 +11,9 @@ import react from "ultracite/oxlint/react";
 // presentational React tree (the web app / shadcn registry), which trips a
 // batch of opinionated react rules by its nature.
 export default defineConfig({
+  // Oxlint doesn't inherit `env` through `extends` (oxc-project/oxc#20087),
+  // so the core preset's globals have to be repeated here.
+  env: core.env,
   extends: [core, react, astro, antiSlop],
   ignorePatterns: [
     "apps/web/components/ui",

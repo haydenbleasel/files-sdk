@@ -65,6 +65,7 @@ const SNIFF_BYTES = 512;
 
 /** One contiguous run of magic bytes anchored at a fixed offset. */
 type Segment = readonly [offset: number, bytes: readonly number[]];
+
 /** A binary signature: every {@link Segment} must match for the type to apply. */
 interface BinarySignature {
   readonly type: string;
@@ -109,11 +110,13 @@ const matchesAt = (
   if (offset + sig.length > bytes.length) {
     return false;
   }
+
   for (let i = 0; i < sig.length; i += 1) {
     if (bytes[offset + i] !== sig[i]) {
       return false;
     }
   }
+
   return true;
 };
 
@@ -121,6 +124,7 @@ const matchesAt = (
 const asciiLower = (bytes: Uint8Array, start: number, len: number): string => {
   const end = Math.min(bytes.length, start + len);
   let out = "";
+
   for (let i = start; i < end; i += 1) {
     // SAFETY: `i < end <= bytes.length`, so the index is in bounds.
     const code = bytes[i] as number;
@@ -128,11 +132,13 @@ const asciiLower = (bytes: Uint8Array, start: number, len: number): string => {
       code >= 0x41 && code <= 0x5a ? code + 0x20 : code
     );
   }
+
   return out;
 };
 
 /** Bytes that legally terminate a tag name (whitespace, `>`, or `/`). */
 const TAG_TERMINATORS = new Set([" ", "\t", "\n", "\r", "\f", ">", "/"]);
+
 /** Whitespace bytes skipped before the leading `<`, per the sniffing spec. */
 const WHITESPACE = new Set([0x09, 0x0a, 0x0c, 0x0d, 0x20]);
 const LESS_THAN = 0x3c;
@@ -141,10 +147,13 @@ const UTF8_BOM: readonly number[] = [0xef, 0xbb, 0xbf];
 /** Whether `head` opens the named tag (`<name` followed by a terminator/EOF). */
 const opensTag = (head: string, name: string): boolean => {
   const prefix = `<${name}`;
+
   if (!head.startsWith(prefix)) {
     return false;
   }
+
   const next = head[prefix.length];
+
   return next === undefined || TAG_TERMINATORS.has(next);
 };
 
@@ -164,11 +173,13 @@ const HTML_TAGS = [
 /** Index of the first non-whitespace character in `text` at or after `from`. */
 const skipWhitespace = (text: string, from: number): number => {
   let i = from;
+
   // SAFETY: the loop guard checks `i < text.length` before the index is read,
   // and every character of an `asciiLower` string is a single code unit.
   while (i < text.length && WHITESPACE.has(text.codePointAt(i) as number)) {
     i += 1;
   }
+
   return i;
 };
 
@@ -177,9 +188,11 @@ const markupType = (head: string): string | undefined => {
   if (head.startsWith("<!doctype html")) {
     return "text/html";
   }
+
   if (opensTag(head, "svg")) {
     return "image/svg+xml";
   }
+
   if (HTML_TAGS.some((tag) => opensTag(head, tag))) {
     return "text/html";
   }
@@ -191,6 +204,7 @@ const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 /** Index just past the next `token` at or after `from`, or -1 when absent. */
 const endAfter = (text: string, token: string, from: number): number => {
   const at = text.indexOf(token, from);
+
   return at === -1 ? -1 : at + token.length;
 };
 
@@ -203,15 +217,20 @@ const skipXmlMarkup = (text: string, i: number): number => {
   if (text.startsWith("<?", i)) {
     return endAfter(text, "?>", i + 2);
   }
+
   if (text.startsWith("<!--", i)) {
     return endAfter(text, "-->", i + 4);
   }
+
   const close = text.indexOf(">", i);
   const subset = text.indexOf("[", i);
+
   if (subset !== -1 && (close === -1 || subset < close)) {
     const subsetEnd = text.indexOf("]", subset);
+
     return subsetEnd === -1 ? -1 : endAfter(text, ">", subsetEnd);
   }
+
   return close === -1 ? -1 : close + 1;
 };
 
@@ -224,17 +243,23 @@ const skipXmlMarkup = (text: string, i: number): number => {
  */
 const xmlRootTag = (text: string, from: number): string | undefined => {
   let i = skipWhitespace(text, from);
+
   while (text.startsWith("<?", i) || text.startsWith("<!", i)) {
     const end = skipXmlMarkup(text, i);
+
     if (end === -1) {
       return;
     }
+
     i = skipWhitespace(text, end);
   }
+
   if (text.codePointAt(i) !== LESS_THAN) {
     return;
   }
+
   const close = text.indexOf(">", i);
+
   return text.slice(i + 1, close === -1 ? text.length : close);
 };
 
@@ -251,9 +276,11 @@ const ATTRIBUTE = /(?<name>[^\s=]+)\s*=\s*["'](?<value>[^"']*)["']/gu;
  */
 const xmlType = (text: string, from: number): string => {
   const tag = xmlRootTag(text, from);
+
   if (tag === undefined) {
     return "application/xml";
   }
+
   const nameEnd = tag.search(/[\s/]/u);
   const name = nameEnd === -1 ? tag : tag.slice(0, nameEnd);
   const colon = name.indexOf(":");
@@ -261,17 +288,21 @@ const xmlType = (text: string, from: number): string => {
   // The root's own namespace: `xmlns="…"` unprefixed, `xmlns:p="…"` for `p:`.
   const declaration = colon === -1 ? "xmlns" : `xmlns:${name.slice(0, colon)}`;
   let namespace: string | undefined;
+
   for (const { groups } of tag.matchAll(ATTRIBUTE)) {
     if (groups?.name === declaration) {
       namespace = groups.value;
     }
   }
+
   if (local === "svg" || namespace === SVG_NAMESPACE) {
     return "image/svg+xml";
   }
+
   if (local === "html" || namespace === XHTML_NAMESPACE) {
     return "application/xhtml+xml";
   }
+
   return "application/xml";
 };
 
@@ -294,30 +325,38 @@ const sniffText = (
 ): string | undefined => {
   // One character per byte, so indexes line up with the byte offsets.
   const text = asciiLower(bytes, 0, SNIFF_BYTES);
+
   let i = skipWhitespace(
     text,
     matchesAt(bytes, 0, UTF8_BOM) ? UTF8_BOM.length : 0
   );
+
   if (text.codePointAt(i) !== LESS_THAN) {
     return;
   }
+
   if (text.startsWith("<?xml", i)) {
     return xmlType(text, i);
   }
+
   if (!text.startsWith("<!--", i)) {
     const markup = markupType(text.slice(i, i + 32));
+
     // The `<?xml` prolog is optional. Under an XML claim a browser parses the
     // document as XML either way, so a bare (or doctype-led) root is
     // classified like one behind a prolog instead of passing as unknown.
     return markup === undefined && xmlDeclared ? xmlType(text, i) : markup;
   }
+
   while (i !== -1 && text.startsWith("<!--", i)) {
     const close = text.indexOf("-->", i + 4);
     i = close === -1 ? -1 : skipWhitespace(text, close + 3);
   }
+
   if (i === -1) {
     return xmlDeclared ? "application/xml" : "text/html";
   }
+
   // Under an XML claim, a root after the comments is classified like one
   // after a prolog, so an XHTML-namespaced root can't pass as generic XML.
   return (
@@ -333,6 +372,7 @@ const sniff = (bytes: Uint8Array, xmlDeclared: boolean): string | undefined => {
       return type;
     }
   }
+
   return sniffText(bytes, xmlDeclared);
 };
 
@@ -394,6 +434,7 @@ const agrees = (declared: string, sniffed: string): boolean =>
  */
 const storedType = (type: string, essence: string): string => {
   const semicolon = type.indexOf(";");
+
   return semicolon === -1 ? essence : `${essence}${type.slice(semicolon)}`;
 };
 
@@ -410,9 +451,11 @@ const declaredType = (body: Body, key: string, declared?: string): string => {
   if (declared) {
     return declared;
   }
+
   if (body instanceof Blob && body.type) {
     return body.type;
   }
+
   return inferTypeFromName(key);
 };
 
@@ -429,14 +472,18 @@ const headBytes = async (
   if (isString(body)) {
     const buf = new Uint8Array(n);
     const { written } = new TextEncoder().encodeInto(body, buf);
+
     return buf.subarray(0, written);
   }
+
   if (body instanceof Uint8Array) {
     return body.subarray(0, n);
   }
+
   if (body instanceof ArrayBuffer) {
     return new Uint8Array(body, 0, Math.min(n, body.byteLength));
   }
+
   if (ArrayBuffer.isView(body)) {
     return new Uint8Array(
       body.buffer,
@@ -444,6 +491,7 @@ const headBytes = async (
       Math.min(n, body.byteLength)
     );
   }
+
   return new Uint8Array(await body.slice(0, n).arrayBuffer());
 };
 
@@ -461,34 +509,43 @@ const peekStream = async (
   const chunks: Uint8Array[] = [];
   let total = 0;
   let ended = false;
+
   while (total < n) {
     // eslint-disable-next-line no-await-in-loop -- single stream reader; chunks arrive sequentially until we have n bytes.
     const { done, value } = await reader.read();
+
     if (done) {
       ended = true;
       break;
     }
+
     if (value) {
       chunks.push(value);
       total += value.byteLength;
     }
   }
+
   const buffered = new Uint8Array(total);
   let offset = 0;
+
   for (const chunk of chunks) {
     buffered.set(chunk, offset);
     offset += chunk.byteLength;
   }
+
   const body = new ReadableStream<Uint8Array>({
     cancel(reason) {
       return reader.cancel(reason);
     },
     async pull(controller) {
       const { done, value } = await reader.read();
+
       if (done) {
         controller.close();
+
         return;
       }
+
       if (value) {
         controller.enqueue(value);
       }
@@ -497,11 +554,13 @@ const peekStream = async (
       if (buffered.byteLength > 0) {
         controller.enqueue(buffered);
       }
+
       if (ended) {
         controller.close();
       }
     },
   });
+
   return { body, head: buffered.subarray(0, Math.min(n, total)) };
 };
 
@@ -569,13 +628,16 @@ export const contentType = (options: ContentTypeOptions = {}): FilesPlugin => {
     // `image/png`, but a browser renders the stored value as its last entry.
     // Such a value is never stored — not even under the trust/correct paths.
     const declared = mediaTypeEssence(claimed);
+
     if (declared === undefined) {
       throw new FilesError(
         "Invalid",
         `contentType: "${op.key}" has a malformed content type ${JSON.stringify(claimed)}; declare exactly one media type, like "image/png"`
       );
     }
+
     const sniffed = sniff(head, isXmlFamily(declared));
+
     if (sniffed === undefined) {
       if (onUnknown === "reject") {
         throw new FilesError(
@@ -583,8 +645,10 @@ export const contentType = (options: ContentTypeOptions = {}): FilesPlugin => {
           `contentType: could not identify the contents of "${op.key}" from its signature`
         );
       }
+
       return { ...op, body };
     }
+
     if (agrees(declared, sniffed)) {
       // Forward the confirmed type — params and all — so it's what gets
       // stored: a type implied only by the key's extension would otherwise
@@ -596,12 +660,14 @@ export const contentType = (options: ContentTypeOptions = {}): FilesPlugin => {
         options: { ...op.options, contentType: storedType(claimed, declared) },
       };
     }
+
     if (onMismatch === "reject" && declared !== GENERIC) {
       throw new FilesError(
         "Invalid",
         `contentType: "${op.key}" is declared "${declared}" but its bytes are "${sniffed}"`
       );
     }
+
     return { ...op, body, options: { ...op.options, contentType: sniffed } };
   };
 
@@ -624,6 +690,7 @@ export const contentType = (options: ContentTypeOptions = {}): FilesPlugin => {
       upload: async (op, next) => {
         if (op.body instanceof ReadableStream) {
           const { head, body } = await peekStream(op.body, SNIFF_BYTES);
+
           try {
             return await next(reconcile(op, head, body));
           } catch (error) {
@@ -640,10 +707,13 @@ export const contentType = (options: ContentTypeOptions = {}): FilesPlugin => {
                 // The upload error below is what matters.
               }
             }
+
             throw error;
           }
         }
+
         const head = await headBytes(op.body, SNIFF_BYTES);
+
         return next(reconcile(op, head, op.body));
       },
     }),

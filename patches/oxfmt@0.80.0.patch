@@ -1,0 +1,38 @@
+diff --git a/dist/markdown-D5pTz9oj.js b/dist/markdown-D5pTz9oj.js
+index 9cb90c2a5b3b43790f1ba1734822b4124f76b639..215ff95113eb7dd6a95aa93bc753dab9c4d037a2 100644
+--- a/dist/markdown-D5pTz9oj.js
++++ b/dist/markdown-D5pTz9oj.js
+@@ -4987,7 +4987,32 @@ function mu(e, t, r, n, i) {
+ 	return YE(e, t, r, n, i) ? u ? Nn : On : u ? " " : "";
+ }
+ function Xh(e, t) {
+-	return mu(e, e.node.value, KE(e, t) ? "never" : t.proseWrap, !1, t);
++	let { next: oxfmtFenceNext, previous: oxfmtFencePrev } = e;
++	// Preserve line breaks that sit directly against a `:::` container
++	// directive fence, so `proseWrap: "never"` keeps the opening/closing
++	// fence on their own lines instead of joining them into the prose (which
++	// breaks the directive). Ordinary prose still wraps per proseWrap.
++	// See prettier/prettier#19040. Only `.mdx` reaches this printer: since
++	// oxfmt 0.74 `.md` files use the native formatter, which keeps fences itself.
++	let oxfmtIsFence = (w) => w != null && typeof w.value === "string" && w.value.startsWith(":::");
++	// A titled directive (`:::warning[Heads up]`) parses its `[title]` as a
++	// linkReference between two sentence nodes at the paragraph level: the
++	// fence word ends the sentence before the reference, and the body's
++	// leading newline opens the sentence after it. So when this whitespace
++	// starts its sentence, climb to the paragraph and check whether the two
++	// preceding siblings are a (link) reference and a sentence ending in a
++	// `:::` fence word.
++	let oxfmtPrevIsTitledFence = !1;
++	if (oxfmtFencePrev == null && e.index === 0 && e.grandparent != null && Array.isArray(e.grandparent.children)) {
++		let oxfmtSibs = e.grandparent.children, oxfmtSentIdx = oxfmtSibs.indexOf(e.parent);
++		if (oxfmtSentIdx >= 2) {
++			let oxfmtLink = oxfmtSibs[oxfmtSentIdx - 1], oxfmtBefore = oxfmtSibs[oxfmtSentIdx - 2];
++			let oxfmtLastWord = oxfmtBefore && oxfmtBefore.type === "sentence" && Array.isArray(oxfmtBefore.children) ? oxfmtBefore.children[oxfmtBefore.children.length - 1] : null;
++			oxfmtPrevIsTitledFence = oxfmtLink != null && (oxfmtLink.type === "linkReference" || oxfmtLink.type === "link") && oxfmtIsFence(oxfmtLastWord);
++		}
++	}
++	let oxfmtProseWrap = oxfmtIsFence(oxfmtFencePrev) || oxfmtPrevIsTitledFence || oxfmtIsFence(oxfmtFenceNext) ? "preserve" : KE(e, t) ? "never" : t.proseWrap;
++	return mu(e, e.node.value, oxfmtProseWrap, !1, t);
+ }
+ function $E(e) {
+ 	let { previous: t, next: r } = e;

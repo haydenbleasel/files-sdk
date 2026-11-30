@@ -40,6 +40,7 @@ const createdKeys: string[] = [];
 
 const makeFiles = (): Files => {
   const sessionToken = process.env.AWS_SESSION_TOKEN;
+
   return new Files({
     adapter: s3({
       bucket: requireEnv("S3_LIVE_BUCKET"),
@@ -56,6 +57,7 @@ const makeFiles = (): Files => {
 const key = (name: string): string => {
   const full = runPrefix + name;
   createdKeys.push(full);
+
   return full;
 };
 
@@ -63,6 +65,7 @@ afterAll(async () => {
   if (process.env.LIVE_TESTS !== "1" || createdKeys.length === 0) {
     return;
   }
+
   const files = makeFiles();
   await files.delete(createdKeys).catch(() => {
     // Best-effort cleanup — a failure here shouldn't mask test results.
@@ -79,6 +82,7 @@ liveDescribe("s3 adapter (live)", () => {
       contentType: "text/plain",
       metadata: { run: "live" },
     });
+
     expect(result.key).toBe(k);
     expect(result.contentType).toBe("text/plain");
     expect(result.etag).toBeDefined();
@@ -160,6 +164,7 @@ liveDescribe("s3 adapter (live)", () => {
       contentType: "text/plain",
       expiresIn: 120,
     });
+
     expect(signed.method).toBe("PUT");
 
     if (signed.method === "PUT") {
@@ -168,6 +173,7 @@ liveDescribe("s3 adapter (live)", () => {
         headers: signed.headers,
         method: "PUT",
       });
+
       expect(put.ok).toBe(true);
     }
 

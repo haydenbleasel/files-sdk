@@ -15,6 +15,7 @@ const sizeOf = async (
   key: string
 ): Promise<number> => {
   const info = await files.head(key);
+
   return info.size;
 };
 
@@ -36,8 +37,10 @@ const STABLE_MODIFIED_MS = new Date(STABLE_MODIFIED).getTime();
 // keyed by virtual path under root
 let store: Map<string, FakeItem>;
 let nextId = 0;
+
 const newId = (): string => {
   nextId += 1;
+
   return `id-${nextId}`;
 };
 
@@ -45,6 +48,7 @@ const parseItemPath = (
   apiPath: string
 ): { virtualPath: string; suffix?: string } | null => {
   const [pathOnly] = apiPath.split("?", 1);
+
   // Strip whichever base prefix the adapter generated:
   //   /me/drive | /drives/{id} | /sites/{id}/drive | /users/{id}/drive
   // and parse the remaining /root[:/path:][/suffix] tail. Examples:
@@ -56,22 +60,29 @@ const parseItemPath = (
     /^(?:\/me\/drive|\/drives\/[^/]+|\/sites\/[^/]+\/drive|\/users\/[^/]+\/drive)/u,
     ""
   );
+
   if (tail === "/root") {
     return { virtualPath: "" };
   }
+
   if (tail === "/root/children") {
     return { suffix: "children", virtualPath: "" };
   }
+
   const m = /^\/root:\/(?<path>[^:]*):(?:\/(?<rest>.+))?$/u.exec(tail);
+
   if (!m) {
     return null;
   }
+
   const [, encoded = "", suffix] = m;
+
   const virtualPath = encoded
     .split("/")
     .filter(Boolean)
     .map(decodeURIComponent)
     .join("/");
+
   return suffix === undefined ? { virtualPath } : { suffix, virtualPath };
 };
 
@@ -83,6 +94,7 @@ const makeItem = (
   const id = newId();
   const idx = virtualPath.lastIndexOf("/");
   const name = idx === -1 ? virtualPath : virtualPath.slice(idx + 1);
+
   return {
     bytes,
     eTag: `"etag-${id}"`,
@@ -113,12 +125,15 @@ const defaultGet = (
   responseType?: string
 ): Promise<unknown> => {
   const parsed = parseItemPath(apiPath);
+
   if (!parsed) {
     return Promise.reject(new GraphError(404, "Unknown path"));
   }
+
   if (parsed.suffix === "children") {
     const folder = parsed.virtualPath;
     const children: FakeItem[] = [];
+
     for (const [vp, item] of store) {
       if (folder === "") {
         if (!vp.includes("/")) {
@@ -131,13 +146,17 @@ const defaultGet = (
         children.push(item);
       }
     }
+
     return Promise.resolve({ value: children.map(itemToDriveItem) });
   }
+
   if (parsed.suffix === "content") {
     const it = store.get(parsed.virtualPath);
+
     if (!it) {
       return Promise.reject(new GraphError(404, "Not found"));
     }
+
     if (responseType === "stream") {
       // The real client resolves `ResponseType.STREAM` with the fetch
       // Response body — a web ReadableStream, never a Node Readable.
@@ -145,18 +164,24 @@ const defaultGet = (
         new Blob([new Uint8Array(it.bytes ?? Buffer.alloc(0))]).stream()
       );
     }
+
     const buf = it.bytes ?? Buffer.alloc(0);
+
     return Promise.resolve(
       buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
     );
   }
+
   if (parsed.suffix === undefined) {
     const it = store.get(parsed.virtualPath);
+
     if (!it) {
       return Promise.reject(new GraphError(404, "Not found"));
     }
+
     return Promise.resolve(itemToDriveItem(it));
   }
+
   return Promise.reject(
     new GraphError(404, `Unsupported GET suffix: ${parsed.suffix}`)
   );
@@ -171,15 +196,20 @@ const createFakeFolder = (
   if (parent && !store.get(parent)?.isFolder) {
     return Promise.reject(new GraphError(404, "Parent folder not found"));
   }
+
   const path = parent ? `${parent}/${body.name}` : body.name;
+
   if (store.has(path)) {
     return Promise.reject(new GraphError(409, "nameAlreadyExists"));
   }
+
   const folder: FakeItem = {
     ...makeItem(path, Buffer.alloc(0), "application/octet-stream"),
     isFolder: true,
   };
+
   store.set(path, folder);
+
   return Promise.resolve(itemToDriveItem(folder));
 };
 
@@ -206,22 +236,28 @@ const defaultPost = (
   responseType?: string
 ): Promise<unknown> => {
   const parsed = parseItemPath(apiPath);
+
   if (!parsed) {
     return Promise.reject(new GraphError(404, "Unknown path"));
   }
+
   if (parsed.suffix === "createUploadSession") {
     return Promise.resolve({
       uploadUrl: `https://sn3302.up.1drv.com/up/session/${encodeURIComponent(parsed.virtualPath)}`,
     });
   }
+
   if (parsed.suffix === "children") {
     return createFakeFolder(parsed.virtualPath, body as { name: string });
   }
+
   if (parsed.suffix === "createLink") {
     const it = store.get(parsed.virtualPath);
+
     if (!it) {
       return Promise.reject(new GraphError(404, "Not found"));
     }
+
     return Promise.resolve({
       link: {
         scope: "anonymous",
@@ -230,32 +266,42 @@ const defaultPost = (
       },
     });
   }
+
   if (parsed.suffix === "copy") {
     const src = store.get(parsed.virtualPath);
+
     if (!src) {
       return Promise.reject(new GraphError(404, "Not found"));
     }
+
     const b = body as {
       name: string;
       parentReference: { path: string };
     };
+
     const parentPath = b.parentReference.path;
+
     const parentVirtual = parentPath
       .replace(/^\/drive\/root:?\/?/u, "")
       .split("/")
       .filter(Boolean)
       .map(decodeURIComponent)
       .join("/");
+
     const dest = parentVirtual ? `${parentVirtual}/${b.name}` : b.name;
+
     if (parentVirtual && !store.get(parentVirtual)?.isFolder) {
       return missingCopyParent(responseType);
     }
+
     const newItem = makeItem(
       dest,
       src.bytes ?? Buffer.alloc(0),
       src.mimeType ?? "application/octet-stream"
     );
+
     store.set(dest, newItem);
+
     if (responseType === "raw") {
       return Promise.resolve(
         new Response(null, {
@@ -266,8 +312,10 @@ const defaultPost = (
         })
       );
     }
+
     return Promise.resolve(itemToDriveItem(newItem));
   }
+
   return Promise.reject(
     new GraphError(404, `Unsupported POST suffix: ${parsed.suffix}`)
   );
@@ -277,9 +325,11 @@ const bodyToBuffer = (body: unknown): Buffer => {
   if (Buffer.isBuffer(body)) {
     return body;
   }
+
   if (body instanceof Uint8Array) {
     return Buffer.from(body);
   }
+
   return Buffer.from(String(body));
 };
 
@@ -289,41 +339,53 @@ const defaultPut = (
   headers: Record<string, string>
 ): Promise<unknown> => {
   const parsed = parseItemPath(apiPath);
+
   if (!parsed || parsed.suffix !== "content") {
     return Promise.reject(
       new GraphError(400, `Unsupported PUT path: ${apiPath}`)
     );
   }
+
   const buf = bodyToBuffer(body);
   const ct = headers["Content-Type"] ?? "application/octet-stream";
   const item = makeItem(parsed.virtualPath, buf, ct);
   store.set(parsed.virtualPath, item);
+
   return Promise.resolve(itemToDriveItem(item));
 };
 
 const defaultDelete = (apiPath: string): Promise<void> => {
   // `/items/{id}` addressing (delete by the id of an inspected item).
   const byId = /\/items\/(?<id>[^/]+)$/u.exec(apiPath)?.groups?.id;
+
   if (byId !== undefined) {
     const id = decodeURIComponent(byId);
+
     for (const [vp, item] of store) {
       if (item.id === id) {
         store.delete(vp);
+
         return Promise.resolve();
       }
     }
+
     return Promise.reject(new GraphError(404, "Not found"));
   }
+
   const parsed = parseItemPath(apiPath);
+
   if (!parsed || parsed.suffix !== undefined) {
     return Promise.reject(
       new GraphError(400, `Unsupported DELETE path: ${apiPath}`)
     );
   }
+
   if (!store.has(parsed.virtualPath)) {
     return Promise.reject(new GraphError(404, "Not found"));
   }
+
   store.delete(parsed.virtualPath);
+
   return Promise.resolve();
 };
 
@@ -332,23 +394,29 @@ const defaultDelete = (apiPath: string): Promise<void> => {
 const dispatchGet = mock((path: string, responseType?: string) =>
   defaultGet(path, responseType)
 );
+
 const dispatchPost = mock(
   (path: string, body: unknown, responseType?: string) =>
     defaultPost(path, body, responseType)
 );
+
 const dispatchPut = mock(
   (path: string, body: unknown, headers: Record<string, string>) =>
     defaultPut(path, body, headers)
 );
+
 const dispatchDelete = mock((path: string) => defaultDelete(path));
+
 // Every `.query(...)` a request builder received, by API path.
 let queryCalls: { path: string; query: unknown }[] = [];
+
 // Every `.top(...)` (Graph `$top` page size) a request builder received.
 let topCalls: { path: string; top: unknown }[] = [];
 
 const makeRequestBuilder = (path: string) => {
   let responseType: string | undefined;
   const headers: Record<string, string> = {};
+
   const builder = {
     _path: path,
     delete() {
@@ -365,6 +433,7 @@ const makeRequestBuilder = (path: string) => {
     },
     header(k: unknown, v: unknown) {
       headers[k as string] = v as string;
+
       return builder;
     },
     patch() {
@@ -378,10 +447,12 @@ const makeRequestBuilder = (path: string) => {
     },
     query(q: unknown) {
       queryCalls.push({ path, query: q });
+
       return builder;
     },
     responseType(t: unknown) {
       responseType = t as string;
+
       return builder;
     },
     select() {
@@ -392,9 +463,11 @@ const makeRequestBuilder = (path: string) => {
     },
     top(n: unknown) {
       topCalls.push({ path, top: n });
+
       return builder;
     },
   };
+
   return builder;
 };
 
@@ -413,6 +486,7 @@ const withCompletedCopyMonitor = async (fn: () => Promise<void>) => {
     Promise.resolve(
       Response.json({ status: "completed" })
     )) as unknown as typeof fetch;
+
   try {
     await fn();
   } finally {
@@ -496,10 +570,12 @@ describe("onedrive adapter", () => {
   test("an explicit target ignores env targets instead of counting them", async () => {
     process.env.ONEDRIVE_SITE_ID = "env-site";
     process.env.ONEDRIVE_USER_ID = "env-user";
+
     try {
       const files = new Files({
         adapter: onedrive({ ...baseOpts, driveId: "drv-explicit" }),
       });
+
       await files.upload("a.txt", "hi");
       expect(dispatchPut.mock.calls[0]?.[0]).toBe(
         "/drives/drv-explicit/root:/a.txt:/content"
@@ -512,6 +588,7 @@ describe("onedrive adapter", () => {
 
   test("env targets are used when no option names one, and must be unique", async () => {
     process.env.ONEDRIVE_SITE_ID = "env-site";
+
     try {
       const files = new Files({ adapter: onedrive(baseOpts) });
       await files.upload("a.txt", "hi");
@@ -533,9 +610,11 @@ describe("onedrive adapter", () => {
 
   test("upload writes content with the right path and content-type", async () => {
     const files = new Files({ adapter: onedrive(baseOpts) });
+
     const result = await files.upload("docs/a.txt", "hello", {
       contentType: "text/plain",
     });
+
     expect(result.key).toBe("docs/a.txt");
     expect(result.size).toBe(5);
     expect(result.contentType).toBe("text/plain");
@@ -571,11 +650,14 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hello");
+
     const linkCall = dispatchPost.mock.calls.find(
       (c) =>
         typeof c[0] === "string" && (c[0] as string).endsWith("/createLink")
     );
+
     expect(linkCall).toBeDefined();
     const body = linkCall?.[1] as { scope: string; type: string };
     expect(body.scope).toBe("anonymous");
@@ -587,6 +669,7 @@ describe("onedrive adapter", () => {
     let chunks = 0;
     globalThis.fetch = ((_input: string | URL | Request) => {
       chunks += 1;
+
       return Promise.resolve(
         Response.json(
           { eTag: '"big-etag"', name: "big.bin", size: 251 * 1024 * 1024 },
@@ -594,6 +677,7 @@ describe("onedrive adapter", () => {
         )
       );
     }) as typeof fetch;
+
     try {
       const files = new Files({ adapter: onedrive(baseOpts) });
       const big = new Uint8Array(251 * 1024 * 1024);
@@ -618,6 +702,7 @@ describe("onedrive adapter", () => {
     ) => {
       const headers = (init?.headers ?? {}) as Record<string, string>;
       ranges.push(headers["Content-Range"]);
+
       return Promise.resolve(
         Response.json(
           {
@@ -630,14 +715,17 @@ describe("onedrive adapter", () => {
         )
       );
     }) as typeof fetch;
+
     try {
       const files = new Files({ adapter: onedrive(baseOpts) });
       const r = await files.upload("doc.bin", "hello", { multipart: true });
+
       const sessionCall = dispatchPost.mock.calls.find(
         (c) =>
           typeof c[0] === "string" &&
           (c[0] as string).endsWith("/createUploadSession")
       );
+
       expect(sessionCall).toBeDefined();
       expect(dispatchPut.mock.calls.length).toBe(0);
       expect(r.etag).toBe("session-etag");
@@ -659,6 +747,7 @@ describe("onedrive adapter", () => {
   test("upload accepts a ReadableStream body and collects all chunks", async () => {
     const files = new Files({ adapter: onedrive(baseOpts) });
     const enc = new TextEncoder();
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(enc.encode("chunk-1-"));
@@ -666,6 +755,7 @@ describe("onedrive adapter", () => {
         controller.close();
       },
     });
+
     const r = await files.upload("streamed.txt", stream);
     expect(r.size).toBe("chunk-1-chunk-2".length);
     const f = await files.download("streamed.txt");
@@ -714,16 +804,20 @@ describe("onedrive adapter", () => {
     const f = await files.download("a.txt", { as: "stream" });
     const reader = f.stream().getReader();
     let total = 0;
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
       const { value, done } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         total += value.byteLength;
       }
     }
+
     expect(total).toBe("stream-me".length);
   });
 
@@ -782,10 +876,12 @@ describe("onedrive adapter", () => {
   test("download (stream) with a range reports the slice length", async () => {
     const files = new Files({ adapter: onedrive(baseOpts) });
     await files.upload("a.txt", "0123456789");
+
     const f = await files.download("a.txt", {
       as: "stream",
       range: { start: 7 },
     });
+
     // 10-byte object, bytes 7..EOF → 3 bytes.
     expect(f.size).toBe(3);
   });
@@ -798,10 +894,12 @@ describe("onedrive adapter", () => {
     expect(f.contentType).toBe("text/plain");
     expect(f.size).toBe(2);
     expect("text" in f).toBe(false);
+
     // head() never requests /content — only the metadata GET.
     const contentGets = dispatchGet.mock.calls.filter(
       (c) => typeof c[0] === "string" && (c[0] as string).endsWith("/content")
     );
+
     expect(contentGets.length).toBe(0);
   });
 
@@ -941,6 +1039,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, rootFolderPath: "base" }),
     });
+
     await files.list({ prefix: "docs/" });
     expect(dispatchGet.mock.calls.at(-1)?.[0]).toBe(
       "/me/drive/root:/base/docs:/children"
@@ -997,8 +1096,10 @@ describe("onedrive adapter", () => {
         siteId: "contoso.sharepoint.com,1111,2222",
       }),
     });
+
     const nextLink =
       "https://graph.microsoft.com/v1.0/sites/contoso.sharepoint.com,1111,2222/drive/root:/a@b,c;d=e+f$g&h:/children?$skiptoken=abc";
+
     await files.list({ cursor: nextLink });
     expect(dispatchGet.mock.calls.at(-1)?.[0]).toBe(
       "/sites/contoso.sharepoint.com,1111,2222/drive/root:/a@b,c;d=e+f$g&h:/children?$skiptoken=abc"
@@ -1068,6 +1169,7 @@ describe("onedrive adapter", () => {
           }
         )
       )) as typeof fetch;
+
     try {
       const files = new Files({ adapter: onedrive(baseOpts) });
       await files.upload("from.txt", "hi");
@@ -1082,10 +1184,13 @@ describe("onedrive adapter", () => {
   test("copy treats a 2xx with no monitor Location as already done", async () => {
     // Some configurations answer the copy with the new item directly.
     const originalFetch = globalThis.fetch;
+
     const monitorPoll = mock(() =>
       Promise.resolve(Response.json({ status: "completed" }))
     );
+
     globalThis.fetch = monitorPoll as unknown as typeof fetch;
+
     try {
       const files = new Files({ adapter: onedrive(baseOpts) });
       await files.upload("from.txt", "hi");
@@ -1145,10 +1250,12 @@ describe("onedrive adapter", () => {
           }
         )
       )) as typeof fetch;
+
     try {
       const files = new Files({
         adapter: onedrive({ ...baseOpts, copyTimeoutMs: 50 }),
       });
+
       await files.upload("from.txt", "hi");
       // Permanent: the copy job may still finish, so a retry would start a
       // second one — `retries` must not re-send it.
@@ -1180,12 +1287,15 @@ describe("onedrive adapter", () => {
         statusText: "Server Error",
         text: () => Promise.reject(new Error("monitor body errored")),
       })) as unknown as typeof fetch;
+
     try {
       const files = new Files({ adapter: onedrive(baseOpts) });
       await files.upload("from.txt", "hi");
+
       const err = await files
         .copy("from.txt", "to.txt")
         .catch((error: unknown) => error);
+
       expect(err).toBeInstanceOf(FilesError);
       expect((err as FilesError).code).toBe("Provider");
       expect((err as FilesError).message).toMatch(
@@ -1209,10 +1319,12 @@ describe("onedrive adapter", () => {
         statusText: "Accepted",
         text: () => Promise.resolve(""),
       })) as unknown as typeof fetch;
+
     try {
       const files = new Files({
         adapter: onedrive({ ...baseOpts, copyTimeoutMs: 50 }),
       });
+
       await files.upload("from.txt", "hi");
       await expect(files.copy("from.txt", "to.txt")).rejects.toThrow(
         /did not finish/iu
@@ -1231,12 +1343,15 @@ describe("onedrive adapter", () => {
           { headers: { "Content-Type": "application/json" }, status: 200 }
         )
       )) as typeof fetch;
+
     try {
       const files = new Files({ adapter: onedrive(baseOpts) });
       await files.upload("from.txt", "hi");
+
       const err = await files
         .copy("from.txt", "to.txt")
         .catch((error: unknown) => error);
+
       expect(err).toBeInstanceOf(FilesError);
       expect((err as FilesError).code).toBe("Provider");
       expect((err as FilesError).message).toBe("copy blew up");
@@ -1254,6 +1369,7 @@ describe("onedrive adapter", () => {
           { status: 200 }
         )
       )) as typeof fetch;
+
     try {
       const files = new Files({ adapter: onedrive(baseOpts) });
       await files.upload("from.txt", "hi");
@@ -1351,6 +1467,7 @@ describe("onedrive adapter", () => {
       const files = new Files({
         adapter: onedrive({ ...baseOpts, rootFolderPath: "app" }),
       });
+
       await files.upload("a.txt", "hello");
       await files.copy("a.txt", "new/deep/b.txt");
       expect(store.get("app")?.isFolder).toBe(true);
@@ -1380,11 +1497,14 @@ describe("onedrive adapter", () => {
       const files = new Files({
         adapter: onedrive({ ...baseOpts, rootFolderPath: "app" }),
       });
+
       await files.upload("a.txt", "hello");
       await files.copy("a.txt", "b.txt");
+
       const copyCall = dispatchPost.mock.calls.find(([path]) =>
         path.endsWith("/copy")
       );
+
       expect(copyCall?.[1]).toEqual({
         name: "b.txt",
         parentReference: { path: "/drive/root:/app" },
@@ -1464,6 +1584,7 @@ describe("onedrive adapter", () => {
             ...(rootFolderPath && { rootFolderPath }),
           }),
         });
+
         // oxlint-disable-next-line no-await-in-loop -- one adapter config at a time
         await expect(files.delete(key)).rejects.toMatchObject({
           code: "Invalid",
@@ -1477,6 +1598,7 @@ describe("onedrive adapter", () => {
           code: "Invalid",
         });
       }
+
       expect(dispatchDelete).not.toHaveBeenCalled();
       expect(dispatchPost).not.toHaveBeenCalled();
       expect(dispatchPut).not.toHaveBeenCalled();
@@ -1494,11 +1616,14 @@ describe("onedrive adapter", () => {
         statusText: "Insufficient Storage",
         text: () => Promise.reject(new Error("chunk body errored")),
       })) as unknown as typeof fetch;
+
     try {
       const files = new Files({ adapter: onedrive(baseOpts) });
+
       const err = await files
         .upload("doc.bin", "hello", { multipart: true })
         .catch((error: unknown) => error);
+
       expect(err).toBeInstanceOf(FilesError);
       expect((err as FilesError).code).toBe("Provider");
       expect((err as FilesError).message).toMatch(
@@ -1511,10 +1636,13 @@ describe("onedrive adapter", () => {
 
   test("a multipart upload fails loudly when Graph returns no session uploadUrl", async () => {
     const originalFetch = globalThis.fetch;
+
     const chunkPut = mock(() =>
       Promise.resolve(new Response(null, { status: 202 }))
     );
+
     globalThis.fetch = chunkPut as unknown as typeof fetch;
+
     try {
       dispatchPost.mockImplementationOnce(() => Promise.resolve({}));
       const files = new Files({ adapter: onedrive(baseOpts) });
@@ -1538,6 +1666,7 @@ describe("onedrive adapter", () => {
       Promise.resolve(
         new Response(null, { status: 202 })
       )) as unknown as typeof fetch;
+
     try {
       const files = new Files({ adapter: onedrive(baseOpts) });
       await expect(
@@ -1565,6 +1694,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     await expect(
       files.url("a.txt", { responseContentDisposition: "attachment" })
@@ -1581,6 +1711,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     const url = await files.url("a.txt");
     expect(url).toMatch(/^https:\/\/share\.example\.com\//u);
@@ -1590,6 +1721,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     dispatchPost.mockImplementationOnce(() => Promise.resolve({ link: {} }));
     await expect(files.url("a.txt")).rejects.toMatchObject({
@@ -1602,6 +1734,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await expect(files.url("ghost.txt")).rejects.toMatchObject({
       code: "NotFound",
     });
@@ -1612,6 +1745,7 @@ describe("onedrive adapter", () => {
       const caps = new Files({
         adapter: onedrive({ ...baseOpts, publicByDefault }),
       }).capabilities;
+
       expect(caps.cacheControl).toBe(false);
       expect(caps.delimiter).toBe("slash");
       expect(caps.metadata).toBe(false);
@@ -1640,6 +1774,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     await expect(files.url("a.txt", { expiresIn: 60 })).rejects.toMatchObject({
       code: "Unsupported",
@@ -1670,11 +1805,13 @@ describe("onedrive adapter", () => {
       method: "PUT",
       url: "https://sn3302.up.1drv.com/up/session/a.txt",
     });
+
     const sessionCall = dispatchPost.mock.calls.find(
       (c) =>
         typeof c[0] === "string" &&
         (c[0] as string).endsWith("/createUploadSession")
     );
+
     expect(sessionCall).toBeDefined();
     const body = sessionCall?.[1] as { item: { name: string } };
     expect(body.item.name).toBe("a.txt");
@@ -1743,6 +1880,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, rootFolderPath: "/SDK Storage/" }),
     });
+
     await files.upload("a.txt", "hi", { contentType: "text/plain" });
     const [putCall] = dispatchPut.mock.calls;
     expect(putCall?.[0]).toBe("/me/drive/root:/SDK%20Storage/a.txt:/content");
@@ -1761,6 +1899,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, rootFolderPath: "SDK Storage" }),
     });
+
     await expect(files.download("../secret.txt")).rejects.toThrow(
       /key must not contain/u
     );
@@ -1775,6 +1914,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, driveId: "drv-123" }),
     });
+
     await files.upload("a.txt", "hi");
     const [putCall] = dispatchPut.mock.calls;
     expect(putCall?.[0]).toBe("/drives/drv-123/root:/a.txt:/content");
@@ -1784,6 +1924,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, siteId: "site-abc" }),
     });
+
     await files.upload("a.txt", "hi");
     const [putCall] = dispatchPut.mock.calls;
     expect(putCall?.[0]).toBe("/sites/site-abc/drive/root:/a.txt:/content");
@@ -1793,6 +1934,7 @@ describe("onedrive adapter", () => {
     const files = new Files({
       adapter: onedrive({ ...baseOpts, userId: "user-xyz" }),
     });
+
     await files.upload("a.txt", "hi");
     const [putCall] = dispatchPut.mock.calls;
     expect(putCall?.[0]).toBe("/users/user-xyz/drive/root:/a.txt:/content");
@@ -1816,9 +1958,11 @@ describe("onedrive adapter", () => {
       const files = new Files({ adapter: onedrive(baseOpts) });
       dispatchGet.mockImplementationOnce(() => {
         const e = new GraphError(status as number, "boom");
+
         if (code) {
           e.code = code as string;
         }
+
         return Promise.reject(e);
       });
       const err = await files.head("a.txt").catch((error: unknown) => error);
@@ -1833,6 +1977,7 @@ describe("onedrive adapter", () => {
       const e = new GraphError(404, "fallback");
       e.body = { error: { message: "Item not found in drive root." } };
       e.code = "itemNotFound";
+
       return Promise.reject(e);
     });
     const err = await files.head("a.txt").catch((error: unknown) => error);
@@ -1888,6 +2033,7 @@ describe("onedrive resumable uploads", () => {
   afterEach(() => {
     restoreFetch?.();
   });
+
   const installFetch = (
     handler: (url: string, init: RequestInit) => Response
   ): void => {
@@ -1895,9 +2041,11 @@ describe("onedrive resumable uploads", () => {
     restoreFetch = () => {
       globalThis.fetch = original;
     };
+
     globalThis.fetch = ((url: string, init: RequestInit = {}) =>
       Promise.resolve(handler(url, init))) as unknown as typeof fetch;
   };
+
   const driveItem = () =>
     Response.json(
       {
@@ -1922,6 +2070,7 @@ describe("onedrive resumable uploads", () => {
     const methods: string[] = [];
     installFetch((_url, init) => {
       methods.push(init.method ?? "GET");
+
       return new Response(null, { status: 204 });
     });
     const driver = onedrive(baseOpts).resumableUpload("doc.bin", {});
@@ -1933,6 +2082,7 @@ describe("onedrive resumable uploads", () => {
     const driver = onedrive(baseOpts).resumableUpload("doc.bin", {
       multipart: { partSize: 100 * 1024 * 1024 },
     });
+
     expect(driver.partSize).toBe(60 * 1024 * 1024);
     expect(driver.partSize % CHUNK).toBe(0);
   });
@@ -1942,17 +2092,21 @@ describe("onedrive resumable uploads", () => {
     installFetch((_url, init) => {
       const range =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       ranges.push(range);
+
       return range.startsWith(`bytes 0-${CHUNK - 1}`)
         ? new Response(null, { status: 202 })
         : driveItem();
     });
     const files = new Files({ adapter: onedrive(baseOpts) });
     const control = new UploadControl();
+
     const result = await files.upload("doc.bin", new Uint8Array(CHUNK + 5), {
       control,
       multipart: { partSize: CHUNK },
     });
+
     expect(result.etag).toBe("od-etag");
     expect(control.status).toBe("completed");
     expect(ranges).toEqual([
@@ -1968,21 +2122,26 @@ describe("onedrive resumable uploads", () => {
       if (init.method === "GET") {
         return Response.json({ nextExpectedRanges: [`${CHUNK}-`] });
       }
+
       puts.push(
         (init.headers as Record<string, string>)["Content-Range"] ?? ""
       );
+
       return driveItem();
     });
     const files = new Files({ adapter: onedrive(baseOpts) });
+
     const token: ResumableUploadSession = {
       itemPath: "doc.bin",
       provider: "onedrive",
       uploadUrl: "https://sn3302.up.1drv.com/up/session/doc.bin",
     };
+
     const result = await files.upload("doc.bin", new Uint8Array(CHUNK + 5), {
       control: UploadControl.from(token),
       multipart: { partSize: CHUNK },
     });
+
     expect(result.size).toBe(CHUNK + 5);
     expect(puts).toEqual([`bytes ${CHUNK}-${CHUNK + 4}/${CHUNK + 5}`]);
   });
@@ -1990,11 +2149,13 @@ describe("onedrive resumable uploads", () => {
   test("resuming an untrusted uploadUrl is rejected", async () => {
     installFetch(() => driveItem());
     const files = new Files({ adapter: onedrive(baseOpts) });
+
     const token: ResumableUploadSession = {
       itemPath: "doc.bin",
       provider: "onedrive",
       uploadUrl: "https://attacker.example/session/doc.bin",
     };
+
     await expect(
       files.upload("doc.bin", new Uint8Array(CHUNK + 5), {
         control: UploadControl.from(token),
@@ -2010,13 +2171,16 @@ describe("onedrive resumable uploads", () => {
     const methods: string[] = [];
     installFetch((_url, init) => {
       methods.push(init.method ?? "GET");
+
       return new Response(null, { status: 204 });
     });
     const files = new Files({ adapter: onedrive(baseOpts) });
+
     const result = await files.upload("empty.txt", "", {
       contentType: "text/plain",
       control: new UploadControl(),
     });
+
     expect(result.size).toBe(0);
     expect(dispatchPut).toHaveBeenCalledTimes(1);
     expect(dispatchPut.mock.calls[0]?.[0]).toBe(
@@ -2034,6 +2198,7 @@ describe("onedrive resumable uploads", () => {
     restoreFetch = () => {
       globalThis.fetch = original;
     };
+
     globalThis.fetch = (() =>
       Promise.reject(new Error("network down"))) as unknown as typeof fetch;
     const driver = onedrive(baseOpts).resumableUpload("empty.bin", {});
@@ -2053,11 +2218,14 @@ describe("onedrive resumable uploads", () => {
     const methods: string[] = [];
     installFetch((_url, init) => {
       methods.push(init.method ?? "GET");
+
       if (init.method === "DELETE") {
         return new Response(null, { status: 204 });
       }
+
       const range =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       return range.startsWith(`bytes 0-${CHUNK - 1}`)
         ? new Response(null, { status: 202 })
         : driveItem();
@@ -2065,6 +2233,7 @@ describe("onedrive resumable uploads", () => {
     const files = new Files({ adapter: onedrive(baseOpts) });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("ab.bin", new Uint8Array(CHUNK * 2 + 5), {
       control,
       multipart: { partSize: CHUNK },
@@ -2074,6 +2243,7 @@ describe("onedrive resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(methods).toContain("DELETE");
@@ -2108,6 +2278,7 @@ describe("onedrive resumable uploads", () => {
     const methods: string[] = [];
     installFetch((_url, init) => {
       methods.push(init.method ?? "GET");
+
       return new Response(null, { status: 404 });
     });
     const files = new Files({ adapter: onedrive(baseOpts) });
@@ -2162,6 +2333,7 @@ describe("onedrive resumable uploads", () => {
     restoreFetch = () => {
       globalThis.fetch = original;
     };
+
     globalThis.fetch = (() =>
       Promise.resolve({
         ok: false,
@@ -2182,11 +2354,13 @@ describe("onedrive resumable uploads", () => {
   test("a failed resume status check throws", async () => {
     installFetch(() => new Response(null, { status: 410 }));
     const files = new Files({ adapter: onedrive(baseOpts) });
+
     const token: ResumableUploadSession = {
       itemPath: "x.bin",
       provider: "onedrive",
       uploadUrl: "https://sn3302.up.1drv.com/up/session/x.bin",
     };
+
     await expect(
       files.upload("x.bin", new Uint8Array(CHUNK + 5), {
         control: UploadControl.from(token),
@@ -2203,14 +2377,17 @@ describe("onedrive resumable uploads", () => {
         // sent and the session was never finalized into a drive item.
         return Response.json({ nextExpectedRanges: [`${CHUNK + 5}-`] });
       }
+
       return driveItem();
     });
     const files = new Files({ adapter: onedrive(baseOpts) });
+
     const token: ResumableUploadSession = {
       itemPath: "x.bin",
       provider: "onedrive",
       uploadUrl: "https://sn3302.up.1drv.com/up/session/x.bin",
     };
+
     await expect(
       files.upload("x.bin", new Uint8Array(CHUNK + 5), {
         control: UploadControl.from(token),
@@ -2221,12 +2398,14 @@ describe("onedrive resumable uploads", () => {
 
   test("resuming a non-onedrive token throws", async () => {
     const files = new Files({ adapter: onedrive(baseOpts) });
+
     const token = {
       bucket: "b",
       key: "x.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -2237,11 +2416,13 @@ describe("onedrive resumable uploads", () => {
 
   test("resuming a mismatched item path throws", async () => {
     const files = new Files({ adapter: onedrive(baseOpts) });
+
     const token: ResumableUploadSession = {
       itemPath: "other.bin",
       provider: "onedrive",
       uploadUrl: "https://sn3302.up.1drv.com/up/session/other.bin",
     };
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -2254,11 +2435,13 @@ describe("onedrive resumable uploads", () => {
     const driver = onedrive(baseOpts).resumableUpload("doc.bin", {
       multipart: { partSize: CHUNK },
     });
+
     driver.adopt({
       itemPath: "doc.bin",
       provider: "onedrive",
       uploadUrl: "https://sn3302.up.1drv.com/up/session/doc.bin",
     });
+
     return driver;
   };
 
@@ -2304,6 +2487,7 @@ describe("onedrive resumable uploads", () => {
     const methods: string[] = [];
     installFetch((_url, init) => {
       methods.push(init.method ?? "GET");
+
       return init.method === "GET"
         ? Response.json({ nextExpectedRanges: [`${CHUNK}-`] })
         : new Response("fragment overlap", { status: 416 });

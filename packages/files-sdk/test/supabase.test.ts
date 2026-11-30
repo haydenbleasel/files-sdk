@@ -22,9 +22,11 @@ const { StorageApiError, StorageClient: RealStorageClient } =
   await import("@supabase/storage-js");
 
 type SupaErr = InstanceType<typeof StorageApiError>;
+
 type SupaResult<T> = { data: T; error: null } | { data: null; error: SupaErr };
 
 const ok = <T>(data: T): SupaResult<T> => ({ data, error: null });
+
 const fail = (
   status: number,
   statusCode: string,
@@ -64,25 +66,31 @@ const drainStream = async (
 ): Promise<number> => {
   const reader = stream.getReader();
   let total = 0;
+
   while (true) {
     // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
     const { value, done } = await reader.read();
+
     if (done) {
       break;
     }
+
     if (value) {
       total += value.byteLength;
     }
   }
+
   return total;
 };
 
 const uploadMock = mock((_path: string, _body: unknown, _opts: unknown) =>
   Promise.resolve(ok({ fullPath: `${BUCKET}/file`, id: "id", path: "file" }))
 );
+
 const downloadResolveMock = mock((_path: string, _parameters?: unknown) =>
   Promise.resolve(ok(new Blob(["hello"], { type: "text/plain" })))
 );
+
 const downloadStreamMock = mock((_parameters?: unknown) =>
   Promise.resolve(
     ok(
@@ -95,6 +103,7 @@ const downloadStreamMock = mock((_parameters?: unknown) =>
     )
   )
 );
+
 interface SupaInfo {
   cacheControl?: string;
   contentType?: string;
@@ -103,17 +112,22 @@ interface SupaInfo {
   metadata?: Record<string, unknown>;
   size?: number;
 }
+
 const infoMock = mock((_path: string): Promise<SupaResult<SupaInfo>> =>
   Promise.resolve(ok(baseInfo()))
 );
+
 const removeMock = mock((_paths: string[]) => Promise.resolve(ok([])));
+
 const copyMock = mock((_from: string, _to: string) =>
   Promise.resolve(ok({ path: "to" }))
 );
+
 const listMock = mock(
   (_path: string, _opts: { limit: number; offset: number }) =>
     Promise.resolve(ok([baseListItem("a/1.txt"), baseListItem("a/2.txt")]))
 );
+
 const listV2Mock = mock(
   (opts?: {
     with_delimiter?: boolean;
@@ -137,6 +151,7 @@ const listV2Mock = mock(
         })
       );
     }
+
     // Flat mode: object names are full keys; the nested one proves the listing
     // is recursive (the legacy V1 list() would have missed it).
     return Promise.resolve(
@@ -154,19 +169,23 @@ const listV2Mock = mock(
     );
   }
 );
+
 const getPublicUrlMock = mock((path: string, opts?: { download?: unknown }) => {
   const qs = opts?.download
     ? `?download=${typeof opts.download === "string" ? opts.download : ""}`
     : "";
+
   return {
     data: { publicUrl: `${STORAGE_URL}/object/public/${BUCKET}/${path}${qs}` },
   };
 });
+
 const createSignedUrlMock = mock(
   (path: string, expiresIn: number, opts?: { download?: unknown }) => {
     const qs = opts?.download
       ? `&rscd=${encodeURIComponent(String(opts.download))}`
       : "";
+
     return Promise.resolve(
       ok({
         signedUrl: `${STORAGE_URL}/object/sign/${BUCKET}/${path}?token=sig&exp=${expiresIn}${qs}`,
@@ -174,6 +193,7 @@ const createSignedUrlMock = mock(
     );
   }
 );
+
 const createSignedUploadUrlMock = mock(
   (path: string, _opts?: { upsert?: boolean }) =>
     Promise.resolve(
@@ -317,10 +337,12 @@ describe("supabase adapter", () => {
 
     test("accepts a SupabaseClient-like object via `client`", () => {
       const fakeStorage = { from: () => bucketRef } as never;
+
       const adapter = supabase({
         bucket: BUCKET,
         client: { storage: fakeStorage },
       });
+
       // No StorageClient constructed when an existing client is passed.
       expect(StorageClientStub.lastInit).toBeUndefined();
       expect(adapter.raw).toBe(fakeStorage);
@@ -337,29 +359,35 @@ describe("supabase adapter", () => {
   describe("upload", () => {
     test("string body sets contentType and reports size", async () => {
       const files = new Files({ adapter: makeAdapter() });
+
       const result = await files.upload("a.txt", "hello", {
         cacheControl: "public, max-age=60",
         contentType: "text/plain",
         metadata: { author: "me" },
       });
+
       expect(result.key).toBe("a.txt");
       expect(result.size).toBe(5);
       expect(result.contentType).toBe("text/plain");
 
       expect(uploadMock).toHaveBeenCalledTimes(1);
       const [uploadCall] = uploadMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected upload to have been called");
       }
+
       const [path, body, opts] = uploadCall;
       expect(path).toBe("a.txt");
       expect(body).toBeInstanceOf(Uint8Array);
+
       const o = opts as {
         contentType: string;
         cacheControl?: string;
         metadata?: Record<string, string>;
         upsert?: boolean;
       };
+
       expect(o.contentType).toBe("text/plain");
       // storage-js takes seconds and adds `max-age=` itself.
       expect(o.cacheControl).toBe("60");
@@ -369,12 +397,15 @@ describe("supabase adapter", () => {
 
     test("cacheControl maps to Supabase's seconds form", async () => {
       const adapter = makeAdapter();
+
       const sent = async (cacheControl: string) => {
         uploadMock.mockClear();
         await adapter.upload("a.txt", "hi", { cacheControl });
         const opts = uploadMock.mock.calls[0]?.[2] as { cacheControl?: string };
+
         return opts.cacheControl;
       };
+
       expect(await sent("max-age=31536000")).toBe("31536000");
       expect(await sent("Public, MAX-AGE=5,")).toBe("5");
       // A bare integer is already storage-js's native seconds form.
@@ -383,6 +414,7 @@ describe("supabase adapter", () => {
 
     test("cacheControl Supabase can't store throws before any upload", async () => {
       const adapter = makeAdapter();
+
       for (const cacheControl of [
         "no-store",
         "public",
@@ -394,20 +426,25 @@ describe("supabase adapter", () => {
           adapter.upload("a.txt", "hi", { cacheControl })
         ).rejects.toThrow(/stores only a max-age/u);
       }
+
       expect(uploadMock).not.toHaveBeenCalled();
     });
 
     test("Uint8Array passes through and reports its byteLength", async () => {
       const adapter = makeAdapter();
+
       const result = await adapter.upload(
         "a.bin",
         new Uint8Array([1, 2, 3, 4])
       );
+
       expect(result.size).toBe(4);
       const [uploadCall] = uploadMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected upload");
       }
+
       const [, body] = uploadCall;
       expect(body).toBeInstanceOf(Uint8Array);
       expect((body as Uint8Array).byteLength).toBe(4);
@@ -425,9 +462,11 @@ describe("supabase adapter", () => {
       const result = await makeAdapter().upload("v.bin", view);
       expect(result.size).toBe(10);
       const [uploadCall] = uploadMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected upload");
       }
+
       const [, body] = uploadCall;
       expect((body as Uint8Array).byteLength).toBe(10);
     });
@@ -436,13 +475,16 @@ describe("supabase adapter", () => {
       const blob = new Blob([new Uint8Array([0xff, 0xd8, 0xff])], {
         type: "image/jpeg",
       });
+
       const result = await makeAdapter().upload("photo.jpg", blob);
       expect(result.size).toBe(3);
       expect(result.contentType).toBe("image/jpeg");
       const [uploadCall] = uploadMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected upload");
       }
+
       const [, body] = uploadCall;
       expect(body).toBeInstanceOf(Blob);
     });
@@ -451,14 +493,18 @@ describe("supabase adapter", () => {
       // Supabase-specific: Blob/File goes multipart and ignores contentType,
       // so we drain to bytes when an override is requested.
       const blob = new Blob(["hello"], { type: "text/plain" });
+
       const result = await makeAdapter().upload("a.bin", blob, {
         contentType: "application/octet-stream",
       });
+
       expect(result.contentType).toBe("application/octet-stream");
       const [uploadCall] = uploadMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected upload");
       }
+
       const [, body] = uploadCall;
       expect(body).toBeInstanceOf(Uint8Array);
     });
@@ -470,12 +516,15 @@ describe("supabase adapter", () => {
           c.close();
         },
       });
+
       const result = await makeAdapter().upload("s.txt", stream);
       expect(uploadMock).toHaveBeenCalledTimes(1);
       const [uploadCall] = uploadMock.mock.calls;
+
       if (!uploadCall) {
         throw new Error("expected upload");
       }
+
       const [, body, opts] = uploadCall;
       expect(body).toBe(stream);
       expect((opts as { duplex?: string }).duplex).toBe("half");
@@ -489,12 +538,14 @@ describe("supabase adapter", () => {
       infoMock.mockImplementationOnce(() =>
         Promise.reject(new Error("info not supported"))
       );
+
       const stream = new ReadableStream<Uint8Array>({
         start(c) {
           c.enqueue(new TextEncoder().encode("hello"));
           c.close();
         },
       });
+
       const result = await makeAdapter().upload("s.txt", stream);
       expect(uploadMock).toHaveBeenCalledTimes(1);
       expect(result.size).toBe(0);
@@ -581,6 +632,7 @@ describe("supabase adapter", () => {
           )
         )
       );
+
       const adapter = supabase({
         bucket: BUCKET,
         client: new RealStorageClient(
@@ -589,6 +641,7 @@ describe("supabase adapter", () => {
           fetchMock as unknown as typeof fetch
         ),
       });
+
       await expect(adapter.exists("missing.txt")).resolves.toBe(false);
       await expect(adapter.head("missing.txt")).rejects.toMatchObject({
         code: "NotFound",
@@ -608,6 +661,7 @@ describe("supabase adapter", () => {
       infoMock.mockImplementationOnce(() =>
         Promise.resolve(fail(403, "Unauthorized", "denied"))
       );
+
       try {
         await makeAdapter().exists("a.txt");
         throw new Error("should have thrown");
@@ -624,9 +678,11 @@ describe("supabase adapter", () => {
       await files.delete("a.txt");
       expect(removeMock).toHaveBeenCalledTimes(1);
       const [removeCall] = removeMock.mock.calls;
+
       if (!removeCall) {
         throw new Error("expected remove");
       }
+
       expect(removeCall[0]).toEqual(["a.txt"]);
     });
 
@@ -641,9 +697,11 @@ describe("supabase adapter", () => {
       expect(result).toEqual({ results: ["a.txt", "b.txt"] });
       expect(removeMock).toHaveBeenCalledTimes(1);
       const [removeCall] = removeMock.mock.calls;
+
       if (!removeCall) {
         throw new Error("expected remove");
       }
+
       expect(removeCall[0]).toEqual(["a.txt", "b.txt"]);
     });
 
@@ -662,6 +720,7 @@ describe("supabase adapter", () => {
       const result = await files.delete(["a.txt", "b.txt"]);
       expect(result.results).toEqual([]);
       expect(result.errors?.map((e) => e.key)).toEqual(["a.txt", "b.txt"]);
+
       for (const entry of result.errors ?? []) {
         expect(entry.error).toBeInstanceOf(FilesError);
         expect(entry.error.code).toBe("Unauthorized");
@@ -698,9 +757,11 @@ describe("supabase adapter", () => {
           Promise.resolve(fail(404, "NotFound", "gone"))
         );
       const files = new Files({ adapter: makeAdapter() });
+
       const result = await files.delete(["a.txt", "b.txt", "c.txt"], {
         stopOnError: true,
       });
+
       expect(result.results).toEqual(["a.txt"]);
       expect(result.errors).toHaveLength(1);
       expect(result.errors?.[0]?.key).toBe("b.txt");
@@ -717,12 +778,15 @@ describe("supabase adapter", () => {
           Promise.resolve(fail(404, "NotFound", "gone"))
         );
       const adapter = makeAdapter();
+
       const result = await adapter.deleteMany?.(["a.txt", "b.txt", "c.txt"], {
         stopOnError: true,
       });
+
       if (!result) {
         throw new Error("expected a deleteMany result");
       }
+
       expect(result.results).toEqual(["a.txt"]);
       expect(result.errors).toHaveLength(1);
       expect(result.errors?.[0]?.key).toBe("b.txt");
@@ -738,9 +802,11 @@ describe("supabase adapter", () => {
       await files.copy("a.txt", "b.txt");
       expect(copyMock).toHaveBeenCalledTimes(1);
       const [copyCall] = copyMock.mock.calls;
+
       if (!copyCall) {
         throw new Error("expected copy");
       }
+
       expect(copyCall[0]).toBe("a.txt");
       expect(copyCall[1]).toBe("b.txt");
     });
@@ -758,9 +824,11 @@ describe("supabase adapter", () => {
       ]);
       expect(listMock).not.toHaveBeenCalled();
       const [v2Call] = listV2Mock.mock.calls;
+
       if (!v2Call) {
         throw new Error("expected listV2");
       }
+
       expect(v2Call[0]).toEqual({ limit: 10, prefix: "a/" });
     });
 
@@ -768,9 +836,11 @@ describe("supabase adapter", () => {
       const files = new Files({ adapter: makeAdapter() });
       const out = await files.list({ limit: 10, prefix: "a/" });
       const item = out.items.at(-1);
+
       if (!item) {
         throw new Error("expected at least one item");
       }
+
       expect(item.key).toBe("a/nested/2.txt");
       await expect(files.head(item.key)).resolves.toBeDefined();
       await expect(files.download(item.key)).resolves.toBeDefined();
@@ -782,9 +852,11 @@ describe("supabase adapter", () => {
       // folder "a/c" (no trailing slash) is normalized to "a/c/".
       expect(out.prefixes).toEqual(["a/b/", "a/c/"]);
       const [v2Call] = listV2Mock.mock.calls;
+
       if (!v2Call) {
         throw new Error("expected listV2");
       }
+
       expect(v2Call[0]).toMatchObject({ prefix: "a/", with_delimiter: true });
     });
 
@@ -819,9 +891,11 @@ describe("supabase adapter", () => {
     test("threads the cursor back into listV2", async () => {
       await makeAdapter().list({ cursor: "tok-2", limit: 50 });
       const [v2Call] = listV2Mock.mock.calls;
+
       if (!v2Call) {
         throw new Error("expected listV2");
       }
+
       expect(v2Call[0]).toEqual({ cursor: "tok-2", limit: 50 });
     });
 
@@ -830,9 +904,11 @@ describe("supabase adapter", () => {
       // — system fields head()/download() never report as `metadata`.
       const out = await makeAdapter().list();
       expect(out.items.length).toBeGreaterThan(0);
+
       for (const item of out.items) {
         expect(item.metadata).toBeUndefined();
       }
+
       const [first] = out.items;
       expect(first?.etag).toBe("etag-a");
       expect(first?.size).toBe(5);
@@ -848,6 +924,7 @@ describe("supabase adapter", () => {
           user_metadata: { author: "me", count: 2, missing: null },
         },
       ];
+
       listV2Mock.mockImplementationOnce(() =>
         Promise.resolve(ok({ folders: [], hasNext: false, objects }))
       );
@@ -861,6 +938,7 @@ describe("supabase adapter", () => {
       const adapter = makeAdapter({
         publicBaseUrl: "https://cdn.example.com",
       });
+
       expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
       expect(getPublicUrlMock).not.toHaveBeenCalled();
       expect(createSignedUrlMock).not.toHaveBeenCalled();
@@ -870,6 +948,7 @@ describe("supabase adapter", () => {
       const adapter = makeAdapter({
         publicBaseUrl: "https://cdn.example.com/",
       });
+
       expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     });
 
@@ -885,15 +964,18 @@ describe("supabase adapter", () => {
       const files = new Files({
         adapter: makeAdapter({ publicBaseUrl: "https://cdn.example.com" }),
       });
+
       expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
       expect(createSignedUrlMock).not.toHaveBeenCalled();
       const url = await files.url("a.txt", { expiresIn: 60 });
       expect(url).toContain("/object/sign/");
       expect(getPublicUrlMock).not.toHaveBeenCalled();
       const [signCall] = createSignedUrlMock.mock.calls;
+
       if (!signCall) {
         throw new Error("expected createSignedUrl");
       }
+
       expect(signCall[0]).toBe("a.txt");
       expect(signCall[1]).toBe(60);
       expect(signCall[2]).toEqual({});
@@ -910,9 +992,11 @@ describe("supabase adapter", () => {
       expect(url).toContain("/object/sign/");
       expect(getPublicUrlMock).toHaveBeenCalledTimes(1);
       const [signCall] = createSignedUrlMock.mock.calls;
+
       if (!signCall) {
         throw new Error("expected createSignedUrl");
       }
+
       expect(signCall[1]).toBe(60);
     });
 
@@ -921,9 +1005,11 @@ describe("supabase adapter", () => {
       const url = await adapter.url("a.txt", { expiresIn: 60 });
       expect(url).toContain("/object/sign/");
       const [signCall] = createSignedUrlMock.mock.calls;
+
       if (!signCall) {
         throw new Error("expected createSignedUrl");
       }
+
       expect(signCall[0]).toBe("a.txt");
       expect(signCall[1]).toBe(60);
     });
@@ -932,9 +1018,11 @@ describe("supabase adapter", () => {
       const adapter = makeAdapter({ defaultUrlExpiresIn: 90 });
       await adapter.url("a.txt");
       const [signCall] = createSignedUrlMock.mock.calls;
+
       if (!signCall) {
         throw new Error("expected createSignedUrl");
       }
+
       expect(signCall[1]).toBe(90);
     });
 
@@ -944,9 +1032,11 @@ describe("supabase adapter", () => {
       expect(getPublicUrlMock).not.toHaveBeenCalled();
       expect(createSignedUrlMock).toHaveBeenCalledTimes(1);
       const [signCall] = createSignedUrlMock.mock.calls;
+
       if (!signCall) {
         throw new Error("expected createSignedUrl");
       }
+
       // Supabase's `download: string` means "attachment *named* this" — a
       // bare "attachment" header value maps to `true` (server-chosen name),
       // not to a file literally named "attachment".
@@ -959,9 +1049,11 @@ describe("supabase adapter", () => {
         responseContentDisposition: 'attachment; filename="report.pdf"',
       });
       const [signCall] = createSignedUrlMock.mock.calls;
+
       if (!signCall) {
         throw new Error("expected createSignedUrl");
       }
+
       expect(signCall[2]?.download).toBe("report.pdf");
     });
 
@@ -971,9 +1063,11 @@ describe("supabase adapter", () => {
         responseContentDisposition: "attachment; filename=report.pdf",
       });
       const [signCall] = createSignedUrlMock.mock.calls;
+
       if (!signCall) {
         throw new Error("expected createSignedUrl");
       }
+
       expect(signCall[2]?.download).toBe("report.pdf");
     });
 
@@ -983,9 +1077,11 @@ describe("supabase adapter", () => {
         responseContentDisposition: 'attachment; ext; filename="report.pdf"',
       });
       const [signCall] = createSignedUrlMock.mock.calls;
+
       if (!signCall) {
         throw new Error("expected createSignedUrl");
       }
+
       expect(signCall[2]?.download).toBe("report.pdf");
     });
 
@@ -1006,9 +1102,11 @@ describe("supabase adapter", () => {
       const adapter = makeAdapter({
         publicBaseUrl: "https://cdn.example.com",
       });
+
       const url = await adapter.url("a.txt", {
         responseContentDisposition: "attachment",
       });
+
       expect(url).toContain("/object/sign/");
       expect(createSignedUrlMock).toHaveBeenCalledTimes(1);
     });
@@ -1049,6 +1147,7 @@ describe("supabase adapter", () => {
         expect(capabilities.publicUrl).toBe(true);
         expect(capabilities.signedUrl.supported).toBe(true);
       }
+
       expect(
         new Files({ adapter: makeAdapter({ public: false }) }).capabilities
           .publicUrl
@@ -1060,9 +1159,11 @@ describe("supabase adapter", () => {
     test("returns PUT URL with x-upsert header", async () => {
       const adapter = makeAdapter();
       const out = await adapter.signedUploadUrl("a.txt", { expiresIn: 60 });
+
       if (out.method !== "PUT") {
         throw new Error("expected PUT");
       }
+
       expect(out.url).toContain("/object/upload/sign/");
       expect(out.headers?.["x-upsert"]).toBe("true");
       expect(createSignedUploadUrlMock).toHaveBeenCalledTimes(1);
@@ -1103,10 +1204,12 @@ describe("supabase adapter", () => {
         makeAdapter().signedUploadUrl("a.txt", { expiresIn: 60, minSize: 1 })
       ).rejects.toThrow(/`minSize` is not supported/u);
       expect(createSignedUploadUrlMock).not.toHaveBeenCalled();
+
       const out = await makeAdapter().signedUploadUrl("a.txt", {
         expiresIn: 60,
         minSize: 0,
       });
+
       expect(out.method).toBe("PUT");
     });
   });
@@ -1116,6 +1219,7 @@ describe("supabase adapter", () => {
       const err = mapSupabaseError(
         Object.assign(new Error("missing"), { status: 404 })
       );
+
       expect(err.code).toBe("NotFound");
       expect(err.message).toBe("missing");
     });
@@ -1127,6 +1231,7 @@ describe("supabase adapter", () => {
           statusCode: "NotFound",
         })
       );
+
       expect(err.code).toBe("NotFound");
     });
 
@@ -1134,6 +1239,7 @@ describe("supabase adapter", () => {
       const err = mapSupabaseError(
         Object.assign(new Error("unauth"), { status: 401 })
       );
+
       expect(err.code).toBe("Unauthorized");
     });
 
@@ -1144,6 +1250,7 @@ describe("supabase adapter", () => {
           statusCode: "InvalidJWT",
         })
       );
+
       expect(err.code).toBe("Unauthorized");
     });
 
@@ -1154,6 +1261,7 @@ describe("supabase adapter", () => {
           statusCode: "Duplicate",
         })
       );
+
       expect(err.code).toBe("Conflict");
     });
 
@@ -1161,6 +1269,7 @@ describe("supabase adapter", () => {
       const err = mapSupabaseError(
         new StorageApiError("Object not found", 400, "404", "storage")
       );
+
       expect(err.code).toBe("NotFound");
       expect(err.message).toBe("Object not found");
       expect(
@@ -1185,6 +1294,7 @@ describe("supabase adapter", () => {
       const err = mapSupabaseError(
         new StorageApiError("gone", 400, "NoSuchKey", "storage", "NoSuchKey")
       );
+
       expect(err.code).toBe("NotFound");
     });
 
@@ -1199,6 +1309,7 @@ describe("supabase adapter", () => {
       const err = mapSupabaseError(
         new StorageApiError("bad key", 400, "400", "storage", "InvalidKey")
       );
+
       expect(err.code).toBe("Provider");
     });
 
@@ -1206,6 +1317,7 @@ describe("supabase adapter", () => {
       const err = mapSupabaseError(
         Object.assign(new Error("oops"), { status: 500 })
       );
+
       expect(err.code).toBe("Provider");
     });
 
@@ -1215,6 +1327,7 @@ describe("supabase adapter", () => {
       const err = mapSupabaseError(
         Object.assign(new Error("teapot"), { statusCode: 404 })
       );
+
       expect(err.code).toBe("NotFound");
     });
 
@@ -1286,6 +1399,7 @@ describe("supabase adapter", () => {
       downloadStreamMock.mockImplementationOnce(() =>
         Promise.resolve(fail(404, "NotFound", "stream gone"))
       );
+
       try {
         await makeAdapter().download("a.txt", { as: "stream" });
         throw new Error("should have thrown");
@@ -1369,6 +1483,7 @@ describe("supabase adapter", () => {
       const original = new FilesError("Conflict", "already there", {
         original: true,
       });
+
       const out = mapSupabaseError(original);
       expect(out).toBe(original);
     });
@@ -1377,6 +1492,7 @@ describe("supabase adapter", () => {
       downloadResolveMock.mockImplementationOnce(() =>
         Promise.resolve(fail(404, "NotFound", "not here"))
       );
+
       try {
         await makeAdapter().download("a.txt");
         throw new Error("should have thrown");
@@ -1390,6 +1506,7 @@ describe("supabase adapter", () => {
       uploadMock.mockImplementationOnce(() =>
         Promise.resolve(fail(403, "Unauthorized", "denied"))
       );
+
       try {
         await makeAdapter().upload("a.txt", "x");
         throw new Error("should have thrown");
@@ -1402,6 +1519,7 @@ describe("supabase adapter", () => {
       infoMock.mockImplementationOnce(() =>
         Promise.resolve(fail(404, "NotFound", "missing"))
       );
+
       try {
         await makeAdapter().head("a.txt");
         throw new Error("should have thrown");
@@ -1414,6 +1532,7 @@ describe("supabase adapter", () => {
       removeMock.mockImplementationOnce(() =>
         Promise.resolve(fail(403, "Unauthorized", "denied"))
       );
+
       try {
         await makeAdapter().delete("a.txt");
         throw new Error("should have thrown");
@@ -1426,6 +1545,7 @@ describe("supabase adapter", () => {
       copyMock.mockImplementationOnce(() =>
         Promise.resolve(fail(404, "NotFound", "no source"))
       );
+
       try {
         await makeAdapter().copy("a.txt", "b.txt");
         throw new Error("should have thrown");
@@ -1447,6 +1567,7 @@ describe("supabase adapter", () => {
       listV2Mock.mockImplementationOnce(() =>
         Promise.resolve(fail(403, "Unauthorized", "denied"))
       );
+
       try {
         await makeAdapter().list();
         throw new Error("should have thrown");
@@ -1459,6 +1580,7 @@ describe("supabase adapter", () => {
       createSignedUrlMock.mockImplementationOnce(() =>
         Promise.resolve(fail(404, "NotFound", "no key"))
       );
+
       try {
         await makeAdapter().url("a.txt");
         throw new Error("should have thrown");
@@ -1471,6 +1593,7 @@ describe("supabase adapter", () => {
       createSignedUploadUrlMock.mockImplementationOnce(() =>
         Promise.resolve(fail(403, "Unauthorized", "denied"))
       );
+
       try {
         await makeAdapter().signedUploadUrl("a.txt", { expiresIn: 60 });
         throw new Error("should have thrown");
@@ -1514,6 +1637,7 @@ describe("supabase resumable uploads (TUS)", () => {
   afterEach(() => {
     restoreFetch?.();
   });
+
   const installFetch = (
     handler: (url: string, init: RequestInit) => Response
   ): void => {
@@ -1521,6 +1645,7 @@ describe("supabase resumable uploads (TUS)", () => {
     restoreFetch = () => {
       globalThis.fetch = original;
     };
+
     globalThis.fetch = ((url: string, init: RequestInit = {}) =>
       Promise.resolve(handler(url, init))) as unknown as typeof fetch;
   };
@@ -1534,11 +1659,14 @@ describe("supabase resumable uploads (TUS)", () => {
           status: 201,
         });
       }
+
       const headers = init.headers as Record<string, string>;
       offsets.push(headers["Upload-Offset"] ?? "");
+
       const next =
         Number(headers["Upload-Offset"]) +
         ((init.body as Uint8Array)?.byteLength ?? 0);
+
       return new Response(null, {
         headers: { "Upload-Offset": String(next) },
         status: 204,
@@ -1546,10 +1674,12 @@ describe("supabase resumable uploads (TUS)", () => {
     });
     const files = new Files({ adapter: makeAdapter() });
     const control = new UploadControl();
+
     const result = await files.upload("file", new Uint8Array(SIX_MIB + 10), {
       control,
       multipart: { partSize: SIX_MIB },
     });
+
     expect(result.size).toBe(SIX_MIB + 10);
     expect(control.status).toBe("completed");
     expect(control.session?.provider).toBe("supabase");
@@ -1560,13 +1690,16 @@ describe("supabase resumable uploads (TUS)", () => {
     let uploadMetadata = "";
     installFetch((_url, init) => {
       const headers = init.headers as Record<string, string>;
+
       if (init.method === "POST") {
         uploadMetadata = headers["Upload-Metadata"] ?? "";
+
         return new Response(null, {
           headers: { Location: SESSION },
           status: 201,
         });
       }
+
       return new Response(null, {
         headers: {
           "Upload-Offset": String(
@@ -1583,12 +1716,15 @@ describe("supabase resumable uploads (TUS)", () => {
       control: new UploadControl(),
       metadata: { author: "me" },
     });
+
     const pairs = Object.fromEntries(
       uploadMetadata.split(",").map((pair) => {
         const [name = "", value = ""] = pair.split(" ");
+
         return [name, Buffer.from(value, "base64").toString()];
       })
     );
+
     expect(pairs).toEqual({
       bucketName: BUCKET,
       cacheControl: "60",
@@ -1621,11 +1757,14 @@ describe("supabase resumable uploads (TUS)", () => {
           status: 201,
         });
       }
+
       const headers = init.headers as Record<string, string>;
       offsets.push(headers["Upload-Offset"] ?? "");
+
       const next =
         Number(headers["Upload-Offset"]) +
         ((init.body as Uint8Array)?.byteLength ?? 0);
+
       return new Response(null, {
         headers: { "Upload-Offset": String(next) },
         status: 204,
@@ -1648,24 +1787,29 @@ describe("supabase resumable uploads (TUS)", () => {
           status: 200,
         });
       }
+
       const headers = init.headers as Record<string, string>;
       patched.push(headers["Upload-Offset"] ?? "");
+
       return new Response(null, {
         headers: { "Upload-Offset": String(SIX_MIB + 10) },
         status: 204,
       });
     });
     const files = new Files({ adapter: makeAdapter() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       key: "file",
       provider: "supabase",
       uri: SESSION,
     };
+
     const result = await files.upload("file", new Uint8Array(SIX_MIB + 10), {
       control: UploadControl.from(token),
       multipart: { partSize: SIX_MIB },
     });
+
     expect(result.size).toBe(SIX_MIB + 10);
     expect(patched).toEqual([String(SIX_MIB)]);
   });
@@ -1673,12 +1817,14 @@ describe("supabase resumable uploads (TUS)", () => {
   test("resuming a cross-origin session uri is rejected", async () => {
     installFetch(() => new Response(null, { status: 204 }));
     const files = new Files({ adapter: makeAdapter() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       key: "file",
       provider: "supabase",
       uri: "https://attacker.example/upload",
     };
+
     await expect(
       files.upload("file", new Uint8Array(SIX_MIB + 10), {
         control: UploadControl.from(token),
@@ -1691,19 +1837,24 @@ describe("supabase resumable uploads (TUS)", () => {
     const methods: string[] = [];
     installFetch((_url, init) => {
       methods.push(init.method ?? "GET");
+
       if (init.method === "POST") {
         return new Response(null, {
           headers: { Location: SESSION },
           status: 201,
         });
       }
+
       if (init.method === "DELETE") {
         return new Response(null, { status: 204 });
       }
+
       const headers = init.headers as Record<string, string>;
+
       const next =
         Number(headers["Upload-Offset"]) +
         ((init.body as Uint8Array)?.byteLength ?? 0);
+
       return new Response(null, {
         headers: { "Upload-Offset": String(next) },
         status: 204,
@@ -1712,6 +1863,7 @@ describe("supabase resumable uploads (TUS)", () => {
     const files = new Files({ adapter: makeAdapter() });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("ab", new Uint8Array(SIX_MIB * 2 + 5), {
       control,
       multipart: { partSize: SIX_MIB },
@@ -1721,6 +1873,7 @@ describe("supabase resumable uploads (TUS)", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(methods).toContain("DELETE");
@@ -1766,7 +1919,9 @@ describe("supabase resumable uploads (TUS)", () => {
           status: 201,
         });
       }
+
       patches += 1;
+
       return new Response(null, { status: 409 });
     });
     const files = new Files({ adapter: makeAdapter() });
@@ -1778,6 +1933,7 @@ describe("supabase resumable uploads (TUS)", () => {
 
   test("the client escape hatch can't do resumable (no url/key)", async () => {
     installFetch(() => new Response(null, { status: 201 }));
+
     // A pre-built client lets construction succeed, but there's no URL/key to
     // reach the TUS endpoint with — so no resumable driver is attached and
     // `capabilities.resumable` says so.
@@ -1785,6 +1941,7 @@ describe("supabase resumable uploads (TUS)", () => {
       bucket: BUCKET,
       client: new StorageClientStub(STORAGE_URL, {}) as never,
     });
+
     expect(adapter.resumableUpload).toBeUndefined();
     const files = new Files({ adapter });
     expect(files.capabilities.resumable).toBe(false);
@@ -1800,12 +1957,15 @@ describe("supabase resumable uploads (TUS)", () => {
     const calls: string[] = [];
     installFetch((url, init) => {
       calls.push(`${init.method} ${url}`);
+
       return new Response(null, { status: 204 });
     });
     const driver = makeAdapter().resumableUpload?.("file", {});
+
     if (driver?.mode !== "offset") {
       throw new Error("expected an offset driver");
     }
+
     await expect(driver.discard()).resolves.toBeUndefined();
     expect(calls).toEqual([]);
     await expect(driver.probe()).rejects.toMatchObject({
@@ -1827,10 +1987,12 @@ describe("supabase resumable uploads (TUS)", () => {
       provider: "supabase",
       uri: SESSION,
     };
+
     const deletes: string[] = [];
     let status = 204;
     installFetch((url, init) => {
       deletes.push(`${init.method} ${url}`);
+
       return new Response(null, { status });
     });
     const files = new Files({ adapter: makeAdapter(), retries: 0 });
@@ -1856,6 +2018,7 @@ describe("supabase resumable uploads (TUS)", () => {
     restoreFetch = () => {
       globalThis.fetch = original;
     };
+
     globalThis.fetch = (() =>
       Promise.reject(new TypeError("offline"))) as unknown as typeof fetch;
     const files = new Files({ adapter: makeAdapter(), retries: 0 });
@@ -1880,12 +2043,14 @@ describe("supabase resumable uploads (TUS)", () => {
   test("a failed resume HEAD throws", async () => {
     installFetch(() => new Response(null, { status: 410 }));
     const files = new Files({ adapter: makeAdapter() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       key: "file",
       provider: "supabase",
       uri: SESSION,
     };
+
     await expect(
       files.upload("file", new Uint8Array(SIX_MIB + 10), {
         control: UploadControl.from(token),
@@ -1905,12 +2070,15 @@ describe("supabase resumable uploads (TUS)", () => {
     installFetch((url, init) => {
       if (init.method === "POST") {
         posted = url;
+
         return new Response(null, {
           headers: { Location: SESSION },
           status: 201,
         });
       }
+
       const headers = init.headers as Record<string, string>;
+
       return new Response(null, {
         headers: {
           "Upload-Offset": String(
@@ -1921,9 +2089,11 @@ describe("supabase resumable uploads (TUS)", () => {
         status: 204,
       });
     });
+
     const files = new Files({
       adapter: makeAdapter({ url: `${PROJECT_URL}/` }),
     });
+
     await files.upload("file", "hello", { control: new UploadControl() });
     expect(posted).toBe(TUS);
   });
@@ -1931,12 +2101,14 @@ describe("supabase resumable uploads (TUS)", () => {
   test("resuming a mismatched key throws", async () => {
     installFetch(() => new Response(null, { status: 201 }));
     const files = new Files({ adapter: makeAdapter() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       key: "other",
       provider: "supabase",
       uri: SESSION,
     };
+
     await expect(
       files.upload("file", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -1948,12 +2120,14 @@ describe("supabase resumable uploads (TUS)", () => {
   test("resuming a non-supabase token throws", async () => {
     installFetch(() => new Response(null, { status: 201 }));
     const files = new Files({ adapter: makeAdapter() });
+
     const token = {
       bucket: "b",
       key: "x",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("x", "data", { control: UploadControl.from(token) })
     ).rejects.toThrow(/Cannot resume a gcs/u);
@@ -1973,6 +2147,7 @@ describe("supabase object info (real storage-js client)", () => {
   const fakeServer = () => {
     const objects = new Map<string, StoredObject>();
     const requests: { init: RequestInit; url: string }[] = [];
+
     const fetchMock = mock(async (input: string, init: RequestInit = {}) => {
       requests.push({ init, url: input });
       const url = new URL(input);
@@ -1980,6 +2155,7 @@ describe("supabase object info (real storage-js client)", () => {
       const path = url.pathname.replace("/storage/v1", "");
       const headers = new Headers(init.headers);
       const upload = /^\/object\/uploads\/(?<key>.+)$/u.exec(path);
+
       if (method === "POST" && upload?.groups?.key) {
         const meta = headers.get("x-metadata");
         objects.set(decodeURIComponent(upload.groups.key), {
@@ -1987,11 +2163,15 @@ describe("supabase object info (real storage-js client)", () => {
           type: headers.get("content-type") ?? "",
           ...(meta && { metadata: JSON.parse(atob(meta)) }),
         });
+
         return Response.json({ Id: "1", Key: `uploads/${upload.groups.key}` });
       }
+
       const info = /^\/object\/info\/uploads\/(?<key>.+)$/u.exec(path);
+
       if (info?.groups?.key) {
         const found = objects.get(decodeURIComponent(info.groups.key));
+
         if (!found) {
           return Response.json(
             {
@@ -2002,6 +2182,7 @@ describe("supabase object info (real storage-js client)", () => {
             { status: 400 }
           );
         }
+
         return Response.json({
           bucket_id: BUCKET,
           cache_control: "max-age=3600",
@@ -2012,20 +2193,25 @@ describe("supabase object info (real storage-js client)", () => {
           size: found.bytes.byteLength,
         });
       }
+
       const download = /^\/object\/uploads\/(?<key>.+)$/u.exec(path);
+
       const found =
         download?.groups?.key &&
         objects.get(decodeURIComponent(download.groups.key));
+
       if (found) {
         return new Response(found.bytes, {
           headers: { "content-type": found.type },
         });
       }
+
       return Response.json(
         { error: "not_found", message: "Object not found", statusCode: "404" },
         { status: 400 }
       );
     });
+
     const adapter = supabase({
       bucket: BUCKET,
       client: new RealStorageClient(
@@ -2034,6 +2220,7 @@ describe("supabase object info (real storage-js client)", () => {
         fetchMock as unknown as typeof fetch
       ),
     });
+
     return { adapter, fetchMock, objects, requests };
   };
 
@@ -2061,10 +2248,12 @@ describe("supabase object info (real storage-js client)", () => {
 
   test("the encryption plugin round-trips through a real client", async () => {
     const { adapter, objects } = fakeServer();
+
     const files = new Files({
       adapter,
       plugins: [encryption(await generateEncryptionKey())],
     });
+
     await files.upload("s.txt", "top secret");
     expect(new TextDecoder().decode(objects.get("s.txt")?.bytes)).not.toBe(
       "top secret"
@@ -2090,6 +2279,7 @@ describe("supabase object info (real storage-js client)", () => {
     const fetchMock = mock(() =>
       Promise.resolve(new Response("denied", { status: 403 }))
     );
+
     const adapter = supabase({
       bucket: BUCKET,
       client: new RealStorageClient(
@@ -2098,6 +2288,7 @@ describe("supabase object info (real storage-js client)", () => {
         fetchMock as unknown as typeof fetch
       ),
     });
+
     await expect(adapter.head("a.txt")).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -2112,6 +2303,7 @@ describe("supabase object info (real storage-js client)", () => {
         )
       )
     );
+
     const adapter = supabase({
       bucket: BUCKET,
       client: new RealStorageClient(
@@ -2120,6 +2312,7 @@ describe("supabase object info (real storage-js client)", () => {
         fetchMock as unknown as typeof fetch
       ),
     });
+
     await expect(adapter.head("a.txt")).rejects.toMatchObject({
       code: "Provider",
       message: "boom",
@@ -2128,6 +2321,7 @@ describe("supabase object info (real storage-js client)", () => {
 
   test("head maps a transport failure to Provider", async () => {
     const fetchMock = mock(() => Promise.reject(new TypeError("offline")));
+
     const adapter = supabase({
       bucket: BUCKET,
       client: new RealStorageClient(
@@ -2136,6 +2330,7 @@ describe("supabase object info (real storage-js client)", () => {
         fetchMock as unknown as typeof fetch
       ),
     });
+
     await expect(adapter.head("a.txt")).rejects.toMatchObject({
       code: "Provider",
       message: "offline",
@@ -2145,6 +2340,7 @@ describe("supabase object info (real storage-js client)", () => {
   test("a non-object info body yields defaults, and updated_at stands in for last_modified", async () => {
     let body: unknown = null;
     const fetchMock = mock(() => Promise.resolve(Response.json(body)));
+
     const adapter = supabase({
       bucket: BUCKET,
       client: new RealStorageClient(
@@ -2153,6 +2349,7 @@ describe("supabase object info (real storage-js client)", () => {
         fetchMock as unknown as typeof fetch
       ),
     });
+
     expect(await adapter.head("a.txt")).toEqual({
       contentType: "application/octet-stream",
       key: "a.txt",
@@ -2170,6 +2367,7 @@ describe("supabase object info (real storage-js client)", () => {
         Response.json({ content_type: "a/b", metadata: { k_v: "1" } })
       )
     );
+
     const adapter = supabase({
       bucket: BUCKET,
       client: {
@@ -2181,6 +2379,7 @@ describe("supabase object info (real storage-js client)", () => {
         }),
       } as never,
     });
+
     const head = await adapter.head("a.txt");
     expect(head.metadata).toEqual({ k_v: "1" });
     expect(infoMock).not.toHaveBeenCalled();
@@ -2194,6 +2393,7 @@ describe("supabase object info (real storage-js client)", () => {
         from: () => ({ ...bucketRef, fetch: "nope", headers: {}, url: 1 }),
       } as never,
     });
+
     await adapter.head("a.txt");
     expect(infoMock).toHaveBeenCalledTimes(1);
   });
@@ -2215,36 +2415,46 @@ interface DelimRequest {
 }
 
 const delimToken = (url: string) => `tok.${btoa(encodeURIComponent(url))}`;
+
 const delimTokenUrl = (token: string | null) =>
   token?.startsWith("tok.") ? decodeURIComponent(atob(token.slice(4))) : "";
+
 const delimNotFound = () =>
   Response.json(
     { error: "not_found", message: "Object not found", statusCode: "404" },
     { status: 400 }
   );
+
 const delimServe = (found: DelimStored | undefined) =>
   found
     ? new Response(found.bytes, { headers: { "content-type": found.type } })
     : delimNotFound();
+
 const delimBytes = async (body: RequestInit["body"]) =>
   new Uint8Array(await new Response(body).arrayBuffer());
+
 const delimFetchText = async (
   fetchMock: (input: string, init?: RequestInit) => Promise<Response>,
   url: string
 ) => {
   const res = await fetchMock(url);
+
   return res.ok ? await res.text() : `HTTP ${res.status}`;
 };
+
 const delimText = (stored: DelimStored | undefined) =>
   new TextDecoder().decode(stored?.bytes);
+
 const delimDuplex = (init: RequestInit | undefined): string | undefined =>
   init && "duplex" in init && typeof init.duplex === "string"
     ? init.duplex
     : undefined;
+
 const delimForm = (init: RequestInit | undefined): FormData => {
   if (!(init?.body instanceof FormData)) {
     throw new TypeError("expected a multipart body");
   }
+
   return init.body;
 };
 
@@ -2265,9 +2475,11 @@ class DelimServer {
   copy(req: DelimRequest): Response {
     const body = JSON.parse(String(req.body));
     const source = this.objects.get(body.sourceKey);
+
     if (!source) {
       return delimNotFound();
     }
+
     if (
       this.objects.has(body.destinationKey) &&
       req.headers.get("x-upsert") !== "true"
@@ -2282,13 +2494,16 @@ class DelimServer {
         { status: 400 }
       );
     }
+
     this.objects.set(body.destinationKey, source);
+
     return Response.json({ Key: `${BUCKET}/${body.destinationKey}` });
   }
 
   sign(req: DelimRequest): Response {
     if (req.method === "POST") {
       const { paths } = JSON.parse(String(req.body));
+
       return Response.json(
         paths.map((path: string) =>
           this.objects.has(path)
@@ -2306,7 +2521,9 @@ class DelimServer {
         )
       );
     }
+
     const key = req.segments.slice(3).join("/");
+
     if (
       delimTokenUrl(req.url.searchParams.get("token")) !== `${BUCKET}/${key}`
     ) {
@@ -2315,41 +2532,51 @@ class DelimServer {
         { status: 400 }
       );
     }
+
     return delimServe(this.objects.get(key));
   }
 
   async uploadSign(req: DelimRequest): Promise<Response> {
     const key = req.segments.slice(4).join("/");
+
     if (req.method === "POST") {
       const token = delimToken(`${BUCKET}/${key}`);
       const url = `/object/upload/sign/${BUCKET}/${key}?token=${token}`;
+
       return Response.json(this.legacySignedUpload ? { url } : { token, url });
     }
+
     if (
       delimTokenUrl(req.url.searchParams.get("token")) !== `${BUCKET}/${key}`
     ) {
       return Response.json({ message: "bad" }, { status: 400 });
     }
+
     this.objects.set(key, {
       bytes: await delimBytes(req.body),
       type: req.headers.get("content-type") ?? "",
     });
+
     return Response.json({ Key: `${BUCKET}/${key}` });
   }
 
   remove(req: DelimRequest): Response {
     const { prefixes } = JSON.parse(String(req.body));
+
     for (const prefix of prefixes) {
       this.objects.delete(prefix);
     }
+
     return Response.json([]);
   }
 
   info(req: DelimRequest): Response {
     const found = this.objects.get(req.segments.slice(3).join("/"));
+
     if (!found) {
       return delimNotFound();
     }
+
     return Response.json({
       content_type: found.type,
       metadata: found.metadata ?? null,
@@ -2359,12 +2586,15 @@ class DelimServer {
 
   async upload(req: DelimRequest): Promise<Response> {
     const key = req.segments.slice(2).join("/");
+
     if (req.body instanceof FormData) {
       const file = req.body.get("");
       const formMeta = req.body.get("metadata");
+
       if (!(file instanceof Blob)) {
         throw new TypeError("expected a file part");
       }
+
       this.objects.set(key, {
         bytes: await delimBytes(file),
         type: file.type,
@@ -2378,35 +2608,84 @@ class DelimServer {
         ...(meta && { metadata: JSON.parse(atob(meta)) }),
       });
     }
+
     return Response.json({ Id: "1", Key: `${BUCKET}/${key}` });
   }
 
   handle(req: DelimRequest): Response | Promise<Response> {
     const [, area] = req.segments;
+
     if (area === "copy") {
       return this.copy(req);
     }
+
     if (area === "sign") {
       return this.sign(req);
     }
+
     if (area === "upload") {
       return this.uploadSign(req);
     }
+
     if (req.method === "DELETE") {
       return this.remove(req);
     }
+
     if (area === "info") {
       return this.info(req);
     }
+
     if (area === "public") {
       return delimServe(this.objects.get(req.segments.slice(3).join("/")));
     }
+
     if (req.method === "POST") {
       return this.upload(req);
     }
+
     return delimServe(this.objects.get(req.segments.slice(2).join("/")));
   }
 }
+
+const fakeDelimServer = (opts: { legacySignedUpload?: boolean } = {}) => {
+  const server = new DelimServer(opts.legacySignedUpload ?? false);
+  const requests: { init: RequestInit; url: string }[] = [];
+
+  const fetchMock = mock((input: string, init: RequestInit = {}) => {
+    requests.push({ init, url: input });
+    const url = new URL(input);
+
+    return Promise.resolve(
+      server.handle({
+        body: init.body,
+        headers: new Headers(init.headers),
+        method: (init.method ?? "GET").toUpperCase(),
+        segments: url.pathname
+          .replace("/storage/v1/", "")
+          .split("/")
+          .map(decodeURIComponent),
+        url,
+      })
+    );
+  });
+
+  const client = new RealStorageClient(
+    STORAGE_URL,
+    { Authorization: `Bearer ${KEY}`, apikey: KEY },
+    fetchMock as unknown as typeof fetch
+  );
+
+  const adapter = supabase({ bucket: BUCKET, client });
+  const publicAdapter = supabase({ bucket: BUCKET, client, public: true });
+
+  return {
+    adapter,
+    fetchMock,
+    objects: server.objects,
+    publicAdapter,
+    requests,
+  };
+};
 
 describe("supabase keys with URL delimiters (real storage-js client)", () => {
   const SPECIAL_KEYS = [
@@ -2420,45 +2699,10 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
     "x?token=y.txt",
   ];
 
-  const fakeServer = (opts: { legacySignedUpload?: boolean } = {}) => {
-    const server = new DelimServer(opts.legacySignedUpload ?? false);
-    const requests: { init: RequestInit; url: string }[] = [];
-    const fetchMock = mock((input: string, init: RequestInit = {}) => {
-      requests.push({ init, url: input });
-      const url = new URL(input);
-      return Promise.resolve(
-        server.handle({
-          body: init.body,
-          headers: new Headers(init.headers),
-          method: (init.method ?? "GET").toUpperCase(),
-          segments: url.pathname
-            .replace("/storage/v1/", "")
-            .split("/")
-            .map(decodeURIComponent),
-          url,
-        })
-      );
-    });
-    const client = new RealStorageClient(
-      STORAGE_URL,
-      { Authorization: `Bearer ${KEY}`, apikey: KEY },
-      fetchMock as unknown as typeof fetch
-    );
-    const adapter = supabase({ bucket: BUCKET, client });
-    const publicAdapter = supabase({ bucket: BUCKET, client, public: true });
-    return {
-      adapter,
-      fetchMock,
-      objects: server.objects,
-      publicAdapter,
-      requests,
-    };
-  };
-
   test.each(SPECIAL_KEYS)(
     "%s round-trips through upload, head, exists, and both download modes",
     async (key) => {
-      const { adapter, objects } = fakeServer();
+      const { adapter, objects } = fakeDelimServer();
       const files = new Files({ adapter });
       await files.upload(key, `body of ${key}`, { metadata: { k: "v" } });
       expect([...objects.keys()]).toEqual([key]);
@@ -2476,7 +2720,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   );
 
   test("keys that differ only after a # or ? are distinct objects", async () => {
-    const { adapter, objects } = fakeServer();
+    const { adapter, objects } = fakeDelimServer();
     await adapter.upload("uploads/Invoice #42.pdf", "42");
     await adapter.upload("uploads/Invoice #43.pdf", "43");
     await adapter.upload("q?a=1", "a");
@@ -2505,12 +2749,14 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
       // object, another bucket, or another Supabase API with the client's
       // credentials. storage-js 2.119.2 refuses bucket-escaping paths on its
       // own requests; the adapter builds these URLs itself.
-      const { adapter, publicAdapter, requests } = fakeServer();
+      const { adapter, publicAdapter, requests } = fakeDelimServer();
       const files = new Files({ adapter });
+
       const refused = {
         code: "Invalid",
         message: expect.stringContaining('"." or ".." path segment'),
       };
+
       await expect(files.upload(key, "x")).rejects.toMatchObject(refused);
       await expect(files.head(key)).rejects.toMatchObject(refused);
       await expect(files.exists(key)).rejects.toMatchObject(refused);
@@ -2532,7 +2778,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   );
 
   test("the key is percent-encoded per segment in the request path", async () => {
-    const { adapter, requests } = fakeServer();
+    const { adapter, requests } = fakeDelimServer();
     await adapter.upload("dir/a #?%.txt", "x");
     expect(requests[0]?.url).toBe(
       `${STORAGE_URL}/object/${BUCKET}/dir/a%20%23%3F%25.txt`
@@ -2542,7 +2788,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   test.each(SPECIAL_KEYS)(
     "a signed URL for %s fetches that object",
     async (key) => {
-      const { adapter, fetchMock } = fakeServer();
+      const { adapter, fetchMock } = fakeDelimServer();
       await adapter.upload(key, "signed body");
       await adapter.upload(key.slice(0, 1), "decoy");
       const url = await adapter.url(key, { expiresIn: 60 });
@@ -2551,12 +2797,14 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   );
 
   test("a signed URL signs the raw key through the batch endpoint and binds the expiry and download name", async () => {
-    const { adapter, requests } = fakeServer();
+    const { adapter, requests } = fakeDelimServer();
     await adapter.upload("a b.txt", "x");
+
     const url = await adapter.url("a b.txt", {
       expiresIn: 90,
       responseContentDisposition: 'attachment; filename="r.pdf"',
     });
+
     const sign = requests.at(-1);
     expect(sign?.url).toBe(`${STORAGE_URL}/object/sign/${BUCKET}`);
     expect(JSON.parse(String(sign?.init.body))).toEqual({
@@ -2566,14 +2814,16 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
     const parsed = new URL(url);
     expect(parsed.pathname).toBe(`/storage/v1/object/sign/${BUCKET}/a%20b.txt`);
     expect(parsed.searchParams.get("download")).toBe("r.pdf");
+
     const bare = new URL(
       await adapter.url("a b.txt", { responseContentDisposition: "attachment" })
     );
+
     expect(bare.searchParams.get("download")).toBe("");
   });
 
   test("signing a missing object is NotFound", async () => {
-    const { adapter } = fakeServer();
+    const { adapter } = fakeDelimServer();
     await expect(adapter.url("nope?.txt")).rejects.toMatchObject({
       code: "NotFound",
       message: expect.stringMatching(/does not exist/u),
@@ -2583,6 +2833,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   test("a sign answer with no usable entry is NotFound, and one without a token is a Provider error", async () => {
     let body: unknown = {};
     const fetchMock = mock(() => Promise.resolve(Response.json(body)));
+
     const adapter = supabase({
       bucket: BUCKET,
       client: new RealStorageClient(
@@ -2591,6 +2842,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
         fetchMock as unknown as typeof fetch
       ),
     });
+
     await expect(adapter.url("a.txt")).rejects.toMatchObject({
       code: "NotFound",
       message: "Object not found",
@@ -2605,7 +2857,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   test.each(SPECIAL_KEYS)(
     "a public URL for %s fetches that object",
     async (key) => {
-      const { publicAdapter, fetchMock } = fakeServer();
+      const { publicAdapter, fetchMock } = fakeDelimServer();
       await publicAdapter.upload(key, "public body");
       await publicAdapter.upload(key.slice(0, 1), "decoy");
       const url = await publicAdapter.url(key);
@@ -2619,36 +2871,42 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   test.each(SPECIAL_KEYS)(
     "a signed upload URL for %s stores that key",
     async (key) => {
-      const { adapter, fetchMock, objects } = fakeServer();
+      const { adapter, fetchMock, objects } = fakeDelimServer();
       const signed = await adapter.signedUploadUrl(key, { expiresIn: 60 });
+
       if (signed.method !== "PUT") {
         throw new Error("expected a PUT signed upload");
       }
+
       expect(signed.headers).toEqual({ "x-upsert": "true" });
+
       const res = await fetchMock(signed.url, {
         body: "via signed upload",
         headers: signed.headers,
         method: "PUT",
       });
+
       expect(res.ok).toBe(true);
       expect(delimText(objects.get(key))).toBe("via signed upload");
     }
   );
 
   test("a signed upload request asks for upsert, and a server answering only `url` still yields its token", async () => {
-    const { adapter, fetchMock, objects, requests } = fakeServer({
+    const { adapter, fetchMock, objects, requests } = fakeDelimServer({
       legacySignedUpload: true,
     });
+
     const signed = await adapter.signedUploadUrl("x?token=y", {
       expiresIn: 60,
     });
+
     expect(new Headers(requests[0]?.init.headers).get("x-upsert")).toBe("true");
     await fetchMock(signed.url, { body: "z", method: "PUT" });
     expect(objects.has("x?token=y")).toBe(true);
   });
 
   test("url and signedUploadUrl forward the signal to their signing requests", async () => {
-    const { adapter, requests } = fakeServer();
+    const { adapter, requests } = fakeDelimServer();
     await adapter.upload("a.txt", "x");
     const { signal } = new AbortController();
     await adapter.url("a.txt", { signal });
@@ -2662,6 +2920,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   test("a signed upload answer without a token is a Provider error", async () => {
     let body: unknown = { url: "/object/upload/sign/x/a.txt" };
     const fetchMock = mock(() => Promise.resolve(Response.json(body)));
+
     const adapter = supabase({
       bucket: BUCKET,
       client: new RealStorageClient(
@@ -2670,6 +2929,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
         fetchMock as unknown as typeof fetch
       ),
     });
+
     await expect(
       adapter.signedUploadUrl("a.txt", { expiresIn: 60 })
     ).rejects.toMatchObject({ code: "Provider" });
@@ -2680,7 +2940,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   });
 
   test("copy and move replace an existing destination (x-upsert)", async () => {
-    const { adapter, objects, requests } = fakeServer();
+    const { adapter, objects, requests } = fakeDelimServer();
     const files = new Files({ adapter });
     await files.upload("a #1.txt", "new");
     await files.upload("b?.txt", "old");
@@ -2700,7 +2960,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   });
 
   test("copy forwards the signal and maps a missing source to NotFound", async () => {
-    const { adapter, requests } = fakeServer();
+    const { adapter, requests } = fakeDelimServer();
     const { signal } = new AbortController();
     await expect(adapter.copy("nope", "b", { signal })).rejects.toMatchObject({
       code: "NotFound",
@@ -2709,7 +2969,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   });
 
   test("Blob bodies go multipart with the cache seconds and metadata as form fields", async () => {
-    const { adapter, objects, requests } = fakeServer();
+    const { adapter, objects, requests } = fakeDelimServer();
     await adapter.upload("b #.bin", new Blob(["blob"], { type: "x/blob" }), {
       cacheControl: "max-age=60",
       metadata: { m: "1" },
@@ -2727,7 +2987,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   });
 
   test("raw bodies carry cache-control, content-type and x-upsert headers; streams are half-duplex", async () => {
-    const { adapter, objects, requests } = fakeServer();
+    const { adapter, objects, requests } = fakeDelimServer();
     const { signal } = new AbortController();
     await adapter.upload("s?.txt", new Blob(["streamed"]).stream(), {
       cacheControl: "120",
@@ -2751,7 +3011,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
   });
 
   test("an upload key is normalised the way storage-js normalises it", async () => {
-    const { adapter, objects } = fakeServer();
+    const { adapter, objects } = fakeDelimServer();
     await adapter.upload("/a//b/", "x");
     expect([...objects.keys()]).toEqual(["a/b"]);
   });
@@ -2769,6 +3029,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
         )
       )
     );
+
     const adapter = supabase({
       bucket: BUCKET,
       client: new RealStorageClient(
@@ -2777,6 +3038,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
         fetchMock as unknown as typeof fetch
       ),
     });
+
     await expect(adapter.upload("a#b", "x")).rejects.toMatchObject({
       message: "Invalid key: a#b",
     });
@@ -2790,6 +3052,7 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
           : new Response(null, { status: 200 })
       )
     );
+
     const adapter = supabase({
       bucket: BUCKET,
       client: new RealStorageClient(
@@ -2798,12 +3061,13 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
         fetchMock as unknown as typeof fetch
       ),
     });
+
     const file = await adapter.download("e", { as: "stream" });
     expect(await new Response(file.stream()).text()).toBe("");
   });
 
   test("download and exists forward the signal and map a missing object", async () => {
-    const { adapter, requests } = fakeServer();
+    const { adapter, requests } = fakeDelimServer();
     const { signal } = new AbortController();
     await expect(adapter.download("gone?", { signal })).rejects.toMatchObject({
       code: "NotFound",

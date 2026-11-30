@@ -23,6 +23,7 @@ const makeAdapter = (
 const withFake = (overrides: Partial<S3FetchAdapterOptions> = {}) => {
   const fake = makeFakeS3();
   const adapter = makeAdapter({ fetch: fake.fetchImpl, ...overrides });
+
   return { adapter, fake };
 };
 
@@ -42,8 +43,10 @@ const expectCode = async (
   } catch (error) {
     expect(error).toBeInstanceOf(FilesError);
     expect((error as FilesError).code).toBe(code);
+
     return error as FilesError;
   }
+
   throw new Error(`expected a FilesError with code ${code}`);
 };
 
@@ -146,10 +149,12 @@ describe("s3-fetch core — upload", () => {
 
   test("multipart uploads fail loudly with a permanent error", async () => {
     const { adapter } = withFake();
+
     const error = await expectCode(
       adapter.upload("big.bin", "x", { multipart: true }),
       "Unsupported"
     );
+
     expect(error.message).toMatch(/multipart uploads are not supported/u);
     expect(error.permanent).toBe(true);
   });
@@ -157,10 +162,12 @@ describe("s3-fetch core — upload", () => {
   test("upload surfaces provider errors mapped by status", async () => {
     const { adapter, fake } = withFake();
     fake.denyAll = true;
+
     const error = await expectCode(
       adapter.upload("a.txt", "nope"),
       "Unauthorized"
     );
+
     expect(error.message).toBe("Access Denied");
   });
 });
@@ -194,9 +201,11 @@ describe("s3-fetch core — download/head/exists/delete", () => {
   test("download honors byte ranges via the Range header", async () => {
     const { adapter, fake } = withFake();
     await adapter.upload("r.txt", "0123456789");
+
     const slice = await adapter.download("r.txt", {
       range: { end: 5, start: 2 },
     });
+
     expect(await slice.text()).toBe("2345");
     expect(slice.size).toBe(4);
     expect(fake.requests.at(-1)?.headers.get("range")).toBe("bytes=2-5");
@@ -280,10 +289,12 @@ describe("s3-fetch core — copy", () => {
     const { adapter, fake } = withFake();
     await adapter.upload("from.txt", "x");
     fake.failNextCopyWith200 = true;
+
     const error = await expectCode(
       adapter.copy("from.txt", "to.txt"),
       "Provider"
     );
+
     expect(error.message).toBe("Copy failed mid-flight");
   });
 });
@@ -313,9 +324,11 @@ describe("s3-fetch core — list", () => {
     await adapter.upload("docs/photo.png", "x");
     await adapter.upload("docs/blob", "y");
     const result = await adapter.list({ prefix: "docs/" });
+
     const types = Object.fromEntries(
       result.items.map((item) => [item.key, item.contentType])
     );
+
     expect(types["docs/report.csv"]).toBe("text/csv; charset=utf-8");
     expect(types["docs/photo.png"]).toBe("image/png");
     // No extension to go on, so the generic fallback still applies
@@ -351,11 +364,13 @@ describe("s3-fetch core — list", () => {
     const listRequest = new URL((fake.requests.at(-1) as Request).url);
     expect(listRequest.searchParams.get("max-keys")).toBe("2");
     expect(listRequest.searchParams.get("list-type")).toBe("2");
+
     const page2 = await adapter.list({
       cursor: page1.cursor as string,
       limit: 2,
       prefix: "p/",
     });
+
     expect(page2.items.map((item) => item.key)).toEqual(["p/3.txt"]);
     expect(page2.cursor).toBeUndefined();
   });
@@ -384,9 +399,11 @@ describe("s3-fetch core — list", () => {
       "<Contents><Key>bare.txt</Key></Contents>",
       "</ListBucketResult>",
     ].join("");
+
     const adapter = makeAdapter({
       fetch: () => Promise.resolve(new Response(xml, { status: 200 })),
     });
+
     const result = await adapter.list();
     expect(result.items.map((item) => item.key)).toEqual([
       "café/A.txt",
@@ -423,12 +440,14 @@ describe("s3-fetch core — url and signedUploadUrl", () => {
     const adapter = makeAdapter({ defaultUrlExpiresIn: 120 });
     const byDefault = new URL(await adapter.url("a.txt"));
     expect(byDefault.searchParams.get("X-Amz-Expires")).toBe("120");
+
     const custom = new URL(
       await adapter.url("a.txt", {
         expiresIn: 60,
         responseContentDisposition: "attachment",
       })
     );
+
     expect(custom.searchParams.get("X-Amz-Expires")).toBe("60");
     expect(custom.searchParams.get("response-content-disposition")).toBe(
       "attachment"
@@ -437,12 +456,14 @@ describe("s3-fetch core — url and signedUploadUrl", () => {
 
   test("url signs responseContentType as response-content-type, over publicBaseUrl", async () => {
     const adapter = makeAdapter({ publicBaseUrl: "https://cdn.example.com" });
+
     const signed = new URL(
       await adapter.url("a.pdf", {
         responseContentDisposition: "inline",
         responseContentType: "application/pdf",
       })
     );
+
     expect(signed.origin).toBe("https://acct.r2.cloudflarestorage.com");
     expect(signed.searchParams.get("response-content-type")).toBe(
       "application/pdf"
@@ -458,9 +479,11 @@ describe("s3-fetch core — url and signedUploadUrl", () => {
     expect(await adapter.url("img/pic 1.png")).toBe(
       "https://cdn.example.com/img/pic%201.png"
     );
+
     const signed = await adapter.url("img/pic 1.png", {
       responseContentDisposition: "attachment",
     });
+
     expect(signed).toContain("X-Amz-Signature=");
   });
 
@@ -480,6 +503,7 @@ describe("s3-fetch core — url and signedUploadUrl", () => {
       endpoint: "https://s3.us-east-1.amazonaws.com",
       secretAccessKey: "SECRET",
     });
+
     const url = new URL(await adapter.url("a.txt"));
     expect(url.hostname).toBe("media.s3.us-east-1.amazonaws.com");
     expect(url.pathname).toBe("/a.txt");
@@ -493,14 +517,18 @@ describe("s3-fetch core — url and signedUploadUrl", () => {
 
   test("signedUploadUrl presigns a PUT and binds contentType into the signature", async () => {
     const adapter = makeAdapter();
+
     const upload = await adapter.signedUploadUrl("in/new file.bin", {
       contentType: "image/png",
       expiresIn: 90,
     });
+
     expect(upload.method).toBe("PUT");
+
     if (upload.method !== "PUT") {
       throw new Error("expected a PUT upload");
     }
+
     expect(upload.headers).toEqual({ "Content-Type": "image/png" });
     const url = new URL(upload.url);
     expect(url.pathname).toBe("/uploads/in/new%20file.bin");
@@ -512,12 +540,15 @@ describe("s3-fetch core — url and signedUploadUrl", () => {
 
   test("signedUploadUrl without contentType leaves headers undefined", async () => {
     const adapter = makeAdapter();
+
     const upload = await adapter.signedUploadUrl("plain.bin", {
       expiresIn: 30,
     });
+
     if (upload.method !== "PUT") {
       throw new Error("expected a PUT upload");
     }
+
     expect(upload.headers).toBeUndefined();
     expect(new URL(upload.url).searchParams.get("X-Amz-SignedHeaders")).toBe(
       "host"
@@ -527,10 +558,12 @@ describe("s3-fetch core — url and signedUploadUrl", () => {
   test("url and signedUploadUrl reject expiresIn past the SigV4 one-week cap", async () => {
     const adapter = makeAdapter({ providerLabel: "R2 error" });
     const eightDays = 8 * 24 * 60 * 60;
+
     const urlError = await expectCode(
       adapter.url("a.txt", { expiresIn: eightDays }),
       "Invalid"
     );
+
     expect(urlError.message).toMatch(
       /^R2 error: presigned URLs must expire within 604800 seconds/u
     );
@@ -561,25 +594,31 @@ describe("s3-fetch core — url and signedUploadUrl", () => {
 
   test("signedUploadUrl fails closed on maxSize", async () => {
     const adapter = makeAdapter({ providerLabel: "R2 error" });
+
     const error = await expectCode(
       adapter.signedUploadUrl("a.bin", { expiresIn: 60, maxSize: 1024 }),
       "Unsupported"
     );
+
     expect(error.message).toMatch(/^R2 error: `maxSize` requires/u);
     expect(error.permanent).toBe(true);
   });
 
   test("signedUploadUrl fails closed on a positive minSize; minSize 0 still presigns", async () => {
     const adapter = makeAdapter({ providerLabel: "R2 error" });
+
     const error = await expectCode(
       adapter.signedUploadUrl("a.bin", { expiresIn: 60, minSize: 1 }),
       "Unsupported"
     );
+
     expect(error.message).toMatch(/^R2 error: `minSize` requires/u);
+
     const put = await adapter.signedUploadUrl("a.bin", {
       expiresIn: 60,
       minSize: 0,
     });
+
     expect(put.method).toBe("PUT");
   });
 });
@@ -588,6 +627,7 @@ describe("s3-fetch core — metadata that can't be a header is Invalid", () => {
   test("non-ASCII values and invalid key names are refused before any request", async () => {
     const { adapter, fake } = withFake();
     const files = new Files({ adapter, retries: 2 });
+
     // Latin-1 included: fetch sends "é" as one byte while aws4fetch hashes
     // it as two (UTF-8), so the server answers SignatureDoesNotMatch.
     for (const title of ["日本", "café"]) {
@@ -596,10 +636,12 @@ describe("s3-fetch core — metadata that can't be a header is Invalid", () => {
         files.upload("a.txt", "hi", { metadata: { title } }),
         "Invalid"
       );
+
       expect(error.message).toMatch(
         /metadata key "title" can't be sent as an HTTP header.*printable ASCII.*encodeURIComponent/u
       );
     }
+
     await expectCode(
       adapter.upload("a.txt", "hi", { metadata: { "bad key": "v" } }),
       "Invalid"
@@ -615,6 +657,7 @@ describe("s3-fetch core — metadata that can't be a header is Invalid", () => {
 
   test("a contentType or cacheControl that can't be a header is refused before any request", async () => {
     const { adapter, fake } = withFake();
+
     for (const options of [
       { contentType: "text/plain\r\nx-evil: 1" },
       // fetch doesn't sign Content-Type, so this one used to be stored
@@ -627,10 +670,12 @@ describe("s3-fetch core — metadata that can't be a header is Invalid", () => {
         adapter.upload("a.txt", "hi", options),
         "Invalid"
       );
+
       expect(error.message).toMatch(
         /`(?:contentType|cacheControl)` can't be sent as an HTTP header/u
       );
     }
+
     await expectCode(
       adapter.signedUploadUrl("a.txt", {
         contentType: "bad\nvalue",
@@ -652,6 +697,7 @@ describe("s3-fetch core — AWS endpoint classification", () => {
         format: "s3",
       });
     }
+
     expect(
       makeAdapter({ endpoint: "https://s3.notamazonaws.com" }).capabilities
         ?.events
@@ -664,6 +710,7 @@ describe("s3-fetch core — error handling", () => {
     const adapter = makeAdapter({
       fetch: () => Promise.reject(new TypeError("fetch failed")),
     });
+
     const error = await expectCode(adapter.download("a.txt"), "Provider");
     expect(error.message).toBe("fetch failed");
   });
@@ -678,6 +725,7 @@ describe("s3-fetch core — error handling", () => {
           )
         ),
     });
+
     const error = await expectCode(adapter.download("a.txt"), "Conflict");
     expect(error.message).toBe("changed");
   });
@@ -688,12 +736,14 @@ describe("s3-fetch core — error handling", () => {
         Promise.resolve(new Response("not xml at all", { status: 500 })),
       providerLabel: "R2 error",
     });
+
     const error = await expectCode(adapter.download("a.txt"), "Provider");
     expect(error.message).toBe("R2 error");
   });
 
   test("tolerates unreadable response bodies", async () => {
     let call = 0;
+
     const responses = [
       // upload: 200 whose body can't be drained still succeeds.
       () =>
@@ -704,13 +754,16 @@ describe("s3-fetch core — error handling", () => {
       // download: 500 whose body can't be read still maps by status.
       () => new Response(erroringBody(), { status: 500 }),
     ];
+
     const adapter = makeAdapter({
       fetch: () => {
         const respond = responses[call] as () => Response;
         call += 1;
+
         return Promise.resolve(respond());
       },
     });
+
     const result = await adapter.upload("a.txt", "x");
     expect(result.etag).toBe("e1");
     await expectCode(adapter.download("a.txt"), "Provider");
@@ -720,6 +773,7 @@ describe("s3-fetch core — error handling", () => {
     const adapter = makeAdapter({
       fetch: () => Promise.resolve(new Response(null, { status: 200 })),
     });
+
     const file = await adapter.download("empty.txt", { as: "stream" });
     expect(await file.text()).toBe("");
   });
@@ -737,6 +791,7 @@ describe("s3-fetch core — error handling", () => {
           })
         ),
     });
+
     const file = await adapter.head("weird.txt");
     expect(file.lastModified).toBeUndefined();
     expect(file.size).toBe(3);
@@ -747,6 +802,7 @@ describe("s3-fetch core — error handling", () => {
     const fake = makeFakeS3();
     const original = globalThis.fetch;
     globalThis.fetch = fake.fetchImpl as typeof globalThis.fetch;
+
     try {
       const adapter = makeAdapter();
       await adapter.upload("global.txt", "via global fetch");
@@ -764,10 +820,12 @@ describe("s3-fetch core — dot-segment keys fail closed", () => {
   // adapter refuses them instead.
   test("upload with a `..` segment rejects permanently", async () => {
     const { adapter, fake } = withFake();
+
     const error = await expectCode(
       adapter.upload("a/../b.txt", "x"),
       "Invalid"
     );
+
     expect(error.permanent).toBe(true);
     expect(error.message).toMatch(/cannot address/u);
     expect(fake.requests.length).toBe(0);
@@ -792,6 +850,7 @@ describe("s3-fetch core — post-dispatch failures map to FilesError", () => {
       fetch: () =>
         Promise.resolve(new Response(erroringBody(), { status: 200 })),
     });
+
     const error = await expectCode(adapter.download("a.txt"), "Provider");
     expect(error.message).toBe("body broke");
   });
@@ -801,16 +860,19 @@ describe("s3-fetch core — post-dispatch failures map to FilesError", () => {
       fetch: () =>
         Promise.resolve(new Response(erroringBody(), { status: 200 })),
     });
+
     await expectCode(adapter.list(), "Provider");
   });
 
   test("signing failures in presign map to Provider", async () => {
     const { adapter } = withFake();
     adapter.raw.sign = () => Promise.reject(new TypeError("signer broke"));
+
     const error = await expectCode(
       adapter.signedUploadUrl("a.txt", { expiresIn: 60 }),
       "Provider"
     );
+
     expect(error.message).toBe("signer broke");
   });
 });
@@ -828,6 +890,7 @@ describe("s3-fetch core — NoSuchBucket addressing hint (#155)", () => {
     // A service without per-bucket DNS reads the key's first folder as the
     // bucket — the fake models exactly that by matching on the path alone.
     const fake = makeFakeS3();
+
     const adapter = s3FetchAdapter({
       accessKeyId: "AKID",
       bucket: "uploads",
@@ -835,10 +898,12 @@ describe("s3-fetch core — NoSuchBucket addressing hint (#155)", () => {
       fetch: fake.fetchImpl,
       secretAccessKey: "SECRET",
     });
+
     const error = await expectCode(
       adapter.upload("org/a.txt", "hi"),
       "NotFound"
     );
+
     expect(error.message).toStartWith("No such bucket");
     expect(error.message).toContain("`forcePathStyle: true`");
   });
@@ -861,6 +926,7 @@ describe("s3-fetch core — NoSuchBucket addressing hint (#155)", () => {
       ),
       secretAccessKey: "SECRET",
     });
+
     const error = await expectCode(adapter.download("a.txt"), "NotFound");
     expect(error.message).toBe("No such key");
   });
@@ -873,6 +939,7 @@ describe("s3-fetch core — NoSuchBucket addressing hint (#155)", () => {
       fetch: xmlError("<Error><Message>boom</Message></Error>", 500),
       secretAccessKey: "SECRET",
     });
+
     const error = await expectCode(adapter.download("a.txt"), "Provider");
     expect(error.message).toBe("boom");
   });
@@ -882,15 +949,18 @@ describe("s3-fetch core — error classification", () => {
   test("an expired or invalid session token (HTTP 400) is Unauthorized, not retried", async () => {
     for (const code of ["ExpiredToken", "InvalidToken"]) {
       let calls = 0;
+
       const adapter = makeAdapter({
         fetch: () => {
           calls += 1;
+
           return xmlError(
             `<Error><Code>${code}</Code><Message>The provided token has expired.</Message></Error>`,
             400
           )();
         },
       });
+
       // oxlint-disable-next-line no-await-in-loop -- one code at a time
       await expectCode(
         new Files({ adapter, retries: 3 }).list(),
@@ -902,33 +972,40 @@ describe("s3-fetch core — error classification", () => {
 
   test("a range past the end of the object (416 InvalidRange) is a permanent Provider error", async () => {
     let calls = 0;
+
     const adapter = makeAdapter({
       fetch: () => {
         calls += 1;
+
         return xmlError(
           "<Error><Code>InvalidRange</Code><Message>The requested range is not satisfiable</Message></Error>",
           416
         )();
       },
     });
+
     const error = await expectCode(
       new Files({ adapter, retries: 3 }).download("small.txt", {
         range: { start: 10 },
       }),
       "Provider"
     );
+
     expect(error.permanent).toBe(true);
     expect(error.message).toBe("The requested range is not satisfiable");
     expect(calls).toBe(1);
+
     // A bodyless 416 is classified by status and labeled by the provider.
     const bare = makeAdapter({
       fetch: () => Promise.resolve(new Response(null, { status: 416 })),
       providerLabel: "R2 error",
     });
+
     const bareError = await expectCode(
       bare.download("small.txt", { range: { start: 10 } }),
       "Provider"
     );
+
     expect(bareError).toMatchObject({ message: "R2 error", permanent: true });
   });
 });
@@ -936,12 +1013,14 @@ describe("s3-fetch core — error classification", () => {
 describe("s3-fetch core — presigned URL lifetimes", () => {
   test("a zero, negative, fractional, or NaN expiresIn is refused, per call or as the default", async () => {
     const adapter = makeAdapter();
+
     for (const expiresIn of [0, -5, 1.5, Number.NaN]) {
       // oxlint-disable-next-line no-await-in-loop -- one value at a time
       const error = await expectCode(
         adapter.url("a.txt", { expiresIn }),
         "Invalid"
       );
+
       expect(error.message).toMatch(
         /^S3 error: a presigned URL's expiry must be a whole number of seconds, at least 1/u
       );
@@ -956,6 +1035,7 @@ describe("s3-fetch core — presigned URL lifetimes", () => {
         "Invalid"
       );
     }
+
     const url = new URL(await adapter.url("a.txt", { expiresIn: 1 }));
     expect(url.searchParams.get("X-Amz-Expires")).toBe("1");
   });
@@ -973,12 +1053,15 @@ const multipartCopyStep = (request: Request, url: URL) => {
   if (request.method === "HEAD") {
     return "head";
   }
+
   if (request.method === "DELETE") {
     return "abort";
   }
+
   if (request.method === "POST") {
     return url.searchParams.has("uploads") ? "create" : "complete";
   }
+
   return url.searchParams.has("partNumber") ? "part" : "copy";
 };
 
@@ -1009,6 +1092,7 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
     > = {}
   ) => {
     const requests: RecordedRequest[] = [];
+
     const defaults = {
       abort: () => new Response(null, { status: 204 }),
       complete: () =>
@@ -1039,11 +1123,13 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
         }),
       part: (request: Request) => {
         const partNumber = new URL(request.url).searchParams.get("partNumber");
+
         return new Response(
           `<CopyPartResult><ETag>&quot;part-${partNumber}&quot;</ETag></CopyPartResult>`
         );
       },
     };
+
     const fetchImpl = async (request: Request): Promise<Response> => {
       const url = new URL(request.url);
       requests.push({
@@ -1053,17 +1139,21 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
         url,
       });
       const step = multipartCopyStep(request, url);
+
       return (overrides[step] ?? defaults[step])(request);
     };
+
     return { fetchImpl, requests };
   };
 
   test("copy() falls back to a server-side multipart copy that carries the source's headers", async () => {
     const { fetchImpl, requests } = scripted();
+
     const adapter = makeAdapter({
       endpoint: "https://s3.us-east-1.amazonaws.com",
       fetch: fetchImpl,
     });
+
     await new Files({ adapter }).copy("big video.mp4", "copy.mp4");
 
     const [create] = steps(requests, "POST", "uploads");
@@ -1112,6 +1202,7 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
           headers: { "content-length": String(5 * GIB + 1) },
         }),
     });
+
     await makeAdapter({ fetch: fetchImpl }).copy("a", "b");
     const parts = steps(requests, "PUT", "partNumber");
     expect(parts).toHaveLength(11);
@@ -1125,14 +1216,17 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
           headers: { "content-length": String(5 * GIB + 1) },
         }),
     });
+
     const signals: AbortSignal[] = [];
     const controller = new AbortController();
     await makeAdapter({
       fetch: (request: Request) => {
         signals.push(request.signal);
+
         return fetchImpl(request);
       },
     }).copy("a", "b", { signal: controller.signal });
+
     const multipartSteps = requests
       .map((request, index) => ({ request, signal: signals[index] }))
       .filter(
@@ -1140,6 +1234,7 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
           request.url.searchParams.has("uploads") ||
           request.url.searchParams.has("uploadId")
       );
+
     // CreateMultipartUpload, 11 part copies, CompleteMultipartUpload.
     expect(multipartSteps).toHaveLength(13);
     controller.abort();
@@ -1156,6 +1251,7 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
           { status: 412 }
         ),
     });
+
     await expectCode(
       makeAdapter({ fetch: fetchImpl }).copy("a", "b"),
       "Conflict"
@@ -1173,10 +1269,12 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
           "<Error><Code>InternalError</Code><Message>complete failed</Message></Error>"
         ),
     });
+
     const error = await expectCode(
       makeAdapter({ fetch: fetchImpl }).copy("a", "b"),
       "Provider"
     );
+
     expect(error.message).toBe("complete failed");
     expect(steps(requests, "DELETE")).toHaveLength(1);
   });
@@ -1185,10 +1283,12 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
     const { fetchImpl } = scripted({
       part: () => new Response("<CopyPartResult></CopyPartResult>"),
     });
+
     const error = await expectCode(
       makeAdapter({ fetch: fetchImpl }).copy("a", "b"),
       "Provider"
     );
+
     expect(error.message).toMatch(
       /UploadPartCopy returned no ETag for part 1/u
     );
@@ -1202,17 +1302,21 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
           { status: 403 }
         ),
     });
+
     await expectCode(
       makeAdapter({ fetch: denied.fetchImpl }).copy("a", "b"),
       "Unauthorized"
     );
+
     const empty = scripted({
       create: () => new Response("<InitiateMultipartUploadResult/>"),
     });
+
     const error = await expectCode(
       makeAdapter({ fetch: empty.fetchImpl }).copy("a", "b"),
       "Provider"
     );
+
     expect(error.message).toMatch(/returned no UploadId/u);
     expect(steps(empty.requests, "PUT", "partNumber")).toHaveLength(0);
   });
@@ -1222,15 +1326,19 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
     const small = scripted({
       head: () => new Response(null, { headers: { "content-length": "10" } }),
     });
+
     const error = await expectCode(
       makeAdapter({ fetch: small.fetchImpl }).copy("a", "b"),
       "Provider"
     );
+
     expect(error.message).toMatch(/larger than the maximum/u);
+
     // A source that can't be read, or reports no length: same.
     const unreadable = scripted({
       head: () => new Response(null, { status: 403 }),
     });
+
     await expectCode(
       makeAdapter({ fetch: unreadable.fetchImpl }).copy("a", "b"),
       "Provider"
@@ -1240,6 +1348,7 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
       makeAdapter({ fetch: lengthless.fetchImpl }).copy("a", "b"),
       "Provider"
     );
+
     // Any other failure skips the HEAD entirely.
     const missing = scripted({
       copy: () =>
@@ -1248,11 +1357,13 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
           { status: 404 }
         ),
     });
+
     await expectCode(
       makeAdapter({ fetch: missing.fetchImpl }).copy("a", "b"),
       "NotFound"
     );
     expect(steps(missing.requests, "HEAD")).toHaveLength(0);
+
     for (const { requests } of [small, unreadable, lengthless, missing]) {
       expect(steps(requests, "POST", "uploads")).toHaveLength(0);
     }

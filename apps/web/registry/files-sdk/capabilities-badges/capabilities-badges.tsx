@@ -26,11 +26,13 @@ const formatDuration = (seconds: number): string => {
     [3600, "h"],
     [60, "m"],
   ];
+
   for (const [size, suffix] of units) {
     if (seconds >= size) {
       return `${Math.floor(seconds / size)}${suffix}`;
     }
   }
+
   return `${seconds}s`;
 };
 
@@ -72,10 +74,13 @@ export const CapabilitiesBadges = ({
 
   useEffect(() => {
     let cancelled = false;
+
     const run = async () => {
       setIsLoading(true);
+
       try {
         const result = await filesRef.current.capabilities();
+
         if (!cancelled) {
           setCaps(result);
         }
@@ -87,7 +92,9 @@ export const CapabilitiesBadges = ({
         }
       }
     };
+
     void run();
+
     return () => {
       cancelled = true;
     };

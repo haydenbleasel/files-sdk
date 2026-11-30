@@ -66,8 +66,10 @@ beforeAll(() => {
   (Client as unknown as { initWithMiddleware: unknown }).initWithMiddleware =
     (opts: { authProvider?: AuthenticationProvider }) => {
       capturedAuthProvider = opts.authProvider;
+
       return fakeGraphClient;
     };
+
   // Stub ClientSecretCredential.getToken to return a deterministic token
   // tagged with the tenant + clientId so the test can assert wiring.
   (
@@ -93,6 +95,50 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
+// Run one request through a real Graph client wired to the auth provider the
+// adapter built, and map its failure the way every adapter method does.
+const graphCallError = async () => {
+  const real = originalInitWithMiddleware({
+    ...(capturedAuthProvider && { authProvider: capturedAuthProvider }),
+  });
+
+  const error = await real
+    .api("/me/drive/root")
+    .get()
+    .catch((error_: unknown) => error_);
+
+  return mapGraphError(error);
+};
+
+// Fail the client-credentials token request with `cause`, then return the
+// error a Graph call maps it to.
+const clientCredentialsError = async (cause: unknown) => {
+  const proto = ClientSecretCredential.prototype as unknown as {
+    getToken: () => unknown;
+  };
+
+  const stub = proto.getToken;
+  proto.getToken = () =>
+    Promise.reject(
+      new AuthenticationRequiredError({
+        cause,
+        message: "token request failed upstream",
+        scopes: ["https://graph.microsoft.com/.default"],
+      })
+    );
+
+  try {
+    onedrive({
+      clientCredentials: { clientId: "c", clientSecret: "s", tenantId: "t" },
+      driveId: "d1",
+    });
+
+    return await graphCallError();
+  } finally {
+    proto.getToken = stub;
+  }
+};
+
 describe("onedrive auth construction", () => {
   test("accessToken (string) returns the token verbatim", async () => {
     onedrive({ accessToken: "tok-static", driveId: "d1" });
@@ -105,6 +151,7 @@ describe("onedrive auth construction", () => {
     onedrive({
       accessToken: () => {
         n += 1;
+
         return Promise.resolve(`tok-${n}`);
       },
       driveId: "d1",
@@ -150,6 +197,7 @@ describe("onedrive auth construction", () => {
         expect(body.get("client_id")).toBe("cid-1");
         expect(body.get("client_secret")).toBe("cs-1");
         expect(body.get("scope")).toBe("https://graph.microsoft.com/.default");
+
         return Promise.resolve(
           Response.json(
             {
@@ -162,6 +210,7 @@ describe("onedrive auth construction", () => {
         );
       }
     );
+
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     onedrive({
       oauth: {
@@ -179,6 +228,7 @@ describe("onedrive auth construction", () => {
     let capturedUrl: string | undefined;
     globalThis.fetch = ((input: string | URL | Request) => {
       capturedUrl = typeof input === "string" ? input : input.toString();
+
       return Promise.resolve(
         Response.json(
           { access_token: "tok", expires_in: 3600 },
@@ -204,6 +254,7 @@ describe("onedrive auth construction", () => {
         )
       )
     );
+
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     onedrive({
       oauth: { clientId: "c", clientSecret: "s", refreshToken: "r" },
@@ -217,9 +268,11 @@ describe("onedrive auth construction", () => {
   test("oauth refresh-token shares one in-flight exchange across a cold burst, and retries after a failure", async () => {
     let call = 0;
     const gate = Promise.withResolvers<null>();
+
     const fetchMock = mock(async () => {
       call += 1;
       await gate.promise;
+
       return call === 1
         ? new Response("try later", { status: 503 })
         : Response.json(
@@ -227,6 +280,7 @@ describe("onedrive auth construction", () => {
             { status: 200 }
           );
     });
+
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     onedrive({
       oauth: { clientId: "c", clientSecret: "s", refreshToken: "r" },
@@ -236,11 +290,13 @@ describe("onedrive auth construction", () => {
     const failed = Array.from({ length: 5 }, async () => {
       try {
         await provider.getAccessToken();
+
         return "ok";
       } catch {
         return "failed";
       }
     });
+
     gate.resolve(null);
     expect(await Promise.all(failed)).toEqual(
       Array.from({ length: 5 }, () => "failed")
@@ -252,14 +308,17 @@ describe("onedrive auth construction", () => {
     const tokens = await Promise.all(
       Array.from({ length: 5 }, () => provider.getAccessToken())
     );
+
     expect(tokens).toEqual(Array.from({ length: 5 }, () => "burst-tok"));
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   test("oauth refresh-token re-fetches once the cached token is near expiry", async () => {
     let call = 0;
+
     const fetchMock = mock(() => {
       call += 1;
+
       // First call's token expires almost immediately. The cache window
       // subtracts 60s from expires_on, so an `expires_in: 1` falls below
       // the threshold immediately and the next getAccessToken re-fetches.
@@ -273,6 +332,7 @@ describe("onedrive auth construction", () => {
         )
       );
     });
+
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     onedrive({
       oauth: { clientId: "c", clientSecret: "s", refreshToken: "r" },
@@ -330,19 +390,6 @@ describe("onedrive auth construction", () => {
     );
   });
 
-  // Run one request through a real Graph client wired to the auth provider the
-  // adapter built, and map its failure the way every adapter method does.
-  const graphCallError = async () => {
-    const real = originalInitWithMiddleware({
-      ...(capturedAuthProvider && { authProvider: capturedAuthProvider }),
-    });
-    const error = await real
-      .api("/me/drive/root")
-      .get()
-      .catch((error_: unknown) => error_);
-    return mapGraphError(error);
-  };
-
   test("a rejected refresh token surfaces as Unauthorized through the Graph client", async () => {
     // The Graph client flattens an auth provider's error into a status-less
     // GraphError keeping only its name, so the name has to carry the class.
@@ -381,6 +428,7 @@ describe("onedrive auth construction", () => {
     const proto = ClientSecretCredential.prototype as unknown as {
       getToken: () => unknown;
     };
+
     const stub = proto.getToken;
     proto.getToken = () =>
       Promise.reject(
@@ -389,6 +437,7 @@ describe("onedrive auth construction", () => {
           error_description: "AADSTS7000215: Invalid client secret provided.",
         })
       );
+
     try {
       onedrive({
         clientCredentials: { clientId: "c", clientSecret: "s", tenantId: "t" },
@@ -405,30 +454,6 @@ describe("onedrive auth construction", () => {
   // `cause` is the MSAL error. These are the shapes a failing, throttled, or
   // unreachable token endpoint produces (`ServerError` with the HTTP status,
   // `ClientAuthError` with `network_error`), next to a rejected secret.
-  const clientCredentialsError = async (cause: unknown) => {
-    const proto = ClientSecretCredential.prototype as unknown as {
-      getToken: () => unknown;
-    };
-    const stub = proto.getToken;
-    proto.getToken = () =>
-      Promise.reject(
-        new AuthenticationRequiredError({
-          cause,
-          message: "token request failed upstream",
-          scopes: ["https://graph.microsoft.com/.default"],
-        })
-      );
-    try {
-      onedrive({
-        clientCredentials: { clientId: "c", clientSecret: "s", tenantId: "t" },
-        driveId: "d1",
-      });
-      return await graphCallError();
-    } finally {
-      proto.getToken = stub;
-    }
-  };
-
   test.each([
     [
       "a failing token endpoint",
@@ -474,6 +499,7 @@ describe("onedrive auth construction", () => {
   test("env-var fallback uses ONEDRIVE_ACCESS_TOKEN when no opts are passed", async () => {
     const prev = process.env.ONEDRIVE_ACCESS_TOKEN;
     process.env.ONEDRIVE_ACCESS_TOKEN = "env-tok";
+
     try {
       onedrive();
       expect(await capturedAuthProvider?.getAccessToken()).toBe("env-tok");
@@ -491,6 +517,7 @@ describe("onedrive auth construction", () => {
     process.env.ONEDRIVE_CLIENT_ID = "cid-env";
     process.env.ONEDRIVE_CLIENT_SECRET = "sec-env";
     process.env.ONEDRIVE_DRIVE_ID = "drive-env";
+
     try {
       onedrive();
       expect(await capturedAuthProvider?.getAccessToken()).toBe(
@@ -511,6 +538,7 @@ describe("onedrive auth construction", () => {
     process.env.ONEDRIVE_TENANT_ID = "tenant-env";
     process.env.ONEDRIVE_CLIENT_ID = "cid-env";
     process.env.ONEDRIVE_CLIENT_SECRET = "sec-env";
+
     try {
       expect(() => onedrive()).toThrow(
         /clientCredentials auth requires `driveId`/iu
@@ -527,6 +555,7 @@ describe("onedrive auth construction", () => {
     const prevD = process.env.ONEDRIVE_DRIVE_ID;
     process.env.ONEDRIVE_ACCESS_TOKEN = "env-tok";
     process.env.ONEDRIVE_DRIVE_ID = "drive-xyz";
+
     try {
       const adapter = onedrive();
       expect(adapter.basePath).toBe("/drives/drive-xyz");

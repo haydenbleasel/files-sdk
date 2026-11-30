@@ -43,6 +43,7 @@ describe("createResponsesFileTools", () => {
       files: newFiles(),
       readOnly: true,
     });
+
     expect(ft.definitions.map((d) => d.name).toSorted()).toEqual(
       ["downloadFile", "getFileMetadata", "getFileUrl", "listFiles"].toSorted()
     );
@@ -50,6 +51,7 @@ describe("createResponsesFileTools", () => {
 
   test("each definition is a strict-defaulted-false function tool with object parameters", () => {
     const ft = createResponsesFileTools({ files: newFiles() });
+
     for (const def of ft.definitions) {
       expect(def.type).toBe("function");
       expect(typeof def.name).toBe("string");
@@ -78,6 +80,7 @@ describe("createResponsesFileTools", () => {
       files: newFiles(),
       requireApproval: false,
     });
+
     expect(ft.needsApproval("uploadFile")).toBe(false);
     expect(ft.needsApproval("deleteFile")).toBe(false);
     expect(ft.needsApproval("copyFile")).toBe(false);
@@ -89,6 +92,7 @@ describe("createResponsesFileTools", () => {
       files: newFiles(),
       requireApproval: { deleteFile: true, uploadFile: false },
     });
+
     expect(ft.needsApproval("uploadFile")).toBe(false);
     expect(ft.needsApproval("deleteFile")).toBe(true);
     expect(ft.needsApproval("copyFile")).toBe(true);
@@ -103,6 +107,7 @@ describe("createResponsesFileTools", () => {
         uploadFile: { strict: true },
       },
     });
+
     const list = ft.definitions.find((d) => d.name === "listFiles");
     const upload = ft.definitions.find((d) => d.name === "uploadFile");
     expect(list?.description).toBe("Custom list");
@@ -115,16 +120,20 @@ describe("createResponsesFileTools", () => {
     // every object has `additionalProperties: false`; free-form maps are
     // unrepresentable and must be dropped.
     type Schema = Record<string, unknown>;
+
     const assertStrictObject = (node: Schema): void => {
       expect(node.type).toBe("object");
       expect(node.additionalProperties).toBe(false);
       const props = node.properties as Record<string, Schema>;
       expect(node.required).toEqual(Object.keys(props));
+
       for (const prop of Object.values(props)) {
         expect(prop.propertyNames).toBeUndefined();
+
         const branches = Array.isArray(prop.anyOf)
           ? (prop.anyOf as Schema[])
           : [prop];
+
         for (const branch of branches) {
           if (branch.type === "object") {
             assertStrictObject(branch);
@@ -132,6 +141,7 @@ describe("createResponsesFileTools", () => {
         }
       }
     };
+
     const ft = createResponsesFileTools({
       files: newFiles(),
       overrides: {
@@ -145,7 +155,9 @@ describe("createResponsesFileTools", () => {
         uploadFile: { strict: true },
       },
     });
+
     expect(ft.definitions).toHaveLength(8);
+
     for (const def of ft.definitions) {
       expect(def.strict).toBe(true);
       assertStrictObject(def.parameters);
@@ -177,10 +189,12 @@ describe("createResponsesFileTools", () => {
 
   test("execute treats null for an optional field as absent (strict-mode arguments)", async () => {
     const files = newFiles();
+
     const ft = createResponsesFileTools({
       files,
       overrides: { listFiles: { strict: true }, uploadFile: { strict: true } },
     });
+
     const uploadOut = await ft.execute(
       call("uploadFile", {
         cacheControl: null,
@@ -191,11 +205,13 @@ describe("createResponsesFileTools", () => {
       }),
       approved
     );
+
     expect(JSON.parse(uploadOut.output)).toMatchObject({ key: "n.txt" });
 
     const listOut = await ft.execute(
       call("listFiles", { cursor: null, limit: null, prefix: null })
     );
+
     expect(JSON.parse(listOut.output)).toMatchObject({
       items: [{ key: "n.txt" }],
     });
@@ -219,6 +235,7 @@ describe("createResponsesFileTools", () => {
       }),
       approved
     );
+
     expect(uploadOut.type).toBe("function_call_output");
     expect(uploadOut.call_id).toBe("call_1");
     expect(JSON.parse(uploadOut.output)).toMatchObject({
@@ -228,9 +245,11 @@ describe("createResponsesFileTools", () => {
     });
 
     const listOut = await ft.execute(call("listFiles", {}));
+
     const listed = JSON.parse(listOut.output) as {
       items: { key: string }[];
     };
+
     expect(listed.items.map((i) => i.key)).toEqual(["a.txt"]);
 
     const dlOut = await ft.execute(call("downloadFile", { key: "a.txt" }));
@@ -243,20 +262,24 @@ describe("createResponsesFileTools", () => {
       call("deleteFile", { key: "a.txt" }),
       approved
     );
+
     expect(JSON.parse(delOut.output)).toEqual({ deleted: true, key: "a.txt" });
   });
 
   test("execute blocks approval-gated writes until approved", async () => {
     const files = newFiles();
     const ft = createResponsesFileTools({ files });
+
     const out = await ft.execute(
       call("uploadFile", { content: "x", key: "blocked.txt" })
     );
+
     const parsed = JSON.parse(out.output) as {
       approvalRequired: boolean;
       error: string;
       tool: string;
     };
+
     expect(parsed).toMatchObject({
       approvalRequired: true,
       tool: "uploadFile",
@@ -276,6 +299,7 @@ describe("createResponsesFileTools", () => {
 
   test("validation failures come back as an error in the output", async () => {
     const ft = createResponsesFileTools({ files: newFiles() });
+
     const out = await ft.execute(
       call("uploadFile", {
         // missing required `content` and `key`
@@ -283,6 +307,7 @@ describe("createResponsesFileTools", () => {
       }),
       approved
     );
+
     const parsed = JSON.parse(out.output) as { error: string; issues: unknown };
     expect(parsed.error).toBe("Argument validation failed");
     expect(Array.isArray(parsed.issues)).toBe(true);
@@ -300,9 +325,11 @@ describe("createResponsesFileTools", () => {
       files: newFiles(),
       readOnly: true,
     });
+
     const out = await ft.execute(
       call("uploadFile", { content: "x", key: "k" })
     );
+
     const parsed = JSON.parse(out.output) as { error: string };
     expect(parsed.error).toMatch(/Unknown tool/u);
   });
@@ -326,12 +353,14 @@ describe("createResponsesFileTools", () => {
 
   test("validation rejects maxBytes above the hard tool ceiling", async () => {
     const ft = createResponsesFileTools({ files: newFiles() });
+
     const out = await ft.execute(
       call("downloadFile", {
         key: "big.txt",
         maxBytes: MAX_DOWNLOAD_BYTES + 1,
       })
     );
+
     const parsed = JSON.parse(out.output) as { error: string; issues: unknown };
     expect(parsed.error).toBe("Argument validation failed");
     expect(Array.isArray(parsed.issues)).toBe(true);
@@ -343,9 +372,11 @@ describe("createResponsesFileTools", () => {
 
     const raw = new Uint8Array([10, 20, 30, 40, 50]);
     let binary = "";
+
     for (const b of raw) {
       binary += String.fromCodePoint(b);
     }
+
     const base64 = btoa(binary);
 
     await ft.execute(
@@ -373,15 +404,19 @@ describe("createResponsesFileTools", () => {
     const out = await ft.execute(
       call("downloadFile", { binary: true, key: "blob.bin" })
     );
+
     const result = JSON.parse(out.output) as {
       content: string;
       encoding: "text" | "base64";
     };
+
     expect(result.encoding).toBe("base64");
+
     const decoded = Uint8Array.from(
       atob(result.content),
       (c) => c.codePointAt(0) ?? 0
     );
+
     expect([...decoded]).toEqual([...raw]);
   });
 
@@ -401,12 +436,14 @@ describe("createResponsesFileTools", () => {
     const out = await ft.execute(
       call("getFileMetadata", { key: "report.txt" })
     );
+
     const meta = JSON.parse(out.output) as {
       contentType: string;
       key: string;
       size: number;
       metadata?: Record<string, string>;
     };
+
     expect(meta.key).toBe("report.txt");
     expect(meta.size).toBe("payload".length);
     expect(meta.contentType).toBe("text/plain");
@@ -428,6 +465,7 @@ describe("createResponsesFileTools", () => {
         responseContentDisposition: 'attachment; filename="u.txt"',
       })
     );
+
     const result = JSON.parse(out.output) as { key: string; url: string };
     expect(result.key).toBe("u.txt");
     expect(result.url).toContain("expires=60");
@@ -445,6 +483,7 @@ describe("createResponsesFileTools", () => {
       call("copyFile", { from: "src.txt", to: "dst.txt" }),
       approved
     );
+
     expect(JSON.parse(out.output)).toEqual({
       copied: true,
       from: "src.txt",
@@ -458,10 +497,12 @@ describe("createResponsesFileTools", () => {
 
   test("signUploadUrl returns a SignedUpload descriptor", async () => {
     const ft = createResponsesFileTools({ files: newFiles() });
+
     const out = await ft.execute(
       call("signUploadUrl", { expiresIn: 120, key: "upload.bin" }),
       approved
     );
+
     const result = JSON.parse(out.output) as { method: string; url: string };
     expect(result.method).toBe("PUT");
     expect(result.url).toMatch(/^https:\/\/fake\.local/u);
@@ -479,6 +520,7 @@ describe("createResponsesFileTools", () => {
     const out = await ft.execute(
       call("listFiles", { limit: 10, prefix: "a/" })
     );
+
     const result = JSON.parse(out.output) as { items: { key: string }[] };
     expect(result.items.map((i) => i.key)).toEqual(["a/1.txt", "a/2.txt"]);
   });
@@ -493,6 +535,7 @@ describe("createResponsesFileTools", () => {
 
   test("validation failure path is consistent for every tool", async () => {
     const ft = createResponsesFileTools({ files: newFiles() });
+
     // Each tool requires at least one string field — passing a number
     // for `key` (or a missing required field for the from/to/expiresIn
     // tools) reliably trips validation across the whole surface.
@@ -504,16 +547,19 @@ describe("createResponsesFileTools", () => {
       { args: { from: "x" }, name: "copyFile" },
       { args: { key: 123 }, name: "deleteFile" },
     ];
+
     for (const c of cases) {
       // eslint-disable-next-line no-await-in-loop -- exercises the shared tool executor once per validation case
       const out = await ft.execute(
         call(c.name, c.args),
         ft.needsApproval(c.name) ? approved : undefined
       );
+
       const parsed = JSON.parse(out.output) as {
         error: string;
         issues: unknown;
       };
+
       expect(parsed.error).toBe("Argument validation failed");
       expect(Array.isArray(parsed.issues)).toBe(true);
     }
@@ -529,6 +575,7 @@ describe("createResponsesFileTools", () => {
     // other test sees the patch.
     const ft = createResponsesFileTools({ files: newFiles() });
     const hasSpy = spyOn(Set.prototype, "has").mockReturnValue(true);
+
     try {
       await expect(ft.execute(call("ghostTool", {}), approved)).rejects.toThrow(
         /Unhandled tool: ghostTool/u
@@ -543,6 +590,7 @@ describe("createResponsesFileTools", () => {
       files: newFiles(),
       requireApproval: false,
     });
+
     // sanity: every write reports false
     for (const name of [
       "uploadFile",
@@ -556,6 +604,7 @@ describe("createResponsesFileTools", () => {
     const out = await ft.execute(
       call("uploadFile", { content: "x", key: "allowed.txt" })
     );
+
     expect(JSON.parse(out.output)).toMatchObject({
       key: "allowed.txt",
       size: 1,

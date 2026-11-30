@@ -26,6 +26,7 @@ const streamOf = (bytes: Uint8Array): ReadableStream<Uint8Array> =>
 
 const typeOf = async (files: Files, key: string): Promise<string> => {
   const file = await files.head(key);
+
   return file.contentType;
 };
 
@@ -35,6 +36,7 @@ const caught = async (promise: Promise<unknown>): Promise<unknown> => {
   } catch (error) {
     return error;
   }
+
   throw new Error("expected the operation to throw");
 };
 
@@ -82,6 +84,7 @@ describe("validation plugin — size", () => {
     // must cut it off, not buffer it until the process runs out of memory.
     let pulled = 0;
     let cancelled = false;
+
     const endless = new ReadableStream<Uint8Array>(
       {
         cancel() {
@@ -89,15 +92,19 @@ describe("validation plugin — size", () => {
         },
         pull(controller) {
           pulled += 1;
+
           if (pulled > 1000) {
             controller.close();
+
             return;
           }
+
           controller.enqueue(new Uint8Array(1024));
         },
       },
       { highWaterMark: 0 }
     );
+
     const files = withValidation({ maxSize: 2048, minSize: 1 });
     const error = await caught(files.upload("big", endless));
     expect(error).toBeInstanceOf(ValidationError);
@@ -118,6 +125,7 @@ describe("validation plugin — size", () => {
 
   test("rejects an oversize Blob from its size, without reading it", async () => {
     let read = false;
+
     // A stand-in for a huge on-disk File: it reports a size but every read
     // path is booby-trapped, so the check must not buffer it.
     class Huge extends Blob {
@@ -127,13 +135,16 @@ describe("validation plugin — size", () => {
       }
       override arrayBuffer(): Promise<ArrayBuffer> {
         read = true;
+
         return super.arrayBuffer();
       }
       override stream(): ReturnType<Blob["stream"]> {
         read = true;
+
         return super.stream();
       }
     }
+
     const files = withValidation({ maxSize: 10 * 1024 * 1024 });
     await expect(files.upload("big.bin", new Huge(["x"]))).rejects.toThrow(
       /over the 10485760-byte limit/u
@@ -144,13 +155,16 @@ describe("validation plugin — size", () => {
   test("forwards a known-length body as-is, keeping the adapter's type default", async () => {
     let seen: unknown;
     const adapter = fakeAdapter();
+
     const spy: Adapter = {
       ...adapter,
       upload: (key, body, opts) => {
         seen = { body, contentType: opts?.contentType };
+
         return adapter.upload(key, body, opts);
       },
     };
+
     const files = withValidation({ maxSize: 100 }, spy);
     const blob = new Blob(["hi"], { type: "image/png" });
     await files.upload("a", blob);
@@ -179,6 +193,7 @@ describe("validation plugin — size", () => {
         return this.claimed;
       }
     }
+
     const files = withValidation({ maxSize: 4 });
     await expect(
       files.upload("big", new Unsized(["too long"]))
@@ -225,6 +240,7 @@ describe("validation plugin — content type", () => {
       allowedTypes: ["image/*"],
       maxSize: 100,
     });
+
     await files.upload("photo.png", "not really a png");
     await files.upload(
       "clip.png",
@@ -251,11 +267,13 @@ describe("validation plugin — content type", () => {
     async (_name, allowedTypes, declared) => {
       const adapter = fakeAdapter();
       const files = withValidation({ allowedTypes }, adapter);
+
       const error = await caught(
         files.upload("x.png", "<script>alert(1)</script>", {
           contentType: declared,
         })
       );
+
       expect(error).toBeInstanceOf(ValidationError);
       expect(error).toMatchObject({ code: "Invalid", reason: "type" });
       expect(String(error)).toMatch(/malformed content type/u);
@@ -375,9 +393,11 @@ describe("validation plugin — signed uploads", () => {
     const signing = withCapabilities(fakeAdapter(), {
       signedUpload: { supported: true },
     });
+
     const caps = (options: ValidationOptions) =>
       new Files({ adapter: signing, plugins: [validation(options)] })
         .capabilities.signedUpload.supported;
+
     expect(caps({ maxSize: 10 })).toBe(false);
     expect(caps({ allowedTypes: ["image/*"] })).toBe(false);
     expect(caps({ key: /^ok/u })).toBe(true);
@@ -423,9 +443,11 @@ describe("validation plugin — error discrimination", () => {
 
   test("the signedUploadUrl fail-closed throw is not a ValidationError", async () => {
     const files = withValidation({ maxSize: 10 });
+
     const error = await caught(
       files.signedUploadUrl("a.txt", { expiresIn: 60 })
     );
+
     expect(error).toBeInstanceOf(FilesError);
     expect(error).not.toBeInstanceOf(ValidationError);
   });
@@ -453,6 +475,7 @@ describe("validation plugin — placement", () => {
       adapter: fakeAdapter(),
       plugins: [contentType(), validation({ allowedTypes: ["image/*"] })],
     });
+
     const error = await caught(files.upload("avatar.png", html));
     expect(error).toBeInstanceOf(ValidationError);
     expect((error as ValidationError).reason).toBe("type");
@@ -468,6 +491,7 @@ describe("validation plugin — placement", () => {
         dedup(),
       ],
     });
+
     await files.upload("a.txt", "one");
     await files.upload("a.txt", "two");
     await files.delete("a.txt");
@@ -478,6 +502,7 @@ describe("validation plugin — placement", () => {
 describe("validation plugin — rejections are permanent", () => {
   test("an outer failover() doesn't re-send a rejected write to a plugin-less secondary", async () => {
     const secondary = fakeAdapter();
+
     const files = new Files({
       adapter: fakeAdapter(),
       plugins: [
@@ -485,12 +510,14 @@ describe("validation plugin — rejections are permanent", () => {
         validation({ allowedTypes: ["image/*"], key: /^ok/u, maxSize: 4 }),
       ],
     });
+
     const rejections = [
       () => files.upload("ok.png", "too many bytes"),
       () => files.upload("ok.txt", "tiny"),
       () => files.upload("bad.png", "tiny"),
       () => files.signedUploadUrl("ok.png", { expiresIn: 60 }),
     ];
+
     for (const rejected of rejections) {
       // eslint-disable-next-line no-await-in-loop -- each rejection is inspected on its own
       const failure = await rejected().catch((error: unknown) => error);
@@ -498,6 +525,7 @@ describe("validation plugin — rejections are permanent", () => {
       expect((failure as FilesError).permanent).toBe(true);
       expect((failure as FilesError).message).toMatch(/^validation: /u);
     }
+
     expect(secondary.raw.size).toBe(0);
   });
 });

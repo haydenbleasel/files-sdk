@@ -27,13 +27,17 @@ type RangeParse =
 
 const parseRangeHeader = (header: string, size: number): RangeParse => {
   const match = /^bytes=(?<start>\d*)-(?<end>\d*)$/u.exec(header.trim());
+
   if (!match) {
     return { kind: "full" };
   }
+
   const [, rawStart, rawEnd] = match;
+
   if (rawStart === "" && rawEnd === "") {
     return { kind: "full" };
   }
+
   if (size === 0) {
     // No byte of an empty object is addressable. `bytes=0-` already fails
     // the `start < size` check below, but a suffix (`bytes=-N`) would resolve
@@ -44,32 +48,41 @@ const parseRangeHeader = (header: string, size: number): RangeParse => {
 
   let start: number;
   let end: number;
+
   if (rawStart === "") {
     const suffix = Number(rawEnd);
+
     if (suffix <= 0) {
       return { kind: "unsatisfiable" };
     }
+
     start = Math.max(0, size - suffix);
     end = size - 1;
   } else {
     start = Number(rawStart);
+
     if (start >= size) {
       return { kind: "unsatisfiable" };
     }
+
     end = rawEnd === "" ? size - 1 : Math.min(Number(rawEnd), size - 1);
+
     if (end < start) {
       return { kind: "unsatisfiable" };
     }
   }
+
   return { kind: "range", length: end - start + 1, range: { end, start } };
 };
 
 const encodeMeta = (meta: WireDownloadMeta): string => {
   const bytes = new TextEncoder().encode(JSON.stringify(meta));
   let binary = "";
+
   for (const byte of bytes) {
     binary += String.fromCodePoint(byte);
   }
+
   return btoa(binary);
 };
 
@@ -87,10 +100,12 @@ export interface DownloadRequest extends RangeRequest {
 
 const opaqueTag = (tag: string): string | undefined => {
   const trimmed = tag.trim();
+
   // A weak validator never satisfies If-Range (RFC 9110 §13.1.5).
   if (trimmed.startsWith("W/")) {
     return undefined;
   }
+
   return trimmed.replace(/^"(?<tag>.*)"$/u, "$<tag>");
 };
 
@@ -108,6 +123,7 @@ const ifRangeMatches = (
 ): boolean => {
   const value = validator.trim();
   const date = Date.parse(value);
+
   if (
     !(value.startsWith('"') || value.startsWith("W/") || Number.isNaN(date))
   ) {
@@ -116,10 +132,12 @@ const ifRangeMatches = (
       Math.floor(date / 1000) === Math.floor(lastModified / 1000)
     );
   }
+
   // An entity-tag — quoted per spec, or echoed bare from an adapter whose
   // `etag` header carries no quotes.
   const wanted = opaqueTag(value);
   const current = etag === undefined ? undefined : opaqueTag(etag);
+
   return wanted !== undefined && wanted === current;
 };
 
@@ -143,6 +161,7 @@ const rangeNotSatisfiable = (size: number): ResultModel => {
       reason: "range",
     },
   };
+
   return {
     body,
     headers: {
@@ -165,9 +184,11 @@ const rangeNotSatisfiable = (size: number): ResultModel => {
  */
 const isPassiveMedia = (contentType: string): boolean => {
   const type = mediaTypeEssence(contentType);
+
   if (type === undefined) {
     return false;
   }
+
   return (
     type === "application/pdf" ||
     type.startsWith("video/") ||
@@ -251,6 +272,7 @@ export const urlWithDisposition = async (
   if (!disposition) {
     return await files.url(key, opts);
   }
+
   try {
     return await files.url(key, {
       ...opts,
@@ -260,6 +282,7 @@ export const urlWithDisposition = async (
     if (isDispositionUnsupported(error) && isInlinePolicy(policy)) {
       return await files.url(key, opts);
     }
+
     throw error;
   }
 };
@@ -274,6 +297,7 @@ const redirectPaths = (
   const mustBind = disposition !== undefined && !isInlinePolicy(disposition);
   // A content type override always has to ride in the signature.
   const bindsType = scope.responseContentType !== undefined;
+
   return {
     canLinkPublic:
       caps.publicUrl &&
@@ -308,15 +332,19 @@ const redirectTarget = async (
 ): Promise<ResultModel | undefined> => {
   const caps = cfg.files.capabilities;
   const { canLinkPublic, canSign } = redirectPaths(caps, scope, disposition);
+
   const useRedirect =
     cfg.downloadMode === "redirect" ||
     (cfg.downloadMode === "auto" && (canSign || canLinkPublic));
+
   if (!useRedirect) {
     return undefined;
   }
+
   if (canLinkPublic) {
     try {
       const url = await cfg.files.url(storageKey, { signal });
+
       return { kind: "redirect", location: url, status: 302 };
     } catch (error) {
       // A plugin (or the adapter) can still refuse the bare link — a
@@ -325,16 +353,21 @@ const redirectTarget = async (
       if (cfg.downloadMode === "auto" && isRedirectRefusal(error)) {
         return undefined;
       }
+
       throw error;
     }
   }
+
   let expiresIn = cfg.defaultExpiresIn;
+
   if (scope.maxExpiresIn !== undefined) {
     expiresIn = Math.min(expiresIn, scope.maxExpiresIn);
   }
+
   if (caps.signedUrl.maxExpiresIn !== undefined) {
     expiresIn = Math.min(expiresIn, caps.signedUrl.maxExpiresIn);
   }
+
   try {
     const url = await urlWithDisposition(
       cfg.files,
@@ -349,11 +382,13 @@ const redirectTarget = async (
       disposition,
       scope.disposition
     );
+
     return { kind: "redirect", location: url, status: 302 };
   } catch (error) {
     if (cfg.downloadMode === "auto" && isRedirectRefusal(error)) {
       return undefined;
     }
+
     throw error;
   }
 };
@@ -391,19 +426,24 @@ const servedRange = (
   size: number
 ): Served | undefined => {
   const whole: Served = { length: size, range: undefined, status: 200 };
+
   if (!rangeHeader) {
     return whole;
   }
+
   if (!cfg.files.capabilities.rangeRead) {
     return cfg.onUnsupportedRange === "reject" &&
       !isWholeObjectRange(rangeHeader)
       ? undefined
       : whole;
   }
+
   const parsed = parseRangeHeader(rangeHeader, size);
+
   if (parsed.kind === "unsatisfiable") {
     return undefined;
   }
+
   return parsed.kind === "range"
     ? { length: parsed.length, range: parsed.range, status: 206 }
     : whole;
@@ -418,6 +458,7 @@ const proxyHeaders = (
   extra: { key: string; disposition: string | undefined }
 ) => {
   const { range } = served;
+
   return {
     "accept-ranges": cfg.files.capabilities.rangeRead ? "bytes" : "none",
     // Download URLs are tenant-relative (`?op=download&key=avatar.jpg` is the
@@ -470,6 +511,7 @@ export const handleDownload = async (
     disposition,
     signal
   );
+
   if (redirect) {
     return redirect;
   }
@@ -478,6 +520,7 @@ export const handleDownload = async (
   // is refused here, before the object is opened, rather than failing while
   // the response is built (a 500, with the body stream left open).
   const sentDisposition = proxyDisposition(disposition, scope, unscopedKey);
+
   if (sentDisposition !== undefined && !isHeaderValue(sentDisposition)) {
     throw new FilesError(
       "Invalid",
@@ -486,6 +529,7 @@ export const handleDownload = async (
   }
 
   const meta = await cfg.files.head(storageKey, { signal });
+
   // Range is defined for GET alone (RFC 9110 §14.2): a HEAD describes the
   // whole representation.
   const served = servedRange(
@@ -493,6 +537,7 @@ export const handleDownload = async (
     request.head ? null : honouredRange(request, meta),
     meta.size
   );
+
   if (!served) {
     return rangeNotSatisfiable(meta.size);
   }
@@ -516,6 +561,7 @@ export const handleDownload = async (
     served,
     { disposition: sentDisposition, key: unscopedKey }
   );
+
   return {
     headers,
     kind: "stream",

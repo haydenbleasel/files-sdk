@@ -29,6 +29,7 @@ export const toOpenAIJsonSchema = (schema: ZodType): JsonSchema => {
   const json = toJSONSchema(schema) as JsonSchema;
   // oxlint-disable-next-line sonarjs/no-unused-vars -- destructure-omit strips $schema from the JSON Schema before returning
   const { $schema: _ignored, ...rest } = json;
+
   return rest;
 };
 
@@ -47,6 +48,7 @@ const isOpenRecord = (node: JsonSchema): boolean =>
 // listed in `required`, and "absent" is modelled as an explicit `null`.
 const nullable = (node: JsonSchema): JsonSchema => {
   const { description, ...rest } = node;
+
   return {
     ...(description !== undefined && { description }),
     anyOf: [rest, { type: "null" }],
@@ -57,19 +59,24 @@ const strictify = (node: JsonSchema): JsonSchema => {
   if (!isObjectSchema(node)) {
     return node;
   }
+
   const required = new Set(
     isJsonArray(node.required) ? node.required.filter(isString) : []
   );
+
   const properties: JsonSchema = {};
+
   for (const [name, raw] of Object.entries(node.properties)) {
     // Zod only ever emits object schemas for properties; anything else (like
     // an open record) has no strict-mode shape and is dropped.
     if (!isJsonObject(raw) || isOpenRecord(raw)) {
       continue;
     }
+
     const inner = strictify(raw);
     properties[name] = required.has(name) ? inner : nullable(inner);
   }
+
   return {
     ...node,
     additionalProperties: false,
@@ -107,11 +114,14 @@ export const stripNullArgs = (args: JsonValue): JsonValue => {
   if (!isJsonObject(args)) {
     return args;
   }
+
   const out: JsonObject = {};
+
   for (const [key, value] of Object.entries(args)) {
     if (value !== null) {
       out[key] = value;
     }
   }
+
   return out;
 };

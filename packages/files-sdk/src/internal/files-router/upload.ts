@@ -89,12 +89,15 @@ const ROUTING_PARAMS = new Set(["op", "key", "token"]);
  */
 export const boundQuery = (query: URLSearchParams): string => {
   const bound = new URLSearchParams();
+
   for (const [name, value] of query) {
     if (!ROUTING_PARAMS.has(name)) {
       bound.append(name, value);
     }
   }
+
   bound.sort();
+
   return bound.toString();
 };
 
@@ -113,9 +116,11 @@ const bindingMismatch = (
   if (payload.path !== cfg.boundPath) {
     return PATH_MISMATCH;
   }
+
   if (payload.origin !== cfg.boundOrigin) {
     return ORIGIN_MISMATCH;
   }
+
   return (payload.query ?? "") === cfg.boundQuery ? undefined : QUERY_MISMATCH;
 };
 
@@ -131,19 +136,25 @@ const redeem = async (
   graceMs = 0
 ): Promise<Redeemed> => {
   const verified = await verifyToken(token, cfg.secret, cfg.now(), graceMs);
+
   if (!verified.ok) {
     return { message: `upload token ${verified.failure}`, ok: false };
   }
+
   const mismatch = bindingMismatch(verified.payload, cfg);
+
   return mismatch ? { message: mismatch, ok: false } : verified;
 };
 
 const extFromName = (name: string): string => {
   const dot = name.lastIndexOf(".");
+
   if (dot <= 0 || dot === name.length - 1) {
     return "";
   }
+
   const ext = name.slice(dot);
+
   return /^\.[a-z0-9]+$/iu.test(ext) ? ext.toLowerCase() : "";
 };
 
@@ -162,6 +173,7 @@ export const clampMaxSize = (
   if (requested === undefined) {
     return maxUploadSize;
   }
+
   return maxUploadSize === undefined
     ? requested
     : Math.min(requested, maxUploadSize);
@@ -169,11 +181,13 @@ export const clampMaxSize = (
 
 const clampExpiry = (base: number, ...caps: (number | undefined)[]): number => {
   let value = base;
+
   for (const cap of caps) {
     if (cap !== undefined) {
       value = Math.min(value, cap);
     }
   }
+
   return value;
 };
 
@@ -200,20 +214,26 @@ const limitBody = (
 ): LimitedBody => {
   let limitError: RouterError | undefined;
   const getError = () => limitError;
+
   if (maxSize === undefined) {
     return { body, getError };
   }
+
   let total = 0;
+
   return {
     body: body.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
           total += chunk.byteLength;
+
           if (total > maxSize) {
             limitError = new RouterError("Validation", message, "size");
             controller.error(limitError);
+
             return;
           }
+
           controller.enqueue(chunk);
         },
       })
@@ -230,6 +250,7 @@ export const handlePresign = async (
   unscope: (key: string) => string
 ): Promise<ResultModel> => {
   const { maxUploadSize } = cfg;
+
   // A file that already says it is too large is refused before anything is
   // signed. One that understates its size is held to what it declared: the
   // token binds it, so the proxy PUT and `complete` enforce it.
@@ -239,14 +260,18 @@ export const handlePresign = async (
   ) {
     throw new RouterError("Validation", "upload exceeds maxUploadSize", "size");
   }
+
   const { signedUpload } = cfg.files.capabilities;
+
   // The proxy PUT is the gateway's own, so only `authorize` caps its token;
   // the adapter's signing limit applies to the storage-signed target alone.
   const proxyExpires = clampExpiry(
     requestedExpiresIn ?? cfg.defaultExpiresIn,
     scope.maxExpiresIn
   );
+
   const signedExpires = clampExpiry(proxyExpires, signedUpload.maxExpiresIn);
+
   // Presign only when the adapter can bind everything this upload carries: a
   // `maxUploadSize` it can't enforce, or a content type it can't sign, would
   // be refused — so those go through the proxy, which enforces both itself.
@@ -265,6 +290,7 @@ export const handlePresign = async (
     if (!canPresign(file)) {
       return undefined;
     }
+
     try {
       return await cfg.files.signedUploadUrl(key, {
         contentType: file.type || undefined,
@@ -282,9 +308,11 @@ export const handlePresign = async (
       // proxy, which enforces size and type itself. A backend failure or an
       // abort is a real error, so it surfaces instead of being masked.
       const { code } = FilesError.wrap(error);
+
       if (code !== "Unsupported" && code !== "Invalid") {
         throw error;
       }
+
       return undefined;
     }
   };
@@ -296,6 +324,7 @@ export const handlePresign = async (
     const maxSize = clampMaxSize(file.size, maxUploadSize);
     const signed = await signedTarget(key, file, maxSize);
     const expires = signed === undefined ? proxyExpires : signedExpires;
+
     const id = await signToken(
       {
         contentType: file.type || undefined,
@@ -310,6 +339,7 @@ export const handlePresign = async (
       },
       cfg.secret
     );
+
     return {
       id,
       key: unscope(key),
@@ -321,6 +351,7 @@ export const handlePresign = async (
   const uploads = await pMap(files, presignOne, {
     concurrency: Math.max(1, cfg.maxConcurrency),
   });
+
   return { body: { uploads }, kind: "json", status: 200 };
 };
 
@@ -334,6 +365,7 @@ const unauthorizedEntry = (message: string, key: string): WireBulkError => ({
 // `authorize`'s `filterKeys` hides this key from the caller.
 const filteredEntry = (key: string): WireBulkError => {
   const refusal = outsideScope();
+
   return {
     error: {
       aborted: false,
@@ -353,6 +385,7 @@ interface Accepted {
   ok: true;
   file: WireUploadedFile;
 }
+
 interface Rejected {
   ok: false;
   /** What the hook threw — reported to the client as the upload's error. */
@@ -371,10 +404,13 @@ const announceUpload = async (
   upload: { wire: WireFileInfo; storageKey: string; uploadId: string }
 ): Promise<void> => {
   const sink = eventSinkOf(cfg.files);
+
   if (!sink) {
     return;
   }
+
   const { wire } = upload;
+
   try {
     await sink.emit(
       gatewayUploadEvent(cfg.files.adapter.name, {
@@ -409,11 +445,15 @@ const settleUpload = async (
   }
 ): Promise<Accepted | Rejected> => {
   const hook = cfg.lifecycle?.onUploadComplete;
+
   if (!(cfg.lifecycle && hook)) {
     await announceUpload(cfg, upload);
+
     return { file: upload.wire, ok: true };
   }
+
   const { wire } = upload;
+
   try {
     const data = await hook({
       context: cfg.lifecycle.context,
@@ -433,7 +473,9 @@ const settleUpload = async (
       uploadId: upload.uploadId,
       via: upload.via,
     });
+
     await announceUpload(cfg, upload);
+
     return { file: withData(wire, data), ok: true };
   } catch (error) {
     const removal = await discardRejected(
@@ -443,6 +485,7 @@ const settleUpload = async (
       cfg.signal,
       cfg.reportError
     );
+
     return { cause: error, ok: false, removal };
   }
 };
@@ -460,13 +503,16 @@ const completeOne = async (
   unscope: (key: string) => string
 ): Promise<CompletionOutcome> => {
   const verified = await redeem(completion.id, cfg, cfg.completeGraceMs);
+
   if (!verified.ok) {
     return {
       error: unauthorizedEntry(verified.message, completion.key),
       ok: false,
     };
   }
+
   const { exp, key, maxSize, via } = verified.payload;
+
   // The token is valid, but only for the caller whose `authorize` scope
   // minted it: another tenant presenting it must not learn the storage key or
   // metadata. Answer with the key the caller sent, never the token's.
@@ -476,23 +522,30 @@ const completeOne = async (
       ok: false,
     };
   }
+
   if (scope.filterKeys && !scope.filterKeys(unscope(key))) {
     return { error: filteredEntry(completion.key), ok: false };
   }
+
   const store = cfg.lifecycle?.completions;
   const uploadId = await uploadIdFor(completion.id);
+
   // A failed removal's provider message names the storage key; the client
   // hears its own.
   const redact = (message: string): string =>
     redactKeys(message, new Map([[key, unscope(key)]]));
+
   try {
     // A replayed `complete` for an upload this store already settled gets the
     // recorded answer; the hook does not fire twice.
     const prior = await store?.get(uploadId);
+
     if (prior) {
       return { file: prior.file, ok: true };
     }
+
     const meta = await cfg.files.head(key, { signal: cfg.signal });
+
     if (maxSize !== undefined && meta.size > maxSize) {
       // The key was minted by this server for this upload alone, so removing
       // it can't touch anything else.
@@ -503,6 +556,7 @@ const completeOne = async (
         cfg.signal,
         cfg.reportError
       );
+
       return {
         error: {
           error: {
@@ -519,14 +573,17 @@ const completeOne = async (
         ok: false,
       };
     }
+
     const settled = await settleUpload(cfg, {
       storageKey: key,
       uploadId,
       via: via === "proxy" ? "proxy" : "presign",
       wire: fileInfoToWire(meta, unscope),
     });
+
     if (!settled.ok) {
       const error = rejectionToWire(settled.cause, cfg.reportError);
+
       return {
         error: {
           error: {
@@ -538,12 +595,14 @@ const completeOne = async (
         ok: false,
       };
     }
+
     // Remember it for as long as `complete` would still redeem the token.
     await store?.set(
       uploadId,
       { file: settled.file },
       Math.max(0, exp + cfg.completeGraceMs - cfg.now())
     );
+
     return settled;
   } catch (error) {
     // A `FilesError` (the `head`) is reported like any bulk failure; anything
@@ -558,9 +617,11 @@ const completeOne = async (
         ok: false,
       };
     }
+
     if (isReportedError(error)) {
       cfg.reportError(error);
     }
+
     return { error: bulkErrorToWire(error, key, unscope), ok: false };
   }
 };
@@ -577,6 +638,7 @@ export const handleComplete = async (
   for (const completion of completions) {
     // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- completions verified sequentially; small N
     const outcome = await completeOne(cfg, completion, scope, unscope);
+
     if (outcome.ok) {
       completed.push(outcome.file);
     } else {
@@ -600,11 +662,15 @@ export const handleProxyUpload = async (
   if (!token) {
     throw new RouterError("Unauthorized", "missing proxy token");
   }
+
   const verified = await redeem(token, cfg);
+
   if (!verified.ok) {
     throw new RouterError("Unauthorized", verified.message);
   }
+
   const { key, maxSize, contentType, via } = verified.payload;
+
   // A token minted for a storage-signed target redeems at storage, never
   // here: its bytes must arrive the way `presign` decided (and the way
   // `onUploadComplete` will be told they did).
@@ -614,18 +680,22 @@ export const handleProxyUpload = async (
       "upload token was not issued for the proxy"
     );
   }
+
   // Once `complete` has accepted the upload, the token's job is done: a
   // second PUT would replace the bytes the hook already approved (and a
   // replayed `complete` would answer with the stale record). Only a
   // `completions` store can tell — without one the token stays writable until
   // it expires, like a presigned URL.
   const store = cfg.lifecycle?.completions;
+
   if (store && (await store.get(await uploadIdFor(token)))) {
     throw new RouterError("Conflict", "upload was already completed");
   }
+
   if (!body) {
     throw new RouterError("Validation", "missing request body");
   }
+
   if (
     maxSize !== undefined &&
     contentLength !== undefined &&
@@ -633,7 +703,9 @@ export const handleProxyUpload = async (
   ) {
     throw new RouterError("Validation", "upload exceeds maxSize", "size");
   }
+
   const limited = limitBody(body, maxSize, "upload exceeds maxSize");
+
   try {
     await cfg.files.upload(key, limited.body, {
       signal: cfg.signal,
@@ -642,6 +714,7 @@ export const handleProxyUpload = async (
   } catch (error) {
     throw limited.getError() ?? FilesError.wrap(error);
   }
+
   return { body: { ok: true }, kind: "json", status: 200 };
 };
 
@@ -656,6 +729,7 @@ export const handleExplicitUpload = async (
   if (!body) {
     throw new RouterError("Validation", "missing request body");
   }
+
   if (
     cfg.maxUploadSize !== undefined &&
     contentLength !== undefined &&
@@ -663,12 +737,15 @@ export const handleExplicitUpload = async (
   ) {
     throw new RouterError("Validation", "upload exceeds maxUploadSize", "size");
   }
+
   const limited = limitBody(
     body,
     cfg.maxUploadSize,
     "upload exceeds maxUploadSize"
   );
+
   let result: UploadResult;
+
   try {
     result = await cfg.files.upload(storageKey, limited.body, {
       signal: cfg.signal,
@@ -677,17 +754,22 @@ export const handleExplicitUpload = async (
   } catch (error) {
     throw limited.getError() ?? FilesError.wrap(error);
   }
+
   const wire = fileInfoToWire({ ...result, key: unscopedKey }, (key) => key);
+
   const settled = await settleUpload(cfg, {
     storageKey,
     uploadId: crypto.randomUUID(),
     via: "keyed",
     wire,
   });
+
   if (!settled.ok) {
     // The hook's own refusal: its message is for the client.
     throw markClientFacing(settled.cause);
   }
+
   const response: ExplicitUploadResponse = { file: settled.file, ok: true };
+
   return { body: response, kind: "json", status: 200 };
 };

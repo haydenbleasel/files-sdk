@@ -38,11 +38,14 @@ const STABLE_MODIFIED_MS = new Date(STABLE_MODIFIED).getTime();
 const OCTET = "application/octet-stream";
 
 let store: Map<string, FakeFile>;
+
 // The media bytes each `files.create` received, by the file id it minted.
 let uploadedBytes: Map<string, Buffer>;
 let nextId = 0;
+
 const newId = (): string => {
   nextId += 1;
+
   return `id-${nextId}`;
 };
 
@@ -57,17 +60,21 @@ const filesCreateMock = mock(async (params: unknown) => {
     };
     media?: { body: Readable; mimeType?: string };
   };
+
   // Drain the media so tests can inspect uploaded bytes if needed.
   const chunks: Buffer[] = [];
+
   if (p.media?.body) {
     for await (const chunk of p.media.body as AsyncIterable<Uint8Array>) {
       chunks.push(Buffer.from(chunk));
     }
   }
+
   const bytes = Buffer.concat(chunks);
   const size = bytes.byteLength;
   const id = newId();
   uploadedBytes.set(id, bytes);
+
   const file: FakeFile = {
     appProperties: p.requestBody.appProperties,
     id,
@@ -78,7 +85,9 @@ const filesCreateMock = mock(async (params: unknown) => {
     parents: p.requestBody.parents,
     size: String(size),
   };
+
   store.set(id, file);
+
   return { data: file };
 });
 
@@ -93,10 +102,13 @@ const filesUpdateMock = mock(async (params: unknown) => {
     };
     media?: { body: Readable; mimeType?: string };
   };
+
   const existing = store.get(p.fileId);
+
   if (!existing) {
     throw Object.assign(new Error("Not Found"), { code: 404 });
   }
+
   if (p.requestBody.parents) {
     throw Object.assign(
       new Error(
@@ -105,15 +117,19 @@ const filesUpdateMock = mock(async (params: unknown) => {
       { code: 403 }
     );
   }
+
   let size = 0;
+
   if (p.media?.body) {
     for await (const chunk of p.media.body as AsyncIterable<Buffer>) {
       size += (chunk as Buffer).byteLength ?? 0;
     }
   }
+
   // Drive MERGES appProperties on update: existing keys survive unless the
   // request sends them as `null`, which clears them.
   const mergedProps: Record<string, string> = { ...existing.appProperties };
+
   for (const [k, v] of Object.entries(
     (p.requestBody.appProperties ?? {}) as Record<string, string | null>
   )) {
@@ -123,6 +139,7 @@ const filesUpdateMock = mock(async (params: unknown) => {
       mergedProps[k] = v;
     }
   }
+
   const file: FakeFile = {
     ...existing,
     appProperties: mergedProps,
@@ -132,7 +149,9 @@ const filesUpdateMock = mock(async (params: unknown) => {
     name: p.requestBody.name ?? existing.name,
     size: String(size),
   };
+
   store.set(existing.id, file);
+
   return { data: file };
 });
 
@@ -140,6 +159,7 @@ const filesListMock = mock((params: unknown) => {
   const p = params as { q?: string; pageSize?: number; pageToken?: string };
   const q = p.q ?? "";
   let matches: FakeFile[] = [...store.values()];
+
   // Very small subset of Drive's q syntax for the tests:
   // 1) `appProperties has { key='K' and value='V' } and trashed=false`
   // 2) `'<folderId>' in parents and trashed=false`
@@ -147,6 +167,7 @@ const filesListMock = mock((params: unknown) => {
     /appProperties has \{ key='(?<key>[^']+)' and value='(?<value>[^']*(?:\\'[^']*)*)' \}/u.exec(
       q
     );
+
   if (propMatch) {
     const [, wantKey = "", rawValue = ""] = propMatch;
     const wantValue = rawValue.replaceAll("\\'", "'").replaceAll("\\\\", "\\");
@@ -154,41 +175,52 @@ const filesListMock = mock((params: unknown) => {
       (f) => (f.appProperties ?? {})[wantKey] === wantValue
     );
   }
+
   const parentsMatch = /'(?<parent>[^']+)' in parents/u.exec(q);
+
   if (parentsMatch) {
     const [, wantParent = ""] = parentsMatch;
     matches = matches.filter((f) => (f.parents ?? []).includes(wantParent));
   }
+
   if (q.includes("trashed=false")) {
     matches = matches.filter((f) => !f.trashed);
   }
+
   return Promise.resolve({ data: { files: matches } });
 });
 
 const fakeFilesGet = (params: unknown, requestOpts?: unknown) => {
   const p = params as { fileId: string; alt?: string };
   const file = store.get(p.fileId);
+
   if (!file) {
     throw Object.assign(new Error("Not Found"), { code: 404 });
   }
+
   if (p.alt === "media") {
     const opts = requestOpts as
       | { responseType?: string; headers?: Record<string, string> }
       | undefined;
+
     const rangeHeader = opts?.headers?.Range;
     const full = Buffer.from(`body-${file.id}`);
     let body = full;
+
     if (rangeHeader) {
       const m = /bytes=(?<start>\d+)-(?<end>\d*)/u.exec(rangeHeader);
       const start = Number(m?.[1] ?? 0);
       const end = m?.[2] ? Number(m[2]) : full.length - 1;
       body = full.subarray(start, end + 1);
     }
+
     // A ranged request gets 206 Partial Content, matching real Drive.
     const status = rangeHeader ? 206 : 200;
+
     if (opts?.responseType === "stream") {
       return Promise.resolve({ data: Readable.from(body), status });
     }
+
     return Promise.resolve({
       data: body.buffer.slice(
         body.byteOffset,
@@ -197,6 +229,7 @@ const fakeFilesGet = (params: unknown, requestOpts?: unknown) => {
       status,
     });
   }
+
   return Promise.resolve({ data: file });
 };
 
@@ -204,10 +237,13 @@ const filesGetMock = mock(fakeFilesGet);
 
 const filesDeleteMock = mock((params: unknown) => {
   const p = params as { fileId: string };
+
   if (!store.has(p.fileId)) {
     throw Object.assign(new Error("Not Found"), { code: 404 });
   }
+
   store.delete(p.fileId);
+
   return Promise.resolve({ data: undefined });
 });
 
@@ -220,11 +256,15 @@ const filesCopyMock = mock((params: unknown) => {
       appProperties?: Record<string, string>;
     };
   };
+
   const src = store.get(p.fileId);
+
   if (!src) {
     throw Object.assign(new Error("Not Found"), { code: 404 });
   }
+
   const id = newId();
+
   const file: FakeFile = {
     appProperties: p.requestBody.appProperties,
     id,
@@ -235,7 +275,9 @@ const filesCopyMock = mock((params: unknown) => {
     parents: p.requestBody.parents,
     size: src.size,
   };
+
   store.set(id, file);
+
   return Promise.resolve({ data: file });
 });
 
@@ -262,6 +304,7 @@ const lastDriveAuth = (): unknown => {
   const factoryOpts = driveFactoryMock.mock.calls.at(-1)?.[0] as
     | { auth?: unknown }
     | undefined;
+
   return factoryOpts?.auth;
 };
 
@@ -274,10 +317,12 @@ mock.module("@googleapis/drive", () => ({
 // @google-cloud/storage (gcs, firebase-storage) shares the hoisted copy, and
 // the fake would leak into their test files.
 const ACCESS_TOKEN = "test-access-token";
+
 const jwtTokenSpy = spyOn(
   OAuth2Client.prototype,
   "getAccessToken"
 ).mockImplementation(() => Promise.resolve({ token: ACCESS_TOKEN }));
+
 const googleAuthTokenSpy = spyOn(
   GoogleAuth.prototype,
   "getAccessToken"
@@ -337,6 +382,32 @@ const restoreEnv = (key: string, value: string | undefined): void => {
   }
 };
 
+const loginRequired = () => Promise.reject(driveFailure(401, "Login Required"));
+
+// Run `fn` while `files.get` answers alt=media buffer reads with `payload`
+// (metadata reads still go to the fake).
+const withMediaPayload = (payload: unknown, fn: () => Promise<void>) =>
+  filesGetMock.withImplementation(
+    (params, requestOpts) =>
+      (params as { alt?: string }).alt === "media"
+        ? Promise.resolve({ data: payload as never, status: 200 })
+        : fakeFilesGet(params, requestOpts),
+    fn
+  );
+
+const createdMedia = () => {
+  const args = filesCreateMock.mock.calls.at(-1)?.[0] as {
+    media: { mimeType: string };
+    requestBody: { appProperties: Record<string, string>; mimeType: string };
+  };
+
+  return {
+    bytes: [...(uploadedBytes.get("id-1") ?? [])],
+    mediaType: args.media.mimeType,
+    storedType: args.requestBody.appProperties.fsdkContentType,
+  };
+};
+
 describe("google-drive adapter", () => {
   test("missing auth throws at construction", () => {
     expect(() => googleDrive({} as never)).toThrow(
@@ -352,6 +423,7 @@ describe("google-drive adapter", () => {
     const prevKey = process.env.GOOGLE_DRIVE_PRIVATE_KEY;
     process.env.GOOGLE_DRIVE_CLIENT_EMAIL = "env-svc@example.iam";
     process.env.GOOGLE_DRIVE_PRIVATE_KEY = "env-key";
+
     try {
       const adapter = googleDrive();
       expect(adapter.rootFolderId).toBe("root");
@@ -367,11 +439,14 @@ describe("google-drive adapter", () => {
     process.env.GOOGLE_DRIVE_CLIENT_EMAIL = "env-svc@example.iam";
     process.env.GOOGLE_DRIVE_PRIVATE_KEY =
       "-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----\\n";
+
     try {
       googleDrive();
+
       const factoryOpts = driveFactoryMock.mock.calls.at(-1)?.[0] as {
         auth: JWT;
       };
+
       expect(factoryOpts.auth.key).toBe(
         "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"
       );
@@ -384,6 +459,7 @@ describe("google-drive adapter", () => {
   test("env-var fallback uses GOOGLE_DRIVE_KEY_FILE", () => {
     const prevFile = process.env.GOOGLE_DRIVE_KEY_FILE;
     process.env.GOOGLE_DRIVE_KEY_FILE = "/tmp/sa.json";
+
     try {
       expect(() => googleDrive()).not.toThrow();
     } finally {
@@ -398,6 +474,7 @@ describe("google-drive adapter", () => {
     process.env.GOOGLE_DRIVE_CLIENT_EMAIL = "env-svc@example.iam";
     process.env.GOOGLE_DRIVE_PRIVATE_KEY = "env-key";
     process.env.GOOGLE_DRIVE_ID = "shared-drive-123";
+
     try {
       const adapter = googleDrive();
       expect(adapter.rootFolderId).toBe("shared-drive-123");
@@ -417,6 +494,7 @@ describe("google-drive adapter", () => {
     process.env.GOOGLE_DRIVE_PRIVATE_KEY = "env-key";
     process.env.GOOGLE_DRIVE_ID = "shared-drive-123";
     process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID = "folder-abc";
+
     try {
       const adapter = googleDrive();
       expect(adapter.rootFolderId).toBe("folder-abc");
@@ -434,13 +512,16 @@ describe("google-drive adapter", () => {
       rootFolderId: "rootX",
       subject: "user@example.com",
     });
+
     const auth = lastDriveAuth();
     expect(auth).toBeInstanceOf(GoogleAuth);
+
     const internals = auth as unknown as {
       clientOptions: { subject?: string };
       keyFilename: string;
       scopes: string[];
     };
+
     expect(internals.keyFilename).toBe("/tmp/sa.json");
     expect(internals.clientOptions).toEqual({ subject: "user@example.com" });
     expect(internals.scopes).toEqual(["https://www.googleapis.com/auth/drive"]);
@@ -453,6 +534,7 @@ describe("google-drive adapter", () => {
       init?: RequestInit
     ) => {
       authorizations.push(new Headers(init?.headers).get("Authorization"));
+
       return Promise.resolve(
         new Response(null, {
           headers: {
@@ -476,13 +558,16 @@ describe("google-drive adapter", () => {
       },
       rootFolderId: "rootX",
     });
+
     const auth = lastDriveAuth() as OAuth2Client;
     expect(auth).toBeInstanceOf(OAuth2Client);
     expect(auth.credentials).toEqual({ refresh_token: "refresh-token" });
+
     const internals = auth as unknown as {
       _clientId: string;
       _clientSecret: string;
     };
+
     expect(internals._clientId).toBe("client-id");
     expect(internals._clientSecret).toBe("client-secret");
     // An auth handle is available, so resumable sessions can be opened.
@@ -491,16 +576,20 @@ describe("google-drive adapter", () => {
 
   test("upload sets fsdkKey, returns size+etag, caches fileId", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
+
     const result = await files.upload("docs/a.txt", "hello", {
       contentType: "text/plain",
     });
+
     expect(result.key).toBe("docs/a.txt");
     expect(result.size).toBe(5);
     expect(result.etag).toBe("etag-id-1");
     expect(filesCreateMock).toHaveBeenCalledTimes(1);
+
     const createArgs = filesCreateMock.mock.calls[0]?.[0] as {
       requestBody: { appProperties: Record<string, string>; name: string };
     };
+
     expect(createArgs.requestBody.appProperties.fsdkKey).toBe("docs/a.txt");
     expect(createArgs.requestBody.appProperties.fsdkContentType).toBe(
       "text/plain"
@@ -521,9 +610,11 @@ describe("google-drive adapter", () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
     await files.upload("a.txt", "v1", { metadata: { a: "1" } });
     await files.upload("a.txt", "v2", { metadata: { b: "2" } });
+
     const args = filesUpdateMock.mock.calls.at(-1)?.[0] as {
       requestBody: { appProperties: Record<string, string | null> };
     };
+
     expect(args.requestBody.appProperties.a).toBeNull();
     expect(args.requestBody.appProperties.b).toBe("2");
     expect(args.requestBody.appProperties.fsdkKey).toBe("a.txt");
@@ -545,25 +636,16 @@ describe("google-drive adapter", () => {
     const files = new Files({
       adapter: googleDrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hello");
     expect(permissionsCreateMock).toHaveBeenCalledTimes(1);
+
     const args = permissionsCreateMock.mock.calls[0]?.[0] as {
       requestBody: { role: string; type: string };
     };
+
     expect(args.requestBody).toEqual({ role: "reader", type: "anyone" });
   });
-
-  const createdMedia = () => {
-    const args = filesCreateMock.mock.calls.at(-1)?.[0] as {
-      media: { mimeType: string };
-      requestBody: { appProperties: Record<string, string>; mimeType: string };
-    };
-    return {
-      bytes: [...(uploadedBytes.get("id-1") ?? [])],
-      mediaType: args.media.mimeType,
-      storedType: args.requestBody.appProperties.fsdkContentType,
-    };
-  };
 
   test.each([
     ["a Uint8Array window", new Uint8Array([0, 1, 2, 3, 4]).subarray(1, 4)],
@@ -600,11 +682,13 @@ describe("google-drive adapter", () => {
     "upload reads a Blob's bytes and types it with %s",
     async (_label, blobType, contentType, expected) => {
       const files = new Files({ adapter: googleDrive(baseOpts) });
+
       const result = await files.upload(
         "img/a",
         new Blob(["png-bytes"], { type: blobType }),
         contentType ? { contentType } : undefined
       );
+
       expect(result).toMatchObject({ contentType: expected, size: 9 });
       expect(createdMedia()).toEqual({
         bytes: [...Buffer.from("png-bytes")],
@@ -616,6 +700,7 @@ describe("google-drive adapter", () => {
 
   test("upload streams a ReadableStream body and takes its size from Drive", async () => {
     const encoder = new TextEncoder();
+
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(encoder.encode("hello "));
@@ -623,6 +708,7 @@ describe("google-drive adapter", () => {
         controller.close();
       },
     });
+
     const files = new Files({ adapter: googleDrive(baseOpts) });
     const result = await files.upload("s.txt", body);
     // No length is known up front, so the size is Drive's stored size.
@@ -636,17 +722,21 @@ describe("google-drive adapter", () => {
     const files = new Files({
       adapter: googleDrive({ ...baseOpts, fileIdCacheSize: 2 }),
     });
+
     await files.upload("a.txt", "a");
     await files.upload("b.txt", "b");
     // Touching a.txt makes b.txt the least recently used entry, so caching
     // c.txt evicts b.txt.
     await files.head("a.txt");
     await files.upload("c.txt", "c");
+
     const listCallsFor = async (key: string): Promise<number> => {
       const before = filesListMock.mock.calls.length;
       await files.head(key);
+
       return filesListMock.mock.calls.length - before;
     };
+
     expect(await listCallsFor("a.txt")).toBe(0);
     expect(await listCallsFor("c.txt")).toBe(0);
     expect(await listCallsFor("b.txt")).toBe(1);
@@ -667,16 +757,20 @@ describe("google-drive adapter", () => {
     const f = await files.download("a.txt", { as: "stream" });
     const reader = f.stream().getReader();
     let total = 0;
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
       const { value, done } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         total += value.byteLength;
       }
     }
+
     expect(total).toBe("body-id-1".length);
   });
 
@@ -692,24 +786,15 @@ describe("google-drive adapter", () => {
   test("download (stream) with a range reports the slice length from metadata", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
     await files.upload("a.txt", "0123456789");
+
     const f = await files.download("a.txt", {
       as: "stream",
       range: { start: 7 },
     });
+
     // Metadata size is 10 (the uploaded bytes), so bytes 7..EOF → 3.
     expect(f.size).toBe(3);
   });
-
-  // Run `fn` while `files.get` answers alt=media buffer reads with `payload`
-  // (metadata reads still go to the fake).
-  const withMediaPayload = (payload: unknown, fn: () => Promise<void>) =>
-    filesGetMock.withImplementation(
-      (params, requestOpts) =>
-        (params as { alt?: string }).alt === "media"
-          ? Promise.resolve({ data: payload as never, status: 200 })
-          : fakeFilesGet(params, requestOpts),
-      fn
-    );
 
   test.each([
     ["a Node Buffer", Buffer.from("payload")],
@@ -750,10 +835,12 @@ describe("google-drive adapter", () => {
     expect(f.contentType).toBe("text/plain");
     expect(f.etag).toBe("etag-id-1");
     expect("text" in f).toBe(false);
+
     // No alt=media request — only metadata.
     const mediaGets = filesGetMock.mock.calls.filter(
       (c) => (c[0] as { alt?: string } | undefined)?.alt === "media"
     );
+
     expect(mediaGets.length).toBe(0);
   });
 
@@ -812,10 +899,12 @@ describe("google-drive adapter", () => {
     await files.upload("photos/cover.jpg", "x");
     await files.upload("photos/2023/a.jpg", "x");
     await files.upload("photos/2024/b.jpg", "x");
+
     const { items, prefixes } = await files.list({
       delimiter: "/",
       prefix: "photos/",
     });
+
     expect(items.map((i) => i.key)).toEqual(["photos/cover.jpg"]);
     expect(prefixes).toEqual(["photos/2023/", "photos/2024/"]);
   });
@@ -825,9 +914,11 @@ describe("google-drive adapter", () => {
     await files.upload("from.txt", "hi");
     await files.copy("from.txt", "to.txt");
     expect(filesCopyMock).toHaveBeenCalledTimes(1);
+
     const args = filesCopyMock.mock.calls[0]?.[0] as {
       requestBody: { appProperties: Record<string, string>; name: string };
     };
+
     expect(args.requestBody.appProperties.fsdkKey).toBe("to.txt");
     expect(args.requestBody.name).toBe("to.txt");
 
@@ -844,15 +935,19 @@ describe("google-drive adapter", () => {
 
     expect(filesCreateMock).toHaveBeenCalledTimes(1);
     expect(filesUpdateMock).toHaveBeenCalledTimes(1);
+
     // The update body must not write `parents` (a create-only field).
     const updateArgs = filesUpdateMock.mock.calls[0]?.[0] as {
       requestBody: { parents?: string[] };
     };
+
     expect(updateArgs.requestBody.parents).toBeUndefined();
+
     // Exactly one Drive file carries the virtual key.
     const carriers = [...store.values()].filter(
       (f) => f.appProperties?.fsdkKey === "over.txt"
     );
+
     expect(carriers).toHaveLength(1);
     // A fresh instance (cold id cache) resolves the key cleanly — this is
     // what used to throw Conflict once a duplicate existed.
@@ -872,6 +967,7 @@ describe("google-drive adapter", () => {
     const carriers = [...store.values()].filter(
       (f) => f.appProperties?.fsdkKey === "dst.txt"
     );
+
     expect(carriers).toHaveLength(1);
     const fresh = new Files({ adapter: googleDrive(baseOpts) });
     const body = await fresh.download("dst.txt").then((f) => f.text());
@@ -905,6 +1001,7 @@ describe("google-drive adapter", () => {
     await expect(a.exists("k.txt")).resolves.toBe(true);
     await b.delete("k.txt");
     await b.upload("k.txt", "v2-longer");
+
     const liveId = [...store.values()].find(
       (f) => f.appProperties?.fsdkKey === "k.txt"
     )?.id;
@@ -934,6 +1031,7 @@ describe("google-drive adapter", () => {
     await a.upload("src.txt", "v1");
     await b.delete("src.txt");
     await b.upload("src.txt", "v2");
+
     const liveId = [...store.values()].find(
       (f) => f.appProperties?.fsdkKey === "src.txt"
     )?.id;
@@ -945,9 +1043,11 @@ describe("google-drive adapter", () => {
     await b.delete("src2.txt");
     await b.upload("src2.txt", "v2");
     await a.copy("src2.txt", "dst.txt");
+
     const copied = [...store.values()].find(
       (f) => f.appProperties?.fsdkKey === "dst.txt"
     );
+
     expect(copied).toBeDefined();
     // The copy came from the live source, not a 404 on the dead id.
     expect(filesCopyMock.mock.calls.at(-1)?.[0]).toMatchObject({
@@ -962,10 +1062,13 @@ describe("google-drive adapter", () => {
       adapter: googleDrive({ ...baseOpts, publicByDefault: true }),
       retries: 0,
     });
+
     await files.upload("t.txt", "v1");
+
     const trashed = [...store.values()].find(
       (f) => f.appProperties?.fsdkKey === "t.txt"
     ) as FakeFile;
+
     // Each probe below runs against a cached id for a file the user then
     // trashes in the Drive UI (files.get still answers for it).
     const cacheThenTrash = async (): Promise<void> => {
@@ -1034,6 +1137,7 @@ describe("google-drive adapter", () => {
     const missing = await files
       .head("secret.txt")
       .catch((error: unknown) => error);
+
     expect(missing).toBeInstanceOf(FilesError);
     expect((missing as FilesError).code).toBe("NotFound");
 
@@ -1060,6 +1164,7 @@ describe("google-drive adapter", () => {
   test("resolve fileId throws Conflict when two files share a virtual key", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
     await files.upload("dup.txt", "hi");
+
     // Inject a duplicate via the store directly.
     const dup: FakeFile = {
       appProperties: { fsdkKey: "dup.txt" },
@@ -1071,6 +1176,7 @@ describe("google-drive adapter", () => {
       parents: ["rootX"],
       size: "2",
     };
+
     store.set("dup-2", dup);
     // Bust the cache so the next resolve actually queries.
     // Removes one entry + cache; second remains.
@@ -1098,6 +1204,7 @@ describe("google-drive adapter", () => {
     const files = new Files({
       adapter: googleDrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     await expect(
       files.url("a.txt", { responseContentDisposition: "attachment" })
@@ -1114,6 +1221,7 @@ describe("google-drive adapter", () => {
     const files = new Files({
       adapter: googleDrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     const url = await files.url("a.txt");
     expect(url).toBe("https://drive.google.com/uc?export=download&id=id-1");
@@ -1123,6 +1231,7 @@ describe("google-drive adapter", () => {
     const files = new Files({
       adapter: googleDrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     await files.copy("a.txt", "b.txt");
     // A client upload through signedUploadUrl() lands without the adapter
@@ -1141,10 +1250,12 @@ describe("google-drive adapter", () => {
     expect(await files.url("c.txt")).toBe(
       "https://drive.google.com/uc?export=download&id=id-ext"
     );
+
     const granted = permissionsCreateMock.mock.calls.map(
       (call) =>
         call[0] as { fileId: string; requestBody: Record<string, string> }
     );
+
     expect(granted.map((g) => g.fileId)).toEqual(["id-2", "id-ext"]);
     expect(granted[0]?.requestBody).toEqual({ role: "reader", type: "anyone" });
   });
@@ -1156,6 +1267,7 @@ describe("google-drive adapter", () => {
         init,
         url: typeof input === "string" ? input : input.toString(),
       };
+
       return Promise.resolve(
         new Response(null, {
           headers: {
@@ -1168,6 +1280,7 @@ describe("google-drive adapter", () => {
     }) as typeof fetch;
 
     const files = new Files({ adapter: googleDrive(baseOpts) });
+
     const out = await files.signedUploadUrl("a.txt", {
       contentType: "text/plain",
       expiresIn: 3600,
@@ -1200,6 +1313,7 @@ describe("google-drive adapter", () => {
         init,
         url: typeof input === "string" ? input : input.toString(),
       };
+
       return Promise.resolve(
         new Response(null, {
           headers: {
@@ -1235,6 +1349,7 @@ describe("google-drive adapter", () => {
       init?: RequestInit
     ) => {
       body = JSON.parse(init?.body as string);
+
       return Promise.resolve(
         new Response(null, {
           headers: {
@@ -1258,11 +1373,13 @@ describe("google-drive adapter", () => {
     // `fsdkKey` is 7 bytes, leaving 117 for the key itself.
     await files.upload("k".repeat(117), "ok");
     const tooLong = "k".repeat(118);
+
     const expected = {
       code: "Invalid",
       message: expect.stringContaining("124-byte"),
       permanent: true,
     };
+
     filesCreateMock.mockClear();
     filesListMock.mockClear();
     await expect(files.upload(tooLong, "x")).rejects.toMatchObject(expected);
@@ -1314,6 +1431,7 @@ describe("google-drive adapter", () => {
         rootFolderId: "rootX",
       }),
     });
+
     await expect(
       files.signedUploadUrl("a.txt", { expiresIn: 60 })
     ).rejects.toMatchObject({
@@ -1353,6 +1471,7 @@ describe("google-drive adapter", () => {
     const caps = new Files({
       adapter: googleDrive({ ...baseOpts, publicByDefault: true }),
     }).capabilities;
+
     expect(caps.publicUrl).toBe(true);
     expect(caps.signedUrl.supported).toBe(false);
   });
@@ -1361,6 +1480,7 @@ describe("google-drive adapter", () => {
     const files = new Files({
       adapter: googleDrive({ ...baseOpts, publicByDefault: true }),
     });
+
     await files.upload("a.txt", "hi");
     await expect(files.url("a.txt", { expiresIn: 60 })).rejects.toMatchObject({
       code: "Unsupported",
@@ -1384,6 +1504,7 @@ describe("google-drive adapter", () => {
         rootFolderId: "rootX",
       }),
     });
+
     expect(files.capabilities.resumable).toBe(false);
     await expect(
       files.upload("a.txt", "hello", { control: new UploadControl() })
@@ -1403,6 +1524,7 @@ describe("google-drive adapter", () => {
         rootFolderId: "rootX",
       }),
     }).capabilities;
+
     expect(caps.signedUpload).toEqual({
       contentType: false,
       maxSize: false,
@@ -1423,9 +1545,11 @@ describe("google-drive adapter", () => {
         text: () => Promise.reject(new Error("body stream errored")),
       })) as unknown as typeof fetch;
     const files = new Files({ adapter: googleDrive(baseOpts) });
+
     const err = await files
       .signedUploadUrl("a.txt", { expiresIn: 60 })
       .catch((error: unknown) => error);
+
     expect(err).toBeInstanceOf(FilesError);
     expect((err as FilesError).code).toBe("Unauthorized");
     expect((err as FilesError).message).toMatch(
@@ -1446,9 +1570,11 @@ describe("google-drive adapter", () => {
 
   test("download propagates 404 as NotFound", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
+
     const err = await files
       .download("nope.txt")
       .catch((error: unknown) => error);
+
     expect(err).toBeInstanceOf(FilesError);
     expect((err as FilesError).code).toBe("NotFound");
   });
@@ -1473,19 +1599,25 @@ describe("google-drive adapter", () => {
       // straight to files.get without hitting files.list (which would
       // re-throw a different error path).
       await files.upload("a.txt", "hi");
+
       const fail = () => {
         const err = new Error(`status ${String(status)}`);
+
         if (status !== undefined) {
           Object.assign(err, { code: status });
         }
+
         throw err;
       };
+
       filesGetMock.mockImplementationOnce(fail);
+
       // A 404 on a cached id re-resolves the key once and retries, so the
       // retry has to 404 as well for the error to surface.
       if (status === 404) {
         filesGetMock.mockImplementationOnce(fail);
       }
+
       const err = await files.head("a.txt").catch((error: unknown) => error);
       expect(err).toBeInstanceOf(FilesError);
       expect((err as FilesError).code).toBe(expectedCode);
@@ -1512,9 +1644,11 @@ describe("google-drive adapter", () => {
           },
         });
       });
+
       const err = await files
         .head("a.txt", { retries: 0 })
         .catch((error: unknown) => error);
+
       expect(err).toBeInstanceOf(FilesError);
       expect((err as FilesError).code).toBe("Provider");
       expect((err as FilesError).message).toBe("Rate Limit Exceeded");
@@ -1558,9 +1692,11 @@ describe("google-drive adapter", () => {
         status: 400,
       });
     });
+
     const err = await files
       .head("a.txt", { retries: 0 })
       .catch((error: unknown) => error);
+
     expect((err as FilesError).code).toBe("Unauthorized");
   });
 
@@ -1572,6 +1708,7 @@ describe("google-drive adapter", () => {
         message: "User Rate Limit Exceeded",
       },
     });
+
     const files = new Files({ adapter: googleDrive(baseOpts) });
     globalThis.fetch = (() =>
       Promise.resolve(
@@ -1652,13 +1789,12 @@ describe("google-drive adapter", () => {
 
   test("list maps a failing files.list call, flat and delimited alike", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
-    const denied = () => Promise.reject(driveFailure(401, "Login Required"));
-    filesListMock.mockImplementationOnce(denied);
+    filesListMock.mockImplementationOnce(loginRequired);
     await expect(files.list()).rejects.toMatchObject({
       code: "Unauthorized",
       message: "Login Required",
     });
-    filesListMock.mockImplementationOnce(denied);
+    filesListMock.mockImplementationOnce(loginRequired);
     await expect(files.list({ delimiter: "/" })).rejects.toMatchObject({
       code: "Unauthorized",
       message: "Login Required",
@@ -1690,12 +1826,15 @@ describe("google-drive adapter", () => {
     // the adapter's own cleanup delete, which then 404s.
     filesDeleteMock.mockImplementationOnce((params) => {
       store.delete((params as { fileId: string }).fileId);
+
       return Promise.reject(driveFailure(404, "File not found: id-2"));
     });
     await files.copy("src.txt", "dst.txt");
+
     const carriers = [...store.values()].filter(
       (f) => f.appProperties?.fsdkKey === "dst.txt"
     );
+
     expect(carriers.map((f) => f.id)).toEqual(["id-3"]);
     // The copy's id is cached: no lookup needed to read it back.
     const before = filesListMock.mock.calls.length;
@@ -1726,6 +1865,7 @@ describe("google-drive adapter", () => {
     let fetched = false;
     globalThis.fetch = (() => {
       fetched = true;
+
       return Promise.resolve(new Response(null, { status: 200 }));
     }) as unknown as typeof fetch;
     jwtTokenSpy.mockImplementationOnce(() => Promise.resolve({ token: null }));
@@ -1745,9 +1885,11 @@ describe("google-drive adapter", () => {
     globalThis.fetch = (() =>
       Promise.reject(networkError)) as unknown as typeof fetch;
     const files = new Files({ adapter: googleDrive(baseOpts) });
+
     const err = await files
       .signedUploadUrl("a.txt", { expiresIn: 60, retries: 0 })
       .catch((error: unknown) => error);
+
     expect(err).toBeInstanceOf(FilesError);
     expect(err).toMatchObject({ code: "Provider", message: "fetch failed" });
     expect((err as FilesError).cause).toBe(networkError);
@@ -1765,6 +1907,7 @@ describe("google-drive adapter", () => {
       const files = new Files({
         adapter: googleDrive({ ...baseOpts, publicByDefault: true }),
       });
+
       const { signal } = new AbortController();
       await files.upload("a.txt", "hello", { signal });
       expect(reqOptsOf(permissionsCreateMock)?.signal).toBe(signal);
@@ -1826,6 +1969,7 @@ describe("google-drive adapter", () => {
         init?: RequestInit
       ) => {
         seenSignal = init?.signal ?? undefined;
+
         return Promise.resolve(
           new Response(null, {
             headers: {
@@ -1846,6 +1990,7 @@ describe("google-drive adapter", () => {
 
 describe("google-drive resumable uploads", () => {
   const CHUNK = 256 * 1024;
+
   const driveResult = () =>
     Response.json({
       id: "file-1",
@@ -1872,10 +2017,13 @@ describe("google-drive resumable uploads", () => {
           })
         );
       }
+
       const range =
         ((init?.headers ?? {}) as Record<string, string>)["Content-Range"] ??
         "";
+
       ranges.push(range);
+
       return Promise.resolve(
         range.endsWith("/*")
           ? new Response(null, {
@@ -1888,10 +2036,12 @@ describe("google-drive resumable uploads", () => {
 
     const files = new Files({ adapter: googleDrive(baseOpts) });
     const control = new UploadControl();
+
     const result = await files.upload("big.bin", new Uint8Array(CHUNK + 10), {
       control,
       multipart: { partSize: CHUNK },
     });
+
     expect(result.etag).toBe("md5abc");
     expect(result.size).toBe(CHUNK + 10);
     expect(control.status).toBe("completed");
@@ -1903,12 +2053,14 @@ describe("google-drive resumable uploads", () => {
     const inits: { method: string; url: string; body?: string }[] = [];
     globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
       const method = init?.method ?? "GET";
+
       if (method === "POST" || method === "PATCH") {
         inits.push({
           body: init?.body as string,
           method,
           url: typeof input === "string" ? input : input.toString(),
         });
+
         return Promise.resolve(
           new Response(null, {
             headers: {
@@ -1919,9 +2071,11 @@ describe("google-drive resumable uploads", () => {
           })
         );
       }
+
       const range =
         ((init?.headers ?? {}) as Record<string, string>)["Content-Range"] ??
         "";
+
       return Promise.resolve(
         range.endsWith("/*")
           ? new Response(null, {
@@ -1934,29 +2088,35 @@ describe("google-drive resumable uploads", () => {
 
     const files = new Files({ adapter: googleDrive(baseOpts) });
     await files.upload("big.bin", "old-small", { metadata: { stale: "x" } });
+
     const result = await files.upload("big.bin", new Uint8Array(CHUNK + 10), {
       control: new UploadControl(),
       metadata: { fresh: "y" },
       multipart: { partSize: CHUNK },
     });
+
     expect(result.size).toBe(CHUNK + 10);
     expect(inits).toHaveLength(1);
     expect(inits[0]?.method).toBe("PATCH");
     expect(inits[0]?.url).toContain("/files/id-1?uploadType=resumable");
+
     const initBody = JSON.parse(inits[0]?.body ?? "{}") as {
       parents?: string[];
       appProperties: Record<string, string | null>;
     };
+
     // `parents` is create-only and must be absent on an update session.
     expect(initBody.parents).toBeUndefined();
     // Drive merges appProperties on update, so the previous version's keys
     // the new upload doesn't set must be cleared explicitly.
     expect(initBody.appProperties.stale).toBeNull();
     expect(initBody.appProperties.fresh).toBe("y");
+
     // Still exactly one Drive file carries the key.
     const carriers = [...store.values()].filter(
       (f) => f.appProperties?.fsdkKey === "big.bin"
     );
+
     expect(carriers).toHaveLength(1);
   });
 
@@ -1969,6 +2129,7 @@ describe("google-drive resumable uploads", () => {
       const range =
         ((init?.headers ?? {}) as Record<string, string>)["Content-Range"] ??
         "";
+
       if (range === "bytes */*") {
         return Promise.resolve(
           new Response(null, {
@@ -1977,20 +2138,25 @@ describe("google-drive resumable uploads", () => {
           })
         );
       }
+
       puts.push(range);
+
       return Promise.resolve(driveResult());
     }) as typeof fetch;
 
     const files = new Files({ adapter: googleDrive(baseOpts) });
+
     const token: ResumableUploadSession = {
       key: "big.bin",
       provider: "google-drive",
       uri: "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=abc",
     };
+
     const result = await files.upload("big.bin", new Uint8Array(CHUNK + 10), {
       control: UploadControl.from(token),
       multipart: { partSize: CHUNK },
     });
+
     expect(result.size).toBe(CHUNK + 10);
     expect(puts).toEqual([`bytes ${CHUNK}-${CHUNK + 9}/${CHUNK + 10}`]);
   });
@@ -2000,11 +2166,13 @@ describe("google-drive resumable uploads", () => {
       Promise.resolve(driveResult())) as unknown as typeof fetch;
 
     const files = new Files({ adapter: googleDrive(baseOpts) });
+
     const token: ResumableUploadSession = {
       key: "big.bin",
       provider: "google-drive",
       uri: "https://attacker.example/session/abc",
     };
+
     await expect(
       files.upload("big.bin", new Uint8Array(CHUNK + 10), {
         control: UploadControl.from(token),
@@ -2024,6 +2192,7 @@ describe("google-drive resumable uploads", () => {
     ) => {
       const method = init?.method ?? "GET";
       methods.push(method);
+
       if (method === "POST") {
         return Promise.resolve(
           new Response(null, {
@@ -2035,12 +2204,15 @@ describe("google-drive resumable uploads", () => {
           })
         );
       }
+
       if (method === "DELETE") {
         return Promise.resolve(new Response(null, { status: 204 }));
       }
+
       const range =
         ((init?.headers ?? {}) as Record<string, string>)["Content-Range"] ??
         "";
+
       return Promise.resolve(
         range.endsWith("/*")
           ? new Response(null, {
@@ -2054,6 +2226,7 @@ describe("google-drive resumable uploads", () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("ab.bin", new Uint8Array(CHUNK * 2 + 5), {
       control,
       multipart: { partSize: CHUNK },
@@ -2063,6 +2236,7 @@ describe("google-drive resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(methods).toContain("DELETE");
@@ -2076,6 +2250,7 @@ describe("google-drive resumable uploads", () => {
       if ((init?.method ?? "GET") === "POST") {
         return Promise.resolve(new Response("nope", { status: 500 }));
       }
+
       return Promise.resolve(driveResult());
     }) as typeof fetch;
     const files = new Files({ adapter: googleDrive(baseOpts) });
@@ -2088,6 +2263,7 @@ describe("google-drive resumable uploads", () => {
     let fetched = false;
     globalThis.fetch = (() => {
       fetched = true;
+
       return Promise.resolve(driveResult());
     }) as unknown as typeof fetch;
     jwtTokenSpy.mockImplementationOnce(() => Promise.resolve({ token: null }));
@@ -2112,6 +2288,7 @@ describe("google-drive resumable uploads", () => {
       init?: RequestInit
     ) => {
       methods.push(init?.method ?? "GET");
+
       return Promise.resolve(new Response(null, { status: 200 }));
     }) as typeof fetch;
     const files = new Files({ adapter: googleDrive(baseOpts) });
@@ -2144,6 +2321,7 @@ describe("google-drive resumable uploads", () => {
           })
         );
       }
+
       return Promise.resolve(new Response(null, { status: 500 }));
     }) as typeof fetch;
     const files = new Files({ adapter: googleDrive(baseOpts) });
@@ -2158,12 +2336,14 @@ describe("google-drive resumable uploads", () => {
 
   test("resuming a non-google-drive token throws", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
+
     const token = {
       bucket: "b",
       key: "x.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -2174,11 +2354,13 @@ describe("google-drive resumable uploads", () => {
 
   test("resuming a mismatched key throws", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
+
     const token: ResumableUploadSession = {
       key: "other.bin",
       provider: "google-drive",
       uri: "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=abc",
     };
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({

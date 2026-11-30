@@ -20,6 +20,7 @@ const weakestDelimiter = (
   if (a === false || b === false) {
     return false;
   }
+
   return a === "any" && b === "any" ? "any" : "slash";
 };
 
@@ -43,6 +44,7 @@ const tighterCap = (
   if (a === undefined) {
     return b === undefined ? {} : { maxExpiresIn: b };
   }
+
   return { maxExpiresIn: b === undefined ? a : Math.min(a, b) };
 };
 
@@ -58,6 +60,7 @@ const intersectSignedUrl = (
       supported: false,
     };
   }
+
   return {
     contentType: a.contentType === true && b.contentType === true,
     disposition: a.disposition && b.disposition,
@@ -74,6 +77,7 @@ const intersectSignedUpload = (
   if (!(a.supported && b.supported)) {
     return { contentType: false, maxSize: false, supported: false };
   }
+
   return {
     contentType: a.contentType && b.contentType,
     maxSize: a.maxSize && b.maxSize,

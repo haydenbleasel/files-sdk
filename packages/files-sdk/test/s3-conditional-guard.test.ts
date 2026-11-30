@@ -42,6 +42,7 @@ const xml = (body: string) => Readable.from([Buffer.from(body)]);
 const fakeHandler = (sent: SentRequest[]) => ({
   handle: (request: SentRequest) => {
     sent.push(request);
+
     return Promise.resolve({
       response: {
         body: xml(
@@ -84,11 +85,13 @@ const adapterOver = (
         ...(simulate?.endpoint && { endpoint: simulate.endpoint }),
         requestHandler: fakeHandler(sent),
       });
+
       if (strip) {
         this.middlewareStack.add(
           (next) => (args) => {
             const request = args.request as { headers: Record<string, string> };
             Reflect.deleteProperty(request.headers, strip);
+
             return next(args);
           },
           { name: "simulateOldSdk", priority: "high", step: "build" }
@@ -96,6 +99,7 @@ const adapterOver = (
       }
     }
   }
+
   const sdk: S3Sdk = {
     clientS3: {
       AbortMultipartUploadCommand,
@@ -116,6 +120,7 @@ const adapterOver = (
     presignedPost: { createPresignedPost },
     requestPresigner: { getSignedUrl },
   };
+
   return createS3Adapter(sdk, {
     bucket: "b",
     region: "us-east-1",
@@ -135,9 +140,11 @@ const native = (
     exactRead,
     replace,
   } = adapter.conditional ?? {};
+
   if (!(copy && create && remove && exactRead && replace)) {
     throw new Error("expected native conditional primitives");
   }
+
   return { copy, create, delete: remove, exactRead, replace };
 };
 
@@ -213,16 +220,20 @@ describe("s3 adapter — conditional header guard", () => {
 
   test("a shared-config endpoint_url that resolves off AWS fails closed at request time", async () => {
     const sent: SentRequest[] = [];
+
     // The constructor gate still exposes the primitives (no `endpoint`, no
     // env redirect), so this is exactly the gap a profile `endpoint_url`
     // opens — closed by the resolved hostname on the built request.
     const adapter = adapterOver(sent, undefined, {
       endpoint: "http://localhost:9000",
     });
+
     const conditional = native(adapter);
+
     const failure = await conditional
       .create("k", "body")
       .catch((error: unknown) => error);
+
     expect(failure).toBeInstanceOf(FilesError);
     expect((failure as FilesError).code).toBe("Unsupported");
     expect((failure as FilesError).permanent).toBe(true);
@@ -237,12 +248,14 @@ describe("s3 adapter — conditional header guard", () => {
 
   test("conditional: true opts a verified S3-compatible endpoint in", async () => {
     const sent: SentRequest[] = [];
+
     const conditional = native(
       adapterOver(sent, undefined, {
         conditional: true,
         endpoint: "http://localhost:9000",
       })
     );
+
     await conditional.create("k", "body");
     expect(sent).toHaveLength(1);
     expect(sent[0]?.headers["if-none-match"]).toBe("*");
@@ -255,6 +268,7 @@ describe("s3 adapter — conditional header guard", () => {
       "https://s3.dualstack.us-east-1.amazonaws.com",
       "https://s3.cn-north-1.amazonaws.com.cn",
     ];
+
     for (const endpoint of hosts) {
       const sent: SentRequest[] = [];
       // eslint-disable-next-line no-await-in-loop -- each host is an independent case

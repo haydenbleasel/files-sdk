@@ -34,12 +34,15 @@ const config = (
     ],
     secret: "svelte-secret",
   });
+
   const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
     router.handle(new Request(input, init))) as typeof fetch;
+
   const transport: Transport = async (req) => {
     const raw = req.body as Blob | Uint8Array<ArrayBuffer> | null;
     const total = raw instanceof Blob ? raw.size : (raw?.byteLength ?? 0);
     req.onProgress?.(total, total);
+
     const res = await router.handle(
       new Request(req.url, {
         body: raw,
@@ -47,8 +50,10 @@ const config = (
         method: req.method,
       })
     );
+
     return { status: res.status, text: await res.text() };
   };
+
   return { endpoint: "https://app.test/api/files", fetchImpl, transport };
 };
 
@@ -57,10 +62,13 @@ const read = <T>(store: {
   subscribe: (run: (value: T) => void) => () => void;
 }): T => {
   let value: T | undefined;
+
   const unsubscribe = store.subscribe((v) => {
     value = v;
   });
+
   unsubscribe();
+
   return value as T;
 };
 
@@ -77,6 +85,7 @@ describe("svelte useFiles", () => {
     const outcome = await files.upload(
       new File(["hello"], "h.txt", { type: "text/plain" })
     );
+
     expect(outcome.size).toBe(5);
     expect(read(files.isUploading)).toBe(false);
     expect(read(files.uploads).at(-1)?.status).toBe("success");
@@ -88,6 +97,7 @@ describe("svelte useFiles", () => {
     const files = useFiles<{ row: string }>(
       config(memory(), ({ file }) => ({ row: file.key }))
     );
+
     const outcome = await files.upload(new File(["hi"], "a.txt"));
     expect(outcome.data).toEqual({ row: outcome.key });
     expect(read(files.uploads).at(-1)?.data).toEqual({ row: outcome.key });
@@ -122,14 +132,18 @@ describe("svelte useFiles", () => {
     expect((await files.exists(["m/1", "nope"])).existing).toEqual(["m/1"]);
 
     const seen: string[] = [];
+
     for await (const f of files.listAll()) {
       seen.push(f.key);
     }
+
     expect(seen).toContain("seed");
     const matched: string[] = [];
+
     for await (const f of files.search("m/*")) {
       matched.push(f.key);
     }
+
     expect(matched).toHaveLength(2);
 
     expect((await files.delete(["m/1", "m/2"])).results).toEqual([
@@ -141,9 +155,11 @@ describe("svelte useFiles", () => {
   test("notifies active subscribers as state changes", async () => {
     const files = useFiles(config(memory()));
     const seen: boolean[] = [];
+
     const unsubscribe = files.isUploading.subscribe((value) => {
       seen.push(value);
     });
+
     await files.upload(new File(["x"], "x.txt"));
     unsubscribe();
     // initial false, then true while in flight, then false again
@@ -182,12 +198,15 @@ describe("svelte useFiles upload ledger and error mirroring", () => {
   test("uploads accumulate across calls; reset() keeps in-flight entries", async () => {
     const base = config(memory());
     const gate = Promise.withResolvers<null>();
+
     const transport: Transport = async (req) => {
       if (req.url.includes("slow")) {
         await gate.promise;
       }
+
       return base.transport(req);
     };
+
     const files = useFiles({ ...base, transport });
     await files.upload(new File(["a"], "a.txt"));
     await files.upload([
@@ -216,11 +235,13 @@ describe("svelte useFiles upload ledger and error mirroring", () => {
       operations: ["head"],
       secret: "s",
     });
+
     const files = useFiles({
       endpoint: "https://app.test/api/files",
       fetchImpl: ((input: RequestInfo | URL, init?: RequestInit) =>
         router.handle(new Request(input, init))) as typeof fetch,
     });
+
     const calls: [string, () => Promise<unknown>][] = [
       ["versions", () => files.versions("k")],
       ["restoreVersion", () => files.restoreVersion("k", "v")],
@@ -244,6 +265,7 @@ describe("svelte useFiles upload ledger and error mirroring", () => {
         },
       ],
     ];
+
     for (const [verb, call] of calls) {
       files.reset();
       // oxlint-disable-next-line no-await-in-loop -- sequential assertions
@@ -257,8 +279,10 @@ describe("svelte useFiles upload ledger and error mirroring", () => {
 const hangingConfig = () => {
   const aborted: boolean[] = [];
   let calls = 0;
+
   const fetchImpl = ((_input: RequestInfo | URL, init?: RequestInit) => {
     calls += 1;
+
     // oxlint-disable-next-line promise/avoid-new -- settles only on abort
     return new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => {
@@ -267,6 +291,7 @@ const hangingConfig = () => {
       });
     });
   }) as typeof fetch;
+
   return {
     aborted,
     calls: () => calls,
@@ -377,6 +402,7 @@ describe("svelte reactive query stores", () => {
       operations: [],
       secret: "s",
     });
+
     const list = useList(
       {},
       {
@@ -385,6 +411,7 @@ describe("svelte reactive query stores", () => {
           router.handle(new Request(input, init))) as typeof fetch,
       }
     );
+
     await flush();
     expect(read(list.error)).toBeDefined();
   });
@@ -396,10 +423,13 @@ const pendingFetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
   // oxlint-disable-next-line promise/avoid-new -- settles only on abort
   new Promise<Response>((_resolve, reject) => {
     const signal = init?.signal;
+
     if (signal?.aborted) {
       reject(signal.reason);
+
       return;
     }
+
     signal?.addEventListener("abort", () => reject(signal.reason));
   })) as typeof fetch;
 
@@ -411,11 +441,13 @@ describe("svelte errors are FilesErrors", () => {
     const pending = files.list();
     files.abort(new Error("stop"));
     let caught: unknown;
+
     try {
       await pending;
     } catch (error) {
       caught = error;
     }
+
     expect(caught).toBeInstanceOf(FilesError);
     expect(caught).toMatchObject({
       aborted: true,
@@ -429,10 +461,12 @@ describe("svelte queries honor the binding-level signal", () => {
   test("an already-aborted signal settles the query with an aborted error", async () => {
     const controller = new AbortController();
     controller.abort(new Error("gone"));
+
     const list = useList(
       {},
       { endpoint: ENDPOINT, fetchImpl: pendingFetch, signal: controller.signal }
     );
+
     await flush();
     expect(read(list.isFetching)).toBe(false);
     expect(read(list.error)).toMatchObject({
@@ -445,11 +479,13 @@ describe("svelte queries honor the binding-level signal", () => {
     const controller = new AbortController();
     const added = spyOn(controller.signal, "addEventListener");
     const removed = spyOn(controller.signal, "removeEventListener");
+
     const hits = useSearch(
       "*",
       {},
       { endpoint: ENDPOINT, fetchImpl: pendingFetch, signal: controller.signal }
     );
+
     expect(read(hits.isFetching)).toBe(true);
     expect(added).toHaveBeenCalledTimes(1);
     controller.abort(new Error("stop"));
@@ -463,11 +499,13 @@ describe("svelte queries honor the binding-level signal", () => {
     const { signal } = new AbortController();
     const added = spyOn(signal, "addEventListener");
     const removed = spyOn(signal, "removeEventListener");
+
     const file = useFile("k", {
       endpoint: ENDPOINT,
       fetchImpl: pendingFetch,
       signal,
     });
+
     const off = file.data.subscribe(() => {});
     await flush();
     off();

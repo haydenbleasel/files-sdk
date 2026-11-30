@@ -16,6 +16,7 @@ const configMock = mock(() => ({}));
 const uploadStreamMock = mock(
   (_opts: unknown, callback: (err: Error | null, result?: unknown) => void) => {
     let captured: Buffer = Buffer.alloc(0);
+
     const stream = new Writable({
       final(cb) {
         callback(null, {
@@ -37,6 +38,7 @@ const uploadStreamMock = mock(
         cb();
       },
     });
+
     return stream;
   }
 );
@@ -201,6 +203,7 @@ describe("cloudinary adapter", () => {
         cloudName: CLOUD_NAME,
       }),
     });
+
     const result = await files.upload("test-file", "hello");
     expect(uploadStreamMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -223,6 +226,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await files.upload("k", new Uint8Array([1, 2, 3]));
     expect(uploadStreamMock).toHaveBeenCalled();
   });
@@ -231,6 +235,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(
       files.upload("k", "data", { cacheControl: "max-age=60" })
     ).rejects.toMatchObject({
@@ -243,6 +248,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(
       files.upload("k", "data", { metadata: { owner: "alice" } })
     ).rejects.toMatchObject({
@@ -255,6 +261,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     const result = await files.upload("k", "data", { metadata: {} });
     expect(result.key).toBe("test-file");
   });
@@ -268,9 +275,11 @@ describe("cloudinary adapter", () => {
         })
       )
     ) as unknown as typeof globalThis.fetch;
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     const file = await files.download("test-file");
     expect(file.key).toBe("test-file");
     expect(file.size).toBe(5);
@@ -282,9 +291,11 @@ describe("cloudinary adapter", () => {
     globalThis.fetch = mock(() =>
       Promise.resolve(new Response("", { status: 404 }))
     ) as unknown as typeof globalThis.fetch;
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.download("missing")).rejects.toMatchObject({
       code: "NotFound",
     });
@@ -294,6 +305,7 @@ describe("cloudinary adapter", () => {
     let seenRange: string | null | undefined;
     globalThis.fetch = mock((_url: unknown, init?: RequestInit) => {
       seenRange = new Headers(init?.headers).get("range");
+
       return Promise.resolve(
         new Response("ell", {
           headers: { "content-type": "text/plain" },
@@ -301,12 +313,15 @@ describe("cloudinary adapter", () => {
         })
       );
     }) as unknown as typeof globalThis.fetch;
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     const file = await files.download("test-file", {
       range: { end: 3, start: 1 },
     });
+
     expect(seenRange).toBe("bytes=1-3");
     expect(await file.text()).toBe("ell");
     // The full asset is larger; a ranged read reports the slice length.
@@ -322,9 +337,11 @@ describe("cloudinary adapter", () => {
         })
       )
     ) as unknown as typeof globalThis.fetch;
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     const file = await files.head("test-file");
     expect(file.key).toBe("test-file");
     expect(file.size).toBe(5);
@@ -337,6 +354,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.exists("test-file")).resolves.toBe(true);
   });
 
@@ -344,9 +362,11 @@ describe("cloudinary adapter", () => {
     resourceMock.mockRejectedValueOnce({
       error: { http_code: 404, message: "Not found" },
     });
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.exists("missing")).resolves.toBe(false);
   });
 
@@ -354,9 +374,11 @@ describe("cloudinary adapter", () => {
     resourceMock.mockRejectedValueOnce({
       error: { http_code: 401, message: "Unauthorized" },
     });
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.exists("k")).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -366,6 +388,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await files.delete("test-file");
     expect(destroyMock).toHaveBeenCalledWith(
       "test-file",
@@ -381,6 +404,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await files.copy("source", "destination");
     expect(urlMock).toHaveBeenCalledWith(
       "source",
@@ -403,6 +427,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await files.move("source", "destination");
     expect(renameMock).toHaveBeenCalledWith(
       "source",
@@ -418,6 +443,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await files.list({ cursor: "next-cursor", limit: 1000, prefix: "user-1/" });
     expect(resourcesMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -434,6 +460,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     const { items, cursor } = await files.list();
     expect(items).toHaveLength(2);
     expect(items[0]?.key).toBe("a.txt");
@@ -449,6 +476,7 @@ describe("cloudinary adapter", () => {
       resource_type: "image",
       type: "upload",
     };
+
     resourcesMock.mockResolvedValueOnce({
       resources: [
         { ...base, bytes: 1, public_id: "photos/cover.jpg" },
@@ -456,13 +484,16 @@ describe("cloudinary adapter", () => {
         { ...base, bytes: 3, public_id: "photos/2024/b.jpg" },
       ],
     });
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME, resourceType: "image" }),
     });
+
     const { items, prefixes } = await files.list({
       delimiter: "/",
       prefix: "photos/",
     });
+
     expect(items.map((i) => i.key)).toEqual(["photos/cover.jpg"]);
     expect(prefixes).toEqual(["photos/2023/", "photos/2024/"]);
   });
@@ -482,9 +513,11 @@ describe("cloudinary adapter", () => {
         },
       ],
     } as never);
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     const { cursor } = await files.list();
     expect(cursor).toBe("page-2");
   });
@@ -493,6 +526,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     const url = await files.url("test-file");
     expect(url).toContain(CLOUD_NAME);
     expect(url).toContain("test-file");
@@ -510,6 +544,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(
       files.url("test-file", { responseContentDisposition: "attachment" })
     ).rejects.toMatchObject({
@@ -525,6 +560,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(
       files.url("test-file", { expiresIn: 60 })
     ).rejects.toMatchObject({ code: "Unsupported" });
@@ -540,6 +576,7 @@ describe("cloudinary adapter", () => {
         type: "private",
       }),
     });
+
     const url = await files.url("test-file", { expiresIn: 60 });
     expect(privateDownloadUrlMock).toHaveBeenCalledWith(
       "test-file",
@@ -565,17 +602,21 @@ describe("cloudinary adapter", () => {
         cloudName: CLOUD_NAME,
       }),
     });
+
     const signed = await files.signedUploadUrl("upload-key", {
       expiresIn: 3600,
       minSize: 0,
     });
+
     expect(signed.method).toBe("POST");
     expect(signed.url).toBe(
       `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/raw/upload`
     );
+
     if (signed.method !== "POST") {
       throw new Error("expected POST shape");
     }
+
     expect(signed.fields.api_key).toBe(API_KEY);
     expect(signed.fields.signature).toBe("signature-abc");
     expect(signed.fields.public_id).toBe("upload-key");
@@ -599,12 +640,15 @@ describe("cloudinary adapter", () => {
         type: "authenticated",
       }),
     });
+
     const signed = await files.signedUploadUrl("upload-key", {
       expiresIn: 3600,
     });
+
     if (signed.method !== "POST") {
       throw new Error("expected POST shape");
     }
+
     expect(signed.fields.type).toBe("authenticated");
     expect(apiSignRequestMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -623,6 +667,7 @@ describe("cloudinary adapter", () => {
         cloudName: CLOUD_NAME,
       }),
     });
+
     await expect(
       files.signedUploadUrl("upload-key", {
         contentType: "text/plain",
@@ -640,6 +685,7 @@ describe("cloudinary adapter", () => {
         cloudName: CLOUD_NAME,
       }),
     });
+
     await expect(
       files.signedUploadUrl("upload-key", { expiresIn: 3600, minSize: 1 })
     ).rejects.toThrow(/minSize.*not supported/u);
@@ -654,11 +700,13 @@ describe("cloudinary adapter", () => {
         cloudName: CLOUD_NAME,
       }),
     });
+
     expect(signer.capabilities.signedUpload).toEqual({
       contentType: false,
       maxSize: false,
       supported: true,
     });
+
     for (const adapter of [
       cloudinary({ cloudName: CLOUD_NAME }),
       cloudinary({ apiKey: API_KEY, cloudName: CLOUD_NAME }),
@@ -683,6 +731,7 @@ describe("cloudinary adapter", () => {
       serverSideCopy: false,
       signedUrl: { disposition: false, expiry: "none", supported: false },
     });
+
     for (const type of ["private", "authenticated"] as const) {
       const { capabilities } = new Files({
         adapter: cloudinary({
@@ -692,6 +741,7 @@ describe("cloudinary adapter", () => {
           type,
         }),
       });
+
       expect(capabilities.signedUrl).toEqual({
         contentType: false,
         disposition: false,
@@ -714,6 +764,7 @@ describe("cloudinary adapter", () => {
       }),
       retries: 2,
     });
+
     expect(files.capabilities.signedUrl.supported).toBe(false);
     await expect(files.url("test-file")).rejects.toMatchObject({
       code: "Unsupported",
@@ -732,6 +783,7 @@ describe("cloudinary adapter", () => {
       config: () => config,
       utils: { private_download_url: privateDownloadUrlMock },
     });
+
     const configured = new Files({
       adapter: cloudinary({
         client: client({ api_key: API_KEY, api_secret: API_SECRET }) as never,
@@ -739,12 +791,14 @@ describe("cloudinary adapter", () => {
         type: "authenticated",
       }),
     });
+
     expect(configured.capabilities.signedUrl.supported).toBe(true);
     expect(await configured.url("test-file")).toContain("signed=1");
     // The client's own config signs: no adapter credentials are passed.
     expect(privateDownloadUrlMock.mock.calls.at(-1)?.[2]).not.toHaveProperty(
       "api_secret"
     );
+
     for (const config of [
       { api_key: API_KEY },
       { api_key: API_KEY, api_secret: "" },
@@ -766,6 +820,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(
       files.signedUploadUrl("k", { expiresIn: 3600 })
     ).rejects.toMatchObject({
@@ -782,6 +837,7 @@ describe("cloudinary adapter", () => {
         cloudName: CLOUD_NAME,
       }),
     });
+
     await expect(
       files.signedUploadUrl("upload-key", {
         expiresIn: 3600,
@@ -798,9 +854,11 @@ describe("cloudinary adapter", () => {
     resourceMock.mockRejectedValueOnce({
       error: { http_code: 404, message: "Not found" },
     });
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.head("missing")).rejects.toMatchObject({
       code: "NotFound",
     });
@@ -811,9 +869,11 @@ describe("cloudinary adapter", () => {
       http_code: 401,
       message: "Unauthorized",
     });
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.head("k")).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -821,9 +881,11 @@ describe("cloudinary adapter", () => {
 
   test("error mapping > unknown error falls back to Provider", async () => {
     resourceMock.mockRejectedValueOnce(new Error("boom"));
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.head("k")).rejects.toMatchObject({
       code: "Provider",
     });
@@ -843,9 +905,11 @@ describe("cloudinary adapter", () => {
     renameMock.mockRejectedValueOnce({
       error: { http_code: 404, message: "Resource not found" },
     });
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.move("source", "destination")).rejects.toMatchObject({
       code: "NotFound",
     });
@@ -865,6 +929,7 @@ describe("cloudinary adapter", () => {
         cloudName: CLOUD_NAME,
       }),
     });
+
     expect(files.adapter.name).toBe("cloudinary");
     expect(configMock).not.toHaveBeenCalled();
   });
@@ -892,12 +957,15 @@ describe("cloudinary adapter", () => {
             cb();
           },
         });
+
         return stream;
       }
     );
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME, resourceType: "image" }),
     });
+
     const result = await files.upload("logo", new Uint8Array([1, 2, 3]));
     expect(result.contentType).toBe("image/png");
   });
@@ -925,12 +993,15 @@ describe("cloudinary adapter", () => {
             cb();
           },
         });
+
         return stream;
       }
     );
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME, resourceType: "video" }),
     });
+
     const result = await files.upload("clip", new Uint8Array([1, 2, 3]));
     expect(result.contentType).toBe("video/mp4");
   });
@@ -939,9 +1010,11 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     const result = await files.upload("k", "hello", {
       contentType: "application/json",
     });
+
     expect(result.contentType).toBe("application/json");
   });
 
@@ -949,6 +1022,7 @@ describe("cloudinary adapter", () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array([1, 2]));
@@ -956,6 +1030,7 @@ describe("cloudinary adapter", () => {
         controller.close();
       },
     });
+
     const result = await files.upload("k", stream);
     expect(result.key).toBe("test-file");
   });
@@ -971,6 +1046,7 @@ describe("cloudinary adapter", () => {
             const err = new Error("upstream rejected") as Error & {
               http_code?: number;
             };
+
             err.http_code = 401;
             callback(err);
             cb();
@@ -979,12 +1055,15 @@ describe("cloudinary adapter", () => {
             cb();
           },
         });
+
         return stream;
       }
     );
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.upload("k", "data")).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -1005,12 +1084,15 @@ describe("cloudinary adapter", () => {
             cb();
           },
         });
+
         return stream;
       }
     );
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.upload("k", "data")).rejects.toMatchObject({
       code: "Provider",
       message: expect.stringContaining("no result"),
@@ -1021,9 +1103,11 @@ describe("cloudinary adapter", () => {
     uploadMock.mockRejectedValueOnce({
       error: { http_code: 404, message: "source missing" },
     });
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.copy("missing", "dest")).rejects.toMatchObject({
       code: "NotFound",
     });
@@ -1034,9 +1118,11 @@ describe("cloudinary adapter", () => {
       http_code: 403,
       message: "forbidden",
     });
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.delete("k")).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -1046,9 +1132,11 @@ describe("cloudinary adapter", () => {
     resourcesMock.mockRejectedValueOnce({
       error: { http_code: 401, message: "no auth" },
     });
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.list()).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -1058,9 +1146,11 @@ describe("cloudinary adapter", () => {
     resourceMock.mockRejectedValueOnce({
       error: { http_code: 401, message: "no auth" },
     });
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.download("k")).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -1071,6 +1161,7 @@ describe("cloudinary adapter", () => {
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
       retries: 0,
     });
+
     for (const [status, code] of [
       [401, "Unauthorized"],
       [403, "Unauthorized"],
@@ -1090,9 +1181,11 @@ describe("cloudinary adapter", () => {
     globalThis.fetch = mock(() =>
       Promise.resolve(new Response("server error", { status: 500 }))
     ) as unknown as typeof globalThis.fetch;
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     await expect(files.download("k")).rejects.toMatchObject({
       code: "Provider",
       message: expect.stringContaining("500"),
@@ -1108,6 +1201,7 @@ describe("cloudinary adapter", () => {
       resource_type: "raw",
       type: "private",
     } as never);
+
     const files = new Files({
       adapter: cloudinary({
         apiKey: API_KEY,
@@ -1116,6 +1210,7 @@ describe("cloudinary adapter", () => {
         type: "private",
       }),
     });
+
     await expect(files.url("raw-no-ext")).rejects.toMatchObject({
       code: "Unsupported",
       message: expect.stringContaining("no format"),
@@ -1132,6 +1227,7 @@ describe("cloudinary adapter", () => {
         type: "authenticated",
       }),
     });
+
     await files.url("test-file");
     expect(privateDownloadUrlMock).toHaveBeenCalledWith(
       "test-file",
@@ -1142,9 +1238,11 @@ describe("cloudinary adapter", () => {
       })
     );
     const call = privateDownloadUrlMock.mock.calls.at(-1);
+
     if (!call) {
       throw new Error("expected private_download_url to have been called");
     }
+
     const expiresAt = (call[2] as { expires_at: number }).expires_at;
     const expected = Math.floor(Date.now() / 1000) + 120;
     expect(Math.abs(expiresAt - expected)).toBeLessThan(5);
@@ -1154,8 +1252,10 @@ describe("cloudinary adapter", () => {
     const seen: string[] = [];
     globalThis.fetch = mock((url: string) => {
       seen.push(url);
+
       return Promise.resolve(new Response("hello", { status: 200 }));
     }) as unknown as typeof globalThis.fetch;
+
     const files = new Files({
       adapter: cloudinary({
         apiKey: API_KEY,
@@ -1164,6 +1264,7 @@ describe("cloudinary adapter", () => {
         type: "private",
       }),
     });
+
     const file = await files.download("test-file");
     expect(await file.text()).toBe("hello");
     expect(privateDownloadUrlMock).toHaveBeenCalledWith(
@@ -1186,6 +1287,7 @@ describe("cloudinary adapter", () => {
     globalThis.fetch = mock(() =>
       Promise.resolve(new Response("x", { status: 200 }))
     ) as unknown as typeof globalThis.fetch;
+
     const files = new Files({
       adapter: cloudinary({
         apiKey: API_KEY,
@@ -1194,6 +1296,7 @@ describe("cloudinary adapter", () => {
         type: "authenticated",
       }),
     });
+
     await expect(files.download("raw-no-ext")).rejects.toMatchObject({
       code: "Unsupported",
       message: expect.stringContaining("no format"),
@@ -1207,6 +1310,7 @@ describe("cloudinary adapter", () => {
     let seenSignal: AbortSignal | undefined;
     globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) => {
       seenSignal = init?.signal ?? undefined;
+
       return Promise.resolve(
         new Response("hello", {
           headers: { "content-type": "text/plain" },
@@ -1214,9 +1318,11 @@ describe("cloudinary adapter", () => {
         })
       );
     }) as typeof fetch;
+
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
+
     const { signal } = new AbortController();
     await files.download("test-file", { signal });
     expect(seenSignal).toBe(signal);
@@ -1231,17 +1337,27 @@ const cldFinalJson = (bytes: number) =>
     public_id: "doc",
     resource_type: "raw",
   });
+
 // bytes start-end/total → true when this chunk completes the file.
 const cldIsFinal = (range: string): boolean => {
   const match = /bytes \d+-(?<end>\d+)\/(?<total>\d+)/u.exec(range);
+
   return match ? Number(match[1]) + 1 === Number(match[2]) : false;
 };
+
+const withCreds = () =>
+  cloudinary({
+    apiKey: API_KEY,
+    apiSecret: API_SECRET,
+    cloudName: CLOUD_NAME,
+  });
 
 describe("cloudinary resumable uploads (chunked)", () => {
   let restoreFetch: () => void;
   afterEach(() => {
     restoreFetch?.();
   });
+
   const installFetch = (
     handler: (url: string, init: RequestInit) => Response
   ): void => {
@@ -1249,23 +1365,20 @@ describe("cloudinary resumable uploads (chunked)", () => {
     restoreFetch = () => {
       globalThis.fetch = original;
     };
+
     globalThis.fetch = ((url: string, init: RequestInit = {}) =>
       Promise.resolve(handler(url, init))) as unknown as typeof fetch;
   };
+
   const finalJson = cldFinalJson;
   const isFinal = cldIsFinal;
-  const withCreds = () =>
-    cloudinary({
-      apiKey: API_KEY,
-      apiSecret: API_SECRET,
-      cloudName: CLOUD_NAME,
-    });
 
   test("fresh upload posts a signed chunk and completes", async () => {
     const headers: Record<string, string>[] = [];
     installFetch((_url, init) => {
       const h = init.headers as Record<string, string>;
       headers.push(h);
+
       return isFinal(h["Content-Range"] ?? "")
         ? finalJson(5)
         : Response.json({});
@@ -1286,9 +1399,11 @@ describe("cloudinary resumable uploads (chunked)", () => {
     const forms: FormData[] = [];
     installFetch((_url, init) => {
       forms.push(init.body as FormData);
+
       return finalJson(5);
     });
     apiSignRequestMock.mockClear();
+
     const files = new Files({
       adapter: cloudinary({
         apiKey: API_KEY,
@@ -1297,6 +1412,7 @@ describe("cloudinary resumable uploads (chunked)", () => {
         type: "private",
       }),
     });
+
     await files.upload("doc", "hello", { control: new UploadControl() });
     expect(forms[0]?.get("type")).toBe("private");
     expect(apiSignRequestMock).toHaveBeenCalledWith(
@@ -1309,6 +1425,7 @@ describe("cloudinary resumable uploads (chunked)", () => {
     const forms: FormData[] = [];
     installFetch((_url, init) => {
       forms.push(init.body as FormData);
+
       return finalJson(5);
     });
     apiSignRequestMock.mockClear();
@@ -1325,6 +1442,7 @@ describe("cloudinary resumable uploads (chunked)", () => {
     const forms: FormData[] = [];
     installFetch((_url, init) => {
       forms.push(init.body as FormData);
+
       return finalJson(5);
     });
     const files = new Files({ adapter: withCreds() });
@@ -1336,12 +1454,15 @@ describe("cloudinary resumable uploads (chunked)", () => {
     const inits: RequestInit[] = [];
     installFetch((_url, init) => {
       inits.push(init);
+
       return finalJson(0);
     });
     const files = new Files({ adapter: withCreds() });
+
     const result = await files.upload("doc", "", {
       control: new UploadControl(),
     });
+
     expect(result.size).toBe(0);
     expect(inits).toHaveLength(1);
     expect(inits[0]?.headers).toBeUndefined();
@@ -1352,10 +1473,13 @@ describe("cloudinary resumable uploads (chunked)", () => {
     installFetch((_url, init) => {
       const range =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       ranges.push(range);
+
       return isFinal(range) ? finalJson(2048) : Response.json({});
     });
     const files = new Files({ adapter: withCreds() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       key: "doc",
@@ -1363,10 +1487,12 @@ describe("cloudinary resumable uploads (chunked)", () => {
       provider: "cloudinary",
       uploadId: "uid-1",
     };
+
     const result = await files.upload("doc", new Uint8Array(2048), {
       control: UploadControl.from(token),
       multipart: { partSize: 1024 },
     });
+
     expect(result.size).toBe(2048);
     expect(ranges).toEqual(["bytes 1024-2047/2048"]);
   });
@@ -1375,11 +1501,13 @@ describe("cloudinary resumable uploads (chunked)", () => {
     installFetch((_url, init) => {
       const range =
         (init.headers as Record<string, string>)["Content-Range"] ?? "";
+
       return isFinal(range) ? finalJson(2053) : Response.json({});
     });
     const files = new Files({ adapter: withCreds() });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("ab", new Uint8Array(2048 + 5), {
       control,
       multipart: { partSize: 1024 },
@@ -1389,6 +1517,7 @@ describe("cloudinary resumable uploads (chunked)", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(control.status).toBe("aborted");
@@ -1408,6 +1537,7 @@ describe("cloudinary resumable uploads (chunked)", () => {
     let calls = 0;
     installFetch(() => {
       calls += 1;
+
       return new Response(null, { status: 401 });
     });
     const files = new Files({ adapter: withCreds() });
@@ -1422,9 +1552,11 @@ describe("cloudinary resumable uploads (chunked)", () => {
 
   test("driver calls before begin/adopt fail as Invalid", () => {
     const driver = withCreds().resumableUpload?.("doc", {});
+
     if (driver?.mode !== "offset") {
       throw new Error("expected an offset driver");
     }
+
     expect(() => driver.probe()).toThrow(
       "cloudinary: resumable upload not started."
     );
@@ -1448,6 +1580,7 @@ describe("cloudinary resumable uploads (chunked)", () => {
         message: expect.stringMatching(/resumable uploads are not supported/u),
       });
     }
+
     expect(new Files({ adapter: withCreds() }).capabilities.resumable).toBe(
       true
     );
@@ -1479,6 +1612,7 @@ describe("cloudinary resumable uploads (chunked)", () => {
 
   test("resuming a mismatched key throws", async () => {
     const files = new Files({ adapter: withCreds() });
+
     const token: ResumableUploadSession = {
       contentType: "application/octet-stream",
       key: "other",
@@ -1486,6 +1620,7 @@ describe("cloudinary resumable uploads (chunked)", () => {
       provider: "cloudinary",
       uploadId: "uid-1",
     };
+
     await expect(
       files.upload("doc", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({
@@ -1496,12 +1631,14 @@ describe("cloudinary resumable uploads (chunked)", () => {
 
   test("resuming a non-cloudinary token throws", async () => {
     const files = new Files({ adapter: withCreds() });
+
     const token = {
       bucket: "b",
       key: "x",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("x", "data", { control: UploadControl.from(token) })
     ).rejects.toThrow(/Cannot resume a gcs/u);

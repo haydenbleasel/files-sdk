@@ -25,6 +25,7 @@ const rowOf = (value: JsonValue | undefined): ObjectRow | undefined => {
   if (!(isJsonObject(value) && isString(value.name))) {
     return undefined;
   }
+
   return {
     bucket: isString(value.bucket_id) ? value.bucket_id : undefined,
     id: isString(value.id) ? value.id : value.name,
@@ -39,6 +40,7 @@ const created = (row: ObjectRow, raw: JsonObject, id: string): RawEvent => {
   const size = toSize(row.metadata.size);
   const etag = bareEtag(row.metadata.eTag);
   const { mimetype } = row.metadata;
+
   return {
     id,
     key: row.name,
@@ -71,33 +73,42 @@ const fromChange = (body: JsonObject): RawEvent[] => {
     // A webhook shared with other tables: not a storage change.
     return [];
   }
+
   const record = rowOf(body.record);
   const old = rowOf(body.old_record);
+
   const idOf = (row: ObjectRow, suffix = ""): string =>
     `${String(body.type)}:${row.id}:${row.version}${suffix}`;
+
   switch (body.type) {
     case "INSERT": {
       return record ? [created(record, body, idOf(record))] : missingRow();
     }
+
     case "DELETE": {
       return old ? [deleted(old, body, idOf(old))] : missingRow();
     }
+
     case "UPDATE": {
       if (!(record && old)) {
         return missingRow();
       }
+
       if (record.name !== old.name || record.bucket !== old.bucket) {
         return [
           deleted(old, body, idOf(record, ":from")),
           created(record, body, idOf(record, ":to")),
         ];
       }
+
       const rewritten =
         record.version !== old.version ||
         bareEtag(record.metadata.eTag) !== bareEtag(old.metadata.eTag);
+
       // Otherwise only bookkeeping changed (last_accessed_at, user_metadata).
       return rewritten ? [created(record, body, idOf(record))] : [];
     }
+
     default: {
       throw malformed("supabase", `unknown change type ${String(body.type)}`);
     }

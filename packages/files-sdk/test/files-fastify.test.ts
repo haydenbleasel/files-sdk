@@ -26,6 +26,7 @@ const serve = async (router: FilesApi): Promise<string> => {
   app = instance;
   await instance.listen({ host: "127.0.0.1", port: 0 });
   const addr = instance.server.address() as AddressInfo;
+
   return `http://127.0.0.1:${addr.port}/api/files`;
 };
 
@@ -40,6 +41,7 @@ describe("files-sdk/fastify", () => {
       files: createFiles({ adapter: memory() }),
       operations: ["capabilities"],
     });
+
     const url = await serve(router);
 
     const res = await fetch(url, {
@@ -47,6 +49,7 @@ describe("files-sdk/fastify", () => {
       headers: { "content-type": "application/json" },
       method: "POST",
     });
+
     expect(res.status).toBe(200);
     const body = (await res.json()) as { capabilities: { rangeRead: boolean } };
     expect(typeof body.capabilities.rangeRead).toBe("boolean");
@@ -56,12 +59,14 @@ describe("files-sdk/fastify", () => {
     const router: FilesApi = {
       handle: async (req) => new Response(`${req.method}:${await req.text()}`),
     };
+
     const url = await serve(router);
 
     const res = await fetch(`${url}?op=upload&key=a.txt`, {
       body: "the-bytes",
       method: "PUT",
     });
+
     expect(await res.text()).toBe("PUT:the-bytes");
   });
 
@@ -75,6 +80,7 @@ describe("files-sdk/fastify", () => {
           })
         ),
     };
+
     const url = await serve(router);
 
     const res = await fetch(url);

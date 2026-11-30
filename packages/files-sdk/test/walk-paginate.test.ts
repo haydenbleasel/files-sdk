@@ -53,6 +53,7 @@ describe("paginateHierarchy", () => {
       limit: 1,
       prefix: "photos/",
     });
+
     expect(p1.items).toEqual([]);
     expect(p1.prefixes).toEqual(["photos/2023/"]);
     expect(p1.cursor).toBe("photos/2023/b.jpg");
@@ -63,6 +64,7 @@ describe("paginateHierarchy", () => {
       limit: 1,
       prefix: "photos/",
     });
+
     expect(p2.prefixes).toEqual(["photos/2024/"]);
     expect(p2.cursor).toBe("photos/2024/c.jpg");
 
@@ -72,6 +74,7 @@ describe("paginateHierarchy", () => {
       limit: 1,
       prefix: "photos/",
     });
+
     expect(p3.items).toEqual(["photos/cover.jpg"]);
     expect(p3.cursor).toBe("photos/cover.jpg");
 
@@ -81,6 +84,7 @@ describe("paginateHierarchy", () => {
       limit: 1,
       prefix: "photos/",
     });
+
     expect(p4.items).toEqual(["photos/index.html"]);
     expect(p4.cursor).toBeUndefined();
   });
@@ -89,6 +93,7 @@ describe("paginateHierarchy", () => {
     const seenItems: string[] = [];
     const seenPrefixes: string[] = [];
     let cursor: string | undefined;
+
     do {
       const page = paginateHierarchy(tree, {
         delimiter: "/",
@@ -96,10 +101,12 @@ describe("paginateHierarchy", () => {
         prefix: "photos/",
         ...(cursor !== undefined && { cursor }),
       });
+
       seenItems.push(...page.items);
       seenPrefixes.push(...page.prefixes);
       ({ cursor } = page);
     } while (cursor);
+
     expect(seenItems).toEqual(["photos/cover.jpg", "photos/index.html"]);
     expect(seenPrefixes).toEqual(["photos/2023/", "photos/2024/"]);
   });
@@ -110,6 +117,7 @@ describe("paginateHierarchy", () => {
       limit: 3,
       prefix: "photos/",
     });
+
     expect(page.prefixes).toEqual(["photos/2023/", "photos/2024/"]);
     expect(page.items).toEqual(["photos/cover.jpg"]);
     expect(page.cursor).toBe("photos/cover.jpg");
@@ -119,6 +127,7 @@ describe("paginateHierarchy", () => {
     const page = paginateHierarchy(["a.txt", "x/1", "x/2", "y/1"], {
       delimiter: "/",
     });
+
     expect(page.items).toEqual(["a.txt"]);
     expect(page.prefixes).toEqual(["x/", "y/"]);
   });
@@ -143,6 +152,7 @@ describe("paginateHierarchy", () => {
       delimiter: "/",
       prefix: "photos/",
     });
+
     expect(page.items).toEqual([]);
     expect(page.prefixes).toEqual(["photos/sub/"]);
   });
@@ -152,6 +162,7 @@ describe("paginateHierarchy", () => {
       delimiter: "/",
       prefix: "photos/",
     });
+
     expect(page.items).toEqual(["photos/", "photos/a.jpg"]);
     expect(page.prefixes).toEqual([]);
   });
@@ -161,6 +172,7 @@ describe("paginateHierarchy", () => {
       delimiter: "/",
       prefix: "photo",
     });
+
     expect(page.items).toEqual(["photofile.txt"]);
     expect(page.prefixes).toEqual(["photos/"]);
   });
@@ -170,6 +182,7 @@ describe("paginateHierarchy", () => {
       cursor: "z",
       delimiter: "/",
     });
+
     expect(page.items).toEqual([]);
     expect(page.prefixes).toEqual([]);
     expect(page.cursor).toBeUndefined();

@@ -24,10 +24,12 @@ beforeEach(() => {
   const origExitCode = process.exitCode;
   (process.stdout as { write: WriteFn }).write = ((chunk: string) => {
     stdout.push(String(chunk));
+
     return true;
   }) as WriteFn;
   (process.stderr as { write: WriteFn }).write = ((chunk: string) => {
     stderr.push(String(chunk));
+
     return true;
   }) as WriteFn;
   restore = () => {
@@ -156,6 +158,7 @@ describe("files events parse", () => {
         "utf-8"
       )
     ) as Record<string, string>;
+
     await runEventsParse({
       dryRun: false,
       file: path.join(FIXTURES, "appwrite/file-create.body"),
@@ -191,12 +194,14 @@ describe("files events parse", () => {
       path.join(FIXTURES, "s3/sqs-body.json"),
       "utf-8"
     );
+
     const original = process.stdin;
     // A piped stdin isn't a TTY; stand in a readable carrying the delivery.
     Object.defineProperty(process, "stdin", {
       configurable: true,
       value: Readable.from([delivery]),
     });
+
     try {
       await runEventsParse({
         dryRun: false,
@@ -212,6 +217,7 @@ describe("files events parse", () => {
         value: original,
       });
     }
+
     expect(printed()).toMatchObject([
       { key: "test.pdf", source: "provider", type: "created" },
     ]);
@@ -220,6 +226,7 @@ describe("files events parse", () => {
   test("with no file and a terminal on stdin, it fails instead of waiting", async () => {
     const original = process.stdin.isTTY;
     process.stdin.isTTY = true;
+
     try {
       await expect(
         runEventsParse({

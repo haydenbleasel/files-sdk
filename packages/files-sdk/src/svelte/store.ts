@@ -28,10 +28,12 @@ export const writable = <T>(
   // initial is itself a valid `T`.
   let value = initial as T;
   const subscribers = new Set<(value: T) => void>();
+
   return {
     get: () => value,
     set(next) {
       value = next;
+
       for (const run of subscribers) {
         run(value);
       }
@@ -41,10 +43,13 @@ export const writable = <T>(
       // still yields two independent unsubscribes.
       const subscriber = (next: T) => run(next);
       subscribers.add(subscriber);
+
       if (subscribers.size === 1) {
         onActiveChange?.(true);
       }
+
       subscriber(value);
+
       return () => {
         if (subscribers.delete(subscriber) && subscribers.size === 0) {
           onActiveChange?.(false);

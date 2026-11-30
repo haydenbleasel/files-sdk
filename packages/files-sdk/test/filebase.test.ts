@@ -13,6 +13,7 @@ describe("filebase adapter", () => {
       bucket: "uploads",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("filebase");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("us-east-1");
@@ -29,6 +30,7 @@ describe("filebase adapter", () => {
       endpoint: "https://custom.example.com:8443",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("custom.example.com");
@@ -42,6 +44,7 @@ describe("filebase adapter", () => {
       region: "eu-west-1",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("eu-west-1");
   });
@@ -53,6 +56,7 @@ describe("filebase adapter", () => {
       forcePathStyle: true,
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.forcePathStyle).toBe(true);
   });
@@ -62,12 +66,14 @@ describe("filebase adapter", () => {
     const oldSecret = process.env.FILEBASE_SECRET_ACCESS_KEY;
     delete process.env.FILEBASE_ACCESS_KEY_ID;
     delete process.env.FILEBASE_SECRET_ACCESS_KEY;
+
     try {
       expect(() => filebase({ bucket: "uploads" })).toThrow(/credentials/u);
     } finally {
       if (oldKey) {
         process.env.FILEBASE_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret) {
         process.env.FILEBASE_SECRET_ACCESS_KEY = oldSecret;
       }
@@ -79,6 +85,7 @@ describe("filebase adapter", () => {
     const oldSecret = process.env.FILEBASE_SECRET_ACCESS_KEY;
     process.env.FILEBASE_ACCESS_KEY_ID = "ENV_KEY";
     process.env.FILEBASE_SECRET_ACCESS_KEY = "ENV_SECRET";
+
     try {
       const adapter = filebase({ bucket: "uploads" });
       const client = adapter.raw as S3Client;
@@ -91,6 +98,7 @@ describe("filebase adapter", () => {
       } else {
         process.env.FILEBASE_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret === undefined) {
         delete process.env.FILEBASE_SECRET_ACCESS_KEY;
       } else {
@@ -105,6 +113,7 @@ describe("filebase adapter", () => {
       bucket: "uploads",
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -119,6 +128,7 @@ describe("filebase adapter", () => {
       defaultUrlExpiresIn: 600,
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -129,6 +139,7 @@ describe("filebase adapter", () => {
       publicBaseUrl: "https://ipfs.filebase.io/ipfs/CID",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe(
       "https://ipfs.filebase.io/ipfs/CID/a.txt"
     );
@@ -139,6 +150,7 @@ describe("filebase adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: filebase({
         accessKeyId: "AKID",
@@ -146,6 +158,7 @@ describe("filebase adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -155,6 +168,7 @@ describe("filebase adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: filebase({
         accessKeyId: "AKID",
@@ -178,16 +192,19 @@ describe("filebase adapter", () => {
 
   test("default error messages from the inner s3 adapter are relabeled as 'Filebase error'", async () => {
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const filebaseMessages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "Filebase error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error(
       { $metadata: { httpStatusCode: 500 } },
       filebaseMessages
     );
+
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("Filebase error");
   });

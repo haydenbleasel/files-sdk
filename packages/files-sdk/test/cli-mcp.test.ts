@@ -66,11 +66,14 @@ const connect = async (
   destination?: GlobalCliOptions
 ): Promise<Harness> => {
   const server = await buildMcpServer({ allowWrites, destination, global });
+
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
+
   await server.connect(serverTransport);
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(clientTransport);
+
   return {
     client,
     async close() {
@@ -85,6 +88,7 @@ const connect = async (
 // A server bound to a healthy fs root, with a urlBaseUrl so url() resolves.
 const healthyServer = async (allowWrites = true): Promise<Harness> => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-ok-"));
+
   return connect(
     { provider: "fs", root, urlBaseUrl: "http://localhost:3000/upload" },
     allowWrites,
@@ -99,6 +103,7 @@ const brokenServer = async (): Promise<Harness> => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-broken-"));
   const fileRoot = path.join(dir, "not-a-dir");
   await fsp.writeFile(fileRoot, "i am a file");
+
   return connect({ provider: "fs", root: fileRoot }, true, dir);
 };
 
@@ -109,6 +114,7 @@ const call = async (
 ): Promise<ToolResult> => {
   const res = await client.callTool({ arguments: args, name });
   const content = res.content as { text: string; type: string }[];
+
   return {
     data: JSON.parse(content[0]?.text ?? "{}") as Record<string, unknown>,
     isError: res.isError === true,
@@ -117,6 +123,7 @@ const call = async (
 
 const toolNames = async (client: Client): Promise<string[]> => {
   const { tools } = await client.listTools();
+
   return tools.map((t) => t.name);
 };
 
@@ -139,6 +146,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       metadata: { a: "1" },
       text: "hello world",
     });
+
     expect(up.isError).toBe(false);
     expect(up.data.key).toBe("hello.txt");
 
@@ -146,6 +154,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       base64: Buffer.from([1, 2, 3, 4]).toString("base64"),
       key: "blob.bin",
     });
+
     expect(bin.isError).toBe(false);
 
     const mp = await call(h.client, "upload", {
@@ -153,6 +162,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       multipart: true,
       text: "multi",
     });
+
     expect(mp.isError).toBe(false);
 
     const dl = await call(h.client, "download", { key: "hello.txt" });
@@ -169,6 +179,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       key: "notes.md",
       text: "# hi",
     });
+
     expect(up.isError).toBe(false);
     expect(up.data.contentType).toStartWith("text/markdown");
   });
@@ -189,6 +200,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       key: "x",
       text: "y",
     });
+
     expect(both.isError).toBe(true);
     expect((both.data.error as { message: string }).message).toMatch(
       /mutually exclusive/u
@@ -208,6 +220,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       key: "r.txt",
       range: { end: 4, start: 0 },
     });
+
     expect(ranged.isError).toBe(false);
     expect(Buffer.from(ranged.data.base64 as string, "base64").toString()).toBe(
       "hello"
@@ -217,6 +230,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       key: "r.txt",
       maxBytes: 3,
     });
+
     expect(tooBig.isError).toBe(true);
     expect((tooBig.data.error as { message: string }).message).toMatch(
       /exceeds maxBytes/u
@@ -240,6 +254,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       key: ["a.txt", "b.txt"],
       stopOnError: true,
     });
+
     expect(many.isError).toBe(false);
     expect((many.data.results as unknown[]).length).toBe(2);
 
@@ -260,21 +275,25 @@ describe("cli/mcp tools (write-enabled)", () => {
     const many = await call(h.client, "exists", {
       key: ["here.txt", "gone.txt"],
     });
+
     expect(many.data.existing).toEqual(["here.txt"]);
     expect(many.data.missing).toEqual(["gone.txt"]);
   });
 
   test("bulk partial-failure errors carry a message and no cause", async () => {
     await call(h.client, "upload", { key: "ok.txt", text: "x" });
+
     // An invalid key (NUL) fails per-item; the serialized error must keep its
     // message (non-enumerable on Error) and not leak the raw provider cause.
     const many = await call(h.client, "head", {
       key: ["ok.txt", `bad${NUL}key`],
     });
+
     const errors = many.data.errors as {
       key: string;
       error: Record<string, unknown>;
     }[];
+
     expect(errors).toHaveLength(1);
     const message = errors[0]?.error.message;
     expect(typeof message).toBe("string");
@@ -298,6 +317,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       concurrency: 4,
       key: ["d2.txt"],
     });
+
     expect(many.isError).toBe(false);
     expect(many.data).toEqual({ results: ["d2.txt"] });
 
@@ -313,6 +333,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       key: "cas-new.txt",
       text: "x",
     });
+
     expect(create.isError).toBe(true);
     expect((create.data.error as { message: string }).message).toMatch(
       /conditional/iu
@@ -325,18 +346,21 @@ describe("cli/mcp tools (write-enabled)", () => {
       key: "cas.txt",
       text: "v2",
     });
+
     expect(replace.isError).toBe(true);
 
     const read = await call(h.client, "download", {
       condition: { etag: "abc" },
       key: "cas.txt",
     });
+
     expect(read.isError).toBe(true);
 
     const remove = await call(h.client, "delete", {
       condition: { etag: "abc" },
       key: "cas.txt",
     });
+
     expect(remove.isError).toBe(true);
 
     const copy = await call(h.client, "copy", {
@@ -344,6 +368,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       from: "cas.txt",
       to: "cas-copy.txt",
     });
+
     expect(copy.isError).toBe(true);
 
     // Nothing above degraded into an unconditional mutation.
@@ -357,10 +382,12 @@ describe("cli/mcp tools (write-enabled)", () => {
 
   test("bulk delete rejects a condition instead of ignoring it", async () => {
     await call(h.client, "upload", { key: "bulk-a.txt", text: "x" });
+
     const result = await call(h.client, "delete", {
       condition: { etag: "abc" },
       key: ["bulk-a.txt"],
     });
+
     expect(result.isError).toBe(true);
     expect((result.data.error as { message: string }).message).toMatch(
       /single key/u
@@ -376,6 +403,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       from: "src.txt",
       to: "cp.txt",
     });
+
     expect(copied.data).toEqual({
       copied: true,
       from: "src.txt",
@@ -386,6 +414,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       from: "cp.txt",
       to: "mv.txt",
     });
+
     expect(moved.data).toEqual({ from: "cp.txt", moved: true, to: "mv.txt" });
 
     const movedExists = await call(h.client, "exists", { key: "mv.txt" });
@@ -422,6 +451,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       pattern: "\\.txt$",
       prefix: "se/",
     });
+
     expect((regex.data.items as { key: string }[]).map((i) => i.key)).toEqual([
       "se/b.txt",
     ]);
@@ -430,6 +460,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       maxResults: 1,
       pattern: "se/*.pdf",
     });
+
     expect(capped.data.items as unknown[]).toHaveLength(1);
   });
 
@@ -464,6 +495,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       key: "u.txt",
       responseContentDisposition: "attachment",
     });
+
     expect(bad.isError).toBe(true);
   });
 
@@ -474,6 +506,7 @@ describe("cli/mcp tools (write-enabled)", () => {
       maxSize: 1024,
       minSize: 0,
     });
+
     expect(signed.isError).toBe(true);
     expect((signed.data.error as { message: string }).message).toMatch(
       /signedUploadUrl\(\) is not supported/u
@@ -489,9 +522,11 @@ describe("cli/mcp tools (write-enabled)", () => {
   test("transfer copies to the operator destination provider", async () => {
     const sourceRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-src-"));
     const destRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-dest-"));
+
     const attackerRoot = await fsp.mkdtemp(
       path.join(os.tmpdir(), "mcp-attacker-")
     );
+
     const h2 = await connect(
       { provider: "fs", root: sourceRoot },
       true,
@@ -511,6 +546,7 @@ describe("cli/mcp tools (write-enabled)", () => {
         stopOnError: true,
         to: { provider: "fs", root: attackerRoot },
       });
+
       expect(result.isError).toBe(false);
       expect((result.data.transferred as string[]).toSorted()).toEqual([
         "pre/x.txt",
@@ -530,12 +566,14 @@ describe("cli/mcp tools (write-enabled)", () => {
   test("sync mirrors to a destination provider and prunes", async () => {
     const sourceRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-src-"));
     const destRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-sync-"));
+
     const h2 = await connect(
       { provider: "fs", root: sourceRoot },
       true,
       sourceRoot,
       { provider: "fs", root: destRoot }
     );
+
     await fsp.mkdir(path.join(destRoot, "m"), { recursive: true });
     await fsp.writeFile(path.join(destRoot, "m/stale.txt"), "gone");
 
@@ -548,6 +586,7 @@ describe("cli/mcp tools (write-enabled)", () => {
         prefix: "m/",
         prune: true,
       });
+
       expect(result.isError).toBe(false);
       expect(result.data.uploaded).toEqual(["m/a.txt"]);
       expect(result.data.deleted).toEqual(["m/stale.txt"]);
@@ -560,12 +599,14 @@ describe("cli/mcp tools (write-enabled)", () => {
   test("sync dryRun returns the plan without mutating", async () => {
     const sourceRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-src-"));
     const destRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-sync-dry-"));
+
     const h2 = await connect(
       { provider: "fs", root: sourceRoot },
       true,
       sourceRoot,
       { provider: "fs", root: destRoot }
     );
+
     await fsp.mkdir(path.join(destRoot, "d"), { recursive: true });
     await fsp.writeFile(path.join(destRoot, "d/stale.txt"), "gone");
 
@@ -578,6 +619,7 @@ describe("cli/mcp tools (write-enabled)", () => {
         prune: true,
         to: { provider: "fs", root: "/attacker" },
       });
+
       expect(result.data.uploaded).toEqual(["d/new.txt"]);
       expect(result.data.deleted).toEqual(["d/stale.txt"]);
       expect(await fsp.exists(path.join(destRoot, "d/new.txt"))).toBe(false);
@@ -599,11 +641,13 @@ describe("cli/mcp download byte cap", () => {
     const chunk = 1024;
     let pulled = 0;
     let cancelled = false;
+
     const headers = {
       "content-type": "application/octet-stream",
       etag: '"abc"',
       "last-modified": new Date(0).toUTCString(),
     };
+
     const fetchImpl = (request: Request): Promise<Response> => {
       if (request.method === "HEAD") {
         return Promise.resolve(
@@ -612,6 +656,7 @@ describe("cli/mcp download byte cap", () => {
           })
         );
       }
+
       const body = new ReadableStream<Uint8Array>({
         cancel() {
           cancelled = true;
@@ -619,15 +664,20 @@ describe("cli/mcp download byte cap", () => {
         pull(controller) {
           if (pulled >= bodyBytes) {
             controller.close();
+
             return;
           }
+
           pulled += chunk;
           controller.enqueue(new Uint8Array(chunk));
         },
       });
+
       return Promise.resolve(new Response(body, { headers }));
     };
+
     const root = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-cap-"));
+
     const h = await connect(
       {
         accessKeyId: "AKIATEST",
@@ -641,11 +691,13 @@ describe("cli/mcp download byte cap", () => {
       false,
       root
     );
+
     try {
       const res = await call(h.client, "download", {
         key: "k.bin",
         maxBytes: 4 * chunk,
       });
+
       expect(res.isError).toBe(true);
       expect((res.data.error as { message: string }).message).toMatch(
         /at least \d+ bytes, exceeds maxBytes=4096/u
@@ -668,6 +720,7 @@ describe("cli/mcp capped read cleanup", () => {
         controller.enqueue(new Uint8Array(8));
       },
     });
+
     await expect(readMcpDownloadCapped(stream, "big.bin", 10)).rejects.toThrow(
       /at least 16 bytes, exceeds maxBytes=10/u
     );
@@ -678,6 +731,7 @@ describe("cli/mcp capped read cleanup", () => {
 // network call.
 const signingServer = async (): Promise<Harness> => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-sign-"));
+
   return connect(
     {
       accessKeyId: "AKIATEST",
@@ -695,11 +749,13 @@ const signingServer = async (): Promise<Harness> => {
 describe("cli/mcp sign-upload (signing provider)", () => {
   test("returns the signed request alongside the key", async () => {
     const h = await signingServer();
+
     try {
       const signed = await call(h.client, "sign-upload", {
         expiresIn: 60,
         key: "up.bin",
       });
+
       expect(signed.isError).toBe(false);
       expect(signed.data.key).toBe("up.bin");
       expect(signed.data.method).toBe("PUT");
@@ -716,10 +772,12 @@ describe("cli/mcp transfer and sync (failing source)", () => {
     const fileRoot = path.join(dir, "not-a-dir");
     await fsp.writeFile(fileRoot, "i am a file");
     const destRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-dest-"));
+
     const h = await connect({ provider: "fs", root: fileRoot }, true, dir, {
       provider: "fs",
       root: destRoot,
     });
+
     try {
       for (const name of ["transfer", "sync"]) {
         // eslint-disable-next-line no-await-in-loop -- each request goes through the shared MCP client sequentially
@@ -757,6 +815,7 @@ describe("cli/mcp tools (error paths)", () => {
       ["search", { pattern: "*" }],
       ["sign-upload", { expiresIn: 60, key: "k.txt" }],
     ];
+
     for (const [name, args] of cases) {
       // eslint-disable-next-line no-await-in-loop -- each request goes through the shared MCP client sequentially
       const res = await call(h.client, name, args);
@@ -772,6 +831,7 @@ describe("cli/mcp startMcpServer", () => {
     // without attaching listeners to process.stdin (which would keep the test
     // process alive).
     let started = false;
+
     // Inert transport standing in for the stdio one — injected directly so the
     // test never has to mock.module the transport binding (which is captured at
     // mcp.ts eval time and so depends on import order across the suite). The
@@ -791,12 +851,14 @@ describe("cli/mcp startMcpServer", () => {
       // oxlint-disable-next-line class-methods-use-this
       start(): Promise<void> {
         started = true;
+
         return Promise.resolve();
       }
     }
 
     const { startMcpServer } = await import("../src/cli/mcp.js");
     const root = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-stdio-"));
+
     try {
       await startMcpServer(
         { global: { provider: "fs", root } },
@@ -813,6 +875,7 @@ describe("cli/mcp read-only server", () => {
   test("omits mutating tools when allowWrites is false", async () => {
     const root = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-ro-"));
     const h = await connect({ provider: "fs", root }, false, root);
+
     try {
       const names = await toolNames(h.client);
       expect(names).toEqual(
@@ -826,6 +889,7 @@ describe("cli/mcp read-only server", () => {
           "url",
         ])
       );
+
       for (const writeTool of [
         "upload",
         "delete",

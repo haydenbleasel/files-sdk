@@ -14,6 +14,7 @@ describe("backblaze-b2 adapter", () => {
       region: "us-west-002",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("backblaze-b2");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("us-west-002");
@@ -32,6 +33,7 @@ describe("backblaze-b2 adapter", () => {
       region: "eu-central-003",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("eu-central-003");
     const endpoint = await client.config.endpoint?.();
@@ -46,6 +48,7 @@ describe("backblaze-b2 adapter", () => {
       region: "us-west-002",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("custom.example.com");
@@ -60,6 +63,7 @@ describe("backblaze-b2 adapter", () => {
       region: "us-west-002",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.forcePathStyle).toBe(true);
   });
@@ -80,6 +84,7 @@ describe("backblaze-b2 adapter", () => {
     const oldSecret = process.env.B2_APPLICATION_KEY;
     delete process.env.B2_APPLICATION_KEY_ID;
     delete process.env.B2_APPLICATION_KEY;
+
     try {
       expect(() =>
         backblazeB2({ bucket: "uploads", region: "us-west-002" })
@@ -88,6 +93,7 @@ describe("backblaze-b2 adapter", () => {
       if (oldKey) {
         process.env.B2_APPLICATION_KEY_ID = oldKey;
       }
+
       if (oldSecret) {
         process.env.B2_APPLICATION_KEY = oldSecret;
       }
@@ -99,11 +105,13 @@ describe("backblaze-b2 adapter", () => {
     const oldSecret = process.env.B2_APPLICATION_KEY;
     process.env.B2_APPLICATION_KEY_ID = "ENV_KEY";
     process.env.B2_APPLICATION_KEY = "ENV_SECRET";
+
     try {
       const adapter = backblazeB2({
         bucket: "uploads",
         region: "us-west-002",
       });
+
       const client = adapter.raw as S3Client;
       const creds = await client.config.credentials();
       expect(creds.accessKeyId).toBe("ENV_KEY");
@@ -114,6 +122,7 @@ describe("backblaze-b2 adapter", () => {
       } else {
         process.env.B2_APPLICATION_KEY_ID = oldKey;
       }
+
       if (oldSecret === undefined) {
         delete process.env.B2_APPLICATION_KEY;
       } else {
@@ -129,6 +138,7 @@ describe("backblaze-b2 adapter", () => {
       region: "us-west-002",
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -144,6 +154,7 @@ describe("backblaze-b2 adapter", () => {
       region: "us-west-002",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -155,6 +166,7 @@ describe("backblaze-b2 adapter", () => {
       region: "us-west-002",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe(
       "https://f002.backblazeb2.com/file/uploads/a.txt"
     );
@@ -165,6 +177,7 @@ describe("backblaze-b2 adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: backblazeB2({
         accessKeyId: "AKID",
@@ -173,6 +186,7 @@ describe("backblaze-b2 adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -182,6 +196,7 @@ describe("backblaze-b2 adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: backblazeB2({
         accessKeyId: "AKID",
@@ -211,6 +226,7 @@ describe("backblaze-b2 adapter", () => {
       region: "us-west-002",
       secretAccessKey: "SECRET",
     });
+
     const files = new Files({ adapter });
     expect(files.capabilities.signedUpload).toEqual({
       contentType: true,
@@ -218,12 +234,14 @@ describe("backblaze-b2 adapter", () => {
       maxSize: false,
       supported: true,
     });
+
     // The presigned PUT still works and binds the content type.
     const put = await files.signedUploadUrl("a.png", {
       contentType: "image/png",
       expiresIn: 60,
       minSize: 0,
     });
+
     expect(put.method).toBe("PUT");
     // maxSize (and a positive minSize) would need the presigned POST that B2
     // refuses, so they fail closed before anything is signed.
@@ -253,12 +271,14 @@ describe("backblaze-b2 adapter", () => {
     // backblaze-b2 adapter configures it to use 'Backblaze B2 error' as the
     // Provider fallback.
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const b2Messages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "Backblaze B2 error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error({ $metadata: { httpStatusCode: 500 } }, b2Messages);
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("Backblaze B2 error");

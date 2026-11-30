@@ -145,7 +145,9 @@ const withTimeoutSignal = (
   if (timeoutMs <= 0) {
     return signal;
   }
+
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
+
   return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 };
 
@@ -156,10 +158,12 @@ const fetchWithTimeout = (
   headers?: Record<string, string>
 ): Promise<Response> => {
   const mergedSignal = withTimeoutSignal(signal, timeoutMs);
+
   const init: RequestInit = {
     ...(headers && { headers }),
     ...(mergedSignal && { signal: mergedSignal }),
   };
+
   return fetch(url, init);
 };
 
@@ -174,6 +178,7 @@ const fetchWithTimeout = (
 const versionedUrl = (url: string, etag: string): string => {
   const versioned = new URL(url);
   versioned.searchParams.set("v", etag);
+
   return versioned.toString();
 };
 
@@ -185,23 +190,29 @@ const sizeOf = (body: Body): number | undefined => {
   if (isString(body)) {
     return new TextEncoder().encode(body).byteLength;
   }
+
   if (body instanceof Uint8Array) {
     return body.byteLength;
   }
+
   if (body instanceof ArrayBuffer) {
     return body.byteLength;
   }
+
   if (ArrayBuffer.isView(body)) {
     return body.byteLength;
   }
+
   if (body instanceof Blob) {
     return body.size;
   }
+
   return undefined;
 };
 
 const parseCacheControlMaxAge = (header: string): number | undefined => {
   const match = /max-age=(?<maxAge>\d+)/u.exec(header);
+
   return match?.[1] ? Number(match[1]) : undefined;
 };
 
@@ -210,12 +221,14 @@ const parseCacheControlMaxAge = (header: string): number | undefined => {
 // "no-store") has nothing to map to, so throw rather than drop it.
 const cacheControlMaxAge = (header: string): number => {
   const maxAge = parseCacheControlMaxAge(header);
+
   if (maxAge === undefined) {
     throw new FilesError(
       "Unsupported",
       `vercel-blob: \`cacheControl\` "${header}" cannot be represented. Vercel Blob only stores a max-age (\`cacheControlMaxAge\`), so pass a value with a \`max-age=<seconds>\` directive, e.g. "public, max-age=3600".`
     );
   }
+
   return maxAge;
 };
 
@@ -248,6 +261,7 @@ const classifyBlobErrorClass = (
   if (isInstance(cause, blob.BlobNotFoundError)) {
     return { code: "NotFound" };
   }
+
   if (
     isInstance(cause, blob.BlobAccessError) ||
     isInstance(cause, blob.BlobClientTokenExpiredError) ||
@@ -256,12 +270,15 @@ const classifyBlobErrorClass = (
   ) {
     return { code: "Unauthorized" };
   }
+
   if (isInstance(cause, blob.BlobPreconditionFailedError)) {
     return { code: "Conflict" };
   }
+
   if (isInstance(cause, blob.BlobRequestAbortedError)) {
     return { aborted: true, code: "Provider" };
   }
+
   // Deterministic rejections: re-sending the same request fails the same way,
   // so flag them permanent to keep `retries` from re-issuing them. A missing
   // store is a configuration error, not a missing key.
@@ -272,6 +289,7 @@ const classifyBlobErrorClass = (
   ) {
     return { code: "Provider", permanent: true };
   }
+
   if (
     isInstance(cause, blob.BlobError) &&
     cause instanceof Error &&
@@ -279,6 +297,7 @@ const classifyBlobErrorClass = (
   ) {
     return { code: "Conflict" };
   }
+
   return undefined;
 };
 
@@ -292,6 +311,7 @@ const classifyBlobError = (
   if (status === 404 || name.includes("NotFound")) {
     return "NotFound";
   }
+
   if (
     status === 401 ||
     status === 403 ||
@@ -300,9 +320,11 @@ const classifyBlobError = (
   ) {
     return "Unauthorized";
   }
+
   if (status === 409 || status === 412 || name.includes("Precondition")) {
     return "Conflict";
   }
+
   return "Provider";
 };
 
@@ -343,6 +365,7 @@ const assertPresignableKey = (key: string): void => {
   ) {
     return;
   }
+
   throw new FilesError(
     "Unsupported",
     `vercel-blob: a signed URL can't address key ${JSON.stringify(key)}. @vercel/blob puts the key into the presigned URL unencoded, so "#", "?", "%", "\\", tabs and newlines, trailing spaces or control characters, "." / ".." path segments, and a leading "http://" or "https://" would make the link name something else. Read the blob with download() instead, or rename the key.`
@@ -353,6 +376,7 @@ const mapBlobError = (cause: unknown): FilesError => {
   if (cause instanceof FilesError) {
     return cause;
   }
+
   // The OIDC token can only be looked for per call (see `resolveAuth`), so
   // this is where "no credentials" surfaces for an adapter that has a store
   // id but no token. Report it as the adapter's own missing-credentials
@@ -364,13 +388,17 @@ const mapBlobError = (cause: unknown): FilesError => {
   ) {
     return missingCredentials(cause);
   }
+
   const message =
     isObject(cause) && "message" in cause && isString(cause.message)
       ? cause.message
       : undefined;
+
   const classified = classifyBlobErrorClass(cause);
+
   if (classified) {
     const { code, ...flags } = classified;
+
     return new FilesError(
       code,
       message ?? DEFAULT_BLOB_MESSAGES[code],
@@ -378,17 +406,21 @@ const mapBlobError = (cause: unknown): FilesError => {
       flags
     );
   }
+
   // Transport errors may carry a status or only a name/message. Read each
   // field only once its type is established.
   const status =
     isObject(cause) && "status" in cause && isNumber(cause.status)
       ? cause.status
       : undefined;
+
   const name =
     isObject(cause) && "name" in cause && isString(cause.name)
       ? cause.name
       : "";
+
   const code = classifyBlobError(status, name);
+
   return new FilesError(code, message ?? DEFAULT_BLOB_MESSAGES[code], cause);
 };
 
@@ -411,9 +443,11 @@ const deriveStoreIdFromToken = (rwToken: string): string | undefined => {
   if (!rwToken.startsWith(TOKEN_PREFIX)) {
     return undefined;
   }
+
   const afterPrefix = rwToken.slice(TOKEN_PREFIX.length);
   const sep = afterPrefix.indexOf("_");
   const candidate = sep === -1 ? afterPrefix : afterPrefix.slice(0, sep);
+
   return candidate && STORE_ID_RE.test(candidate) ? candidate : undefined;
 };
 
@@ -424,6 +458,7 @@ const normalizeExplicitStoreId = (id: string): string | undefined => {
   const candidate = id.startsWith(STORE_ID_PREFIX)
     ? id.slice(STORE_ID_PREFIX.length)
     : id;
+
   return STORE_ID_RE.test(candidate) ? candidate : undefined;
 };
 
@@ -441,6 +476,7 @@ export const vercelBlob = (
   const explicitToken = config.token;
   const explicitOidcToken = config.oidcToken;
   const explicitStoreId = config.storeId;
+
   // The credentials handed to `@vercel/blob` for one operation. Mirrors its
   // own resolution order (`resolveBlobAuth`):
   //   1. explicit `token` (RW or client token): wins over OIDC
@@ -452,11 +488,14 @@ export const vercelBlob = (
     if (explicitToken) {
       return { token: explicitToken };
     }
+
     const resolvedStoreId = explicitStoreId ?? readEnv("BLOB_STORE_ID");
+
     if (explicitOidcToken) {
       if (resolvedStoreId) {
         return { oidcToken: explicitOidcToken, storeId: resolvedStoreId };
       }
+
       // An explicit `oidcToken` option (vs one picked up from the env) is an
       // unambiguous request for OIDC. With no resolvable `storeId`, don't fall
       // through to `BLOB_READ_WRITE_TOKEN` — that would silently swap the auth
@@ -467,6 +506,7 @@ export const vercelBlob = (
         "vercelBlob adapter: `oidcToken` was passed but no `storeId` was found. Pass `storeId` or set BLOB_STORE_ID to use OIDC."
       );
     }
+
     // Implicit OIDC: hand over just the store id and let `@vercel/blob` pick
     // the credential on each call. Whether an OIDC token exists is only
     // knowable then: on Vercel Functions it arrives per request in the
@@ -479,12 +519,15 @@ export const vercelBlob = (
     if (resolvedStoreId) {
       return { storeId: resolvedStoreId };
     }
+
     // No store id, so no OIDC (the SDK skips an OIDC token it can't pair with
     // a store): the read-write token is the only credential left.
     const envToken = readEnv("BLOB_READ_WRITE_TOKEN");
+
     if (envToken) {
       return { token: envToken };
     }
+
     throw missingCredentials();
   };
 
@@ -503,8 +546,10 @@ export const vercelBlob = (
   const access = config.access ?? "public";
   const addRandomSuffix = config.addRandomSuffix ?? false;
   const allowOverwrite = config.allowOverwrite ?? true;
+
   const downloadTimeoutMs =
     config.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
+
   const defaultUrlExpiresIn =
     config.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
 
@@ -526,6 +571,7 @@ export const vercelBlob = (
     } = {}
   ) => {
     const validUntil = Date.now() + expiresIn * 1000;
+
     const token = await blob.issueSignedToken({
       operations: [operation],
       pathname,
@@ -534,6 +580,7 @@ export const vercelBlob = (
       ...(signal && { abortSignal: signal }),
       ...resolveAuth(),
     });
+
     return { token, validUntil };
   };
 
@@ -558,6 +605,7 @@ export const vercelBlob = (
     stream: ReadableStream<Uint8Array>;
   }> => {
     const abortSignal = withTimeoutSignal(signal, downloadTimeoutMs);
+
     const got = await blob.get(url, {
       access: "private",
       // Read from origin, not the CDN cache: the metadata comes from a fresh
@@ -567,12 +615,14 @@ export const vercelBlob = (
       ...resolveAuth(),
       ...(abortSignal && { abortSignal }),
     });
+
     if (!got || got.statusCode !== 200) {
       throw new FilesError(
         "NotFound",
         `vercel-blob: private blob not found: ${key}`
       );
     }
+
     return {
       contentType: got.blob.contentType,
       size: got.blob.size,
@@ -590,12 +640,15 @@ export const vercelBlob = (
   const resolveStoreId = (): string | undefined => {
     const auth = resolveAuth();
     const resolvedStoreId = explicitStoreId ?? readEnv("BLOB_STORE_ID");
+
     if (resolvedStoreId) {
       const normalizedStoreId = normalizeExplicitStoreId(resolvedStoreId);
+
       if (normalizedStoreId) {
         return normalizedStoreId;
       }
     }
+
     return auth.token ? deriveStoreIdFromToken(auth.token) : undefined;
   };
 
@@ -651,9 +704,11 @@ export const vercelBlob = (
       // and the default one-month cache. Read both from the source and pass
       // them on, so a copy (and every move) keeps what the source had.
       const source = await headRaw(from, operationOpts?.signal);
+
       const maxAge = source.cacheControl
         ? parseCacheControlMaxAge(source.cacheControl)
         : undefined;
+
       try {
         await blob.copy(from, to, {
           access,
@@ -684,6 +739,7 @@ export const vercelBlob = (
     },
     async download(key, downloadOpts) {
       const result = await headRaw(key, downloadOpts?.signal);
+
       try {
         const meta = {
           contentType: result.contentType ?? DEFAULT_CONTENT_TYPE,
@@ -691,33 +747,40 @@ export const vercelBlob = (
           key: result.pathname,
           lastModified: result.uploadedAt?.getTime(),
         };
+
         if (access === "private") {
           const got = await getPrivateBody(
             key,
             result.url,
             downloadOpts?.signal
           );
+
           if (downloadOpts?.as === "stream") {
             return createStoredFile(
               { ...meta, size: result.size },
               { factory: () => got.stream, kind: "stream" }
             );
           }
+
           const bytes = new Uint8Array(
             await new Response(got.stream).arrayBuffer()
           );
+
           return createStoredFile(
             { ...meta, size: bytes.byteLength },
             { data: bytes, kind: "buffer" }
           );
         }
+
         const range = downloadOpts?.range;
+
         const res = await fetchWithTimeout(
           versionedUrl(result.url, result.etag),
           downloadTimeoutMs,
           downloadOpts?.signal,
           rangeRequestHeaders(range)
         );
+
         if (!res.ok) {
           // Standard status buckets: 404 → NotFound, 401/403 → Unauthorized,
           // 409/412 → Conflict, anything else → Provider.
@@ -727,11 +790,14 @@ export const vercelBlob = (
             res.statusText || undefined
           );
         }
+
         if (range) {
           assertRangeHonored(res.status, PROVIDER);
         }
+
         if (downloadOpts?.as === "stream" && res.body) {
           const stream = res.body;
+
           return createStoredFile(
             {
               ...meta,
@@ -746,7 +812,9 @@ export const vercelBlob = (
             { factory: () => stream, kind: "stream" }
           );
         }
+
         const bytes = new Uint8Array(await res.arrayBuffer());
+
         return createStoredFile(
           { ...meta, size: bytes.byteLength },
           { data: bytes, kind: "buffer" }
@@ -763,6 +831,7 @@ export const vercelBlob = (
     },
     async head(key, operationOpts) {
       const result = await headRaw(key, operationOpts?.signal);
+
       return {
         contentType: result.contentType ?? DEFAULT_CONTENT_TYPE,
         etag: result.etag,
@@ -776,6 +845,7 @@ export const vercelBlob = (
         if (options?.delimiter) {
           assertSlashDelimiter(PROVIDER, options.delimiter);
         }
+
         const result = await blob.list({
           ...(options?.signal && { abortSignal: options.signal }),
           ...resolveAuth(),
@@ -784,6 +854,7 @@ export const vercelBlob = (
           ...(options?.cursor && { cursor: options.cursor }),
           ...(options?.delimiter && { mode: "folded" as const }),
         });
+
         const items: FileInfo[] = result.blobs.map((b) => ({
           contentType: DEFAULT_CONTENT_TYPE,
           etag: b.etag,
@@ -791,10 +862,12 @@ export const vercelBlob = (
           lastModified: b.uploadedAt?.getTime(),
           size: b.size,
         }));
+
         // `mode: "folded"` is only sent alongside a delimiter; an expanded
         // listing carries no `folders`, so read it as optional despite the
         // folded result type the conditional spread selects.
         const prefixes: string[] | undefined = result.folders;
+
         return {
           cursor: result.hasMore ? result.cursor : undefined,
           items,
@@ -813,6 +886,7 @@ export const vercelBlob = (
       let session:
         | Extract<ResumableUploadSession, { provider: "vercel-blob" }>
         | undefined;
+
       const requireSession = () => {
         if (!session) {
           throw new FilesError(
@@ -820,16 +894,21 @@ export const vercelBlob = (
             "vercel-blob: resumable upload not started."
           );
         }
+
         return session;
       };
+
       const minPart = 5 * 1024 * 1024;
+
       const requestedPart = isObject(resumableOpts.multipart)
         ? resumableOpts.multipart.partSize
         : undefined;
+
       // Pinned in the token by `begin()` and re-read by `adopt()`, so a resume
       // slices on the same boundaries as the parts the token already holds.
       let partSize =
         requestedPart && requestedPart > minPart ? requestedPart : minPart;
+
       // Same write options as a plain `upload()`: the overwrite policy and the
       // cache max-age ride on both the create and the complete request.
       const writeOptions = {
@@ -838,6 +917,7 @@ export const vercelBlob = (
           cacheControlMaxAge: cacheControlMaxAge(resumableOpts.cacheControl),
         }),
       };
+
       return {
         adopt(adopted: ResumableUploadSession) {
           if (adopted.provider !== PROVIDER) {
@@ -846,12 +926,14 @@ export const vercelBlob = (
               `Cannot resume a ${adopted.provider} session on a vercel-blob adapter.`
             );
           }
+
           if (adopted.key !== key) {
             throw new FilesError(
               "Invalid",
               "Resume token does not match this upload's key."
             );
           }
+
           session = adopted;
           ({ partSize } = adopted);
         },
@@ -864,6 +946,7 @@ export const vercelBlob = (
               ...resolveAuth(),
               contentType: meta.contentType,
             });
+
             session = {
               contentType: meta.contentType,
               key,
@@ -873,6 +956,7 @@ export const vercelBlob = (
               storageKey: created.key,
               uploadId: created.uploadId,
             };
+
             return session;
           } catch (error) {
             throw mapBlobError(error);
@@ -880,6 +964,7 @@ export const vercelBlob = (
         },
         async complete(parts: PartMeta[]): Promise<UploadResult> {
           const active = requireSession();
+
           try {
             const result = await blob.completeMultipartUpload(
               key,
@@ -895,6 +980,7 @@ export const vercelBlob = (
                 ...resolveAuth(),
               }
             );
+
             return {
               contentType:
                 result.contentType ??
@@ -923,6 +1009,7 @@ export const vercelBlob = (
         },
         async uploadPart({ partNumber, data, signal }): Promise<PartMeta> {
           const active = requireSession();
+
           try {
             // SAFETY: the SDK hands a non-stream body to `fetch` untouched
             // (sizing it via `byteLength`), so a typed array is a valid body
@@ -936,12 +1023,15 @@ export const vercelBlob = (
               ...resolveAuth(),
               ...(signal && { abortSignal: signal }),
             });
+
             const meta: PartMeta = {
               etag: part.etag,
               partNumber,
               size: data.byteLength,
             };
+
             active.parts.push(meta);
+
             return meta;
           } catch (error) {
             throw mapBlobError(error);
@@ -962,6 +1052,7 @@ export const vercelBlob = (
           "vercel-blob: `minSize` is not supported. Vercel presigned uploads enforce a maximum size (`maxSize`) but have no minimum-size constraint; pass `minSize: 0` or omit it, and reject empty uploads at your application gateway."
         );
       }
+
       const constraints = {
         ...(signOpts.contentType && {
           allowedContentTypes: [signOpts.contentType],
@@ -970,6 +1061,7 @@ export const vercelBlob = (
           maximumSizeInBytes: signOpts.maxSize,
         }),
       };
+
       try {
         const { token, validUntil } = await issueScopedToken(
           key,
@@ -978,6 +1070,7 @@ export const vercelBlob = (
           signOpts.signal,
           constraints
         );
+
         const { presignedUrl } = await blob.presignUrl(token, {
           access,
           addRandomSuffix,
@@ -987,6 +1080,7 @@ export const vercelBlob = (
           validUntil,
           ...constraints,
         });
+
         return {
           method: "PUT",
           url: presignedUrl,
@@ -1020,6 +1114,7 @@ export const vercelBlob = (
               options.onProgress?.({ loaded: e.loaded, total: e.total }),
           }),
         });
+
         // Vercel's PutBlobResult has no size; for stream bodies we can't compute
         // it locally, so fall back to a follow-up head() to get the authoritative
         // size (and lastModified). For known-size bodies, skip the extra round trip.
@@ -1027,18 +1122,21 @@ export const vercelBlob = (
         // head() reports size 0 rather than failing the upload.
         let size = sizeOf(body);
         let lastModified = Date.now();
+
         if (size === undefined) {
           try {
             const { size: headSize, uploadedAt } = await blob.head(result.url, {
               ...(options?.signal && { abortSignal: options.signal }),
               ...resolveAuth(),
             });
+
             size = headSize;
             lastModified = uploadedAt?.getTime() ?? lastModified;
           } catch {
             size = 0;
           }
         }
+
         return {
           contentType:
             result.contentType ?? options?.contentType ?? DEFAULT_CONTENT_TYPE,
@@ -1061,12 +1159,14 @@ export const vercelBlob = (
           "vercel-blob: `responseContentDisposition` is not supported. Vercel Blob URLs (public and presigned) carry no Content-Disposition override, so the header that prevents stored XSS on user-uploaded HTML/SVG cannot be applied. Use a different provider for buckets with untrusted content."
         );
       }
+
       // Private blobs have no permanent public URL — the `url` field
       // returned by head()/list() 401s without credentials. Mint a presigned
       // GET instead: scoped to this pathname, expiring after `expiresIn`.
       if (access === "private") {
         assertPresignableKey(key);
         const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
+
         try {
           const { token, validUntil } = await issueScopedToken(
             key,
@@ -1074,17 +1174,20 @@ export const vercelBlob = (
             expiresIn,
             urlOpts?.signal
           );
+
           const { presignedUrl } = await blob.presignUrl(token, {
             access: "private",
             operation: "get",
             pathname: key,
             validUntil,
           });
+
           return presignedUrl;
         } catch (error) {
           throw mapBlobError(error);
         }
       }
+
       // Public blobs: the permanent CDN URL. They can't mint an expiring
       // link, so `Files` refuses an explicit `expiresIn` before reaching here
       // (`signedUrl.supported` is `false`); called directly, it's ignored.
@@ -1094,6 +1197,7 @@ export const vercelBlob = (
       // pathname unknowable in advance, so we have to head() in that case.
       if (!addRandomSuffix) {
         const storeId = resolveStoreId();
+
         if (storeId) {
           return joinPublicUrl(
             `https://${storeId}.public.blob.vercel-storage.com`,
@@ -1101,10 +1205,13 @@ export const vercelBlob = (
           );
         }
       }
+
       const result = await headRaw(key, urlOpts?.signal);
+
       if (!result.url) {
         throw new FilesError("Provider", "vercel-blob: missing public URL");
       }
+
       return result.url;
     },
   };

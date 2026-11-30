@@ -49,6 +49,7 @@ const bodyOf = (files: Files, key: string): Promise<string> =>
 // seeding 1000+ objects.
 const pagedAdapter = (): Adapter => {
   const inner = fakeAdapter();
+
   return {
     ...inner,
     list(opts?: ListOptions): Promise<ListResult> {
@@ -71,22 +72,26 @@ describe("soft-delete plugin — delete moves to trash", () => {
   test("trashed({ prefix }) lists only what was deleted from under it", async () => {
     const listed: (string | undefined)[] = [];
     const base = fakeAdapter();
+
     const files = createFiles({
       adapter: {
         ...base,
         list: (opts) => {
           listed.push(opts?.prefix);
+
           return base.list(opts);
         },
       },
       plugins: [softDelete()],
     });
+
     for (const key of ["users/1/a.txt", "users/2/b.txt", "users/1/c.txt"]) {
       // eslint-disable-next-line no-await-in-loop -- seed in order
       await files.upload(key, key);
       // eslint-disable-next-line no-await-in-loop -- seed in order
       await files.delete(key);
     }
+
     listed.length = 0;
     const mine = await files.trashed({ prefix: "users/1/" });
     expect(mine.map((t) => t.key).toSorted()).toEqual([
@@ -200,15 +205,18 @@ describe("soft-delete plugin — purge", () => {
 
   test("a whole-trash purge surfaces a per-key delete failure", async () => {
     const inner = fakeAdapter();
+
     const flaky: Adapter = {
       ...inner,
       delete(key, opts) {
         if (key === ".trash/b.txt") {
           return Promise.reject(new Error("boom: provider down"));
         }
+
         return inner.delete(key, opts);
       },
     };
+
     const files = createFiles({ adapter: flaky, plugins: [softDelete()] });
     await files.upload("a.txt", "a");
     await files.upload("b.txt", "b");
@@ -232,6 +240,7 @@ describe("soft-delete plugin — purge", () => {
 /** A fake whose delete of a missing key throws, as GCS and Firebase do. */
 const strict = (vanish?: string): Adapter => {
   const inner = fakeAdapter();
+
   return {
     ...inner,
     delete(key, opts) {
@@ -239,6 +248,7 @@ const strict = (vanish?: string): Adapter => {
         // Purged by someone else between the listing and the delete.
         inner.raw.delete(key);
       }
+
       return inner.has(key)
         ? inner.delete(key, opts)
         : Promise.reject(new FilesError("NotFound", `missing: ${key}`));
@@ -251,6 +261,7 @@ const tempRoot = (): string => mkdtempSync(path.join(tmpdir(), "files-trash-"));
 /** A store that refuses every trash move with a `Conflict`. */
 const conflicting = (exists?: Adapter["exists"]): Adapter => {
   const inner = fakeAdapter();
+
   return {
     ...inner,
     copy: () =>
@@ -264,6 +275,7 @@ const trashedKeys = async (files: {
   trashed: () => Promise<{ key: string }[]>;
 }): Promise<string[]> => {
   const entries = await files.trashed();
+
   return entries.map((entry) => entry.key);
 };
 
@@ -281,6 +293,7 @@ describe("soft-delete plugin — purge over a delete that throws NotFound", () =
         delete: () => Promise.reject(new FilesError("Unauthorized", "denied")),
       }
     );
+
     await expect(files.purge("a.txt")).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -376,6 +389,7 @@ describe("soft-delete plugin — trash collisions on hierarchical stores", () =>
       {},
       conflicting(() => Promise.reject(new Error("probe down")))
     );
+
     await files.upload("x/y", "1");
     await expect(files.delete("x/y")).rejects.toThrow(/EISDIR/u);
   });
@@ -401,6 +415,7 @@ describe("soft-delete plugin — trashed() metadata", () => {
       adapter: pagedAdapter(),
       plugins: [softDelete()],
     });
+
     await files.upload("a.txt", "1");
     await files.upload("b.txt", "2");
     await files.delete("a.txt");
@@ -443,6 +458,7 @@ describe("soft-delete plugin — list hiding", () => {
       adapter: pagedAdapter(),
       plugins: [softDelete()],
     });
+
     await files.upload("a.txt", "1");
     await files.upload("b.txt", "2");
     // .trash/a.txt sorts before b.txt, so it's the first single-item page.
@@ -514,13 +530,16 @@ describe("soft-delete plugin — option threading", () => {
   test("the caller's signal applies to the re-routed trash move", async () => {
     const inner = fakeAdapter();
     const seen: (AbortSignal | undefined)[] = [];
+
     const spying: Adapter = {
       ...inner,
       copy(from, to, opts) {
         seen.push(opts?.signal);
+
         return inner.copy(from, to, opts);
       },
     };
+
     const files = createFiles({ adapter: spying, plugins: [softDelete()] });
     await files.upload("a.txt", "x");
     const controller = new AbortController();
@@ -535,12 +554,14 @@ describe("soft-delete plugin — option threading", () => {
 describe("soft-delete plugin — error propagation", () => {
   test("surfaces a non-NotFound error from the trash move", async () => {
     const inner = fakeAdapter();
+
     const broken: Adapter = {
       ...inner,
       copy() {
         return Promise.reject(new Error("boom"));
       },
     };
+
     const files = createFiles({ adapter: broken, plugins: [softDelete()] });
     await files.upload("a.txt", "x");
     await expect(files.delete("a.txt")).rejects.toThrow(/boom/u);
@@ -568,20 +589,26 @@ describe("soft-delete plugin — conditional policy", () => {
     // restore. Only the non-trash path (delete → move) is vetoed.
     const plugin = softDelete();
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("soft-delete wrap missing");
     }
+
     const forwarded: FilesOperation[] = [];
+
     const next = ((op: FilesOperation) => {
       forwarded.push(op);
+
       return Promise.resolve();
     }) as PluginNext;
+
     const trashed: ConditionalFilesOperation = {
       etag: "etag-1",
       key: ".trash/notes.txt",
       kind: "delete",
       mode: "match",
     };
+
     await wrap(trashed, next);
     expect(forwarded).toEqual([trashed]);
 
@@ -591,6 +618,7 @@ describe("soft-delete plugin — conditional policy", () => {
       kind: "delete",
       mode: "match",
     };
+
     await expect(wrap(live, next)).rejects.toMatchObject({
       code: "Unsupported",
       permanent: true,
@@ -601,14 +629,19 @@ describe("soft-delete plugin — conditional policy", () => {
   test("rejects conditional delete before invoking the provider pipeline", async () => {
     const plugin = softDelete();
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("soft-delete wrap missing");
     }
+
     let nextCalls = 0;
+
     const next = (() => {
       nextCalls += 1;
+
       return Promise.resolve();
     }) as PluginNext;
+
     const operation: ConditionalFilesOperation = {
       etag: "etag-1",
       key: "notes.txt",
@@ -642,10 +675,12 @@ describe("soft-delete plugin — conditional policy", () => {
         to: "copy.txt",
       },
     ];
+
     for (const candidate of compatible) {
       // eslint-disable-next-line no-await-in-loop -- each compatible conditional family must pass through once
       await wrap(candidate, next);
     }
+
     expect(nextCalls).toBe(3);
   });
 });

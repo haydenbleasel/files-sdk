@@ -93,12 +93,15 @@ const inferContentType = (body: Body, override?: string): string => {
   if (override) {
     return override;
   }
+
   if (isString(body)) {
     return "text/plain; charset=utf-8";
   }
+
   if (body instanceof Blob && body.type) {
     return body.type;
   }
+
   return DEFAULT_CONTENT_TYPE;
 };
 
@@ -122,18 +125,23 @@ const sizeOf = (body: Body): number | undefined => {
   if (isString(body)) {
     return new TextEncoder().encode(body).byteLength;
   }
+
   if (body instanceof Uint8Array) {
     return body.byteLength;
   }
+
   if (body instanceof ArrayBuffer) {
     return body.byteLength;
   }
+
   if (ArrayBuffer.isView(body)) {
     return body.byteLength;
   }
+
   if (body instanceof Blob) {
     return body.size;
   }
+
   return undefined;
 };
 
@@ -148,6 +156,7 @@ interface StorableBody {
 const copyToArrayBuffer = (view: ArrayBufferView): ArrayBuffer => {
   const copy = new Uint8Array(view.byteLength);
   copy.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+
   return copy.buffer;
 };
 
@@ -165,27 +174,36 @@ const bodyToStorable = async (
       size: new TextEncoder().encode(body).byteLength,
     };
   }
+
   if (body instanceof Blob) {
     const data =
       contentType && body.type !== contentType
         ? new Blob([body], { type: contentType })
         : body;
+
     return { data, size: data.size };
   }
+
   if (body instanceof Uint8Array) {
     const ab = copyToArrayBuffer(body);
+
     return { data: ab, size: ab.byteLength };
   }
+
   if (body instanceof ArrayBuffer) {
     return { data: body, size: body.byteLength };
   }
+
   if (ArrayBuffer.isView(body)) {
     const ab = copyToArrayBuffer(body);
+
     return { data: ab, size: ab.byteLength };
   }
+
   // ReadableStream — buffer it. Netlify's set() has no streaming form.
   // `Response#arrayBuffer` already yields a fresh, exactly-sized buffer.
   const ab = await new Response(body).arrayBuffer();
+
   return { data: ab, size: ab.byteLength };
 };
 
@@ -199,7 +217,9 @@ const statusOf = (cause: unknown, message: string): number | undefined => {
   if (isObject(cause) && "status" in cause && isNumber(cause.status)) {
     return cause.status;
   }
+
   const status = STATUS_RE.exec(message)?.groups?.status;
+
   return status ? Number(status) : undefined;
 };
 
@@ -218,32 +238,41 @@ const classifyNetlifyError = (cause: unknown): NetlifyErrorClass => {
     isObject(cause) && "name" in cause && isString(cause.name)
       ? cause.name
       : undefined;
+
   const message =
     isObject(cause) && "message" in cause && isString(cause.message)
       ? cause.message
       : "Netlify Blobs error";
+
   // Configuration errors the SDK raises while building the store (missing
   // site ID / token / deploy ID, an unknown region): the call can never
   // succeed as configured, so they're `Invalid`, not a retryable `Provider`.
   if (name && NETLIFY_CONFIG_ERRORS.has(name)) {
     return { code: "Invalid", message };
   }
+
   const status = statusOf(cause, message);
+
   if (status === 404) {
     return { code: "NotFound", message };
   }
+
   if (status === 401 || status === 403) {
     return { code: "Unauthorized", message };
   }
+
   if (status === 409 || status === 412) {
     return { code: "Conflict", message };
   }
+
   if (/not found/iu.test(message)) {
     return { code: "NotFound", message };
   }
+
   if (/unauthor|forbidden/iu.test(message)) {
     return { code: "Unauthorized", message };
   }
+
   return { code: "Provider", message };
 };
 
@@ -251,7 +280,9 @@ const mapNetlifyError = (cause: unknown): FilesError => {
   if (cause instanceof FilesError) {
     return cause;
   }
+
   const { code, message } = classifyNetlifyError(cause);
+
   return new FilesError(code, message, cause);
 };
 
@@ -270,6 +301,7 @@ const assertAddressableKey = (key: string): void => {
   if (survivesRawUrlPath(key)) {
     return;
   }
+
   throw new FilesError(
     "Invalid",
     `netlify-blobs: key ${JSON.stringify(key)} can't be addressed. @netlify/blobs puts keys into request URLs unencoded, so "#", "?", "%", "\\", tabs and newlines, trailing spaces or control characters, and "." / ".." path segments would name a different blob. Rename the key.`
@@ -280,15 +312,19 @@ const unpackUserMetadata = (
   meta: NetlifyMetadata | undefined
 ): Record<string, string> | undefined => {
   const user = meta?.[META_USER];
+
   if (!isObject(user)) {
     return;
   }
+
   const out: Record<string, string> = {};
+
   for (const [k, v] of Object.entries(user)) {
     if (isString(v)) {
       out[k] = v;
     }
   }
+
   return Object.keys(out).length > 0 ? out : undefined;
 };
 
@@ -307,6 +343,7 @@ const readPackedMetadata = (
   const contentType = meta?.[META_CONTENT_TYPE];
   const lastModified = meta?.[META_LAST_MODIFIED];
   const size = meta?.[META_SIZE];
+
   return {
     cacheControl: isString(cacheControl) ? cacheControl : undefined,
     contentType: isString(contentType) ? contentType : DEFAULT_CONTENT_TYPE,
@@ -348,15 +385,19 @@ const walkList = async (
   const { cursor, limit } = options;
   const blobs = new Map<string, string>();
   const directories = new Set<string>();
+
   const afterCursor = (key: string): boolean =>
     cursor === undefined || key > cursor;
+
   let previous: string | undefined;
   let ordered = true;
+
   const iter = store.list({
     paginate: true,
     ...(options.prefix && { prefix: options.prefix }),
     ...(options.directories && { directories: true }),
   });
+
   for await (const page of iter) {
     // `directories` is only populated when requested, and repeats across
     // pages, hence the Set.
@@ -365,15 +406,19 @@ const walkList = async (
         directories.add(d);
       }
     }
+
     for (const b of page.blobs) {
       if (previous !== undefined && b.key <= previous) {
         ordered = false;
       }
+
       previous = b.key;
+
       if (afterCursor(b.key)) {
         blobs.set(b.key, b.etag);
       }
     }
+
     // One entry past `limit` proves another page exists, so a cursor is only
     // returned when there is something left to fetch.
     if (
@@ -384,6 +429,7 @@ const walkList = async (
       break;
     }
   }
+
   return { blobs, directories };
 };
 
@@ -399,10 +445,12 @@ const buildStoreOptions = (
   opts: NetlifyBlobsAdapterOptions
 ): NetlifyStoreOptions => {
   const siteID = opts.siteID ?? readEnv("NETLIFY_SITE_ID");
+
   const token =
     opts.token ??
     readEnv("NETLIFY_API_TOKEN") ??
     readEnv("NETLIFY_BLOBS_TOKEN");
+
   // Both must be set together for explicit auth; if one is missing we let
   // the SDK pick up its ambient context (NETLIFY_BLOBS_CONTEXT etc.), and
   // without one it throws MissingBlobsEnvironmentError while building the
@@ -413,6 +461,28 @@ const buildStoreOptions = (
     ...(opts.region && { region: opts.region }),
     ...(siteID && token && { siteID, token }),
   };
+};
+
+const packMetadata = (
+  contentType: string,
+  size: number,
+  uploadOpts?: UploadOptions
+): PackedMetadata => {
+  const meta: PackedMetadata = {
+    [META_CONTENT_TYPE]: contentType,
+    [META_LAST_MODIFIED]: Date.now(),
+    [META_SIZE]: size,
+  };
+
+  if (uploadOpts?.cacheControl) {
+    meta[META_CACHE_CONTROL] = uploadOpts.cacheControl;
+  }
+
+  if (uploadOpts?.metadata) {
+    meta[META_USER] = uploadOpts.metadata;
+  }
+
+  return meta;
 };
 
 export const netlifyBlobs = (
@@ -426,31 +496,13 @@ export const netlifyBlobs = (
   }
 
   let store: Store;
+
   try {
     const storeOpts = buildStoreOptions(opts);
     store = opts.deployScoped ? getDeployStore(storeOpts) : getStore(storeOpts);
   } catch (error) {
     throw mapNetlifyError(error);
   }
-
-  const packMetadata = (
-    contentType: string,
-    size: number,
-    uploadOpts?: UploadOptions
-  ): PackedMetadata => {
-    const meta: PackedMetadata = {
-      [META_CONTENT_TYPE]: contentType,
-      [META_LAST_MODIFIED]: Date.now(),
-      [META_SIZE]: size,
-    };
-    if (uploadOpts?.cacheControl) {
-      meta[META_CACHE_CONTROL] = uploadOpts.cacheControl;
-    }
-    if (uploadOpts?.metadata) {
-      meta[META_USER] = uploadOpts.metadata;
-    }
-    return meta;
-  };
 
   const adapter: NetlifyBlobsAdapter = {
     capabilities: {
@@ -475,13 +527,16 @@ export const netlifyBlobs = (
       // server-side copy semantics).
       assertAddressableKey(from);
       assertAddressableKey(to);
+
       try {
         const src = await store.getWithMetadata(from, {
           type: "arrayBuffer",
         });
+
         if (!src) {
           throw new FilesError("NotFound", `netlify-blobs: not found: ${from}`);
         }
+
         await store.set(to, src.data, {
           metadata: { ...src.metadata, [META_LAST_MODIFIED]: Date.now() },
         });
@@ -491,6 +546,7 @@ export const netlifyBlobs = (
     },
     async delete(key) {
       assertAddressableKey(key);
+
       try {
         // Netlify's delete is idempotent — succeeds whether or not the key
         // existed. Matches the unified contract.
@@ -501,16 +557,20 @@ export const netlifyBlobs = (
     },
     async download(key, downloadOpts) {
       assertAddressableKey(key);
+
       try {
         if (downloadOpts?.as === "stream") {
           const result = await store.getWithMetadata(key, { type: "stream" });
+
           if (!result) {
             throw new FilesError(
               "NotFound",
               `netlify-blobs: not found: ${key}`
             );
           }
+
           const packed = readPackedMetadata(result.metadata);
+
           return createStoredFile(
             {
               contentType: packed.contentType,
@@ -526,14 +586,18 @@ export const netlifyBlobs = (
             }
           );
         }
+
         const result = await store.getWithMetadata(key, {
           type: "arrayBuffer",
         });
+
         if (!result) {
           throw new FilesError("NotFound", `netlify-blobs: not found: ${key}`);
         }
+
         const bytes = new Uint8Array(result.data);
         const packed = readPackedMetadata(result.metadata);
+
         return createStoredFile(
           {
             contentType: packed.contentType,
@@ -554,29 +618,37 @@ export const netlifyBlobs = (
     async exists(key) {
       assertAddressableKey(key);
       let result: Awaited<ReturnType<Store["getMetadata"]>>;
+
       try {
         result = await store.getMetadata(key);
       } catch (error) {
         const mapped = mapNetlifyError(error);
+
         if (mapped.code === "NotFound") {
           return false;
         }
+
         throw mapped;
       }
+
       return result !== null;
     },
     async head(key) {
       assertAddressableKey(key);
       let result: Awaited<ReturnType<Store["getMetadata"]>>;
+
       try {
         result = await store.getMetadata(key);
       } catch (error) {
         throw mapNetlifyError(error);
       }
+
       if (!result) {
         throw new FilesError("NotFound", `netlify-blobs: not found: ${key}`);
       }
+
       const packed = readPackedMetadata(result.metadata);
+
       return {
         contentType: packed.contentType,
         etag: result.etag,
@@ -594,8 +666,10 @@ export const netlifyBlobs = (
       if (options?.delimiter) {
         assertSlashDelimiter("netlify-blobs", options.delimiter);
       }
+
       const limit = options?.limit;
       let walk: ListWalk;
+
       try {
         walk = await walkList(store, {
           directories: Boolean(options?.delimiter),
@@ -606,20 +680,25 @@ export const netlifyBlobs = (
       } catch (error) {
         throw mapNetlifyError(error);
       }
+
       // Files and folders share one `limit` budget and one cursor, like the
       // other key-list adapters (a folder counts as one entry).
       const entries = [...walk.blobs.keys(), ...walk.directories].toSorted(
         compareKeys
       );
+
       const page = limit === undefined ? entries : entries.slice(0, limit);
       const cursor = page.length < entries.length ? page.at(-1) : undefined;
       const prefixes = page.filter((entry) => walk.directories.has(entry));
       const items: FileInfo[] = [];
+
       for (const key of page) {
         const etag = walk.blobs.get(key);
+
         if (etag === undefined) {
           continue;
         }
+
         items.push({
           // Netlify's list response only carries key + etag. Rich metadata
           // (size, contentType, lastModified) requires a per-item head().
@@ -629,6 +708,7 @@ export const netlifyBlobs = (
           size: 0,
         });
       }
+
       return {
         items,
         ...(prefixes.length && { prefixes }),
@@ -647,19 +727,23 @@ export const netlifyBlobs = (
       assertAddressableKey(key);
       const contentType = inferContentType(body, options?.contentType);
       let storable: Awaited<ReturnType<typeof bodyToStorable>>;
+
       try {
         storable = await bodyToStorable(body, contentType);
       } catch (error) {
         throw mapNetlifyError(error);
       }
+
       // Prefer the locally-known size for known-size bodies; fall back to
       // the buffered length for streams/views.
       const size = sizeOf(body) ?? storable.size;
       const packed = packMetadata(contentType, size, options);
+
       try {
         const result = await store.set(key, storable.data, {
           metadata: packed,
         });
+
         return {
           contentType,
           ...(result.etag && { etag: result.etag }),

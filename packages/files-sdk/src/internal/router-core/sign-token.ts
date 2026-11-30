@@ -50,22 +50,26 @@ const decoder = new TextDecoder();
 
 const toBase64Url = (bytes: Uint8Array): string => {
   let binary = "";
+
   for (const byte of bytes) {
     binary += String.fromCodePoint(byte);
   }
+
   return btoa(binary)
     .replaceAll("+", "-")
     .replaceAll("/", "_")
-    .replace(/=+$/u, "");
+    .replace(/[=]+$/u, "");
 };
 
 const fromBase64Url = (value: string): Uint8Array => {
   const padded = value.replaceAll("-", "+").replaceAll("_", "/");
   const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
+
   for (let i = 0; i < binary.length; i += 1) {
     bytes[i] = binary.codePointAt(i) ?? 0;
   }
+
   return bytes;
 };
 
@@ -92,11 +96,13 @@ export const signToken = async (
 ): Promise<string> => {
   const body = toBase64Url(encoder.encode(JSON.stringify(payload)));
   const key = await importKey(secret);
+
   const signature = await crypto.subtle.sign(
     "HMAC",
     key,
     bytes(encoder.encode(body))
   );
+
   return `${body}.${toBase64Url(new Uint8Array(signature))}`;
 };
 
@@ -112,13 +118,16 @@ export const verifyToken = async (
   graceMs = 0
 ): Promise<VerifyResult> => {
   const dot = token.indexOf(".");
+
   if (dot <= 0 || dot === token.length - 1) {
     return { failure: "malformed", ok: false };
   }
+
   const body = token.slice(0, dot);
   const signature = token.slice(dot + 1);
 
   let valid: boolean;
+
   try {
     const key = await importKey(secret);
     valid = await crypto.subtle.verify(
@@ -130,11 +139,13 @@ export const verifyToken = async (
   } catch {
     return { failure: "malformed", ok: false };
   }
+
   if (!valid) {
     return { failure: "signature", ok: false };
   }
 
   let payload: TokenPayload;
+
   try {
     // SAFETY: the HMAC over `body` verified above, so the decoded JSON is the
     // exact `TokenPayload` this module serialized in `signToken` under the same
@@ -143,8 +154,10 @@ export const verifyToken = async (
   } catch {
     return { failure: "malformed", ok: false };
   }
+
   if (!isNumber(payload.exp) || payload.exp + graceMs < now) {
     return { failure: "expired", ok: false };
   }
+
   return { ok: true, payload };
 };

@@ -19,6 +19,7 @@ describe("minio adapter", () => {
       endpoint: "http://localhost:9000",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("minio");
     // The lazy proxy advertises the s3 engine's capability flags, so range
     // downloads work on MinIO (and every other s3-compatible adapter).
@@ -40,6 +41,7 @@ describe("minio adapter", () => {
       bucket: "uploads",
       endpoint: "http://localhost:9000",
     });
+
     // The proxy hardcodes its declaration (it must be sync, before the SDK
     // loads), so pin it to the s3 engine's own to catch drift.
     expect(adapter.capabilities).toEqual(
@@ -48,12 +50,14 @@ describe("minio adapter", () => {
     expect(adapter.capabilities?.publicUrl).toBe(false);
     // `publicUrl` is per instance: a publicBaseUrl flips it on both.
     const publicBaseUrl = "https://cdn.example.com";
+
     const pub = minio({
       ...creds,
       bucket: "uploads",
       endpoint: "http://localhost:9000",
       publicBaseUrl,
     });
+
     expect(pub.capabilities).toEqual(
       s3({ bucket: "uploads", publicBaseUrl, region: "us-east-1" }).capabilities
     );
@@ -68,6 +72,7 @@ describe("minio adapter", () => {
       region: "eu-central-1",
       secretAccessKey: "SECRET",
     });
+
     await adapter.url("a.txt");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("eu-central-1");
@@ -79,6 +84,7 @@ describe("minio adapter", () => {
       bucket: "uploads",
       endpoint: "http://localhost:9000",
     });
+
     expect(adapter.raw).toBeUndefined();
     await adapter.url("a.txt");
     expect(adapter.raw).toBeInstanceOf(S3Client);
@@ -100,6 +106,7 @@ describe("minio adapter", () => {
     const oldSecret = process.env.MINIO_SECRET_ACCESS_KEY;
     delete process.env.MINIO_ACCESS_KEY_ID;
     delete process.env.MINIO_SECRET_ACCESS_KEY;
+
     try {
       expect(() =>
         minio({ bucket: "uploads", endpoint: "http://localhost:9000" })
@@ -108,6 +115,7 @@ describe("minio adapter", () => {
       if (oldKey) {
         process.env.MINIO_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret) {
         process.env.MINIO_SECRET_ACCESS_KEY = oldSecret;
       }
@@ -121,6 +129,7 @@ describe("minio adapter", () => {
       endpoint: "http://localhost:9000",
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -135,6 +144,7 @@ describe("minio adapter", () => {
       endpoint: "http://localhost:9000",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -146,6 +156,7 @@ describe("minio adapter", () => {
       publicBaseUrl: "https://cdn.example.com",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
   });
 
@@ -158,6 +169,7 @@ describe("minio adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
     const signed = new URL(await files.url("a.txt", { expiresIn: 90 }));
@@ -171,6 +183,7 @@ describe("minio adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: minio({
         accessKeyId: "AKID",
@@ -179,6 +192,7 @@ describe("minio adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -188,6 +202,7 @@ describe("minio adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: minio({
         accessKeyId: "AKID",
@@ -216,33 +231,36 @@ describe("minio adapter", () => {
     // mapS3Error reads the message off whatever object is thrown, so a
     // no-message object hits the configured default.
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const minioMessages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "MinIO error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error(
       { $metadata: { httpStatusCode: 500 } },
       minioMessages
     );
+
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("MinIO error");
   });
 });
 
+const makeFetch = (overrides: Partial<Parameters<typeof minio>[0]> = {}) =>
+  minio({
+    ...creds,
+    bucket: "uploads",
+    client: "fetch",
+    endpoint: "http://localhost:9000",
+    ...overrides,
+  });
+
 // The fetch engine keeps MinIO's defaults (path style, region, error label)
 // that reaching for the generic s3Fetch() drops — the #155 footgun.
 describe("minio adapter — fetch engine", () => {
-  const makeFetch = (overrides: Partial<Parameters<typeof minio>[0]> = {}) =>
-    minio({
-      ...creds,
-      bucket: "uploads",
-      client: "fetch",
-      endpoint: "http://localhost:9000",
-      ...overrides,
-    });
-
   test("identifies as minio-fetch with an AwsClient raw and no multipart", () => {
     const adapter = makeFetch();
     expect(adapter.name).toBe("minio-fetch");
@@ -284,6 +302,7 @@ describe("minio adapter — fetch engine", () => {
         "a.txt"
       )
     );
+
     expect(url.hostname).toBe("uploads.localhost");
     expect(url.pathname).toBe("/a.txt");
     expect(url.searchParams.get("X-Amz-Credential")).toContain(
@@ -303,6 +322,7 @@ describe("minio adapter — fetch engine", () => {
     const files = new Files({
       adapter: makeFetch({ publicBaseUrl: "https://cdn.example.com" }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     const signed = new URL(await files.url("a.txt", { expiresIn: 90 }));
     expect(signed.origin).toBe("http://localhost:9000");
@@ -325,6 +345,7 @@ describe("minio adapter — fetch engine", () => {
     const adapter = makeFetch({
       fetch: () => Promise.resolve(new Response("not xml", { status: 500 })),
     });
+
     await expect(adapter.download("a.txt")).rejects.toMatchObject({
       code: "Provider",
       message: "MinIO error",
@@ -337,12 +358,14 @@ describe("minio adapter — fetch engine", () => {
 const stubGlobal = (name: string, value?: unknown) => {
   const target = globalThis as Record<string, unknown>;
   const original = Object.getOwnPropertyDescriptor(globalThis, name);
+
   if (value === undefined) {
     // oxlint-disable-next-line no-dynamic-delete
     delete target[name];
   } else {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
+
   return () => {
     if (original) {
       Object.defineProperty(globalThis, name, original);
@@ -353,21 +376,22 @@ const stubGlobal = (name: string, value?: unknown) => {
   };
 };
 
-describe("minio adapter — engine default on Cloudflare Workers", () => {
-  const make = (client?: "aws-sdk" | "fetch") =>
-    minio({
-      ...creds,
-      bucket: "uploads",
-      ...(client && { client }),
-      endpoint: "http://minio.internal:9000",
-    });
+const makeWithEngine = (client?: "aws-sdk" | "fetch") =>
+  minio({
+    ...creds,
+    bucket: "uploads",
+    ...(client && { client }),
+    endpoint: "http://minio.internal:9000",
+  });
 
+describe("minio adapter — engine default on Cloudflare Workers", () => {
   test("defaults to the fetch engine on workerd (aws-sdk needs DOMParser)", () => {
     const restore = stubGlobal("navigator", {
       userAgent: "Cloudflare-Workers",
     });
+
     try {
-      expect(make().name).toBe("minio-fetch");
+      expect(makeWithEngine().name).toBe("minio-fetch");
     } finally {
       restore();
     }
@@ -377,9 +401,11 @@ describe("minio adapter — engine default on Cloudflare Workers", () => {
     const restoreNavigator = stubGlobal("navigator", {
       userAgent: "Cloudflare-Workers",
     });
+
     const restoreParser = stubGlobal("DOMParser", () => null);
+
     try {
-      expect(make().name).toBe("minio");
+      expect(makeWithEngine().name).toBe("minio");
     } finally {
       restoreParser();
       restoreNavigator();
@@ -390,8 +416,9 @@ describe("minio adapter — engine default on Cloudflare Workers", () => {
     const restore = stubGlobal("navigator", {
       userAgent: "Cloudflare-Workers",
     });
+
     try {
-      expect(make("aws-sdk").name).toBe("minio");
+      expect(makeWithEngine("aws-sdk").name).toBe("minio");
     } finally {
       restore();
     }

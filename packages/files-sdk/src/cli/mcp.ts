@@ -20,6 +20,7 @@ const concurrencyArg = z
   .positive()
   .optional()
   .describe("Parallel operations for the array form (default 8)");
+
 const stopOnErrorArg = z
   .boolean()
   .optional()
@@ -30,12 +31,15 @@ const bulkOpts = (
   stopOnError = false
 ): BulkOptions | undefined => {
   const opts: BulkOptions = {};
+
   if (concurrency !== undefined) {
     opts.concurrency = concurrency;
   }
+
   if (stopOnError) {
     opts.stopOnError = true;
   }
+
   return Object.keys(opts).length > 0 ? opts : undefined;
 };
 
@@ -48,12 +52,14 @@ export const MAX_MCP_DOWNLOAD_BYTES = DEFAULT_MCP_DOWNLOAD_MAX_BYTES;
 
 export const resolveMcpDownloadCap = (maxBytes?: number): number => {
   const cap = maxBytes ?? DEFAULT_MCP_DOWNLOAD_MAX_BYTES;
+
   if (cap > MAX_MCP_DOWNLOAD_BYTES) {
     throw new FilesError(
       "Invalid",
       `maxBytes must be less than or equal to ${MAX_MCP_DOWNLOAD_BYTES} — use the CLI to stream larger bodies`
     );
   }
+
   return cap;
 };
 
@@ -93,18 +99,24 @@ export const readMcpDownloadCapped = async (
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+
   while (true) {
     // eslint-disable-next-line no-await-in-loop -- single stream reader; chunks arrive sequentially.
     const { done, value } = await reader.read();
+
     if (done) {
       break;
     }
+
     total += value.byteLength;
+
     if (total > cap) {
       break;
     }
+
     chunks.push(value);
   }
+
   if (total > cap) {
     // Stop the transfer so the rest of the body is never pulled.
     try {
@@ -112,14 +124,18 @@ export const readMcpDownloadCapped = async (
     } catch {
       // Best-effort cleanup — the size error is what matters.
     }
+
     throw mcpDownloadTooLarge(key, `at least ${total}`, cap);
   }
+
   const out = new Uint8Array(total);
   let offset = 0;
+
   for (const chunk of chunks) {
     out.set(chunk, offset);
     offset += chunk.byteLength;
   }
+
   return out;
 };
 
@@ -127,9 +143,11 @@ const encodeUploadBody = (text?: string, base64?: string): Uint8Array => {
   if (text !== undefined) {
     return new TextEncoder().encode(text);
   }
+
   if (base64 !== undefined) {
     return new Uint8Array(Buffer.from(base64, "base64"));
   }
+
   throw new FilesError("Invalid", "expected either `text` or `base64` body");
 };
 
@@ -140,6 +158,7 @@ const encodeUploadBody = (text?: string, base64?: string): Uint8Array => {
 const etagArg = z
   .string()
   .describe("Canonical bare strong ETag (no quotes, no W/ prefix)");
+
 const uploadConditionArg = z
   .union([
     z.object({ type: z.literal("create") }),
@@ -149,12 +168,14 @@ const uploadConditionArg = z
   .describe(
     "Create only when the key is absent ({ type: 'create' }) or replace only the generation with this ETag ({ type: 'replace', etag }). Fails closed on adapters without native support; see `capabilities.conditional`."
   );
+
 const etagConditionArg = z
   .object({ etag: etagArg })
   .optional()
   .describe(
     "Only proceed when the object still has this ETag. Fails closed on adapters without native support; see `capabilities.conditional`."
   );
+
 const copyConditionArg = z
   .object({
     destination: z.union([
@@ -188,6 +209,7 @@ const ok = <T>(data: T) => ({
 const errorPayload = (cause: unknown) => {
   const code = cause instanceof FilesError ? cause.code : "Provider";
   const message = cause instanceof Error ? cause.message : String(cause);
+
   return {
     content: [
       {
@@ -225,6 +247,7 @@ export const buildMcpServer = async (
     loadFiles(opts.global),
     opts.destination ? loadFiles(opts.destination) : Promise.resolve(),
   ]);
+
   const { files } = source;
   const destinationFiles = destination?.files;
   const allowWrites = opts.allowWrites ?? false;
@@ -284,7 +307,9 @@ export const buildMcpServer = async (
               "`text` and `base64` are mutually exclusive — pass exactly one"
             );
           }
+
           const body = encodeUploadBody(text, base64);
+
           const result = await files.upload(key, body, {
             cacheControl,
             // Match the CLI: a key's extension names the type when none is
@@ -294,6 +319,7 @@ export const buildMcpServer = async (
             ...(multipart !== undefined && { multipart }),
             ...(condition !== undefined && { condition }),
           });
+
           return ok(result);
         } catch (error) {
           return errorPayload(error);
@@ -337,6 +363,7 @@ export const buildMcpServer = async (
         // Cheap early refusal before any body is transferred.
         const meta = await files.head(key);
         assertMcpDownloadFitsCap(key, mcpDownloadSize(meta.size, range), cap);
+
         // Stream the body so the cap is enforced on what's actually read, not
         // on what head() reported a moment ago.
         const file = await files.download(key, {
@@ -344,7 +371,9 @@ export const buildMcpServer = async (
           ...(range && { range }),
           ...(condition && { condition }),
         });
+
         const bytes = await readMcpDownloadCapped(file.stream(), key, cap);
+
         return ok({
           ...fileInfoToJson(file),
           base64: Buffer.from(
@@ -379,12 +408,15 @@ export const buildMcpServer = async (
             key,
             bulkOpts(concurrency, stopOnError)
           );
+
           return ok({
             ...result,
             results: result.results.map(fileInfoToJson),
           });
         }
+
         const file = await files.head(key);
+
         return ok(fileInfoToJson(file));
       } catch (error) {
         return errorPayload(error);
@@ -411,7 +443,9 @@ export const buildMcpServer = async (
             await files.exists(key, bulkOpts(concurrency, stopOnError))
           );
         }
+
         const exists = await files.exists(key);
+
         return ok({ exists, key });
       } catch (error) {
         return errorPayload(error);
@@ -442,11 +476,14 @@ export const buildMcpServer = async (
                 "`condition` applies to a single key — bulk delete does not support conditional predicates"
               );
             }
+
             return ok(
               await files.delete(key, bulkOpts(concurrency, stopOnError))
             );
           }
+
           await files.delete(key, condition ? { condition } : undefined);
+
           return ok({ deleted: true, key });
         } catch (error) {
           return errorPayload(error);
@@ -469,6 +506,7 @@ export const buildMcpServer = async (
       async ({ from, to, condition }) => {
         try {
           await files.copy(from, to, condition ? { condition } : undefined);
+
           return ok({ copied: true, from, to });
         } catch (error) {
           return errorPayload(error);
@@ -487,6 +525,7 @@ export const buildMcpServer = async (
       async ({ from, to }) => {
         try {
           await files.move(from, to);
+
           return ok({ from, moved: true, to });
         } catch (error) {
           return errorPayload(error);
@@ -541,18 +580,23 @@ export const buildMcpServer = async (
               "`delimiter` lists one folder level and `all` walks the whole tree — pass one, not both"
             );
           }
+
           const items: ReturnType<typeof fileInfoToJson>[] = [];
+
           for await (const file of files.listAll({ cursor, limit, prefix })) {
             items.push(fileInfoToJson(file));
           }
+
           return ok({ items });
         }
+
         const result = await files.list({
           cursor,
           ...(delimiter !== undefined && { delimiter }),
           limit,
           prefix,
         });
+
         return ok({
           cursor: result.cursor,
           items: result.items.map(fileInfoToJson),
@@ -601,6 +645,7 @@ export const buildMcpServer = async (
     async ({ pattern, match, prefix, limit, maxResults, caseInsensitive }) => {
       try {
         const items: ReturnType<typeof fileInfoToJson>[] = [];
+
         for await (const file of files.search(pattern, {
           caseInsensitive,
           limit,
@@ -610,6 +655,7 @@ export const buildMcpServer = async (
         })) {
           items.push(fileInfoToJson(file));
         }
+
         return ok({ items });
       } catch (error) {
         return errorPayload(error);
@@ -642,6 +688,7 @@ export const buildMcpServer = async (
           expiresIn,
           responseContentDisposition,
         });
+
         return ok({ key, url });
       } catch (error) {
         return errorPayload(error);
@@ -672,6 +719,7 @@ export const buildMcpServer = async (
             maxSize,
             minSize,
           });
+
           return ok({ key, ...signed });
         } catch (error) {
           return errorPayload(error);
@@ -717,6 +765,7 @@ export const buildMcpServer = async (
             ...(concurrency !== undefined && { concurrency }),
             ...(stopOnError && { stopOnError: true }),
           });
+
           return ok(result);
         } catch (error) {
           return errorPayload(error);
@@ -790,6 +839,7 @@ export const buildMcpServer = async (
             ...(concurrency !== undefined && { concurrency }),
             ...(stopOnError && { stopOnError: true }),
           });
+
           return ok(result);
         } catch (error) {
           return errorPayload(error);

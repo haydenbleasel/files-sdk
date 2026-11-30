@@ -10,9 +10,11 @@ export const compareKeys = (a: string, b: string): number => {
   if (a < b) {
     return -1;
   }
+
   if (a > b) {
     return 1;
   }
+
   return 0;
 };
 
@@ -39,14 +41,17 @@ export const paginateKeys = (
   const prefix = options.prefix ?? "";
   const limit = options.limit ?? 1000;
   const { cursor } = options;
+
   const filtered = prefix
     ? sortedKeys.filter((key) => key.startsWith(prefix))
     : sortedKeys;
+
   const startIdx = cursor ? filtered.findIndex((key) => key > cursor) : 0;
   const start = startIdx === -1 ? filtered.length : startIdx;
   const slice = filtered.slice(start, start + limit);
   const lastKey = slice.at(-1);
   const more = start + slice.length < filtered.length;
+
   return {
     keys: slice,
     ...(more && lastKey !== undefined && { cursor: lastKey }),
@@ -97,9 +102,11 @@ export const paginateHierarchy = (
   const { delimiter } = options;
   const limit = options.limit ?? 1000;
   const { cursor } = options;
+
   const filtered = prefix
     ? sortedKeys.filter((key) => key.startsWith(prefix))
     : sortedKeys;
+
   const startIdx = cursor ? filtered.findIndex((key) => key > cursor) : 0;
   const slice = startIdx === -1 ? [] : filtered.slice(startIdx);
 
@@ -119,25 +126,30 @@ export const paginateHierarchy = (
       scanned += 1;
       continue;
     }
+
     if (budget === 0) {
       break;
     }
+
     // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined resets the active-group marker; null would not match the string | undefined type
     activeGroup = undefined;
     const rest = key.slice(prefix.length);
     const d = rest.indexOf(delimiter);
+
     if (d === -1) {
       items.push(key);
     } else {
       activeGroup = prefix + rest.slice(0, d + delimiter.length);
       prefixes.push(activeGroup);
     }
+
     lastConsumedKey = key;
     budget -= 1;
     scanned += 1;
   }
 
   const more = scanned < slice.length;
+
   return {
     items,
     prefixes,
@@ -175,13 +187,16 @@ export const pageKeyList = (
       ...(options.cursor !== undefined && { cursor: options.cursor }),
       ...(options.limit !== undefined && { limit: options.limit }),
     });
+
     return {
       keys: page.items,
       ...(page.cursor !== undefined && { cursor: page.cursor }),
       ...(page.prefixes.length && { prefixes: page.prefixes }),
     };
   }
+
   const page = paginateKeys(sortedKeys, options);
+
   return {
     keys: page.keys,
     ...(page.cursor !== undefined && { cursor: page.cursor }),

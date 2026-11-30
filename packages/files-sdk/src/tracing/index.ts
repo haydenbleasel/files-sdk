@@ -27,12 +27,15 @@ const conditionalAction = (
   if (op.kind === "upload") {
     return op.mode;
   }
+
   if (op.kind === "download") {
     return "exact-read";
   }
+
   if (op.kind === "delete") {
     return "match-delete";
   }
+
   return "conditional-copy";
 };
 
@@ -64,18 +67,22 @@ export interface TracingOptions {
 /** Caller-facing attributes known before the operation runs. */
 const baseAttributes = (op: FilesOperation): Attributes => {
   const attributes: Attributes = { "files.operation": op.kind };
+
   if (isConditionalOperation(op)) {
     attributes["files.condition"] = conditionalAction(op);
   }
+
   if (op.kind === "copy" || op.kind === "move") {
     attributes["files.from"] = op.from;
     attributes["files.to"] = op.to;
   } else if (op.kind !== "list") {
     attributes["files.key"] = op.key;
   }
+
   if ("bulk" in op && op.bulk) {
     attributes["files.bulk"] = true;
   }
+
   return attributes;
 };
 
@@ -93,23 +100,30 @@ const resultAttributes = (
   if (op.kind === "upload") {
     // SAFETY: an upload's `next` resolves to its `UploadResult`.
     const { size } = result as UploadResult;
+
     return { "files.size": size };
   }
+
   if (op.kind === "download" || op.kind === "head") {
     // SAFETY: a download's `next` resolves to its `StoredFile` and a head's to
     // its `FileInfo` — both a `FileInfo`, which is all `size` needs.
     const { size } = result as FileInfo;
+
     return isNumber(size) ? { "files.size": size } : undefined;
   }
+
   if (op.kind === "exists") {
     // SAFETY: an exists' `next` resolves to its boolean verdict.
     return { "files.exists": result as boolean };
   }
+
   if (op.kind === "list") {
     // SAFETY: a list's `next` resolves to its `ListResult`.
     const { items } = result as ListResult;
+
     return { "files.count": items.length };
   }
+
   return undefined;
 };
 
@@ -178,9 +192,11 @@ export const tracing = (options: TracingOptions = {}): FilesPlugin => {
         try {
           const result = await next(op);
           const extra = resultAttributes(op, result);
+
           if (extra) {
             span.setAttributes(extra);
           }
+
           return result;
         } catch (error) {
           // SAFETY: `next` runs the engine, which normalizes every failure to a

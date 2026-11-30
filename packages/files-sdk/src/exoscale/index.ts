@@ -58,6 +58,7 @@ export type ExoscaleAdapter = Adapter<S3Client>;
 
 export const exoscale = (opts: ExoscaleAdapterOptions): ExoscaleAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("EXOSCALE_API_KEY");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("EXOSCALE_API_SECRET");
 
@@ -67,6 +68,7 @@ export const exoscale = (opts: ExoscaleAdapterOptions): ExoscaleAdapter => {
       'exoscale adapter: missing region. Pass `region` (e.g. "ch-gva-2"). Exoscale calls these "zones".'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

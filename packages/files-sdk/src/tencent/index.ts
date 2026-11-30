@@ -68,6 +68,7 @@ export const tencent = (opts: TencentAdapterOptions): TencentAdapter => {
       'tencent adapter: missing region. Pass `region` (e.g. "ap-guangzhou").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

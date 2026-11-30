@@ -34,7 +34,9 @@ export const normalizePrefix = (prefix?: string): string => {
   if (!prefix) {
     return "";
   }
+
   const trimmed = prefix.replace(/^\/+/u, "").replace(/\/+$/u, "");
+
   return trimmed === "" ? "" : `${trimmed}/`;
 };
 
@@ -51,12 +53,15 @@ export const scopeKey = (
   reserved: readonly string[] = []
 ): string => {
   const scoped = prefix + key;
+
   if (key === "" || isUnsafePath(scoped)) {
     throw new RouterError("Validation", `unsafe key: ${key}`, "key");
   }
+
   if (isReservedKey(scoped, reserved)) {
     throw outsideScope();
   }
+
   return scoped;
 };
 

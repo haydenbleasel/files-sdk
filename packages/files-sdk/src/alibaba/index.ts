@@ -57,6 +57,7 @@ export type AlibabaAdapter = Adapter<S3Client>;
 
 export const alibaba = (opts: AlibabaAdapterOptions): AlibabaAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("ALIBABA_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("ALIBABA_ACCESS_KEY_SECRET");
 
@@ -66,6 +67,7 @@ export const alibaba = (opts: AlibabaAdapterOptions): AlibabaAdapter => {
       'alibaba adapter: missing region. Pass `region` (e.g. "cn-hangzhou").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

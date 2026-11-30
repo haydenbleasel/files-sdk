@@ -60,6 +60,7 @@ describe("compression plugin — round-trips", () => {
         controller.close();
       },
     });
+
     await files.upload("str", stream);
     const str = await files.download("str");
     expect(await str.text()).toBe(TEXT);
@@ -186,16 +187,19 @@ describe("compression plugin — head and list metadata", () => {
     // algorithm marker to spot: the item reports the stored (compressed)
     // size, and a download still decompresses.
     const inner = fakeAdapter();
+
     const adapter: Adapter = {
       ...inner,
       async list(opts) {
         const page = await inner.list(opts);
+
         return {
           ...page,
           items: page.items.map(({ metadata: _metadata, ...file }) => file),
         };
       },
     };
+
     const files = compressed(adapter);
     await files.upload("zip.txt", TEXT);
     const { items } = await files.list();
@@ -219,9 +223,11 @@ describe("compression plugin — resumable uploads", () => {
     const adapter = memory();
     const files = compressed(adapter);
     const control = new UploadControl();
+
     const failure = await files
       .upload("a.txt", TEXT, { control })
       .catch((error: unknown) => error);
+
     expect(failure).toMatchObject({ code: "Unsupported", permanent: true });
     expect((failure as Error).message).toMatch(
       /resumable uploads are not supported by the "compression" plugin/u
@@ -258,6 +264,7 @@ describe("compression plugin — capabilities + gateway", () => {
     const files = compressed(signing());
     await files.upload("a.txt", TEXT);
     const endpoint = "https://app.test/api/files?op=download&key=a.txt";
+
     const gateway = createFilesRouter({
       files,
       onUnsupportedRange: "ignore",
@@ -273,6 +280,7 @@ describe("compression plugin — capabilities + gateway", () => {
     const ranged = await gateway.handle(
       new Request(endpoint, { headers: { range: "bytes=0-4" } })
     );
+
     expect(ranged.status).toBe(200);
     expect(await ranged.text()).toBe(TEXT);
   });
@@ -322,6 +330,7 @@ describe("compression plugin — refused operations", () => {
       adapter: fakeAdapter({ supportsRange: true }),
       plugins: [compression()],
     });
+
     await files.upload("a.txt", TEXT);
     await expect(
       files.download("a.txt", { range: { end: 3, start: 0 } })
@@ -336,6 +345,7 @@ describe("compression plugin — refused operations", () => {
     const adapter: Adapter = withCapabilities(fakeAdapter(), {
       metadata: false,
     });
+
     const files = new Files({ adapter, plugins: [compression()] });
     await expect(files.upload("a.txt", TEXT)).rejects.toThrow(
       /`metadata` is not supported/u
@@ -406,17 +416,21 @@ describe("compression plugin — refusals are permanent", () => {
     // backend can do, and this checks the plugin's own refusal.
     const secondary = fakeAdapter({ supportsRange: true });
     await new Files({ adapter: secondary }).upload("a.txt", "replica");
+
     const files = new Files({
       // Range-capable, so the range refusal is the plugin's, not the adapter's.
       adapter: fakeAdapter({ supportsRange: true }),
       plugins: [failover({ secondaries: secondary }), compression()],
     });
+
     await files.upload("a.txt", TEXT);
+
     const refusals = [
       () => files.url("a.txt"),
       () => files.signedUploadUrl("a.txt", { expiresIn: 60 }),
       () => files.download("a.txt", { range: { end: 1, start: 0 } }),
     ];
+
     for (const refused of refusals) {
       // eslint-disable-next-line no-await-in-loop -- each refusal is inspected on its own
       const failure = await refused().catch((error: unknown) => error);
@@ -434,11 +448,13 @@ describe("compression plugin — refusals are permanent", () => {
       metadata: { fscmp_alg: "gzip" },
     });
     const files = compressed(adapter);
+
     for (const key of ["unknown.txt", "corrupt.txt"]) {
       // eslint-disable-next-line no-await-in-loop -- each failure is inspected on its own
       const failure = await files
         .download(key)
         .catch((error: unknown) => error);
+
       expect(failure).toBeInstanceOf(FilesError);
       expect((failure as FilesError).permanent).toBe(true);
     }

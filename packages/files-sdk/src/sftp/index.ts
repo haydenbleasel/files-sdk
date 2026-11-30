@@ -90,6 +90,7 @@ export interface SftpAdapterOptions {
 }
 
 export type SftpRaw = SftpClient | { connect: () => Promise<SftpClient> };
+
 export type SftpAdapter = Adapter<SftpRaw> & { readonly root: string };
 
 const DEFAULT_PORT = 22;
@@ -122,16 +123,19 @@ export const mapSftpError = makeErrorMapper({
   extract: (cause) => {
     let code: string | undefined;
     let message: string | undefined;
+
     if (isObject(cause)) {
       if ("code" in cause && isNumber(cause.code)) {
         code = SFTP_STATUS_CODE.get(cause.code);
       } else if ("code" in cause && isString(cause.code)) {
         ({ code } = cause);
       }
+
       if ("message" in cause && isString(cause.message)) {
         ({ message } = cause);
       }
     }
+
     if (!code && message) {
       if (/no such file|not found/iu.test(message)) {
         code = "ENOENT";
@@ -143,6 +147,7 @@ export const mapSftpError = makeErrorMapper({
         code = "EACCES";
       }
     }
+
     return { ...(code && { code }), ...(message && { message }) };
   },
   providerLabel: "SFTP error",
@@ -158,9 +163,11 @@ const bufferToUint8 = (buf: Buffer): Uint8Array =>
 // component (a bare filename in the login dir); "/" stays "/".
 const remoteDirname = (path: string): string => {
   const idx = path.lastIndexOf("/");
+
   if (idx === -1) {
     return "";
   }
+
   return idx === 0 ? "/" : path.slice(0, idx);
 };
 
@@ -187,6 +194,7 @@ const renameOver = async (
     ) {
       throw error;
     }
+
     await client.delete(to, true);
     await client.rename(from, to);
   }
@@ -216,6 +224,7 @@ const removeIfPresent = async (
     await client.delete(remote, true);
   } catch (error) {
     const refused = isObject(error) && "code" in error && isNumber(error.code);
+
     if (!refused || (await client.exists(remote)) !== "d") {
       throw error;
     }
@@ -230,18 +239,22 @@ const resolveConnection = (opts: SftpAdapterOptions): Resolved => {
   if (opts.client) {
     return { injected: opts.client };
   }
+
   const host = opts.host ?? readEnv("SFTP_HOST");
   const username = opts.username ?? readEnv("SFTP_USERNAME");
+
   if (!(host && username)) {
     throw new FilesError(
       "Invalid",
       "sftp adapter: missing connection. Pass `host` + `username` (and `password` or `privateKey`), set SFTP_HOST / SFTP_USERNAME / SFTP_PASSWORD / SFTP_PRIVATE_KEY, or pass a pre-connected `client`."
     );
   }
+
   const envPort = readEnv("SFTP_PORT");
   const password = opts.password ?? readEnv("SFTP_PASSWORD");
   const privateKey = opts.privateKey ?? readEnv("SFTP_PRIVATE_KEY");
   const passphrase = opts.passphrase ?? readEnv("SFTP_PASSPHRASE");
+
   const connectConfig: SftpClient.ConnectOptions = {
     host,
     port: opts.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
@@ -252,7 +265,26 @@ const resolveConnection = (opts: SftpAdapterOptions): Resolved => {
     ...(opts.readyTimeout !== undefined && { readyTimeout: opts.readyTimeout }),
     ...opts.connectOptions,
   };
+
   return { connectConfig };
+};
+
+const ensureParentDir = async (
+  client: SftpClient,
+  remote: string
+): Promise<void> => {
+  const dir = remoteDirname(remote);
+
+  if (dir && dir !== "/") {
+    // recursive mkdir is idempotent in ssh2-sftp-client. Its path
+    // normalizer treats ANY leading "." as a "./" prefix and slices two
+    // characters off, so a relative dir like ".well-known/acme" would be
+    // created as "ell-known/acme". Anchor relative dirs with an explicit
+    // "./" (absolute and already-anchored "./" / "../" paths are left
+    // alone) so dot-prefixed directories survive the round trip.
+    const anchored = dir.startsWith("/") || /^\.\.?(?:\/|$)/u.test(dir);
+    await client.mkdir(anchored ? dir : `./${dir}`, true);
+  }
 };
 
 export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
@@ -264,9 +296,11 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
   // relative path, defaulting to "." (login dir) when empty.
   const remoteRoot = (() => {
     const inner = trimSlashes(root === "." ? "" : root);
+
     if (!inner) {
       return root.startsWith("/") ? "/" : ".";
     }
+
     return root.startsWith("/") ? `/${inner}` : inner;
   })();
 
@@ -274,9 +308,11 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
 
   const connectNew = async (): Promise<SftpClient> => {
     const client = new SftpClient();
+
     if ("connectConfig" in resolved) {
       await client.connect(resolved.connectConfig);
     }
+
     return client;
   };
 
@@ -291,15 +327,19 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
     if ("injected" in resolved) {
       return { client: resolved.injected, release: () => Promise.resolve() };
     }
+
     const client = await connectNew();
     let released = false;
+
     return {
       client,
       release: async () => {
         if (released) {
           return;
         }
+
         released = true;
+
         try {
           await client.end();
         } catch {
@@ -327,13 +367,16 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
     fn: (client: SftpClient) => Promise<T>
   ): Promise<T> => {
     const { client, release } = await acquireMapped();
+
     // On abort, tear the socket down so the in-flight op stops promptly. The
     // core (`runWithSignal`) has already rejected the caller's promise; this
     // just stops us holding the connection until the op finishes naturally.
     const onAbort = (): void => {
       void release();
     };
+
     signal?.addEventListener("abort", onAbort, { once: true });
+
     try {
       return await fn(client);
     } catch (error) {
@@ -341,23 +384,6 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
     } finally {
       signal?.removeEventListener("abort", onAbort);
       await release();
-    }
-  };
-
-  const ensureParentDir = async (
-    client: SftpClient,
-    remote: string
-  ): Promise<void> => {
-    const dir = remoteDirname(remote);
-    if (dir && dir !== "/") {
-      // recursive mkdir is idempotent in ssh2-sftp-client. Its path
-      // normalizer treats ANY leading "." as a "./" prefix and slices two
-      // characters off, so a relative dir like ".well-known/acme" would be
-      // created as "ell-known/acme". Anchor relative dirs with an explicit
-      // "./" (absolute and already-anchored "./" / "../" paths are left
-      // alone) so dot-prefixed directories survive the round trip.
-      const anchored = dir.startsWith("/") || /^\.\.?(?:\/|$)/u.test(dir);
-      await client.mkdir(anchored ? dir : `./${dir}`, true);
     }
   };
 
@@ -407,9 +433,11 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
     ): Promise<DeleteManyResult> {
       const deleted: string[] = [];
       const errors: BulkError[] = [];
+
       if (keys.length === 0) {
         return { results: deleted };
       }
+
       const signal = opts2?.signal;
       // One connection, sequential deletes — opening a socket per key (the
       // default fan-out) would trip server session limits. Once the signal
@@ -418,18 +446,21 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
       await run(signal, async (client) => {
         for (const key of keys) {
           throwIfAborted(signal);
+
           try {
             // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- single SFTP connection: concurrent deletes would trip server session limits, and stopOnError early-exits
             await removeIfPresent(client, keyToRemote(key));
             deleted.push(key);
           } catch (error) {
             errors.push({ error: mapSftpError(error), key });
+
             if (opts2?.stopOnError) {
               return;
             }
           }
         }
       });
+
       return errors.length === 0
         ? { results: deleted }
         : { errors, results: deleted };
@@ -437,6 +468,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
     async download(key, downloadOpts?: DownloadOptions): Promise<StoredFile> {
       const remote = keyToRemote(key);
       const range = downloadOpts?.range;
+
       // SFTP read streams take native `start`/`end` byte offsets (both
       // inclusive, like Node's fs streams and our ByteRange), so a range maps
       // straight through with no client-side slicing. An omitted `end` reads to
@@ -447,20 +479,24 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
             ...(range.end !== undefined && { end: range.end }),
           }
         : undefined;
+
       if (downloadOpts?.as === "stream") {
         // Streaming holds the connection open until the stream is consumed, so
         // we bypass `run`'s finally-close and instead release when the stream
         // ends, errors, or closes.
         const { client, release } = await acquireMapped();
+
         try {
           const stat = await client.stat(remote);
           assertNotDirectory(stat, key);
           const nodeStream = client.createReadStream(remote, readStreamOptions);
           const { signal } = downloadOpts;
+
           const onAbort = (): void => {
             nodeStream.destroy();
             void release();
           };
+
           // Detach from the signal once the stream settles: it can be a
           // long-lived (e.g. constructor-level) signal, and a listener left
           // behind would pin this connection and stream for its lifetime.
@@ -468,10 +504,12 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
             signal?.removeEventListener("abort", onAbort);
             void release();
           };
+
           nodeStream.once("end", cleanup);
           nodeStream.once("error", cleanup);
           nodeStream.once("close", cleanup);
           signal?.addEventListener("abort", onAbort, { once: true });
+
           return createStoredFile(
             {
               contentType: inferTypeFromName(key),
@@ -491,10 +529,12 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
           throw mapSftpError(error);
         }
       }
+
       return run(downloadOpts?.signal, async (client) => {
         const stat = await client.stat(remote);
         assertNotDirectory(stat, key);
         let bytes: Uint8Array;
+
         if (readStreamOptions) {
           // Ranged read: `createReadStream` carries the native start/end byte
           // offsets (the `get()` options type doesn't surface them). Drain it
@@ -507,6 +547,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
           const buf = (await client.get(remote)) as Buffer;
           bytes = bufferToUint8(buf);
         }
+
         return createStoredFile(
           {
             contentType: inferTypeFromName(key),
@@ -522,10 +563,12 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
     },
     exists(key, opts2?: OperationOptions) {
       const remote = keyToRemote(key);
+
       return existsByProbe(
         () =>
           run(opts2?.signal, async (client) => {
             const type = await client.exists(remote);
+
             if (type === false || type === "d") {
               throw new FilesError(
                 "NotFound",
@@ -538,11 +581,14 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
     },
     head(key, opts2?: OperationOptions): Promise<FileInfo> {
       const remote = keyToRemote(key);
+
       return run(opts2?.signal, async (client) => {
         const stat = await client.stat(remote);
+
         if (stat.isDirectory) {
           throw new FilesError("NotFound", `sftp: ${key} is a directory`);
         }
+
         return {
           contentType: inferTypeFromName(key),
           key,
@@ -557,8 +603,10 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
       return run(options?.signal, async (client) => {
         const keys: string[] = [];
         const meta = new Map<string, { size: number; modifyTime: number }>();
+
         const walk = async (dir: string, prefix: string): Promise<void> => {
           let entries: SftpClient.FileInfo[];
+
           try {
             entries = await client.list(dir);
           } catch (error) {
@@ -568,16 +616,21 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
             if (prefix && mapSftpError(error).code === "NotFound") {
               return;
             }
+
             throw error;
           }
+
           for (const entry of entries) {
             if (entry.type === "l") {
               // Skip symlinks: following them risks loops and root escapes.
               continue;
             }
+
             const childKey = prefix ? `${prefix}/${entry.name}` : entry.name;
+
             const childPath =
               dir === "/" ? `/${entry.name}` : `${dir}/${entry.name}`;
+
             if (entry.type === "d") {
               // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- recursive walk over a single shared SFTP connection that cannot multiplex
               await walk(childPath, childKey);
@@ -593,6 +646,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
             }
           }
         };
+
         try {
           await walk(remoteRoot, "");
         } catch (error) {
@@ -600,17 +654,22 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
           if (mapSftpError(error).code === "NotFound") {
             return { items: [] };
           }
+
           throw error;
         }
+
         keys.sort(compareKeys);
+
         const page = pageKeyList(keys, {
           ...(options?.delimiter && { delimiter: options.delimiter }),
           ...(options?.cursor !== undefined && { cursor: options.cursor }),
           ...(options?.limit !== undefined && { limit: options.limit }),
           ...(options?.prefix !== undefined && { prefix: options.prefix }),
         });
+
         const items: FileInfo[] = page.keys.map((key) => {
           const m = meta.get(key);
+
           return {
             contentType: inferTypeFromName(key),
             key,
@@ -621,6 +680,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
             size: m?.size ?? 0,
           };
         });
+
         return {
           items,
           ...(page.cursor !== undefined && { cursor: page.cursor }),
@@ -632,17 +692,20 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
       const fromRemote = keyToRemote(from);
       const toRemote = keyToRemote(to);
       assertNotStagingPath("sftp", toRemote, to);
+
       if (fromRemote === toRemote) {
         // Two spellings of one path (`a//b`, `a/./b`): a no-op, like moving a
         // key onto itself.
         return;
       }
+
       await run(opts2?.signal, async (client) => {
         // `rename` moves a directory with everything under it. A directory
         // is not an object (`head` reports it as NotFound), so neither is its
         // move — and a missing source is settled here too, before a parent
         // folder is created for a destination that will never arrive.
         const source = await client.exists(fromRemote);
+
         if (source === false || source === "d") {
           throw new FilesError(
             "NotFound",
@@ -651,6 +714,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
               : `sftp: ${from} not found`
           );
         }
+
         // Native rename — no body round-trip. Ensure the destination's parent
         // exists first (rename won't create it). An existing destination is
         // overwritten, as on every other adapter: base SFTP `rename` refuses
@@ -675,6 +739,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
       // object, and `discard()` only removes the partial. The path derives
       // from the key alone, so a resume in another process finds it.
       const staging = `${remote}${RESUMABLE_STAGING_SUFFIX}`;
+
       return {
         adopt(session: ResumableUploadSession) {
           if (session.provider !== "sftp") {
@@ -683,6 +748,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
               `Cannot resume a ${session.provider} session on an sftp adapter.`
             );
           }
+
           if (session.key !== key) {
             throw new FilesError(
               "Invalid",
@@ -698,12 +764,14 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
             // Clear any stale partial so appended chunks build a fresh file.
             await client.delete(staging, true);
           });
+
           return { key, provider: "sftp" };
         },
         complete(): Promise<UploadResult> {
           return run(undefined, async (client) => {
             await renameOver(client, staging, remote);
             const stat = await client.stat(remote);
+
             return {
               contentType: inferTypeFromName(key),
               key,
@@ -727,6 +795,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
           return run(undefined, async (client) => {
             try {
               const stat = await client.stat(staging);
+
               return { nextOffset: stat.size };
             } catch {
               // No partial yet — start from the top.
@@ -744,16 +813,20 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
             // the write and report the server's real offset so the
             // orchestrator re-slices from there.
             let current: number | undefined;
+
             try {
               const stat = await client.stat(staging);
               current = stat.size;
             } catch {
               // No partial yet — append as-is.
             }
+
             if (current !== undefined && current !== offset) {
               return { nextOffset: current };
             }
+
             await client.append(uint8ToBuffer(data), staging);
+
             return { nextOffset: offset + data.byteLength };
           });
         },
@@ -784,12 +857,15 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
       // buffered ones).
       const remote = keyToRemote(key);
       assertNotStagingPath("sftp", remote, key);
+
       return run(options?.signal, async (client) => {
         const { data, contentType, contentLength } = await normalizeBody(
           body,
           options?.contentType
         );
+
         await ensureParentDir(client, remote);
+
         // Direct write (not temp+rename): base SFTP `rename` fails when the
         // destination exists on many servers, which would break overwrite —
         // and overwrite is the expected upload semantics everywhere else.
@@ -797,31 +873,38 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
           data instanceof ReadableStream
             ? toNodeReadable(data)
             : uint8ToBuffer(data);
+
         await client.put(input, remote);
         let size = contentLength;
+
         if (size === undefined) {
           const stat = await client.stat(remote);
           ({ size } = stat);
         }
+
         return { contentType, key, size } satisfies UploadResult;
       });
     },
     url(key, urlOpts): Promise<string> {
       // Validate the key (traversal guard) even though we don't connect.
       keyToRemote(key);
+
       if (urlOpts?.responseContentDisposition) {
         throw dispositionUnsupported(
           "sftp: `responseContentDisposition` is not supported. SFTP publicBaseUrl URLs are static HTTP-front URLs, with no signature in which to bind the override."
         );
       }
+
       if (publicBaseUrl) {
         return Promise.resolve(joinPublicUrl(publicBaseUrl, key));
       }
+
       throw new FilesError(
         "Unsupported",
         "sftp: url() requires `publicBaseUrl`. SFTP serves no HTTP and has no signing primitive; configure `publicBaseUrl` to point at an HTTP server fronting the same tree, or use download()."
       );
     },
   };
+
   return adapter;
 };

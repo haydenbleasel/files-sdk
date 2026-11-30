@@ -37,10 +37,12 @@ describe("encryption plugin — round-trips", () => {
 
   test("stores ciphertext + envelope metadata at rest", async () => {
     const adapter = fakeAdapter();
+
     const files = new Files({
       adapter,
       plugins: [encryption(await generateEncryptionKey())],
     });
+
     await files.upload("a.txt", "hello");
 
     // Read the raw stored object through a plugin-free instance.
@@ -71,6 +73,7 @@ describe("encryption plugin — round-trips", () => {
         controller.close();
       },
     });
+
     await files.upload("str", stream);
     const str = await files.download("str");
     expect(await str.text()).toBe("streamed");
@@ -93,30 +96,38 @@ describe("encryption plugin — conditional pipeline", () => {
   test("encrypts create and replace, then decrypts an exact read", async () => {
     const plugin = encryption(await generateEncryptionKey());
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("encryption wrap missing");
     }
+
     const stored: {
       body: Uint8Array;
       metadata: Record<string, string>;
       type: string;
     }[] = [];
+
     const uploadNext = ((candidate: FilesOperation) => {
       if (candidate.kind !== "upload") {
         throw new Error("expected upload");
       }
+
       if (!(candidate.body instanceof Uint8Array)) {
-        throw new Error("expected buffered ciphertext");
+        throw new TypeError("expected buffered ciphertext");
       }
+
       const metadata = candidate.options?.metadata;
+
       if (!metadata) {
         throw new Error("expected encryption metadata");
       }
+
       stored.push({
         body: candidate.body,
         metadata,
         type: candidate.options?.contentType ?? "application/octet-stream",
       });
+
       return Promise.resolve({
         contentType:
           candidate.options?.contentType ?? "application/octet-stream",
@@ -125,6 +136,7 @@ describe("encryption plugin — conditional pipeline", () => {
         size: candidate.body.byteLength,
       });
     }) as PluginNext;
+
     const createOperation: Extract<
       ConditionalFilesOperation,
       { kind: "upload"; mode: "create" }
@@ -134,6 +146,7 @@ describe("encryption plugin — conditional pipeline", () => {
       kind: "upload",
       mode: "create",
     };
+
     const replaceOperation: Extract<
       ConditionalFilesOperation,
       { kind: "upload"; mode: "replace" }
@@ -149,6 +162,7 @@ describe("encryption plugin — conditional pipeline", () => {
     const replaced = await wrap(replaceOperation, uploadNext);
 
     expect(stored).toHaveLength(2);
+
     for (const [index, record] of stored.entries()) {
       const plaintext = index === 0 ? "created secret" : "replaced secret";
       expect(new TextDecoder().decode(record.body)).not.toBe(plaintext);
@@ -156,12 +170,15 @@ describe("encryption plugin — conditional pipeline", () => {
       expect(record.metadata.fsenc_iv).toBeDefined();
       expect(record.metadata.fsenc_dek).toBeDefined();
     }
+
     expect(replaced.size).toBe("replaced secret".length);
 
     const [, latest] = stored;
+
     if (!latest) {
       throw new Error("expected replaced ciphertext");
     }
+
     const raw = createStoredFile(
       {
         contentType: latest.type,
@@ -172,6 +189,7 @@ describe("encryption plugin — conditional pipeline", () => {
       },
       { data: latest.body, kind: "buffer" }
     );
+
     const exactOperation: Extract<
       ConditionalFilesOperation,
       { kind: "download" }
@@ -181,6 +199,7 @@ describe("encryption plugin — conditional pipeline", () => {
       kind: "download",
       mode: "exact",
     };
+
     const exact = await wrap(exactOperation, (() =>
       Promise.resolve(raw)) as PluginNext);
 
@@ -191,14 +210,19 @@ describe("encryption plugin — conditional pipeline", () => {
   test("vetoes a ranged exact read before the provider pipeline", async () => {
     const plugin = encryption(await generateEncryptionKey());
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("encryption wrap missing");
     }
+
     let nextCalls = 0;
+
     const next = (() => {
       nextCalls += 1;
+
       return Promise.resolve();
     }) as PluginNext;
+
     const operation: Extract<ConditionalFilesOperation, { kind: "download" }> =
       {
         etag: "etag-1",
@@ -236,10 +260,12 @@ describe("encryption plugin — metadata", () => {
 
   test("list corrects encrypted items and passes plaintext through", async () => {
     const adapter = fakeAdapter();
+
     const files = new Files({
       adapter,
       plugins: [encryption(await generateEncryptionKey())],
     });
+
     await files.upload("enc.txt", "secret");
     // A sibling object written without the plugin.
     await new Files({ adapter }).upload("plain.txt", "open");
@@ -288,16 +314,19 @@ describe("encryption plugin — head and list metadata", () => {
     // envelope marker to spot: the item reports the stored (ciphertext) size,
     // and a download still decrypts.
     const inner = fakeAdapter();
+
     const adapter: Adapter = {
       ...inner,
       async list(opts) {
         const page = await inner.list(opts);
+
         return {
           ...page,
           items: page.items.map(({ metadata: _metadata, ...file }) => file),
         };
       },
     };
+
     const files = await encrypted(adapter);
     await files.upload("enc.txt", "secret");
     const { items } = await files.list();
@@ -324,6 +353,7 @@ describe("encryption plugin — head and list metadata", () => {
       adapter: fakeAdapter(),
       plugins: [cache(), encryption(await generateEncryptionKey())],
     });
+
     await files.upload("a.txt", "hello", { metadata: { owner: "bob" } });
     const miss = await files.head("a.txt");
     const hit = await files.head("a.txt");
@@ -346,9 +376,11 @@ describe("encryption plugin — resumable uploads", () => {
     const adapter = memory();
     const files = await encrypted(adapter);
     const control = new UploadControl();
+
     const failure = await files
       .upload("a.txt", "hello", { control })
       .catch((error: unknown) => error);
+
     expect(failure).toMatchObject({ code: "Unsupported", permanent: true });
     expect((failure as Error).message).toMatch(
       /resumable uploads are not supported by the "encryption" plugin/u
@@ -385,6 +417,7 @@ describe("encryption plugin — capabilities + gateway", () => {
     const files = await encrypted(signing());
     await files.upload("a.txt", "hello gateway");
     const endpoint = "https://app.test/api/files?op=download&key=a.txt";
+
     const gateway = (onUnsupportedRange?: "ignore" | "reject") =>
       createFilesRouter({
         files,
@@ -400,13 +433,17 @@ describe("encryption plugin — capabilities + gateway", () => {
 
     // A Range header gets the non-range-adapter treatment, never a 500.
     const rangeHeaders = { headers: { range: "bytes=0-4" } };
+
     const rejected = await gateway().handle(
       new Request(endpoint, rangeHeaders)
     );
+
     expect(rejected.status).toBe(416);
+
     const ignored = await gateway("ignore").handle(
       new Request(endpoint, rangeHeaders)
     );
+
     expect(ignored.status).toBe(200);
     expect(await ignored.text()).toBe("hello gateway");
   });
@@ -415,10 +452,12 @@ describe("encryption plugin — capabilities + gateway", () => {
 describe("encryption plugin — passthrough + failure", () => {
   test("download passes through objects written without the plugin", async () => {
     const adapter = fakeAdapter();
+
     const files = new Files({
       adapter,
       plugins: [encryption(await generateEncryptionKey())],
     });
+
     await new Files({ adapter }).upload("plain.txt", "hello");
     const file = await files.download("plain.txt");
     expect(await file.text()).toBe("hello");
@@ -426,16 +465,19 @@ describe("encryption plugin — passthrough + failure", () => {
 
   test("download with the wrong key rejects", async () => {
     const adapter = fakeAdapter();
+
     const writer = new Files({
       adapter,
       plugins: [encryption(await generateEncryptionKey())],
     });
+
     await writer.upload("a.txt", "hello");
 
     const other = new Files({
       adapter,
       plugins: [encryption(await generateEncryptionKey())],
     });
+
     await expect(other.download("a.txt")).rejects.toThrow(/failed to decrypt/u);
   });
 
@@ -444,10 +486,12 @@ describe("encryption plugin — passthrough + failure", () => {
     // envelope field plain metadata tampering can forge. head()/list() can't
     // verify it (they never decrypt), but a download must.
     const adapter = fakeAdapter();
+
     const files = new Files({
       adapter,
       plugins: [encryption(await generateEncryptionKey())],
     });
+
     await files.upload("a.txt", "hello");
 
     // Tamper with the stored metadata directly against the provider.
@@ -470,6 +514,7 @@ describe("encryption plugin — refused operations", () => {
       adapter: fakeAdapter({ supportsRange: true }),
       plugins: [encryption(await generateEncryptionKey())],
     });
+
     await files.upload("a.txt", "hello");
     await expect(
       files.download("a.txt", { range: { end: 3, start: 0 } })
@@ -484,10 +529,12 @@ describe("encryption plugin — refused operations", () => {
     const adapter: Adapter = withCapabilities(fakeAdapter(), {
       metadata: false,
     });
+
     const files = new Files({
       adapter,
       plugins: [encryption(await generateEncryptionKey())],
     });
+
     await expect(files.upload("a.txt", "hello")).rejects.toThrow(
       /`metadata` is not supported/u
     );
@@ -500,6 +547,7 @@ describe("encryption plugin — keys", () => {
       adapter: fakeAdapter(),
       plugins: [encryption(crypto.getRandomValues(new Uint8Array(32)))],
     });
+
     await a.upload("k", "hi");
     const af = await a.download("k");
     expect(await af.text()).toBe("hi");
@@ -508,6 +556,7 @@ describe("encryption plugin — keys", () => {
       adapter: fakeAdapter(),
       plugins: [encryption(crypto.getRandomValues(new Uint8Array(32)).buffer)],
     });
+
     await b.upload("k", "yo");
     const bf = await b.download("k");
     expect(await bf.text()).toBe("yo");
@@ -518,6 +567,7 @@ describe("encryption plugin — keys", () => {
       adapter: fakeAdapter(),
       plugins: [encryption(new Uint8Array(10))],
     });
+
     await expect(files.upload("k", "x")).rejects.toThrow(
       /16, 24, or 32 bytes/u
     );
@@ -526,10 +576,12 @@ describe("encryption plugin — keys", () => {
   test("generateEncryptionKey produces a usable CryptoKey", async () => {
     const key = await generateEncryptionKey();
     expect(key).toBeInstanceOf(CryptoKey);
+
     const files = new Files({
       adapter: fakeAdapter(),
       plugins: [encryption(key)],
     });
+
     await files.upload("a.txt", "hello");
     const file = await files.download("a.txt");
     expect(await file.text()).toBe("hello");
@@ -599,6 +651,7 @@ describe("encryption plugin — refusals are permanent", () => {
     // backend can do, and this checks the plugin's own refusal.
     const secondary = fakeAdapter({ supportsRange: true });
     await new Files({ adapter: secondary }).upload("a.txt", "replica");
+
     const files = new Files({
       // Range-capable, so the range refusal is the plugin's, not the adapter's.
       adapter: fakeAdapter({ supportsRange: true }),
@@ -607,12 +660,15 @@ describe("encryption plugin — refusals are permanent", () => {
         encryption(await generateEncryptionKey()),
       ],
     });
+
     await files.upload("a.txt", "hello");
+
     const refusals = [
       () => files.url("a.txt"),
       () => files.signedUploadUrl("a.txt", { expiresIn: 60 }),
       () => files.download("a.txt", { range: { end: 1, start: 0 } }),
     ];
+
     for (const refused of refusals) {
       // eslint-disable-next-line no-await-in-loop -- each refusal is inspected on its own
       const failure = await refused().catch((error: unknown) => error);
@@ -627,9 +683,11 @@ describe("encryption plugin — refusals are permanent", () => {
     const writer = await encrypted(adapter);
     await writer.upload("a.txt", "hello");
     const wrongKey = await encrypted(adapter);
+
     const failed = await wrongKey
       .download("a.txt")
       .catch((error: unknown) => error);
+
     expect((failed as FilesError).permanent).toBe(true);
 
     const key = await generateEncryptionKey();
@@ -638,22 +696,27 @@ describe("encryption plugin — refusals are permanent", () => {
       "hello"
     );
     const entry = adapter.raw.get("b.txt");
+
     if (entry?.metadata) {
       entry.metadata.fsenc_size = "4";
     }
+
     const tampered = await new Files({ adapter, plugins: [encryption(key)] })
       .download("b.txt")
       .catch((error: unknown) => error);
+
     expect((tampered as FilesError).message).toMatch(/tampered/u);
     expect((tampered as FilesError).permanent).toBe(true);
 
     expect(() => encryption(new Uint8Array(7))).not.toThrow();
+
     const badKey = await new Files({
       adapter,
       plugins: [encryption(new Uint8Array(7))],
     })
       .upload("c.txt", "x")
       .catch((error: unknown) => error);
+
     expect((badKey as FilesError).permanent).toBe(true);
   });
 });

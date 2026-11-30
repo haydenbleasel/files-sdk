@@ -70,6 +70,7 @@ export const backblazeB2 = (
       'backblaze-b2 adapter: missing region. Pass `region` (e.g. "us-west-002").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",
@@ -113,6 +114,7 @@ export const backblazeB2 = (
     // `async` so the rejection is a rejected promise, like every other method.
     async signedUploadUrl(key, signOpts) {
       assertNoPostPolicy("backblaze-b2", "Backblaze B2", signOpts);
+
       return await inner.signedUploadUrl(key, signOpts);
     },
   };

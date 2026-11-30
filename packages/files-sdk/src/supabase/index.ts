@@ -100,8 +100,10 @@ export type SupabaseAdapter = Adapter<StorageClient> & {
 const DEFAULT_LIST_LIMIT = 100;
 const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 const TUS_CHUNK_SIZE = 6 * 1024 * 1024;
+
 // storage-js's default `cacheControl` (seconds) when an upload names none.
 const DEFAULT_CACHE_SECONDS = "3600";
+
 // Supabase Storage refuses a bulk delete of more than 1000 objects.
 const DELETE_BATCH_SIZE = 1000;
 
@@ -110,6 +112,7 @@ const SUPABASE_NOT_FOUND_CODES: ReadonlySet<string> = new Set([
   "NoSuchKey",
   "not_found",
 ]);
+
 // `InvalidKey` is deliberately absent: Supabase uses it for a malformed
 // *object* key (HTTP 400), not a bad API key.
 const SUPABASE_UNAUTH_CODES: ReadonlySet<string> = new Set([
@@ -117,6 +120,7 @@ const SUPABASE_UNAUTH_CODES: ReadonlySet<string> = new Set([
   "Unauthorized",
   "AccessDenied",
 ]);
+
 const SUPABASE_CONFLICT_CODES: ReadonlySet<string> = new Set([
   "Duplicate",
   "AlreadyExists",
@@ -142,9 +146,11 @@ const splitStatusCode = (
   if (isNumber(statusCode)) {
     return { bodyStatus: statusCode };
   }
+
   if (statusCode === undefined) {
     return {};
   }
+
   return NUMERIC_STATUS.test(statusCode)
     ? { bodyStatus: Number(statusCode) }
     : { codeName: statusCode };
@@ -160,6 +166,7 @@ const _supabaseErrorMapper = makeErrorMapper({
     if (!isObject(err)) {
       return {};
     }
+
     // Supabase Storage answers most errors with HTTP 400 and puts the real
     // status in the JSON body: `{ statusCode: "404", code: "NoSuchKey" }`.
     // storage-js's `StorageApiError` keeps the HTTP status on `status`, the
@@ -173,17 +180,24 @@ const _supabaseErrorMapper = makeErrorMapper({
         ? err.statusCode
         : undefined
     );
+
     const bodyCode = "code" in err && isString(err.code) ? err.code : undefined;
+
     // `error` is the legacy body's code field ("not_found", "Duplicate"),
     // seen when a raw response body is mapped directly.
     const legacyCode =
       "error" in err && isString(err.error) ? err.error : undefined;
+
     const code = bodyCode ?? legacyCode ?? codeName;
+
     const httpStatus =
       "status" in err && isNumber(err.status) ? err.status : undefined;
+
     const status = bodyStatus ?? httpStatus;
+
     const message =
       "message" in err && isString(err.message) ? err.message : undefined;
+
     return {
       ...(code && { code }),
       ...(message && { message }),
@@ -203,6 +217,7 @@ const stripEtag = (etag: string | undefined): string | undefined => {
   if (!etag) {
     return;
   }
+
   return etag.replaceAll(/^"+|"+$/gu, "");
 };
 
@@ -226,6 +241,7 @@ const normalizeBody = async (
 }> => {
   if (isString(body)) {
     const data = new TextEncoder().encode(body);
+
     return {
       contentLength: data.byteLength,
       contentType: contentTypeHint ?? "text/plain; charset=utf-8",
@@ -233,6 +249,7 @@ const normalizeBody = async (
       isBlob: false,
     };
   }
+
   if (body instanceof Uint8Array) {
     return {
       contentLength: body.byteLength,
@@ -241,8 +258,10 @@ const normalizeBody = async (
       isBlob: false,
     };
   }
+
   if (body instanceof ArrayBuffer) {
     const data = new Uint8Array(body);
+
     return {
       contentLength: data.byteLength,
       contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
@@ -250,8 +269,10 @@ const normalizeBody = async (
       isBlob: false,
     };
   }
+
   if (ArrayBuffer.isView(body)) {
     const data = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+
     return {
       contentLength: data.byteLength,
       contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
@@ -259,6 +280,7 @@ const normalizeBody = async (
       isBlob: false,
     };
   }
+
   if (body instanceof Blob) {
     // Supabase sends Blob/File as multipart and uses the Blob's own
     // `type` for the part — `FileOptions.contentType` is ignored. To make
@@ -267,6 +289,7 @@ const normalizeBody = async (
     // let the Blob's type win.
     if (contentTypeHint && contentTypeHint !== body.type) {
       const buf = new Uint8Array(await body.arrayBuffer());
+
       return {
         contentLength: buf.byteLength,
         contentType: contentTypeHint,
@@ -274,6 +297,7 @@ const normalizeBody = async (
         isBlob: false,
       };
     }
+
     return {
       contentLength: body.size,
       contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
@@ -281,6 +305,7 @@ const normalizeBody = async (
       isBlob: true,
     };
   }
+
   return {
     contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
     data: body,
@@ -301,23 +326,29 @@ const normalizeBody = async (
  */
 const downloadOptionFor = (disposition: string): true | string => {
   const [typePart, ...params] = disposition.split(";");
+
   if ((typePart ?? "").trim().toLowerCase() !== "attachment") {
     throw dispositionUnsupported(
       `supabase: responseContentDisposition "${disposition}" is not supported — Supabase signed URLs can only force an attachment ("attachment" or 'attachment; filename="…"').`
     );
   }
+
   for (const param of params) {
     const eq = param.indexOf("=");
+
     if (eq === -1) {
       continue;
     }
+
     if (param.slice(0, eq).trim().toLowerCase() === "filename") {
       const raw = param.slice(eq + 1).trim();
+
       return raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2
         ? raw.slice(1, -1)
         : raw;
     }
   }
+
   return true;
 };
 
@@ -336,13 +367,17 @@ const BARE_SECONDS = /^\d+$/u;
  */
 const cacheControlSeconds = (value: string): string => {
   const trimmed = value.trim();
+
   if (BARE_SECONDS.test(trimmed)) {
     return trimmed;
   }
+
   let seconds: string | undefined;
+
   for (const part of trimmed.split(",")) {
     const directive = part.trim().toLowerCase();
     const maxAge = MAX_AGE_DIRECTIVE.exec(directive)?.groups?.seconds;
+
     if (maxAge !== undefined && seconds === undefined) {
       seconds = maxAge;
     } else if (directive !== "public" && directive !== "") {
@@ -350,12 +385,14 @@ const cacheControlSeconds = (value: string): string => {
       break;
     }
   }
+
   if (seconds === undefined) {
     throw new FilesError(
       "Unsupported",
       `supabase: cacheControl "${value}" is not supported — Supabase stores only a max-age. Pass "max-age=<seconds>" (optionally with "public").`
     );
   }
+
   return seconds;
 };
 
@@ -389,27 +426,35 @@ const connect = (opts: SupabaseAdapterOptions): SupabaseConnection => {
         : opts.client,
     };
   }
+
   const url =
     opts.url ?? readEnv("SUPABASE_URL") ?? readEnv("NEXT_PUBLIC_SUPABASE_URL");
+
   const key =
     opts.key ??
     readEnv("SUPABASE_SERVICE_ROLE_KEY") ??
     readEnv("SUPABASE_KEY") ??
     readEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY");
+
   if (!url || !key) {
     throw new FilesError(
       "Invalid",
       "supabase adapter: missing credentials. Pass `client` (an existing SupabaseClient or StorageClient), or `url` + `key`. Env fallbacks: SUPABASE_URL / NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY / SUPABASE_KEY / NEXT_PUBLIC_SUPABASE_ANON_KEY."
     );
   }
+
   let end = url.length;
+
   while (end > 0 && url[end - 1] === "/") {
     end -= 1;
   }
+
   const trimmed = url.slice(0, end);
+
   const storageUrl = trimmed.endsWith("/storage/v1")
     ? trimmed
     : `${trimmed}/storage/v1`;
+
   return {
     client: new StorageClient(storageUrl, {
       Authorization: `Bearer ${key}`,
@@ -456,13 +501,17 @@ const toMs = (
   if (value === undefined || value === null) {
     return;
   }
+
   if (value instanceof Date) {
     return value.getTime();
   }
+
   if (isNumber(value)) {
     return value;
   }
+
   const t = new Date(value).getTime();
+
   return Number.isFinite(t) ? t : undefined;
 };
 
@@ -472,15 +521,19 @@ const stringifyMetadata = (
   if (!metadata) {
     return;
   }
+
   const out: Record<string, string> = {};
   let any = false;
+
   for (const [k, v] of Object.entries(metadata)) {
     if (v === undefined || v === null) {
       continue;
     }
+
     out[k] = isString(v) ? v : JSON.stringify(v);
     any = true;
   }
+
   return any ? out : undefined;
 };
 
@@ -522,19 +575,25 @@ const requestContextOf = (
 ): StorageRequestContext | undefined => {
   // Widened so the `protected` fields can be probed by name.
   const ref: object = bucketRef;
+
   if (!("url" in ref && "headers" in ref && "fetch" in ref)) {
     return;
   }
+
   const { url, headers, fetch: fetcher } = ref;
+
   if (!(isString(url) && isObject(headers) && isFunction(fetcher))) {
     return;
   }
+
   const stringHeaders: Record<string, string> = {};
+
   for (const [name, value] of Object.entries(headers)) {
     if (isString(value)) {
       stringHeaders[name] = value;
     }
   }
+
   return {
     // SAFETY: storage-js types `BaseApiClient#fetch` as its `Fetch`
     // (`typeof fetch`), built by `resolveFetch` as an arrow wrapper, so it
@@ -549,6 +608,7 @@ const requestContextOf = (
 const readJson = async (res: Response): Promise<JsonValue | undefined> => {
   try {
     const parsed: JsonValue = await res.json();
+
     return parsed;
   } catch {
     // An error page or empty body: classified by its HTTP status alone.
@@ -560,11 +620,13 @@ const fromRawInfo = (body: JsonValue | undefined): SupabaseInfoLike => {
   if (!isJsonObject(body)) {
     return {};
   }
+
   const { size } = body;
   const contentType = body["content_type"];
   const { etag } = body;
   const lastModified = body["last_modified"] ?? body["updated_at"];
   const { metadata } = body;
+
   return {
     ...(isNumber(size) && { size }),
     ...(isString(contentType) && { contentType }),
@@ -591,12 +653,14 @@ const fromRawInfo = (body: JsonValue | undefined): SupabaseInfoLike => {
  */
 const encodeObjectPath = (key: string): string => {
   const segments = key.replace(/^\/+/u, "").split("/");
+
   if (segments.some((segment) => segment === "." || segment === "..")) {
     throw new FilesError(
       "Invalid",
       `supabase: key ${JSON.stringify(key)} has a "." or ".." path segment. A Storage URL resolves those, so the request would address a different object or leave the bucket. Rename the key.`
     );
   }
+
   return segments.map(encodeURIComponent).join("/");
 };
 
@@ -616,6 +680,7 @@ const TOKEN_PARAM = "?token=";
  */
 const tokenFrom = (signedPath: string): string | undefined => {
   const at = signedPath.lastIndexOf(TOKEN_PARAM);
+
   return at === -1 ? undefined : signedPath.slice(at + TOKEN_PARAM.length);
 };
 
@@ -624,9 +689,11 @@ const uploadTokenOf = (body: JsonValue | undefined): string | undefined => {
   if (!isJsonObject(body)) {
     return;
   }
+
   if (isString(body.token)) {
     return body.token;
   }
+
   return isString(body.url) ? tokenFrom(body.url) : undefined;
 };
 
@@ -645,6 +712,7 @@ const send = async (
       ...init,
       headers: { ...ctx.headers, ...init.headers },
     });
+
     if (!res.ok) {
       const body = await readJson(res);
       throw mapSupabaseError({
@@ -652,6 +720,7 @@ const send = async (
         status: res.status,
       });
     }
+
     return res;
   } catch (error) {
     throw mapSupabaseError(error);
@@ -681,19 +750,25 @@ const directUploadInit = (
   opts: DirectUploadOptions
 ): StorageRequestInit => {
   const cacheSeconds = opts.cacheSeconds ?? DEFAULT_CACHE_SECONDS;
+
   const base = {
     method: "POST",
     ...(opts.signal && { signal: opts.signal }),
   };
+
   if (data instanceof Blob) {
     const form = new FormData();
     form.append("cacheControl", cacheSeconds);
+
     if (opts.metadata) {
       form.append("metadata", JSON.stringify(opts.metadata));
     }
+
     form.append("", data);
+
     return { ...base, body: form, headers: { "x-upsert": "true" } };
   }
+
   return {
     ...base,
     // SAFETY: `BodyInit` pins a view to `ArrayBuffer` backing (TS 5.7
@@ -730,6 +805,7 @@ const tusDriver = (
     resumableOpts.cacheControl === undefined
       ? undefined
       : cacheControlSeconds(resumableOpts.cacheControl);
+
   const extraMetadata = [
     ...(cacheSeconds === undefined
       ? []
@@ -738,9 +814,11 @@ const tusDriver = (
       ? [`metadata ${b64(JSON.stringify(resumableOpts.metadata))}`]
       : []),
   ];
+
   let uri: string | undefined;
   let contentType = DEFAULT_CONTENT_TYPE;
   let lastOffset = 0;
+
   const requireUri = () => {
     if (!uri) {
       throw new FilesError(
@@ -748,13 +826,16 @@ const tusDriver = (
         "supabase: resumable upload has no session."
       );
     }
+
     return uri;
   };
+
   const authHeaders = () => ({
     Authorization: `Bearer ${tus.key}`,
     "Tus-Resumable": "1.0.0",
     apikey: tus.key,
   });
+
   return {
     adopt(session: ResumableUploadSession) {
       if (session.provider !== "supabase") {
@@ -763,12 +844,14 @@ const tusDriver = (
           `Cannot resume a ${session.provider} session on a supabase adapter.`
         );
       }
+
       if (session.key !== key) {
         throw new FilesError(
           "Invalid",
           "Resume token does not match this upload's key."
         );
       }
+
       uri = sameOriginSessionUrl(
         session.uri,
         tus.endpoint,
@@ -779,6 +862,7 @@ const tusDriver = (
     async begin(meta): Promise<ResumableUploadSession> {
       ({ contentType } = meta);
       const { endpoint } = tus;
+
       const res = await fetch(endpoint, {
         headers: {
           ...authHeaders(),
@@ -793,24 +877,29 @@ const tusDriver = (
         },
         method: "POST",
       });
+
       if (res.status !== 201) {
         throw statusError(
           res.status,
           "supabase: resumable session init failed"
         );
       }
+
       const location = res.headers.get("location");
+
       if (!location) {
         throw new FilesError(
           "Provider",
           "supabase: resumable session response missing Location header"
         );
       }
+
       uri = sameOriginSessionUrl(
         location,
         endpoint,
         "supabase resumable session URL"
       );
+
       return { contentType, key, provider: "supabase", uri };
     },
     complete(): Promise<UploadResult> {
@@ -820,11 +909,13 @@ const tusDriver = (
       if (!uri) {
         return;
       }
+
       try {
         const res = await fetch(uri, {
           headers: authHeaders(),
           method: "DELETE",
         });
+
         // A refused or failed cancel leaves the session live, so it throws
         // (401/403 Unauthorized, 5xx retryable); 404/410 mean it's gone.
         assertSessionDiscarded(res, "supabase: upload session cancel failed");
@@ -842,11 +933,14 @@ const tusDriver = (
         headers: authHeaders(),
         method: "HEAD",
       });
+
       if (!res.ok) {
         // An expired or terminated TUS upload answers 404/410 (NotFound).
         throw statusError(res.status, "supabase: resume status check failed");
       }
+
       lastOffset = Number(res.headers.get("upload-offset") ?? 0);
+
       return { nextOffset: lastOffset };
     },
     async uploadAt({ offset, data, signal }): Promise<{ nextOffset: number }> {
@@ -855,6 +949,7 @@ const tusDriver = (
       // slices each chunk from the upload body into a fresh view, never
       // shared memory.
       const chunk = data as BodyInit;
+
       const res = await fetch(requireUri(), {
         body: chunk,
         headers: {
@@ -865,33 +960,66 @@ const tusDriver = (
         method: "PATCH",
         ...(signal && { signal }),
       });
+
       if (!res.ok) {
         // A TUS offset mismatch answers 409 (Conflict): re-sending the
         // same chunk can only fail the same way, so it isn't retried.
         throw statusError(res.status, "supabase: chunk upload failed");
       }
+
       lastOffset = Number(
         res.headers.get("upload-offset") ?? offset + data.byteLength
       );
+
       return { nextOffset: lastOffset };
     },
   };
 };
 
+/** Map one `listV2` row to a {@link FileInfo} under its full key. */
+const v2Item = (obj: SupabaseV2Row, fullKey: string): FileInfo => {
+  const meta: SupabaseListItemMetadata = obj.metadata ?? {};
+
+  // `metadata` on a listing row is Supabase's *system* block (eTag,
+  // size, mimetype, cacheControl, ...) — never user metadata. Surfacing
+  // it as `metadata` would report phantom keys that head()/download()
+  // don't. User metadata, when the API returns it at all, lives under
+  // `user_metadata`.
+  const userMetadata = stringifyMetadata(
+    isJsonObject(obj.user_metadata) ? obj.user_metadata : undefined
+  );
+
+  return {
+    contentType: meta.mimetype ?? DEFAULT_CONTENT_TYPE,
+    ...(meta.eTag && { etag: stripEtag(meta.eTag) }),
+    key: fullKey,
+    ...(meta.lastModified !== undefined && {
+      lastModified: toMs(meta.lastModified),
+    }),
+    ...(userMetadata && { metadata: userMetadata }),
+    size: meta.size ?? meta.contentLength ?? 0,
+  };
+};
+
 export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
   const { bucket, public: isPublic, publicBaseUrl } = opts;
+
   if (!bucket) {
     throw new FilesError(
       "Invalid",
       "supabase adapter: missing bucket. Pass `bucket`."
     );
   }
+
   const { client, tus } = connect(opts);
   const bucketRef = client.from(bucket);
   const requestContext = requestContextOf(bucketRef);
+
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
+
   const bucketPath = encodeURIComponent(bucket);
+
   /** `{bucket}/{key}` for a Storage URL, each segment percent-encoded. */
   const objectPath = (key: string): string =>
     `${bucketPath}/${encodeObjectPath(key)}`;
@@ -913,15 +1041,19 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
       // A stand-in client without storage-js internals: only `info()` is
       // reachable.
       const { data, error } = await bucketRef.info(key);
+
       if (error) {
         throw mapSupabaseError(error);
       }
+
       return data;
     }
+
     const res = await send(requestContext, `/object/info/${objectPath(key)}`, {
       method: "GET",
       ...(signal && { signal }),
     });
+
     return fromRawInfo(await readJson(res));
   };
 
@@ -956,18 +1088,22 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
   ): Promise<string> => {
     // Encoded first: a key the URL can't address is refused before signing.
     const path = objectPath(key);
+
     const res = await send(ctx, `/object/sign/${bucketPath}`, {
       body: JSON.stringify({ expiresIn, paths: [key] }),
       headers: { "content-type": "application/json" },
       method: "POST",
       ...(signal && { signal }),
     });
+
     const body = await readJson(res);
     const entry = isJsonArray(body) ? body[0] : undefined;
+
     const signed =
       isJsonObject(entry) && isString(entry.signedURL)
         ? entry.signedURL
         : undefined;
+
     if (!signed) {
       // A missing (or unreadable) object comes back as a per-path error.
       throw mapSupabaseError({
@@ -979,17 +1115,22 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
         statusCode: "404",
       });
     }
+
     const token = tokenFrom(signed);
+
     if (!token) {
       throw new FilesError(
         "Provider",
         "supabase: the signed URL response carried no token"
       );
     }
+
     const query = new URLSearchParams({ token });
+
     if (download !== undefined) {
       query.set("download", download === true ? "" : download);
     }
+
     return `${ctx.url}/object/sign/${path}?${query.toString()}`;
   };
 
@@ -1012,6 +1153,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
       return { meta: await objectInfo(key, signal) };
     } catch (error) {
       const mapped = mapSupabaseError(error);
+
       return mapped.code === "NotFound"
         ? { meta: undefined }
         : { error: mapped };
@@ -1030,9 +1172,11 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     const pending = settledDownloadInfo(key, signal);
     const body = await fetchBody();
     const settled = await pending;
+
     if ("error" in settled) {
       throw settled.error;
     }
+
     return { body, meta: settled.meta };
   };
 
@@ -1045,17 +1189,23 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     const { body: stream, meta } = await withInfo(key, signal, async () => {
       if (requestContext) {
         const res = await fetchObject(requestContext, key, signal);
+
         return res.body ?? new Blob().stream();
       }
+
       const { data, error } = await bucketRef
         .download(key, undefined, fetchParams(signal))
         .asStream();
+
       if (error) {
         throw mapSupabaseError(error);
       }
+
       const body: ReadableStream<Uint8Array> = data;
+
       return body;
     });
+
     return createStoredFile(
       {
         contentType: meta?.contentType ?? DEFAULT_CONTENT_TYPE,
@@ -1085,19 +1235,25 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     const { body: blob, meta } = await withInfo(key, signal, async () => {
       if (requestContext) {
         const res = await fetchObject(requestContext, key, signal);
+
         return await res.blob();
       }
+
       const { data, error } = await bucketRef.download(
         key,
         undefined,
         fetchParams(signal)
       );
+
       if (error) {
         throw mapSupabaseError(error);
       }
+
       const body: Blob = data;
+
       return body;
     });
+
     const bytes = await blobToUint8(blob);
     // The served Content-Type wins; Blob.type is empty only when Supabase
     // didn't echo one, and then the stored type from info() fills in.
@@ -1105,6 +1261,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     const etag = stripEtag(meta?.etag);
     const lastModified = toMs(meta?.lastModified);
     const metadata = stringifyMetadata(meta?.metadata);
+
     return createStoredFile(
       {
         contentType: type,
@@ -1123,6 +1280,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     // (not an error) when the key doesn't exist, matching the
     // silent-on-missing behavior of S3/Azure.
     const { error } = await bucketRef.remove([key]);
+
     if (error) {
       throw mapSupabaseError(error);
     }
@@ -1170,9 +1328,12 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
             ...(copyOpts?.signal && { signal: copyOpts.signal }),
           })
         );
+
         return;
       }
+
       const { error } = await bucketRef.copy(from, to);
+
       if (error) {
         throw mapSupabaseError(error);
       }
@@ -1182,6 +1343,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
       if (keys.length === 0) {
         return { results: [] };
       }
+
       if (deleteOpts?.stopOnError) {
         return deleteManyWithFallback(
           keys,
@@ -1190,20 +1352,24 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
           mapSupabaseError
         );
       }
+
       // Supabase Storage caps a bulk delete at 1000 objects, so the keys go
       // out in batches of that size. On success `remove()` doesn't report
       // which keys actually existed; like `delete()`, a missing key counts as
       // deleted.
       const results: string[] = [];
       const errors: { error: FilesError; key: string }[] = [];
+
       for (let start = 0; start < keys.length; start += DELETE_BATCH_SIZE) {
         const batch = keys.slice(start, start + DELETE_BATCH_SIZE);
         // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- batches go one at a time so a large delete doesn't fan out into many concurrent requests
         const { error } = await bucketRef.remove(batch);
+
         if (error) {
           // `remove()` surfaces a single batch-level error rather than
           // per-key failures, so map it onto every key in the batch.
           const mapped = mapSupabaseError(error);
+
           for (const key of batch) {
             errors.push({ error: mapped, key });
           }
@@ -1211,12 +1377,14 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
           results.push(...batch);
         }
       }
+
       return { ...(errors.length > 0 && { errors }), results };
     },
     download(key, downloadOpts) {
       if (downloadOpts?.as === "stream") {
         return downloadAsStreamFile(key, downloadOpts?.signal);
       }
+
       return downloadAsBufferFile(key, downloadOpts?.signal);
     },
     exists(key, existsOpts) {
@@ -1227,6 +1395,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     },
     async head(key, headOpts) {
       const info = await objectInfo(key, headOpts?.signal);
+
       return {
         contentType: info.contentType ?? DEFAULT_CONTENT_TYPE,
         ...(info.etag && { etag: stripEtag(info.etag) }),
@@ -1248,29 +1417,9 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
       // nested keys would miss every nested object and surface phantom
       // zero-byte "files" for the folders. listV2 without a delimiter is a
       // plain string-prefix scan over full keys, with a real cursor.
-      const v2Item = (obj: SupabaseV2Row, fullKey: string): FileInfo => {
-        const meta: SupabaseListItemMetadata = obj.metadata ?? {};
-        // `metadata` on a listing row is Supabase's *system* block (eTag,
-        // size, mimetype, cacheControl, ...) — never user metadata. Surfacing
-        // it as `metadata` would report phantom keys that head()/download()
-        // don't. User metadata, when the API returns it at all, lives under
-        // `user_metadata`.
-        const userMetadata = stringifyMetadata(
-          isJsonObject(obj.user_metadata) ? obj.user_metadata : undefined
-        );
-        return {
-          contentType: meta.mimetype ?? DEFAULT_CONTENT_TYPE,
-          ...(meta.eTag && { etag: stripEtag(meta.eTag) }),
-          key: fullKey,
-          ...(meta.lastModified !== undefined && {
-            lastModified: toMs(meta.lastModified),
-          }),
-          ...(userMetadata && { metadata: userMetadata }),
-          size: meta.size ?? meta.contentLength ?? 0,
-        };
-      };
       const listFolded = async (delimiter: string): Promise<ListResult> => {
         assertSlashDelimiter("supabase", delimiter);
+
         const { data, error } = await bucketRef.listV2(
           {
             limit: options?.limit ?? DEFAULT_LIST_LIMIT,
@@ -1280,28 +1429,37 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
           },
           fetchParams(options?.signal)
         );
+
         if (error) {
           throw mapSupabaseError(error);
         }
+
         const trimmedPrefix = options?.prefix?.replace(/\/$/u, "");
+
         const fullPath = (name: string, key?: string): string =>
           key ?? (trimmedPrefix ? `${trimmedPrefix}/${name}` : name);
+
         const items: FileInfo[] = data.objects.map((obj) =>
           v2Item(obj, fullPath(obj.name, obj.key))
         );
+
         const prefixes = data.folders.map((folder) => {
           const raw = fullPath(folder.name, folder.key);
+
           return raw.endsWith("/") ? raw : `${raw}/`;
         });
+
         return {
           items,
           ...(data.hasNext && data.nextCursor && { cursor: data.nextCursor }),
           ...(prefixes.length && { prefixes }),
         };
       };
+
       if (options?.delimiter) {
         return await listFolded(options.delimiter);
       }
+
       const { data, error } = await bucketRef.listV2(
         {
           limit: options?.limit ?? DEFAULT_LIST_LIMIT,
@@ -1310,14 +1468,17 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
         },
         fetchParams(options?.signal)
       );
+
       if (error) {
         throw mapSupabaseError(error);
       }
+
       // Flat-mode object names are already full keys (`key` when the server
       // provides it is the same path).
       const items: FileInfo[] = data.objects.map((obj) =>
         v2Item(obj, obj.key ?? obj.name)
       );
+
       return {
         items,
         ...(data.hasNext && data.nextCursor && { cursor: data.nextCursor }),
@@ -1341,6 +1502,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
           "supabase: `maxSize` is not supported. Supabase signed upload URLs have no server-enforced size limit equivalent to S3's content-length-range policy. Set the bucket-level file size limit in the Supabase dashboard, or enforce the limit at your application gateway before issuing the signed URL."
         );
       }
+
       // `minSize: 0` (no minimum) holds trivially; a positive floor has no
       // Supabase equivalent, so fail closed like `maxSize`.
       if (signOpts.minSize !== undefined && signOpts.minSize > 0) {
@@ -1349,6 +1511,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
           "supabase: `minSize` is not supported. Supabase signed upload URLs have no minimum-size constraint; pass `minSize: 0` or omit it, and reject small uploads at your application gateway."
         );
       }
+
       // Same gap for `contentType`: the signed upload token doesn't bind a
       // Content-Type, so the uploader could send any type. Returning it as a
       // header would be advisory only, which the `signedUploadUrl` contract
@@ -1359,6 +1522,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
           "supabase: `contentType` is not supported for signed upload URLs. Supabase signed upload tokens don't bind the request Content-Type, so restrict types with the bucket's allowed MIME types in the Supabase dashboard, or validate at your application gateway before issuing the signed URL."
         );
       }
+
       // `expiresIn` is intentionally ignored — Supabase fixes the TTL at
       // 2 hours server-side and offers no per-URL override.
       if (requestContext) {
@@ -1375,26 +1539,33 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
             ...(signOpts.signal && { signal: signOpts.signal }),
           }
         );
+
         const token = uploadTokenOf(await readJson(res));
+
         if (!token) {
           throw new FilesError(
             "Provider",
             "supabase: the signed upload URL response carried no token"
           );
         }
+
         return {
           headers: { "x-upsert": "true" },
           method: "PUT",
           url: `${requestContext.url}/object/upload/sign/${objectPath(key)}?${new URLSearchParams({ token }).toString()}`,
         };
       }
+
       const { data, error } = await bucketRef.createSignedUploadUrl(key, {
         upsert: true,
       });
+
       if (error) {
         throw mapSupabaseError(error);
       }
+
       const { signedUrl } = data;
+
       return {
         headers: {
           "x-upsert": "true",
@@ -1408,9 +1579,11 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
         body,
         options?.contentType
       );
+
       const cacheSeconds = options?.cacheControl
         ? cacheControlSeconds(options.cacheControl)
         : undefined;
+
       if (requestContext) {
         await discard(
           await send(
@@ -1431,34 +1604,42 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
           ...(cacheSeconds !== undefined && { cacheControl: cacheSeconds }),
           ...(options?.metadata && { metadata: options.metadata }),
         };
+
         // Supabase requires `duplex: 'half'` when uploading a ReadableStream.
         // The SDK threads this through `FileOptions.duplex`.
         const optsWithDuplex =
           data instanceof ReadableStream
             ? { ...fileOptions, duplex: "half" }
             : fileOptions;
+
         const { error } = await bucketRef.upload(key, data, optsWithDuplex);
+
         if (error) {
           throw mapSupabaseError(error);
         }
       }
+
       // For stream bodies we don't know the size locally; ask `info()`
       // for the authoritative value. For buffer bodies we already have it.
       let size = contentLength;
       let etag: string | undefined;
       let lastModified: number | undefined;
+
       if (size === undefined) {
         let info: SupabaseInfoLike | undefined;
+
         try {
           info = await objectInfo(key);
         } catch {
           // Best effort: the write already succeeded, so a failed lookup
           // reports size 0 rather than failing (and retrying) the upload.
         }
+
         size = info?.size ?? 0;
         etag = stripEtag(info?.etag);
         lastModified = toMs(info?.lastModified);
       }
+
       return {
         contentType,
         ...(etag && { etag }),
@@ -1477,24 +1658,31 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
       const mustSign =
         Boolean(urlOpts?.responseContentDisposition) ||
         urlOpts?.expiresIn !== undefined;
+
       if (publicBaseUrl && !mustSign) {
         return joinPublicUrl(publicBaseUrl, key);
       }
+
       if (isPublic && !mustSign) {
         if (requestContext) {
           // storage-js's `getPublicUrl()` runs the URL through `encodeURI`,
           // which leaves a `#` or `?` in the key unescaped.
           return `${requestContext.url}/object/public/${objectPath(key)}`;
         }
+
         const { data } = bucketRef.getPublicUrl(key);
+
         return data.publicUrl;
       }
+
       // Public modes asked to sign and the default private path all mint a
       // signed URL, so the expiry and disposition can be bound in.
       const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
+
       const download = urlOpts?.responseContentDisposition
         ? downloadOptionFor(urlOpts.responseContentDisposition)
         : undefined;
+
       if (requestContext) {
         return await signedReadUrl(
           requestContext,
@@ -1504,12 +1692,15 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
           urlOpts?.signal
         );
       }
+
       const { data, error } = await bucketRef.createSignedUrl(key, expiresIn, {
         ...(download !== undefined && { download }),
       });
+
       if (error) {
         throw mapSupabaseError(error);
       }
+
       return data.signedUrl;
     },
   };

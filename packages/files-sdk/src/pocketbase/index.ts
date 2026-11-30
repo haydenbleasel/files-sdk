@@ -114,15 +114,19 @@ const _pocketBaseErrorMapper = makeErrorMapper({
         ...(isNumber(err.status) && { status: err.status }),
       };
     }
+
     // Not the SDK's error class (a transport error, or a test double) — read
     // the same two fields only once their types are established.
     if (!isObject(err)) {
       return {};
     }
+
     const message =
       "message" in err && isString(err.message) ? err.message : undefined;
+
     const status =
       "status" in err && isNumber(err.status) ? err.status : undefined;
+
     return {
       ...(message && { message }),
       ...(status !== undefined && { status }),
@@ -147,13 +151,16 @@ const buildClient = (opts: PocketBaseAdapterOptions): PocketBaseClient => {
   if (opts.client) {
     return opts.client;
   }
+
   const url = opts.url ?? readEnv("POCKETBASE_URL");
+
   if (!url) {
     throw new FilesError(
       "Invalid",
       "pocketbase adapter: missing url. Pass `client` (an existing PocketBase instance), `url`, or set POCKETBASE_URL."
     );
   }
+
   return new PocketBaseClient(url);
 };
 
@@ -186,14 +193,18 @@ const toUploadBlob = async (
       "Unsupported body type for PocketBase adapter"
     );
   }
+
   const { data, contentType } = await coreNormalizeBody(body, contentTypeHint);
+
   const bytes =
     data instanceof ReadableStream ? await collectStream(data) : data;
+
   // SAFETY: `BlobPart` pins the view to `ArrayBuffer` backing (TS 5.7 widened
   // typed arrays to `ArrayBufferLike`). `bytes` is freshly allocated by
   // `normalizeBody`/`collectStream` or is the caller's own `Body` view, which
   // the SDK documents as plain upload bytes.
   const blob = new Blob([bytes as BlobPart], { type: contentType });
+
   return { blob, contentType, size: bytes.byteLength };
 };
 
@@ -255,6 +266,7 @@ export const pocketbase = (
   // the slot clears once it settles, so a token that later expires (the auth
   // store reports it invalid) triggers a fresh login on the next call.
   let authPromise: Promise<void> | undefined;
+
   const doAuth = async (): Promise<void> => {
     // Precedence: the `authToken` option, then admin credentials passed as
     // options, then `POCKETBASE_AUTH_TOKEN`, then the admin env vars. Options
@@ -262,18 +274,26 @@ export const pocketbase = (
     // credentials passed in code.
     if (opts.authToken) {
       pb.authStore.save(opts.authToken, null);
+
       return;
     }
+
     const adminEmail = opts.adminEmail ?? readEnv("POCKETBASE_ADMIN_EMAIL");
+
     const adminPassword =
       opts.adminPassword ?? readEnv("POCKETBASE_ADMIN_PASSWORD");
+
     const explicitAdmin =
       opts.adminEmail !== undefined || opts.adminPassword !== undefined;
+
     const envToken = readEnv("POCKETBASE_AUTH_TOKEN");
+
     if (envToken && !(explicitAdmin && adminEmail && adminPassword)) {
       pb.authStore.save(envToken, null);
+
       return;
     }
+
     if (adminEmail && adminPassword) {
       // PocketBase v0.23+ moved admins into the `_superusers` collection.
       await pb
@@ -285,6 +305,7 @@ export const pocketbase = (
     // protected collection will fail with a 4xx, which is surfaced as a
     // normal Unauthorized error.
   };
+
   const runAuthOnce = async (): Promise<void> => {
     try {
       await doAuth();
@@ -296,10 +317,12 @@ export const pocketbase = (
       authPromise = undefined;
     }
   };
+
   const ensureAuth = async (): Promise<void> => {
     if (pb.authStore.isValid) {
       return;
     }
+
     authPromise ??= runAuthOnce();
     await authPromise;
   };
@@ -309,6 +332,7 @@ export const pocketbase = (
     signal?: AbortSignal
   ): Promise<FileRecord> => {
     await ensureAuth();
+
     return records().getFirstListItem(
       keyFilter(pb, keyField, key),
       sendOpts(signal)
@@ -317,6 +341,7 @@ export const pocketbase = (
 
   const filenameOf = (record: FileRecord): string => {
     const raw = record[fileField];
+
     if (!isString(raw) || !raw) {
       // The record answered but carries no single filename where the adapter
       // was told to look — a `fileField` that isn't the collection's
@@ -327,6 +352,7 @@ export const pocketbase = (
         `pocketbase: record ${record.id} has no file in field "${fileField}". Check that \`fileField\` names the collection's single-file field and that the record has a file.`
       );
     }
+
     return raw;
   };
 
@@ -341,6 +367,7 @@ export const pocketbase = (
     // unauthenticated client will get an error here, so swallow that and
     // fall back to the unsigned URL.
     let token: string | undefined;
+
     if (pb.authStore.isValid) {
       try {
         token = await pb.files.getToken(sendOpts(signal));
@@ -350,11 +377,14 @@ export const pocketbase = (
         // below will return a 4xx and we'll surface that instead.
       }
     }
+
     const url = pb.files.getURL(record, filename, token ? { token } : {});
+
     const res = await fetch(url, {
       ...(signal && { signal }),
       ...(range && { headers: rangeRequestHeaders(range) }),
     });
+
     if (!res.ok) {
       // Classify like the SDK calls (404 NotFound, 401/403 Unauthorized) so
       // a refused file token isn't retried as a transient Provider error.
@@ -365,9 +395,11 @@ export const pocketbase = (
         res
       );
     }
+
     if (range) {
       assertRangeHonored(res.status, "pocketbase");
     }
+
     // The record carries no content type; the file server's response does.
     return {
       bytes: new Uint8Array(await res.arrayBuffer()),
@@ -380,14 +412,17 @@ export const pocketbase = (
     signal?: AbortSignal
   ): Promise<Uint8Array> => {
     const { bytes } = await downloadBody(record, signal);
+
     return bytes;
   };
 
   const recordToInfo = (record: FileRecord, key: string): FileInfo => {
     const filename = filenameOf(record);
+
     const lastModified = record.updated
       ? new Date(record.updated).getTime()
       : undefined;
+
     return {
       // PocketBase doesn't expose file size/type in the record JSON; surface
       // 0/octet-stream as the documented unknown values. Callers that need
@@ -412,6 +447,7 @@ export const pocketbase = (
     signal?: AbortSignal
   ): Promise<FileRecord> => {
     let existing: FileRecord | undefined;
+
     try {
       existing = await records().getFirstListItem(
         keyFilter(pb, keyField, key),
@@ -422,13 +458,18 @@ export const pocketbase = (
         throw error;
       }
     }
+
     const formData = new FormData();
+
     if (existing) {
       formData.append(fileField, blob, filename);
+
       return records().update(existing.id, formData, sendOpts(signal));
     }
+
     formData.append(keyField, key);
     formData.append(fileField, blob, filename);
+
     return records().create(formData, sendOpts(signal));
   };
 
@@ -440,13 +481,16 @@ export const pocketbase = (
     prefix: string | undefined
   ): FileInfo[] => {
     const items: FileInfo[] = [];
+
     for (const record of pageRecords) {
       const recordKey = record[keyField];
       const key = isString(recordKey) ? recordKey : record.id;
+
       if (!prefix || key.startsWith(prefix)) {
         items.push(recordToInfo(record, key));
       }
     }
+
     return items;
   };
 
@@ -490,25 +534,30 @@ export const pocketbase = (
         await records().delete(record.id, sendOpts(operationOpts?.signal));
       } catch (error) {
         const mapped = mapPocketBaseError(error);
+
         // Delete is idempotent in the rest of the SDK; mirror that behavior
         // here so callers can safely call delete on missing keys.
         if (mapped.code === "NotFound") {
           return;
         }
+
         throw mapped;
       }
     },
     async download(key, downloadOpts) {
       try {
         const record = await findRecord(key, downloadOpts?.signal);
+
         const { bytes, type } = await downloadBody(
           record,
           downloadOpts?.signal,
           downloadOpts?.range
         );
+
         const updated = isString(record.updated)
           ? new Date(record.updated).getTime()
           : undefined;
+
         return createStoredFile(
           {
             contentType: type,
@@ -536,6 +585,7 @@ export const pocketbase = (
     async head(key, operationOpts) {
       try {
         const record = await findRecord(key, operationOpts?.signal);
+
         return recordToInfo(record, key);
       } catch (error) {
         throw mapPocketBaseError(error);
@@ -545,19 +595,23 @@ export const pocketbase = (
       try {
         await ensureAuth();
         const perPage = listOpts?.limit ?? DEFAULT_LIST_PER_PAGE;
+
         const page = listOpts?.cursor
           ? // oxlint-disable-next-line unicorn/prefer-number-coercion -- explicit radix-10 parse of a numeric page cursor is clearer than Math.trunc(Number(...))
             Number.parseInt(listOpts.cursor, 10)
           : 1;
+
         if (!Number.isFinite(page) || page < 1) {
           throw new FilesError(
             "Invalid",
             `pocketbase: invalid list cursor "${listOpts?.cursor}" — expected a positive integer page number.`
           );
         }
+
         const filter = listOpts?.prefix
           ? prefixFilter(pb, keyField, listOpts.prefix)
           : "";
+
         const response: PBListResult<FileRecord> = await records().getList(
           page,
           perPage,
@@ -567,11 +621,14 @@ export const pocketbase = (
             ...sendOpts(listOpts?.signal),
           }
         );
+
         const items = pageItems(response.items, listOpts?.prefix);
+
         const nextCursor =
           response.page < response.totalPages
             ? String(response.page + 1)
             : undefined;
+
         return {
           items,
           ...(nextCursor !== undefined && { cursor: nextCursor }),
@@ -606,6 +663,7 @@ export const pocketbase = (
           body,
           uploadOpts?.contentType
         );
+
         await ensureAuth();
 
         // Use the key as the filename hint so PocketBase's server-side
@@ -619,6 +677,7 @@ export const pocketbase = (
         const lastModified = record.updated
           ? new Date(record.updated).getTime()
           : undefined;
+
         return {
           contentType,
           key,
@@ -636,14 +695,17 @@ export const pocketbase = (
           "pocketbase: `responseContentDisposition` is not supported. PocketBase has no per-URL Content-Disposition override; use the `?download=true` query string on the URL itself (passthrough via `adapter.raw`) for forced-download behavior."
         );
       }
+
       if (publicBaseUrl) {
         return joinPublicUrl(publicBaseUrl, key);
       }
+
       try {
         const record = await findRecord(key, urlOpts?.signal);
         const filename = filenameOf(record);
         let token: string | undefined;
         let tokenError: unknown;
+
         if (pb.authStore.isValid) {
           try {
             token = await pb.files.getToken(sendOpts(urlOpts?.signal));
@@ -653,6 +715,7 @@ export const pocketbase = (
             tokenError = error;
           }
         }
+
         // Only a file token expires. Without one the URL is permanent, so an
         // explicit `expiresIn` can't be honored — fail rather than hand back a
         // link that outlives what was asked.
@@ -660,11 +723,13 @@ export const pocketbase = (
           if (tokenError !== undefined) {
             throw tokenError;
           }
+
           throw new FilesError(
             "Unsupported",
             "pocketbase: an expiring url() (`expiresIn`) needs an authenticated client to mint a file token; this one has no auth, so its URLs don't expire"
           );
         }
+
         return pb.files.getURL(record, filename, token ? { token } : {});
       } catch (error) {
         throw mapPocketBaseError(error);

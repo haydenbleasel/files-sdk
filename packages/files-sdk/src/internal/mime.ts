@@ -15,8 +15,10 @@ export const inferTypeFromName = (name: string): string => {
   // after a non-leading dot — nested names already behave this way.
   const base = name.slice(name.lastIndexOf("/") + 1);
   const type = base.lastIndexOf(".") > 0 ? mime.getType(name) : null;
+
   if (!type) {
     return "application/octet-stream";
   }
+
   return type.startsWith("text/") ? `${type}; charset=utf-8` : type;
 };

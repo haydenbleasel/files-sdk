@@ -69,9 +69,11 @@ const pluginCount = PLUGINS.length;
     const blocks = document.querySelectorAll<HTMLElement>(
       "[data-reveal]:not([data-reveal-bound])"
     );
+
     if (blocks.length === 0 || !("IntersectionObserver" in window)) {
       return;
     }
+
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -84,14 +86,18 @@ const pluginCount = PLUGINS.length;
       // Play as the block arrives, a little before it's fully in view.
       { rootMargin: "0px 0px -10% 0px" }
     );
+
     for (const block of blocks) {
       block.dataset.revealBound = "";
+
       if (block.getBoundingClientRect().top < window.innerHeight * 0.9) {
         continue;
       }
+
       block.dataset.reveal = "pending";
       observer.observe(block);
     }
   };
+
   document.addEventListener("astro:page-load", bind);
 </script>

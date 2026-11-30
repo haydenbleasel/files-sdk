@@ -72,20 +72,25 @@ export const useFiles = <TData = unknown>(
     uploads.set(next);
     progress.set(aggregate(next));
   };
+
   const setInFlight = (next: number) => {
     inFlight = Math.max(0, next);
     isUploading.set(inFlight > 0);
   };
 
   const baseFetch = opts.fetchImpl ?? fetch;
+
   const mergedSignal = (extra?: AbortSignal): AbortSignal => {
     const signals = [root.signal];
+
     if (opts.signal) {
       signals.push(opts.signal);
     }
+
     if (extra) {
       signals.push(extra);
     }
+
     // SAFETY: `mergeSignals` omits `signal` only for an empty list, and
     // `signals` always starts with the root controller's.
     return mergeSignals(signals).signal as AbortSignal;
@@ -106,6 +111,7 @@ export const useFiles = <TData = unknown>(
   const recordError = (cause: unknown): void => {
     errorStore.set(FilesError.wrap(cause));
   };
+
   const remember = <T>(run: () => Promise<T>): Promise<T> =>
     rememberCall(run, recordError);
 
@@ -132,18 +138,23 @@ export const useFiles = <TData = unknown>(
   ): Promise<UploadOutcome | UploadManyResult> => {
     setInFlight(inFlight + 1);
     errorStore.set(undefined);
+
     try {
       if (Array.isArray(a)) {
         // SAFETY: the bulk overload pairs an item array with `UploadManyCallOptions`.
         const bulkOpts = b as UploadManyCallOptions | undefined;
+
         return await client.upload(a, trackProgress(bulkOpts));
       }
+
       if (isString(a)) {
         // SAFETY: the keyed overload pairs a key with its `UploadBody`.
         return await client.upload(a, b as UploadBody, trackProgress(c));
       }
+
       // SAFETY: the keyless overload pairs a file with `UploadCallOptions`.
       const callOpts = b as UploadCallOptions | undefined;
+
       return await client.upload(a, trackProgress(callOpts));
     } catch (error) {
       const wrapped = FilesError.wrap(error);
@@ -183,6 +194,7 @@ export const useFiles = <TData = unknown>(
       if (root.signal.aborted) {
         root = new AbortController();
       }
+
       errorStore.set(undefined);
       setUploads(ledger.clearFinished());
     },
@@ -197,6 +209,7 @@ export const useFiles = <TData = unknown>(
     url: (k, o) => remember(() => client.url(k, o)),
     versions: (k, o) => remember(() => client.versions(k, o)),
   };
+
   // SAFETY: `TData` only types the `data` each upload relays from the gateway's
   // `onUploadComplete` (see `createFilesClient`); the binding passes that value
   // through untouched, so the result built against `unknown` holds for `TData`.

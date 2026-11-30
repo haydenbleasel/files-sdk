@@ -21,10 +21,13 @@ import { createFiles } from "../src/index.js";
 import { providerAdapter } from "./events-helper.js";
 
 const FIXTURES = path.join(import.meta.dir, "fixtures", "events");
+
 const text = (name: string): string =>
   readFileSync(path.join(FIXTURES, name), "utf-8");
+
 const json = (name: string): Record<string, unknown> =>
   JSON.parse(text(name)) as Record<string, unknown>;
+
 const jsonAs = <T>(name: string): T => JSON.parse(text(name)) as T;
 
 const URL_ = "https://example.com/webhook";
@@ -51,6 +54,7 @@ const hookFor = (
   files.events.on("*", (e) => {
     seen.push(e);
   });
+
   return { hook: files.events.webhook({ verify }), seen };
 };
 
@@ -62,7 +66,9 @@ describe("b2", () => {
   const signing = jsonAs<{ secret: string; wrongSecret: string }>(
     "b2/signed-upload.signing.json"
   );
+
   const body = text("b2/signed-upload.body");
+
   const headers = jsonAs<Record<string, string>>(
     "b2/signed-upload.headers.json"
   );
@@ -88,10 +94,12 @@ describe("b2", () => {
     expect((await hook.handle(post(body, headers))).status).toBe(401);
     const right = hookFor("backblaze-b2", { secret: signing.secret }).hook;
     expect((await right.handle(post(body))).status).toBe(401);
+
     const v2 = (headers["x-bz-event-notification-signature"] ?? "").replace(
       "v1=",
       "v2="
     );
+
     expect(
       (
         await right.handle(
@@ -103,11 +111,13 @@ describe("b2", () => {
 
   test("a list of signatures passes when one matches", async () => {
     const { hook } = hookFor("backblaze-b2", { secret: signing.secret });
+
     const res = await hook.handle(
       post(body, {
         "x-bz-event-notification-signature": `v1=deadbeef, ${headers["x-bz-event-notification-signature"]}`,
       })
     );
+
     expect(res.status).toBe(200);
   });
 
@@ -118,27 +128,33 @@ describe("b2", () => {
     expect(await files.events.parse(json("b2/delete.derived.json"))).toEqual(
       []
     );
+
     const [deleted] = jsonAs<{ events: Record<string, unknown>[] }>(
       "b2/delete.derived.json"
     ).events;
+
     expect(
       await files.events.parse({
         ...deleted,
         eventType: "b2:ObjectDeleted:LifecycleRule",
       })
     ).toEqual([]);
+
     const [hidden] = await files.events.parse(
       json("b2/hide-marker.derived.json")
     );
+
     expect(hidden).toMatchObject({ key: "objectName.txt", type: "deleted" });
     expect(hidden?.size).toBeUndefined();
     expect(await files.events.parse(json("b2/test-event.json"))).toEqual([]);
     expect(
       (await files.events.parse(json("b2/captured-upload.json")))[0]?.key
     ).toBe("images/raw/smiley.png");
+
     const [one] = jsonAs<{ events: Record<string, unknown>[] }>(
       "b2/upload.json"
     ).events;
+
     expect(await files.events.parse(one)).toHaveLength(1);
     expect(
       await files.events.parse({
@@ -180,12 +196,14 @@ describe("tigris", () => {
     const { hook, seen } = hookFor("tigris", {
       token: "PLACEHOLDER-webhook-token",
     });
+
     const res = await hook.handle(
       post(
         text("tigris/notification.json"),
         jsonAs<Record<string, string>>("tigris/notification.headers.json")
       )
     );
+
     expect(res.status).toBe(200);
     expect(
       seen.map(({ etag, key, size, type }) => ({ etag, key, size, type }))
@@ -213,12 +231,14 @@ describe("tigris", () => {
 
   test("renames and transitions are skipped; one bare event parses", async () => {
     const files = filesAs({ name: "tigris" });
+
     const event = {
       bucket: "b",
       eventName: "OBJECT_RENAME",
       eventSource: "tigris",
       object: { key: "k" },
     };
+
     expect(await files.events.parse(event)).toEqual([]);
     expect(
       await files.events.parse({ ...event, eventName: "OBJECT_CREATED_COPY" })
@@ -235,12 +255,12 @@ describe("tigris", () => {
   });
 });
 
-describe("supabase", () => {
-  const parse = (body: unknown) =>
-    filesAs({ name: "supabase" }).events.parse(body);
+const parseSupabase = (body: unknown) =>
+  filesAs({ name: "supabase" }).events.parse(body);
 
+describe("supabase", () => {
   test("INSERT, DELETE, and an overwrite UPDATE", async () => {
-    const [inserted] = await parse(json("supabase/insert.json"));
+    const [inserted] = await parseSupabase(json("supabase/insert.json"));
     expect(inserted).toMatchObject({
       contentType: "image/png",
       etag: "ca390059ef9fdb91e2ad5447201d2e91",
@@ -249,14 +269,16 @@ describe("supabase", () => {
       size: 343_017,
       type: "created",
     });
-    const [removed] = await parse(json("supabase/delete.json"));
+    const [removed] = await parseSupabase(json("supabase/delete.json"));
     expect(removed).toMatchObject({
       key: "folder/avatar1.png",
       type: "deleted",
     });
-    const [overwritten] = await parse(
+
+    const [overwritten] = await parseSupabase(
       json("supabase/update-overwrite.derived.json")
     );
+
     expect(overwritten).toMatchObject({ size: 343_017, type: "created" });
   });
 
@@ -265,44 +287,53 @@ describe("supabase", () => {
       record: Record<string, unknown>;
       old_record: Record<string, unknown>;
     }>("supabase/update-overwrite.derived.json");
-    const moved = await parse({
+
+    const moved = await parseSupabase({
       ...update,
       old_record: { ...update.record, name: "old/name.png" },
     });
+
     expect(moved.map(({ key, type }) => `${type}:${key}`)).toEqual([
       "deleted:old/name.png",
       "created:folder/avatar1.png",
     ]);
     expect(
-      await parse({ ...update, old_record: { ...update.record } })
+      await parseSupabase({ ...update, old_record: { ...update.record } })
     ).toEqual([]);
   });
 
   test("other tables are skipped; broken changes throw", async () => {
     expect(
-      await parse({ ...json("supabase/insert.json"), table: "profiles" })
+      await parseSupabase({
+        ...json("supabase/insert.json"),
+        table: "profiles",
+      })
     ).toEqual([]);
     await expect(
-      parse({ ...json("supabase/insert.json"), type: "TRUNCATE" })
+      parseSupabase({ ...json("supabase/insert.json"), type: "TRUNCATE" })
     ).rejects.toThrow("unknown change type");
     await expect(
-      parse({ ...json("supabase/insert.json"), record: null })
+      parseSupabase({ ...json("supabase/insert.json"), record: null })
     ).rejects.toThrow("without the storage.objects row");
     await expect(
-      parse({ ...json("supabase/delete.json"), old_record: null })
+      parseSupabase({ ...json("supabase/delete.json"), old_record: null })
     ).rejects.toThrow("without the storage.objects row");
     await expect(
-      parse({ ...json("supabase/update-overwrite.derived.json"), record: 4 })
+      parseSupabase({
+        ...json("supabase/update-overwrite.derived.json"),
+        record: 4,
+      })
     ).rejects.toThrow("without the storage.objects row");
   });
 
   test("a row with no id, version or metadata still parses", async () => {
-    const [event] = await parse({
+    const [event] = await parseSupabase({
       record: { name: "a.txt" },
       schema: "storage",
       table: "objects",
       type: "INSERT",
     });
+
     expect(event).toMatchObject({ id: "INSERT:a.txt:", key: "a.txt" });
   });
 });
@@ -310,6 +341,7 @@ describe("supabase", () => {
 describe("cloudinary", () => {
   const SECRET = "shhh";
   const NOW = 1_719_310_887_000;
+
   const sign = async (
     body: string,
     timestamp: string,
@@ -326,6 +358,7 @@ describe("cloudinary", () => {
       };
       sdkSha256Vector: { timestamp: string; apiSecret: string; sha256: string };
     }>("cloudinary/signing.json");
+
     const { docVector, sdkSha256Vector } = signing;
     const verify = cloudinaryParser.verifySignature;
     await expect(
@@ -355,17 +388,20 @@ describe("cloudinary", () => {
 
   test("a signed upload notification parses through the webhook", async () => {
     const body = text("cloudinary/upload.json");
+
     const { hook, seen } = hookFor(
       "cloudinary",
       { now: () => NOW, secret: SECRET },
       { resourceType: "image", type: "upload" }
     );
+
     const res = await hook.handle(
       post(body, {
         "x-cld-signature": await sign(body, "1719310887", "SHA-256"),
         "x-cld-timestamp": "1719310887",
       })
     );
+
     expect(res.status).toBe(200);
     expect(seen[0]).toMatchObject({
       contentType: "image/png",
@@ -407,9 +443,11 @@ describe("cloudinary", () => {
     ],
   ])("%s → 401", async (_name, headers, message) => {
     const { hook } = hookFor("cloudinary", { now: () => NOW, secret: SECRET });
+
     const res = await hook.handle(
       post(text("cloudinary/upload.json"), headers)
     );
+
     expect(res.status).toBe(401);
     expect(await res.text()).toContain(message);
   });
@@ -438,6 +476,7 @@ describe("cloudinary", () => {
       resourceType: "raw",
       type: "upload",
     });
+
     expect(await raw.events.parse(json("cloudinary/upload.json"))).toEqual([]);
     expect(await raw.events.parse(json("cloudinary/delete.json"))).toEqual([]);
     expect(await raw.events.parse(json("cloudinary/rename.json"))).toEqual([]);
@@ -463,28 +502,33 @@ describe("cloudinary", () => {
     await expect(
       files.events.parse({ notification_type: "rename" })
     ).rejects.toThrow("rename notification without public ids");
+
     const [upload] = await files.events.parse({
       asset_id: "a",
       notification_type: "upload",
       public_id: "p",
       resource_type: "raw",
     });
+
     expect(upload?.id).toStartWith("upload:a@");
     expect(upload?.contentType).toBeUndefined();
   });
 
   test("only image and video uploads get a content type from their format", async () => {
     const files = filesAs({ name: "cloudinary" });
+
     const upload = {
       asset_id: "a",
       format: "mp4",
       notification_type: "upload",
       public_id: "p",
     };
+
     const [video] = await files.events.parse({
       ...upload,
       resource_type: "video",
     });
+
     expect(video?.contentType).toBe("video/mp4");
     const [raw] = await files.events.parse({ ...upload, resource_type: "raw" });
     expect(raw?.key).toBe("p");
@@ -495,8 +539,10 @@ describe("cloudinary", () => {
     const files = filesAs({ name: "cloudinary" });
     const { request_id: _requestId, ...body } = json("cloudinary/rename.json");
     const renamed = await files.events.parse(body);
+
     const stamp =
       "rename:005b8a1aca3783a729054c1533624cbb@2024-06-25T11:29:09.004998Z";
+
     expect(renamed.map(({ id, type }) => `${type}:${id}`)).toEqual([
       `deleted:${stamp}:from`,
       `created:${stamp}:to`,
@@ -505,6 +551,7 @@ describe("cloudinary", () => {
 
   test("an explicit format on a non-Cloudinary adapter applies no scope", async () => {
     const files = filesAs({ name: "memory" }, { format: "cloudinary" });
+
     const parsed = await Promise.all(
       ["image", "raw"].map((resourceType) =>
         files.events.parse({
@@ -515,6 +562,7 @@ describe("cloudinary", () => {
         })
       )
     );
+
     expect(parsed.flat().map(({ key, type }) => `${type}:${key}`)).toEqual([
       "created:image",
       "created:raw",
@@ -526,6 +574,7 @@ describe("appwrite", () => {
   const signing = jsonAs<{ url: string; secret: string }>(
     "appwrite/signing.json"
   );
+
   const body = text("appwrite/file-create.body");
 
   test("a signed create and delete verify and parse", async () => {
@@ -533,6 +582,7 @@ describe("appwrite", () => {
       secret: signing.secret,
       url: signing.url,
     });
+
     for (const name of ["file-create", "file-delete"]) {
       // oxlint-disable-next-line no-await-in-loop -- two deliveries in order
       const res = await hook.handle(
@@ -541,8 +591,10 @@ describe("appwrite", () => {
           jsonAs<Record<string, string>>(`appwrite/${name}.headers.json`)
         )
       );
+
       expect(res.status).toBe(200);
     }
+
     expect(seen.map(({ key, type }) => `${type}:${key}`)).toEqual([
       "created:5e5ea5c16897e",
       "deleted:5e5ea5c16897e",
@@ -567,10 +619,12 @@ describe("appwrite", () => {
         )
       ).status
     ).toBe(401);
+
     const missing = hookFor("appwrite", {
       secret: signing.secret,
       url: signing.url,
     }).hook;
+
     expect((await missing.handle(post(body))).status).toBe(401);
     expect(() => hookFor("appwrite", { secret: signing.secret })).toThrow(
       "pass verify.url"
@@ -582,6 +636,7 @@ describe("appwrite", () => {
     await expect(files.events.parse(body)).rejects.toThrow(
       "X-Appwrite-Webhook-Events"
     );
+
     const update = new Request(URL_, {
       body,
       headers: {
@@ -590,13 +645,17 @@ describe("appwrite", () => {
       },
       method: "POST",
     });
+
     expect(await files.events.parse(update)).toEqual([]);
+
     const user = new Request(URL_, {
       body: JSON.stringify({ $id: "u1", email: "a@b.c" }),
       headers: { "x-appwrite-webhook-events": "users.u1.create" },
       method: "POST",
     });
+
     expect(await files.events.parse(user)).toEqual([]);
+
     const noDelivery = new Request(URL_, {
       body,
       headers: {
@@ -605,6 +664,7 @@ describe("appwrite", () => {
       },
       method: "POST",
     });
+
     expect((await files.events.parse(noDelivery))[0]?.id).toStartWith(
       "create:5e5ea5c16897e:"
     );
@@ -617,6 +677,7 @@ describe("box", () => {
     secondaryKey: string;
     incorrectKey: string;
   }>("box/sdk-vector.signing.json");
+
   const NOW = Date.parse("2020-01-01T00:05:00-07:00");
 
   const verifyBox = async (
@@ -624,12 +685,14 @@ describe("box", () => {
     verify: { secret: string; secondarySecret?: string }
   ): Promise<number> => {
     const { hook } = hookFor("box", { now: () => NOW, ...verify });
+
     const res = await hook.handle(
       post(
         text(`box/${name}.body`),
         jsonAs<Record<string, string>>(`box/${name}.headers.json`)
       )
     );
+
     return res.status;
   };
 
@@ -669,15 +732,18 @@ describe("box", () => {
     ],
   ])("%s → 401", async (_name, verify, headerPatch, message) => {
     const body = text("box/sdk-vector.body");
+
     const headers = {
       ...jsonAs<Record<string, string>>("box/sdk-vector.headers.json"),
       ...headerPatch,
     };
+
     const { hook } = hookFor("box", {
       now: () => NOW,
       secret: signing.primaryKey,
       ...verify,
     });
+
     const res = await hook.handle(post(body, headers));
     expect(res.status).toBe(401);
     expect(await res.text()).toContain(message);
@@ -724,6 +790,7 @@ describe("box", () => {
     await expect(files.events.parse({ trigger: 1 })).rejects.toThrow(
       "without trigger or source"
     );
+
     const [noId] = await files.events.parse({
       source: {
         id: "f1",
@@ -733,8 +800,10 @@ describe("box", () => {
       },
       trigger: "FILE.RESTORED",
     });
+
     expect(noId?.key).toBe("/a.txt");
     expect(noId?.id).toMatch(/^FILE\.RESTORED:f1@h:[0-9a-f]{16}$/u);
+
     const [stamped] = await files.events.parse({
       created_at: "2026-01-01T00:00:00-07:00",
       source: {
@@ -745,6 +814,7 @@ describe("box", () => {
       },
       trigger: "FILE.RESTORED",
     });
+
     expect(stamped?.id).toBe("FILE.RESTORED:f1@2026-01-01T00:00:00-07:00");
     expect(
       await files.events.parse({
@@ -776,12 +846,14 @@ describe("SNS over HTTPS", () => {
   // Serves the captured certificates by file name; anything else is a 404.
   const certFetch = mock((url: string) => {
     const base = new URL(url).pathname.slice(1);
+
     try {
       return Promise.resolve(new Response(text(`sns-http/certs/${base}`)));
     } catch {
       return Promise.resolve(new Response("", { status: 404 }));
     }
   });
+
   const fetchImpl = certFetch as unknown as typeof fetch;
   const TOPIC = "arn:aws:sns:us-west-2:131990247566:dongie-standard-topic";
 
@@ -791,6 +863,7 @@ describe("SNS over HTTPS", () => {
     extra: Partial<SnsVerifyOptions> = {}
   ): SnsVerifyOptions => {
     const message = jsonAs<Record<string, string>>(`sns-http/${name}.json`);
+
     return {
       fetch: fetchImpl,
       now: () => Date.parse(message.Timestamp as string),
@@ -818,33 +891,41 @@ describe("SNS over HTTPS", () => {
 
   test("a tampered message, another topic, or a foreign cert host is a 401", async () => {
     const verify = snsVerifier(optsFor("notification-v2"));
+
     const message = jsonAs<Record<string, string>>(
       "sns-http/notification-v2.json"
     );
+
     const tampered = JSON.stringify({ ...message, Message: "evil" });
     await expect(verify(post(tampered), tampered)).rejects.toThrow(
       "SNS signature does not match"
     );
+
     const pinned = snsVerifier(
       optsFor("notification-v2", { topicArn: "arn:other" })
     );
+
     const body = JSON.stringify(message);
     await expect(pinned(post(body), body)).rejects.toThrow("another topic");
     const noTopic = JSON.stringify({ ...message, TopicArn: undefined });
     await expect(verify(post(noTopic), noTopic)).rejects.toThrow(
       "another topic"
     );
+
     const foreign = JSON.stringify({
       ...message,
       SigningCertURL: "https://evil.example.com/cert.pem",
     });
+
     await expect(verify(post(foreign), foreign)).rejects.toThrow(
       "not a signed SNS message"
     );
+
     const unknownVersion = JSON.stringify({
       ...message,
       SignatureVersion: "3",
     });
+
     await expect(verify(post(unknownVersion), unknownVersion)).rejects.toThrow(
       "not a signed SNS message"
     );
@@ -864,6 +945,7 @@ describe("SNS over HTTPS", () => {
     const verify = snsVerifier(
       optsFor("notification-v2", { topicArn: ["arn:other", TOPIC] })
     );
+
     const body = text("sns-http/notification-v2.json");
     await expect(verify(post(body), body)).resolves.toBeDefined();
   });
@@ -871,14 +953,17 @@ describe("SNS over HTTPS", () => {
   test("another topic, or a stale message, is refused before any certificate is fetched", async () => {
     const counting = mock((url: string) => certFetch(url));
     const body = text("sns-http/notification-v2.json");
+
     const sent = Date.parse(
       jsonAs<{ Timestamp: string }>("sns-http/notification-v2.json").Timestamp
     );
+
     const opts = (extra: Partial<SnsVerifyOptions>) =>
       optsFor("notification-v2", {
         fetch: counting as unknown as typeof fetch,
         ...extra,
       });
+
     await expect(
       snsVerifier(opts({ topicArn: "arn:attacker" }))(post(body), body)
     ).rejects.toThrow("another topic");
@@ -890,10 +975,13 @@ describe("SNS over HTTPS", () => {
 
   test("the signed Timestamp must be recent, and not from the future", async () => {
     const body = text("sns-http/notification-v2.json");
+
     const message = jsonAs<Record<string, string>>(
       "sns-http/notification-v2.json"
     );
+
     const sent = Date.parse(message.Timestamp as string);
+
     const at = (now: number, maxAge?: number) =>
       snsVerifier(
         optsFor("notification-v2", {
@@ -901,6 +989,7 @@ describe("SNS over HTTPS", () => {
           ...(maxAge !== undefined && { maxAge }),
         })
       )(post(body), body);
+
     // Up to an hour late (SNS's longest retry policy) passes by default.
     await expect(at(sent + 3_590_000)).resolves.toBeDefined();
     await expect(at(sent + 3_610_000)).rejects.toThrow("too old");
@@ -908,6 +997,7 @@ describe("SNS over HTTPS", () => {
     await expect(at(sent - 60_000)).resolves.toBeDefined();
     await expect(at(sent - 10 * 60_000)).rejects.toThrow("in the future");
     const verify = snsVerifier(optsFor("notification-v2"));
+
     for (const Timestamp of [undefined, "yesterday", 5]) {
       const undated = JSON.stringify({ ...message, Timestamp });
       // oxlint-disable-next-line no-await-in-loop -- three cases
@@ -936,12 +1026,15 @@ describe("SNS over HTTPS", () => {
 
   test("a failed certificate fetch is retried on the next delivery", async () => {
     let fail = true;
+
     const flaky = mock((url: string) =>
       fail ? Promise.resolve(new Response("", { status: 503 })) : certFetch(url)
     );
+
     const verify = snsVerifier(
       optsFor("notification-v2", { fetch: flaky as unknown as typeof fetch })
     );
+
     const body = text("sns-http/notification-v2.json");
     await expect(verify(post(body), body)).rejects.toMatchObject({
       code: "Provider",
@@ -958,16 +1051,20 @@ describe("SNS over HTTPS", () => {
       Promise.resolve(
         new Response("unavailable", { status: 503 })
       )) as unknown as typeof fetch;
+
     const unreachable = (() =>
       Promise.reject(new TypeError("fetch failed"))) as unknown as typeof fetch;
+
     for (const fetcher of [unavailable, unreachable]) {
       const { hook, seen } = hookFor("s3", {
         sns: optsFor("notification-v2", { fetch: fetcher }),
       });
+
       // oxlint-disable-next-line no-await-in-loop -- two cases
       const res = await hook.handle(
         post(text("sns-http/notification-v2.json"))
       );
+
       expect(res.status).toBe(502);
       // oxlint-disable-next-line no-await-in-loop -- two cases
       expect(await res.text()).toContain("signing certificate failed");
@@ -981,24 +1078,31 @@ describe("SNS over HTTPS", () => {
     const message = jsonAs<Record<string, string>>(
       "sns-http/notification-v2.json"
     );
+
     const cert = text(
       "sns-http/certs/SimpleNotificationService-7506a1e35b36ef5a444dd1a8e7cc3ed8.pem"
     );
+
     const served = mock((_url: string) => Promise.resolve(new Response(cert)));
+
     const verify = snsVerifier(
       optsFor("notification-v2", { fetch: served as unknown as typeof fetch })
     );
+
     const viaCert = (n: number) => {
       const body = JSON.stringify({
         ...message,
         SigningCertURL: `https://sns.us-west-2.amazonaws.com/SimpleNotificationService-${n.toString(16).padStart(32, "0")}.pem`,
       });
+
       return verify(post(body), body);
     };
+
     for (let n = 0; n < 16; n += 1) {
       // oxlint-disable-next-line no-await-in-loop -- fill the cache in order
       await viaCert(n);
     }
+
     expect(served).toHaveBeenCalledTimes(16);
     // A hit refreshes cert-0, so cert-1 is now the oldest.
     await viaCert(0);
@@ -1013,21 +1117,26 @@ describe("SNS over HTTPS", () => {
 
   test("the webhook confirms a subscription when asked to", async () => {
     const calls: string[] = [];
+
     const fetchBoth = ((url: string) => {
       calls.push(url);
+
       return url.endsWith(".pem")
         ? certFetch(url)
         : Promise.resolve(new Response("<ConfirmSubscriptionResponse/>"));
     }) as unknown as typeof fetch;
+
     const { hook, seen } = hookFor("s3", {
       sns: optsFor("subscription-confirmation", {
         confirm: true,
         fetch: fetchBoth,
       }),
     });
+
     const res = await hook.handle(
       post(text("sns-http/subscription-confirmation.json"))
     );
+
     expect(await res.json()).toEqual({ confirmed: true });
     expect(calls.at(-1)).toStartWith(
       "https://sns.us-west-2.amazonaws.com/?Action=ConfirmSubscription"
@@ -1037,12 +1146,15 @@ describe("SNS over HTTPS", () => {
 
   test("a subscription to another topic is never confirmed", async () => {
     const calls: string[] = [];
+
     const fetchBoth = ((url: string) => {
       calls.push(url);
+
       return url.endsWith(".pem")
         ? certFetch(url)
         : Promise.resolve(new Response("<ConfirmSubscriptionResponse/>"));
     }) as unknown as typeof fetch;
+
     const { hook } = hookFor("s3", {
       sns: optsFor("subscription-confirmation", {
         confirm: true,
@@ -1050,9 +1162,11 @@ describe("SNS over HTTPS", () => {
         topicArn: "arn:aws:sns:us-west-2:123456789012:uploads",
       }),
     });
+
     const res = await hook.handle(
       post(text("sns-http/subscription-confirmation.json"))
     );
+
     expect(res.status).toBe(401);
     expect(calls).toEqual([]);
   });
@@ -1060,6 +1174,7 @@ describe("SNS over HTTPS", () => {
   test("without confirm, the SubscribeURL is logged; unsubscribe is acknowledged", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     const confirmation = optsFor("subscription-confirmation");
+
     const { hook } = hookFor("s3", {
       sns: {
         ...confirmation,
@@ -1071,14 +1186,18 @@ describe("SNS over HTTPS", () => {
           ),
       },
     });
+
     const res = await hook.handle(
       post(text("sns-http/subscription-confirmation.json"))
     );
+
     expect(await res.json()).toEqual({ confirmed: false });
     expect(String(warn.mock.calls[0]?.[0])).toContain("ConfirmSubscription");
+
     const bye = await hook.handle(
       post(text("sns-http/unsubscribe-confirmation.json"))
     );
+
     expect(await bye.json()).toEqual({ received: 0 });
   });
 
@@ -1089,15 +1208,18 @@ describe("SNS over HTTPS", () => {
         : Promise.resolve(
             new Response("", { status: 403 })
           )) as unknown as typeof fetch;
+
     const { hook } = hookFor("s3", {
       sns: optsFor("subscription-confirmation", {
         confirm: true,
         fetch: reject,
       }),
     });
+
     const res = await hook.handle(
       post(text("sns-http/subscription-confirmation.json"))
     );
+
     expect(res.status).toBe(502);
     expect(await res.text()).toContain(
       "confirming the SNS subscription failed (403)"
@@ -1106,15 +1228,18 @@ describe("SNS over HTTPS", () => {
 
   test("only the signed fields of a verified message are returned", async () => {
     const verify = snsVerifier(optsFor("notification-v2"));
+
     const message = jsonAs<Record<string, string>>(
       "sns-http/notification-v2.json"
     );
+
     const body = JSON.stringify({
       ...message,
       EventSource: "aws:sns",
       Records: [],
       Sns: { Message: "forged" },
     });
+
     const verified = await verify(post(body), body);
     expect(Object.keys(verified).toSorted()).toEqual([
       "Message",
@@ -1130,6 +1255,7 @@ describe("SNS over HTTPS", () => {
     const message = jsonAs<Record<string, string>>(
       "sns-http/notification-v2.json"
     );
+
     const forgedRecords = JSON.stringify({
       Records: [
         {
@@ -1142,7 +1268,9 @@ describe("SNS over HTTPS", () => {
         },
       ],
     });
+
     const { hook, seen } = hookFor("s3", { sns: optsFor("notification-v2") });
+
     for (const extra of [
       {
         EventSource: "aws:sns",
@@ -1154,10 +1282,12 @@ describe("SNS over HTTPS", () => {
       const res = await hook.handle(
         post(JSON.stringify({ ...message, ...extra }))
       );
+
       // The signature holds, so it's parsed — but only the signed Message,
       // which isn't an S3 event.
       expect(res.status).toBe(400);
     }
+
     expect(seen).toEqual([]);
     // And the s3 format itself never reads an SNS notification as anything
     // else.
@@ -1176,9 +1306,11 @@ describe("SNS over HTTPS", () => {
     // Signed, but its Message isn't an S3 event: verified, then a 400.
     const res = await hook.handle(post(text("sns-http/notification-v2.json")));
     expect(res.status).toBe(400);
+
     const unsigned = await hook.handle(
       post(text("sns-http/s3-put.derived.json"))
     );
+
     expect(unsigned.status).toBe(401);
   });
 
@@ -1196,6 +1328,7 @@ describe("SNS over HTTPS", () => {
     expect(() => hookFor("gcs", { sns: { topicArn: TOPIC } })).toThrow(
       "verify.sns is for S3 notifications"
     );
+
     for (const topicArn of [undefined, "", [], [TOPIC, ""]]) {
       expect(() =>
         hookFor("s3", {
@@ -1203,6 +1336,7 @@ describe("SNS over HTTPS", () => {
         })
       ).toThrow("verify.sns.topicArn must name the SNS topic");
     }
+
     for (const maxAge of [0, -1, Number.NaN, "1h"]) {
       expect(() =>
         hookFor("s3", {
@@ -1210,6 +1344,7 @@ describe("SNS over HTTPS", () => {
         })
       ).toThrow("verify.sns.maxAge must be a positive number");
     }
+
     expect(() => hookFor("s3", { sns: { topicArn: TOPIC } })).not.toThrow();
   });
 
@@ -1217,6 +1352,7 @@ describe("SNS over HTTPS", () => {
     const message = jsonAs<Record<string, string>>(
       "sns-http/subscription-confirmation.json"
     );
+
     const { snsHandshake } = await import("../src/events/sns.js");
     await expect(
       snsHandshake(
@@ -1229,6 +1365,7 @@ describe("SNS over HTTPS", () => {
   test("helpers", () => {
     const pem =
       "SimpleNotificationService-7506a1e35b36ef5a444dd1a8e7cc3ed8.pem";
+
     for (const accepted of [
       `https://sns.us-east-1.amazonaws.com/${pem}`,
       `https://sns.ap-southeast-2.amazonaws.com/${pem}`,
@@ -1239,6 +1376,7 @@ describe("SNS over HTTPS", () => {
     ]) {
       expect(snsUrl(accepted, true)).toBeDefined();
     }
+
     for (const rejected of [
       `http://sns.us-east-1.amazonaws.com/${pem}`,
       "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-abc.txt",
@@ -1261,6 +1399,7 @@ describe("SNS over HTTPS", () => {
     ]) {
       expect(snsUrl(rejected, true)).toBeUndefined();
     }
+
     // A SubscribeURL carries its action in the query.
     expect(
       snsUrl("https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription")
@@ -1283,6 +1422,7 @@ describe("x509", () => {
         "sns-http/certs/SimpleNotificationService-7506a1e35b36ef5a444dd1a8e7cc3ed8.pem"
       )
     );
+
     const spki = spkiOf(der);
     expect(spki[0]).toBe(0x30);
     expect(spki.length).toBeGreaterThan(200);
@@ -1292,6 +1432,7 @@ describe("x509", () => {
     expect(() => pemToDer("-----BEGIN CERTIFICATE-----\n%%%\n")).toThrow(
       "not a DER X.509"
     );
+
     for (const bytes of [
       [],
       [0x30],
@@ -1303,6 +1444,7 @@ describe("x509", () => {
     ]) {
       expect(() => spkiOf(new Uint8Array(bytes))).toThrow("not a DER X.509");
     }
+
     // A certificate whose seventh tbs field isn't a SEQUENCE.
     const fields = Array.from({ length: 6 }, () => [0x02, 0x00]).flat();
     const tbs = [0x30, fields.length, ...fields];

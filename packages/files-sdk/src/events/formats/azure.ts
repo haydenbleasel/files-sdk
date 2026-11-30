@@ -13,6 +13,7 @@ import { bareEtag, malformed, stampOf, toTime } from "./types.js";
 
 const SUBJECT =
   /^\/?blobServices\/default\/containers\/(?<container>[^/]+)\/blobs\/(?<name>.+)$/u;
+
 const VALIDATION = "Microsoft.EventGrid.SubscriptionValidationEvent";
 
 /** The APIs after which a `BlobCreated` blob holds its full data (ADLS `CreateFile` and SFTP `SftpCreate` fire on an empty blob first). */
@@ -38,6 +39,7 @@ const fromSubject = (
   const groups = isString(subject) ? SUBJECT.exec(subject)?.groups : undefined;
   const container = groups?.container;
   const name = groups?.name;
+
   return container && name ? { container, name } : undefined;
 };
 
@@ -49,9 +51,11 @@ const fromUrl = (
   if (!isString(url)) {
     return undefined;
   }
+
   try {
     const [container, ...rest] = new URL(url).pathname.slice(1).split("/");
     const name = rest.map((segment) => decodeURIComponent(segment)).join("/");
+
     return container && name ? { container, name } : undefined;
   } catch {
     return undefined;
@@ -64,14 +68,17 @@ const missingBlob = (): never => {
 
 const fromEvent = (event: JsonObject): RawEvent[] => {
   const eventType = event.eventType ?? event.type;
+
   if (!isString(eventType)) {
     throw malformed("azure", "event without eventType/type");
   }
+
   const data = isJsonObject(event.data) ? event.data : {};
   const blob = fromSubject(event.subject);
   const sentAt = event.eventTime ?? event.time;
   const time = parseTime(sentAt);
   const id = isString(event.id) ? event.id : undefined;
+
   const base = (
     type: "created" | "deleted",
     where: { container: string; name: string },
@@ -92,7 +99,9 @@ const fromEvent = (event: JsonObject): RawEvent[] => {
       if (!(blob && isString(data.api) && COMMITTED.has(data.api))) {
         return blob ? [] : missingBlob();
       }
+
       const etag = bareEtag(data.eTag);
+
       return [
         {
           ...base("created", blob),
@@ -102,20 +111,25 @@ const fromEvent = (event: JsonObject): RawEvent[] => {
         },
       ];
     }
+
     case "Microsoft.Storage.BlobDeleted": {
       return blob ? [base("deleted", blob)] : missingBlob();
     }
+
     case "Microsoft.Storage.BlobRenamed": {
       // ADLS / SFTP rename: `subject` is the destination.
       const source = fromUrl(data.sourceUrl);
+
       if (!(blob && source)) {
         return missingBlob();
       }
+
       return [
         base("deleted", source, ":source"),
         base("created", blob, ":destination"),
       ];
     }
+
     default: {
       // Validation/deletion lifecycle events, tier changes, directories,
       // policy completions: nothing happened to a blob's existence.
@@ -137,6 +151,7 @@ const validationCode = (
       return body.data.validationCode;
     }
   }
+
   return undefined;
 };
 
@@ -145,6 +160,7 @@ export const azureParser: EventParser = {
   handshake: (req, deliveries) => {
     // CloudEvents webhook abuse protection: echo the origin, allow any rate.
     const origin = req.headers.get("webhook-request-origin");
+
     if (req.method === "OPTIONS" && origin) {
       return new Response(null, {
         headers: {
@@ -155,7 +171,9 @@ export const azureParser: EventParser = {
         status: 200,
       });
     }
+
     const code = validationCode(deliveries);
+
     return code === undefined
       ? undefined
       : Response.json({ validationResponse: code });

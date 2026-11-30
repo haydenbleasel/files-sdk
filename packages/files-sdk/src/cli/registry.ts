@@ -117,6 +117,7 @@ const construct = <
   extra: ProviderOpts["extra"]
 ): Adapter | Promise<Adapter> => {
   const opts = { ...extra, ...stripUndefined(typed) };
+
   // SAFETY: see above — the factory's option type is only checkable at
   // runtime, and every factory does exactly that check itself.
   return factory(opts as Parameters<F>[0]);
@@ -157,6 +158,7 @@ export const PROVIDERS: ProviderRegistry = {
   akamai: {
     load: async (opts) => {
       const { akamai } = await import("../akamai/index.js");
+
       return construct(akamai, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -164,6 +166,7 @@ export const PROVIDERS: ProviderRegistry = {
   alibaba: {
     load: async (opts) => {
       const { alibaba } = await import("../alibaba/index.js");
+
       return construct(alibaba, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -171,6 +174,7 @@ export const PROVIDERS: ProviderRegistry = {
   appwrite: {
     load: async (opts) => {
       const { appwrite } = await import("../appwrite/index.js");
+
       return construct(appwrite, {}, opts.extra);
     },
     notes:
@@ -180,6 +184,7 @@ export const PROVIDERS: ProviderRegistry = {
   archil: {
     load: async (opts) => {
       const { archil } = await import("../archil/index.js");
+
       return construct(archil, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -187,6 +192,7 @@ export const PROVIDERS: ProviderRegistry = {
   azure: {
     load: async (opts) => {
       const { azure } = await import("../azure/index.js");
+
       return construct(
         azure,
         {
@@ -205,6 +211,7 @@ export const PROVIDERS: ProviderRegistry = {
   "backblaze-b2": {
     load: async (opts) => {
       const { backblazeB2 } = await import("../backblaze-b2/index.js");
+
       // The adapter reads flat accessKeyId/secretAccessKey; the CLI's native
       // --application-key-id/--application-key flags are the same values
       // under B2's names, so thread them through as a fallback.
@@ -228,6 +235,7 @@ export const PROVIDERS: ProviderRegistry = {
   box: {
     load: async (opts) => {
       const { box } = await import("../box/index.js");
+
       return construct(
         box,
         {
@@ -244,6 +252,7 @@ export const PROVIDERS: ProviderRegistry = {
   "bunny-storage": {
     load: async (opts) => {
       const { bunnyStorage } = await import("../bunny-storage/index.js");
+
       return construct(
         bunnyStorage,
         { publicBaseUrl: opts.publicBaseUrl },
@@ -257,6 +266,7 @@ export const PROVIDERS: ProviderRegistry = {
   cloudinary: {
     load: async (opts) => {
       const { cloudinaryAdapter } = await import("../cloudinary/index.js");
+
       return construct(cloudinaryAdapter, {}, opts.extra);
     },
     notes:
@@ -267,6 +277,7 @@ export const PROVIDERS: ProviderRegistry = {
     load: async (opts) => {
       const { digitaloceanSpaces } =
         await import("../digitalocean-spaces/index.js");
+
       return construct(digitaloceanSpaces, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -274,6 +285,7 @@ export const PROVIDERS: ProviderRegistry = {
   dropbox: {
     load: async (opts) => {
       const { dropbox } = await import("../dropbox/index.js");
+
       return construct(
         dropbox,
         {
@@ -291,6 +303,7 @@ export const PROVIDERS: ProviderRegistry = {
   exoscale: {
     load: async (opts) => {
       const { exoscale } = await import("../exoscale/index.js");
+
       return construct(exoscale, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -298,6 +311,7 @@ export const PROVIDERS: ProviderRegistry = {
   filebase: {
     load: async (opts) => {
       const { filebase } = await import("../filebase/index.js");
+
       return construct(filebase, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket"],
@@ -305,6 +319,7 @@ export const PROVIDERS: ProviderRegistry = {
   "firebase-storage": {
     load: async (opts) => {
       const { firebaseStorage } = await import("../firebase-storage/index.js");
+
       return construct(
         firebaseStorage,
         {
@@ -324,6 +339,7 @@ export const PROVIDERS: ProviderRegistry = {
   fs: {
     load: async (opts) => {
       const { fs } = await import("../fs/index.js");
+
       return construct(
         fs,
         {
@@ -338,6 +354,7 @@ export const PROVIDERS: ProviderRegistry = {
   ftp: {
     load: async (opts) => {
       const { ftp } = await import("../ftp/index.js");
+
       return construct(ftp, { publicBaseUrl: opts.publicBaseUrl }, opts.extra);
     },
     notes:
@@ -347,6 +364,7 @@ export const PROVIDERS: ProviderRegistry = {
   gcs: {
     load: async (opts) => {
       const { gcs } = await import("../gcs/index.js");
+
       return construct(
         gcs,
         {
@@ -364,6 +382,7 @@ export const PROVIDERS: ProviderRegistry = {
   "google-drive": {
     load: async (opts) => {
       const { googleDrive } = await import("../google-drive/index.js");
+
       return construct(googleDrive, {}, opts.extra);
     },
     notes:
@@ -373,6 +392,7 @@ export const PROVIDERS: ProviderRegistry = {
   hetzner: {
     load: async (opts) => {
       const { hetzner } = await import("../hetzner/index.js");
+
       return construct(hetzner, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -380,6 +400,7 @@ export const PROVIDERS: ProviderRegistry = {
   "ibm-cos": {
     load: async (opts) => {
       const { ibmCos } = await import("../ibm-cos/index.js");
+
       return construct(ibmCos, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -387,6 +408,7 @@ export const PROVIDERS: ProviderRegistry = {
   "idrive-e2": {
     load: async (opts) => {
       const { idriveE2 } = await import("../idrive-e2/index.js");
+
       return construct(idriveE2, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", ENDPOINT_FLAG],
@@ -394,6 +416,7 @@ export const PROVIDERS: ProviderRegistry = {
   minio: {
     load: async (opts) => {
       const { minio } = await import("../minio/index.js");
+
       return construct(minio, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", ENDPOINT_FLAG],
@@ -401,6 +424,7 @@ export const PROVIDERS: ProviderRegistry = {
   neon: {
     load: async (opts) => {
       const { neon } = await import("../neon/index.js");
+
       return construct(neon, s3LikeOpts(opts), opts.extra);
     },
     notes:
@@ -410,6 +434,7 @@ export const PROVIDERS: ProviderRegistry = {
   "netlify-blobs": {
     load: async (opts) => {
       const { netlifyBlobs } = await import("../netlify-blobs/index.js");
+
       return construct(
         netlifyBlobs,
         {
@@ -425,6 +450,7 @@ export const PROVIDERS: ProviderRegistry = {
   onedrive: {
     load: async (opts) => {
       const { onedrive } = await import("../onedrive/index.js");
+
       return construct(onedrive, {}, opts.extra);
     },
     notes:
@@ -434,6 +460,7 @@ export const PROVIDERS: ProviderRegistry = {
   "oracle-cloud": {
     load: async (opts) => {
       const { oracleCloud } = await import("../oracle-cloud/index.js");
+
       return construct(oracleCloud, s3LikeOpts(opts), opts.extra);
     },
     notes:
@@ -443,6 +470,7 @@ export const PROVIDERS: ProviderRegistry = {
   ovhcloud: {
     load: async (opts) => {
       const { ovhcloud } = await import("../ovhcloud/index.js");
+
       return construct(ovhcloud, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -450,6 +478,7 @@ export const PROVIDERS: ProviderRegistry = {
   pocketbase: {
     load: async (opts) => {
       const { pocketbase } = await import("../pocketbase/index.js");
+
       return construct(
         pocketbase,
         {
@@ -466,6 +495,7 @@ export const PROVIDERS: ProviderRegistry = {
   r2: {
     load: async (opts) => {
       const { r2 } = await import("../r2/index.js");
+
       return construct(
         r2,
         {
@@ -487,6 +517,7 @@ export const PROVIDERS: ProviderRegistry = {
   railway: {
     load: async (opts) => {
       const { railway } = await import("../railway/index.js");
+
       return construct(railway, s3LikeOpts(opts), opts.extra);
     },
     notes:
@@ -496,6 +527,7 @@ export const PROVIDERS: ProviderRegistry = {
   rustfs: {
     load: async (opts) => {
       const { rustfs } = await import("../rustfs/index.js");
+
       return construct(rustfs, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", ENDPOINT_FLAG],
@@ -503,6 +535,7 @@ export const PROVIDERS: ProviderRegistry = {
   s3: {
     load: async (opts) => {
       const { s3 } = await import("../s3/index.js");
+
       return construct(s3, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket"],
@@ -510,6 +543,7 @@ export const PROVIDERS: ProviderRegistry = {
   "s3-fetch": {
     load: async (opts) => {
       const { s3Fetch } = await import("../s3-fetch/index.js");
+
       return construct(s3Fetch, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", ENDPOINT_FLAG],
@@ -517,6 +551,7 @@ export const PROVIDERS: ProviderRegistry = {
   scaleway: {
     load: async (opts) => {
       const { scaleway } = await import("../scaleway/index.js");
+
       return construct(scaleway, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -524,6 +559,7 @@ export const PROVIDERS: ProviderRegistry = {
   sftp: {
     load: async (opts) => {
       const { sftp } = await import("../sftp/index.js");
+
       return construct(sftp, { publicBaseUrl: opts.publicBaseUrl }, opts.extra);
     },
     notes:
@@ -533,6 +569,7 @@ export const PROVIDERS: ProviderRegistry = {
   sharepoint: {
     load: async (opts) => {
       const { sharepoint } = await import("../sharepoint/index.js");
+
       return construct(sharepoint, {}, opts.extra);
     },
     notes:
@@ -542,6 +579,7 @@ export const PROVIDERS: ProviderRegistry = {
   storj: {
     load: async (opts) => {
       const { storj } = await import("../storj/index.js");
+
       return construct(storj, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket"],
@@ -549,6 +587,7 @@ export const PROVIDERS: ProviderRegistry = {
   supabase: {
     load: async (opts) => {
       const { supabase } = await import("../supabase/index.js");
+
       return construct(
         supabase,
         {
@@ -566,6 +605,7 @@ export const PROVIDERS: ProviderRegistry = {
   tencent: {
     load: async (opts) => {
       const { tencent } = await import("../tencent/index.js");
+
       return construct(tencent, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -573,6 +613,7 @@ export const PROVIDERS: ProviderRegistry = {
   tigris: {
     load: async (opts) => {
       const { tigris } = await import("../tigris/index.js");
+
       return construct(tigris, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket"],
@@ -580,6 +621,7 @@ export const PROVIDERS: ProviderRegistry = {
   uploadthing: {
     load: async (opts) => {
       const { uploadthing } = await import("../uploadthing/index.js");
+
       return construct(
         uploadthing,
         { defaultUrlExpiresIn: opts.defaultUrlExpiresIn, token: opts.token },
@@ -592,6 +634,7 @@ export const PROVIDERS: ProviderRegistry = {
   "vercel-blob": {
     load: async (opts) => {
       const { vercelBlob } = await import("../vercel-blob/index.js");
+
       return construct(
         vercelBlob,
         {
@@ -607,6 +650,7 @@ export const PROVIDERS: ProviderRegistry = {
   vultr: {
     load: async (opts) => {
       const { vultr } = await import("../vultr/index.js");
+
       return construct(vultr, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -614,6 +658,7 @@ export const PROVIDERS: ProviderRegistry = {
   wasabi: {
     load: async (opts) => {
       const { wasabi } = await import("../wasabi/index.js");
+
       return construct(wasabi, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", "--region"],
@@ -621,6 +666,7 @@ export const PROVIDERS: ProviderRegistry = {
   webdav: {
     load: async (opts) => {
       const { webdav } = await import("../webdav/index.js");
+
       return construct(
         webdav,
         { publicBaseUrl: opts.publicBaseUrl },
@@ -634,6 +680,7 @@ export const PROVIDERS: ProviderRegistry = {
   yandex: {
     load: async (opts) => {
       const { yandex } = await import("../yandex/index.js");
+
       return construct(yandex, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket"],

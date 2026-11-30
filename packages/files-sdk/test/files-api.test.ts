@@ -35,6 +35,7 @@ const router = (
 ) => {
   const files = createFiles({ adapter: opts.adapter ?? memory() });
   const { adapter: _a, ...rest } = opts;
+
   return createFilesRouter({ files, now: () => NOW, secret: SECRET, ...rest });
 };
 
@@ -60,6 +61,7 @@ const REFUSAL = "fake: `responseContentDisposition` is not supported.";
 // Content-Disposition into its URLs and refuses the option outright.
 const refusing = (): Adapter => {
   const base = signing();
+
   return {
     ...base,
     url: (key, opts) =>
@@ -83,9 +85,11 @@ describe("createFilesRouter — deny by default", () => {
     const r = router();
     const head = await r.handle(post({ key: "a", op: "head" }));
     expect(head.status).toBe(403);
+
     const body = (await head.json()) as {
       error: { code: string; reason?: string };
     };
+
     expect(body.error.code).toBe("Forbidden");
     expect(body.error.reason).toBe("forbidden");
 
@@ -114,6 +118,7 @@ describe("createFilesRouter — authorize", () => {
         throw new FilesError("Unauthorized", "sign in");
       },
     });
+
     expect((await r.handle(post({ key: "a", op: "head" }))).status).toBe(401);
 
     const ro = router({
@@ -123,6 +128,7 @@ describe("createFilesRouter — authorize", () => {
         }
       },
     });
+
     expect((await ro.handle(post({ key: "a", op: "delete" }))).status).toBe(
       403
     );
@@ -130,10 +136,12 @@ describe("createFilesRouter — authorize", () => {
 
   test("keyPrefix scopes keys and rejects escapes", async () => {
     const adapter = memory();
+
     const r = router({
       adapter,
       authorize: () => ({ keyPrefix: "users/1/" }),
     });
+
     await r.handle(put("op=upload&key=a.txt", "hello"));
     // stored under users/1/a.txt
     expect(await createFiles({ adapter }).exists("users/1/a.txt")).toBe(true);
@@ -204,6 +212,7 @@ describe("createFilesRouter — read verbs", () => {
         })
       )
     );
+
     expect(
       new URL(unsafe.url).searchParams.get("response-content-disposition")
     ).toBe("attachment");
@@ -217,6 +226,7 @@ describe("createFilesRouter — read verbs", () => {
         })
       )
     );
+
     expect(
       new URL(attachment.url).searchParams.get("response-content-disposition")
     ).toBe('attachment; filename="a.txt"');
@@ -230,6 +240,7 @@ describe("createFilesRouter — read verbs", () => {
         })
       )
     );
+
     expect(
       new URL(injected.url).searchParams.get("response-content-disposition")
     ).toBe("attachment");
@@ -251,6 +262,7 @@ describe("createFilesRouter — read verbs", () => {
           })
         )
       );
+
       expect(
         new URL(res.url).searchParams.get("response-content-disposition")
       ).toBe("attachment");
@@ -261,9 +273,11 @@ describe("createFilesRouter — read verbs", () => {
       authorize: () => ({ disposition: "inline" }),
       operations: ["url"],
     });
+
     const serverAllowed = await readJson<{ url: string }>(
       await inline.handle(post({ key: "docs/a.txt", op: "url" }))
     );
+
     expect(
       new URL(serverAllowed.url).searchParams.get(
         "response-content-disposition"
@@ -285,11 +299,14 @@ describe("createFilesRouter — read verbs", () => {
       const res = await router({ adapter: refuser, authorize }).handle(
         post({ key: "a.txt", op: "url" })
       );
+
       expect(res.status).toBe(422);
+
       // oxlint-disable-next-line no-await-in-loop -- read each response in turn
       const { error } = await readJson<{
         error: { code: string; message: string };
       }>(res);
+
       expect(error.code).toBe("Unsupported");
       expect(error.message).toContain('"attachment"');
       expect(error.message).toContain(
@@ -303,6 +320,7 @@ describe("createFilesRouter — read verbs", () => {
       adapter: refuser,
       authorize: () => ({ disposition: "inline" }),
     }).handle(post({ key: "a.txt", op: "url" }));
+
     expect(inline.status).toBe(200);
     expect((await readJson<{ url: string }>(inline)).url).toBe(
       "https://fake.local/a.txt?expires=300"
@@ -313,25 +331,30 @@ describe("createFilesRouter — read verbs", () => {
       adapter: signing(),
       operations: ["url"],
     }).handle(post({ key: "missing.txt", op: "url" }));
+
     expect(missing.status).toBe(404);
   });
 
   test("list with prefix + delimiter, and search", async () => {
     const r = router({ adapter, operations: ["list", "search"] });
     const list = await r.handle(post({ delimiter: "/", op: "list" }));
+
     const listBody = (await list.json()) as {
       items: unknown[];
       prefixes?: string[];
     };
+
     expect(listBody.prefixes).toEqual(["docs/", "img/"]);
 
     const search = await r.handle(
       post({ op: "search", pattern: "docs/*.txt" })
     );
+
     const searchBody = (await search.json()) as {
       matches: { key: string }[];
       truncated: boolean;
     };
+
     expect(searchBody.matches.map((m) => m.key).toSorted()).toEqual([
       "docs/a.txt",
       "docs/b.txt",
@@ -342,19 +365,23 @@ describe("createFilesRouter — read verbs", () => {
   test("search truncates at maxSearchResults", async () => {
     const r = router({ adapter, maxSearchResults: 1, operations: ["search"] });
     const res = await r.handle(post({ op: "search", pattern: "docs/*" }));
+
     const body = (await res.json()) as {
       matches: unknown[];
       truncated: boolean;
     };
+
     expect(body.matches).toHaveLength(1);
     expect(body.truncated).toBe(true);
   });
 
   test("regex search", async () => {
     const r = router({ adapter, operations: ["search"] });
+
     const res = await r.handle(
       post({ flags: "u", isRegex: true, op: "search", pattern: "\\.png$" })
     );
+
     expect((await readJson<{ matches: unknown[] }>(res)).matches).toHaveLength(
       1
     );
@@ -365,9 +392,11 @@ describe("createFilesRouter — read verbs", () => {
     // The classic catastrophic-backtracking pattern, "(a+)+$". Assembled at
     // runtime so static scanners don't flag a regex the SDK exists to reject.
     const unsafePattern = ["(a+)", "+$"].join("");
+
     const res = await r.handle(
       post({ flags: "u", isRegex: true, op: "search", pattern: unsafePattern })
     );
+
     expect(res.status).toBe(422);
     expect(
       (await readJson<{ error: { message: string } }>(res)).error.message
@@ -376,14 +405,17 @@ describe("createFilesRouter — read verbs", () => {
 
   test("an invalid regex under match: regex is a 422, like isRegex", async () => {
     const r = router({ adapter, operations: ["search"] });
+
     const responses = await Promise.all(
       [{ match: "regex" }, { isRegex: true }].map((extra) =>
         r.handle(post({ op: "search", pattern: "(", ...extra }))
       )
     );
+
     for (const res of responses) {
       expect(res.status).toBe(422);
     }
+
     expect(
       await Promise.all(responses.map((res) => readJson<unknown>(res)))
     ).toEqual(
@@ -391,14 +423,17 @@ describe("createFilesRouter — read verbs", () => {
         error: { code: "Validation", message: "invalid search regex" },
       }))
     );
+
     // scoped too: the keyPrefix path compiles its own matcher
     const scoped = router({
       adapter,
       authorize: () => ({ keyPrefix: "docs/" }),
     });
+
     const res = await scoped.handle(
       post({ match: "regex", op: "search", pattern: "[" })
     );
+
     expect(res.status).toBe(422);
   });
 
@@ -407,9 +442,11 @@ describe("createFilesRouter — read verbs", () => {
     // `*a` ×10 + `*b` backtracks polynomially per key (seconds on one 40-char
     // key); it must be refused before any key is matched.
     const started = performance.now();
+
     const res = await r.handle(
       post({ op: "search", pattern: `${"*a".repeat(10)}*b` })
     );
+
     expect(res.status).toBe(422);
     expect(
       (await readJson<{ error: { message: string } }>(res)).error.message
@@ -421,18 +458,23 @@ describe("createFilesRouter — read verbs", () => {
     const r = router({ adapter, operations: ["search"] });
     // Flat `(.*a){10}` passes safe-regex2 (no nested star) but is just as slow.
     const chain = ["^(.*a)", "{10}", ".*b$"].join("");
+
     for (const pattern of [chain, ".*a.*a.*a.*b"]) {
       // oxlint-disable-next-line no-await-in-loop -- sequential assertions
       const res = await r.handle(
         post({ flags: "u", isRegex: true, op: "search", pattern })
       );
+
       expect(res.status).toBe(422);
     }
+
     // A regex string under `match: "regex"` is measured the same way.
     const viaMatch = await r.handle(
       post({ match: "regex", op: "search", pattern: chain })
     );
+
     expect(viaMatch.status).toBe(422);
+
     // An ordinary pattern still answers.
     const ok = await r.handle(
       post({
@@ -442,6 +484,7 @@ describe("createFilesRouter — read verbs", () => {
         pattern: "^docs/.*\\.txt$",
       })
     );
+
     expect(ok.status).toBe(200);
   });
 
@@ -452,9 +495,11 @@ describe("createFilesRouter — read verbs", () => {
       maxSearchWildcards: 1,
       operations: ["search"],
     });
+
     const long = await strict.handle(
       post({ match: "substring", op: "search", pattern: "docs/a.txt" })
     );
+
     expect(long.status).toBe(422);
     expect(
       (await readJson<{ error: { message: string } }>(long)).error.message
@@ -462,11 +507,13 @@ describe("createFilesRouter — read verbs", () => {
     expect(
       (await strict.handle(post({ op: "search", pattern: "*/*.txt" }))).status
     ).toBe(422);
+
     const loose = router({
       adapter,
       maxSearchWildcards: 12,
       operations: ["search"],
     });
+
     expect(
       (await loose.handle(post({ op: "search", pattern: "*/*/*/*/*.png" })))
         .status
@@ -480,12 +527,16 @@ describe("createFilesRouter — read verbs", () => {
     const list = spy.list.bind(spy);
     spy.list = (opts) => {
       limits.push(opts?.limit);
+
       return list(opts);
     };
+
     const r = router({ adapter: spy, maxListLimit: 5, operations: ["search"] });
+
     const res = await r.handle(
       post({ limit: 100_000, op: "search", pattern: "docs/*" })
     );
+
     expect(res.status).toBe(200);
     expect(limits.every((limit) => limit !== undefined && limit <= 5)).toBe(
       true
@@ -498,17 +549,21 @@ describe("createFilesRouter — read verbs", () => {
     await seed(scoped, "users/1/docs/b.png", "x");
     await seed(scoped, "users/1/docs/c.txt", "x");
     await seed(scoped, "users/2/a.png", "x");
+
     const r = router({
       adapter: scoped,
       authorize: () => ({ keyPrefix: "users/1/" }),
     });
+
     const keys = async (body: Record<string, unknown>) => {
       const res = await r.handle(post({ op: "search", ...body }));
       expect(res.status).toBe(200);
+
       return (await readJson<{ matches: { key: string }[] }>(res)).matches
         .map((m) => m.key)
         .toSorted();
     };
+
     // the same shapes `list` answers with, so a client never sees the prefix
     expect(await keys({ pattern: "*.png" })).toEqual(["a.png"]);
     expect(await keys({ pattern: "**/*.png" })).toEqual([
@@ -543,17 +598,21 @@ describe("createFilesRouter — read verbs", () => {
 
   test("search validates match", async () => {
     const r = router({ adapter, operations: ["search"] });
+
     const ok = await r.handle(
       post({ match: "exact", op: "search", pattern: "docs/a.txt" })
     );
+
     expect(
       (await readJson<{ matches: { key: string }[] }>(ok)).matches.map(
         (m) => m.key
       )
     ).toEqual(["docs/a.txt"]);
+
     const bad = await r.handle(
       post({ match: "fuzzy", op: "search", pattern: "docs/a.txt" })
     );
+
     expect(bad.status).toBe(422);
     expect(
       (await readJson<{ error: { message: string } }>(bad)).error.message
@@ -573,6 +632,7 @@ describe("createFilesRouter — read verbs", () => {
       maxListLimit: 10,
       operations: ["list"],
     });
+
     const capped = await r.handle(post({ limit: 999, op: "list" }));
     expect((await readJson<{ items: unknown[] }>(capped)).items).toHaveLength(
       1
@@ -584,6 +644,7 @@ describe("createFilesRouter — read verbs", () => {
       maxListLimit: 10,
       operations: ["list"],
     });
+
     const res = await clientCapped.handle(post({ limit: 2, op: "list" }));
     expect((await readJson<{ items: unknown[] }>(res)).items).toHaveLength(2);
   });
@@ -603,16 +664,19 @@ describe("createFilesRouter — bulk verbs", () => {
       allowedOrigins: () => true,
       operations: ["head", "exists", "delete"],
     });
+
     const head = await r.handle(post({ keys: ["a", "b"], op: "head-many" }));
     expect((await readJson<{ results: unknown[] }>(head)).results).toHaveLength(
       2
     );
 
     const ex = await r.handle(post({ keys: ["a", "z"], op: "exists-many" }));
+
     const exBody = (await ex.json()) as {
       existing: string[];
       missing: string[];
     };
+
     expect(exBody.existing).toEqual(["a"]);
     expect(exBody.missing).toEqual(["z"]);
 
@@ -627,32 +691,41 @@ describe("createFilesRouter — bulk verbs", () => {
       maxBatchSize: 2,
       operations: ["head", "exists", "delete", "upload"],
     });
+
     const keys = ["a", "b", "c"];
+
     const responses = await Promise.all(
       ["head-many", "exists-many", "delete-many"].map((op) =>
         r.handle(post({ keys, op }))
       )
     );
+
     expect(responses.map((res) => res.status)).toEqual([413, 413, 413]);
+
     const bodies = await Promise.all(
       responses.map((res) => readJson<{ error: { reason: string } }>(res))
     );
+
     expect(bodies.map((body) => body.error.reason)).toEqual([
       "count",
       "count",
       "count",
     ]);
     const file = { name: "x.txt", size: 1, type: "text/plain" };
+
     const presign = await r.handle(
       post({ files: [file, file, file], op: "presign" })
     );
+
     expect(presign.status).toBe(413);
+
     const complete = await r.handle(
       post({
         completions: keys.map((key) => ({ id: "t", key })),
         op: "complete",
       })
     );
+
     expect(complete.status).toBe(413);
     // At the cap still answers.
     expect(
@@ -664,23 +737,28 @@ describe("createFilesRouter — bulk verbs", () => {
     let active = 0;
     let peak = 0;
     const slow = memory();
+
     for (const key of ["k1", "k2", "k3", "k4", "k5", "k6"]) {
       // oxlint-disable-next-line no-await-in-loop -- seeding
       await seed(slow, key, "x");
     }
+
     const head = slow.head.bind(slow);
     slow.head = async (key, opts) => {
       active += 1;
       peak = Math.max(peak, active);
       await Bun.sleep(5);
       active -= 1;
+
       return head(key, opts);
     };
+
     const r = router({
       adapter: slow,
       maxConcurrency: 2,
       operations: ["head"],
     });
+
     const res = await r.handle(
       post({
         concurrency: 1000,
@@ -688,20 +766,25 @@ describe("createFilesRouter — bulk verbs", () => {
         op: "head-many",
       })
     );
+
     expect(res.status).toBe(200);
     expect(peak).toBeLessThanOrEqual(2);
+
     // A zero/fractional request still runs (floored to at least 1).
     const one = await r.handle(
       post({ concurrency: 0.5, keys: ["k1"], op: "head-many" })
     );
+
     expect(one.status).toBe(200);
   });
 
   test("head-many is a read: no Origin check, like head/exists", async () => {
     const r = router({ adapter, operations: ["head"] });
+
     const res = await r.handle(
       post({ keys: ["a"], op: "head-many" }, { origin: "https://other.test" })
     );
+
     expect(res.status).toBe(200);
   });
 
@@ -711,6 +794,7 @@ describe("createFilesRouter — bulk verbs", () => {
       allowedOrigins: () => true,
       operations: ["copy", "move"],
     });
+
     expect(
       (await r.handle(post({ from: "a", op: "copy", to: "a-copy" }))).status
     ).toBe(200);
@@ -736,6 +820,7 @@ describe("createFilesRouter — download", () => {
     const adapter = withCapabilities(fakeAdapter(), {
       signedUrl: { disposition: false, supported: true },
     });
+
     await seed(adapter, "a.txt", "hello");
     const r = router({ adapter, operations: ["download"] });
     const res = await r.handle(get("op=download&key=a.txt"));
@@ -745,24 +830,30 @@ describe("createFilesRouter — download", () => {
 
   test("a permanent public link is redirected to only when nothing must be bound", async () => {
     let seen: unknown;
+
     const base = withCapabilities(fakeAdapter(), {
       ...NO_SIGNING,
       publicUrl: true,
     });
+
     const adapter: Adapter = {
       ...base,
       url: (key, opts) => {
         seen = opts;
+
         return Promise.resolve(`https://cdn.test/${key}`);
       },
     };
+
     await seed(adapter, "a.txt", "hello");
+
     // No forced disposition, no lifetime cap: the CDN link, asked for plainly.
     const open = router({
       adapter,
       forceDownloadDisposition: false,
       operations: ["download"],
     });
+
     const res = await open.handle(get("op=download&key=a.txt"));
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("https://cdn.test/a.txt");
@@ -773,11 +864,13 @@ describe("createFilesRouter — download", () => {
     expect((await forced.handle(get("op=download&key=a.txt"))).status).toBe(
       200
     );
+
     const capped = router({
       adapter,
       authorize: () => ({ maxExpiresIn: 60 }),
       forceDownloadDisposition: false,
     });
+
     expect((await capped.handle(get("op=download&key=a.txt"))).status).toBe(
       200
     );
@@ -785,23 +878,28 @@ describe("createFilesRouter — download", () => {
 
   test("url op: a signer always signs; a permanent-link adapter only when it must", async () => {
     const calls: unknown[] = [];
+
     const base = withCapabilities(fakeAdapter(), {
       publicUrl: true,
       signedUrl: { disposition: true, supported: true },
     });
+
     const adapter: Adapter = {
       ...base,
       url: (key, opts) => {
         calls.push(opts?.expiresIn);
+
         return base.url(key, opts);
       },
     };
+
     await seed(adapter, "a.txt", "hello");
     const r = router({ adapter, operations: ["url"] });
     await r.handle(post({ key: "a.txt", op: "url" }));
     await r.handle(post({ expiresIn: 30, key: "a.txt", op: "url" }));
     // Signed with the default expiry, then with the asked-for 30s.
     expect(calls).toEqual([300, 30]);
+
     // An adapter that can't sign hands out its permanent link — but an
     // asked-for expiry, or an `authorize` lifetime cap, is a 422, not a
     // permanent link in disguise.
@@ -809,6 +907,7 @@ describe("createFilesRouter — download", () => {
       ...NO_SIGNING,
       publicUrl: true,
     });
+
     await seed(permanent, "a.txt", "hello");
     const plain = router({ adapter: permanent, operations: ["url"] });
     expect((await plain.handle(post({ key: "a.txt", op: "url" }))).status).toBe(
@@ -818,10 +917,12 @@ describe("createFilesRouter — download", () => {
       (await plain.handle(post({ expiresIn: 30, key: "a.txt", op: "url" })))
         .status
     ).toBe(422);
+
     const capped = router({
       adapter: permanent,
       authorize: () => ({ maxExpiresIn: 60 }),
     });
+
     expect(
       (await capped.handle(post({ key: "a.txt", op: "url" }))).status
     ).toBe(422);
@@ -842,9 +943,11 @@ describe("createFilesRouter — download", () => {
     const adapter = memory();
     await seed(adapter, "a.txt", "hello world");
     const r = router({ adapter, operations: ["download"] });
+
     const res = await r.handle(
       get("op=download&key=a.txt", { range: "bytes=0-4" })
     );
+
     expect(res.status).toBe(206);
     expect(res.headers.get("content-range")).toBe("bytes 0-4/11");
     expect(await res.text()).toBe("hello");
@@ -854,9 +957,11 @@ describe("createFilesRouter — download", () => {
     const adapter = memory();
     await seed(adapter, "a.txt", "hello world");
     const r = router({ adapter, operations: ["download"] });
+
     const res = await r.handle(
       get("op=download&key=a.txt", { range: "bytes=-5" })
     );
+
     expect(res.status).toBe(206);
     expect(await res.text()).toBe("world");
   });
@@ -865,9 +970,11 @@ describe("createFilesRouter — download", () => {
     const adapter = memory();
     await seed(adapter, "a.txt", "hello");
     const r = router({ adapter, operations: ["download"] });
+
     const res = await r.handle(
       get("op=download&key=a.txt", { range: "bytes=99-200" })
     );
+
     expect(res.status).toBe(416);
     expect(res.headers.get("content-range")).toBe("bytes */5");
     expect(res.headers.get("cache-control")).toBe("private, no-store");
@@ -893,9 +1000,11 @@ describe("createFilesRouter — download", () => {
       onUnsupportedRange: "ignore",
       operations: ["download"],
     });
+
     const res = await ignore.handle(
       get("op=download&key=a.txt", { range: "bytes=0-2" })
     );
+
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("hello");
   });
@@ -903,19 +1012,23 @@ describe("createFilesRouter — download", () => {
   test("proxied downloads are nosniff and advertise range support honestly", async () => {
     const ranged = memory();
     await seed(ranged, "a.txt", "hello");
+
     const res = await router({
       adapter: ranged,
       operations: ["download"],
     }).handle(get("op=download&key=a.txt"));
+
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(res.headers.get("accept-ranges")).toBe("bytes");
 
     const plain = withCapabilities(fakeAdapter(), NO_SIGNING);
     await seed(plain, "a.txt", "hello");
+
     const noRange = await router({
       adapter: plain,
       operations: ["download"],
     }).handle(get("op=download&key=a.txt"));
+
     expect(noRange.headers.get("accept-ranges")).toBe("none");
   });
 
@@ -931,14 +1044,17 @@ describe("createFilesRouter — download", () => {
     const fresh = await r.handle(
       get("op=download&key=a.txt", { "if-range": etag, range: "bytes=6-" })
     );
+
     expect(fresh.status).toBe(206);
     expect(await fresh.text()).toBe("world");
 
     // The object changes between the first slice and the resume.
     await seed(adapter, "a.txt", "HELLO WORLD!");
+
     const stale = await r.handle(
       get("op=download&key=a.txt", { "if-range": etag, range: "bytes=6-" })
     );
+
     expect(stale.status).toBe(200);
     expect(stale.headers.get("content-range")).toBeNull();
     expect(await stale.text()).toBe("HELLO WORLD!");
@@ -950,6 +1066,7 @@ describe("createFilesRouter — download", () => {
         range: "bytes=0-4",
       })
     );
+
     expect(weak.status).toBe(200);
   });
 
@@ -959,26 +1076,32 @@ describe("createFilesRouter — download", () => {
     const r = router({ adapter, operations: ["download"] });
     const meta = await createFiles({ adapter }).head("a.txt");
     const when = new Date(meta.lastModified ?? 0).toUTCString();
+
     const same = await r.handle(
       get("op=download&key=a.txt", { "if-range": when, range: "bytes=0-4" })
     );
+
     expect(same.status).toBe(206);
+
     const older = await r.handle(
       get("op=download&key=a.txt", {
         "if-range": new Date(0).toUTCString(),
         range: "bytes=0-4",
       })
     );
+
     expect(older.status).toBe(200);
     // A stale validator also bypasses a non-range adapter's 416.
     const plain = withCapabilities(fakeAdapter(), NO_SIGNING);
     await seed(plain, "b.txt", "hello");
+
     const bypass = await router({
       adapter: plain,
       operations: ["download"],
     }).handle(
       get("op=download&key=b.txt", { "if-range": '"nope"', range: "bytes=0-2" })
     );
+
     expect(bypass.status).toBe(200);
   });
 
@@ -986,10 +1109,12 @@ describe("createFilesRouter — download", () => {
     const adapter = withCapabilities(fakeAdapter(), NO_SIGNING);
     await seed(adapter, "a.txt", "hello");
     const r = router({ adapter, operations: ["download"] });
+
     // Every <video>/<audio> opens with `bytes=0-`.
     const media = await r.handle(
       get("op=download&key=a.txt", { range: "bytes=0-" })
     );
+
     expect(media.status).toBe(200);
     expect(media.headers.get("content-range")).toBeNull();
     expect(media.headers.get("content-length")).toBe("5");
@@ -1008,6 +1133,7 @@ describe("createFilesRouter — download", () => {
     // The S3 family reports etags unquoted; the header must still be an
     // RFC 9110 entity-tag.
     let storedEtag = "abc123";
+
     const adapter: Adapter = {
       ...base,
       head: async (key, opts) => ({
@@ -1015,6 +1141,7 @@ describe("createFilesRouter — download", () => {
         etag: storedEtag,
       }),
     };
+
     const r = router({ adapter, operations: ["download"] });
     const meta = await createFiles({ adapter: base }).head("a.txt");
 
@@ -1033,13 +1160,16 @@ describe("createFilesRouter — download", () => {
           range: "bytes=6-",
         })
       );
+
       expect(fresh.status).toBe(206);
       // oxlint-disable-next-line no-await-in-loop -- drain before the next request
       expect(await fresh.text()).toBe("world");
     }
+
     const stale = await r.handle(
       get("op=download&key=a.txt", { "if-range": '"other"', range: "bytes=6-" })
     );
+
     expect(stale.status).toBe(200);
     await stale.text();
 
@@ -1057,9 +1187,11 @@ describe("createFilesRouter — download", () => {
   test("download on an adapter that refuses dispositions proxies in auto mode", async () => {
     const adapter = refusing();
     await seed(adapter, "a.txt", "hello");
+
     const res = await router({ adapter, operations: ["download"] }).handle(
       get("op=download&key=a.txt")
     );
+
     expect(res.status).toBe(200);
     expect(res.headers.get("content-disposition")).toBe(
       'attachment; filename="a.txt"'
@@ -1070,11 +1202,13 @@ describe("createFilesRouter — download", () => {
   test("download in redirect mode rethrows the adapter's disposition refusal", async () => {
     const adapter = refusing();
     await seed(adapter, "a.txt", "hello");
+
     const res = await router({
       adapter,
       authorize: () => ({ disposition: "attachment" }),
       downloadMode: "redirect",
     }).handle(get("op=download&key=a.txt"));
+
     expect(res.status).toBe(422);
     expect(
       await readJson<{ error: { code: string; message: string } }>(res)
@@ -1084,6 +1218,7 @@ describe("createFilesRouter — download", () => {
   test("an inline authorize policy redirects to a URL without a disposition", async () => {
     const adapter = refusing();
     await seed(adapter, "a.txt", "hello");
+
     for (const downloadMode of ["auto", "redirect"] as const) {
       // oxlint-disable-next-line no-await-in-loop -- one router per mode
       const res = await router({
@@ -1091,6 +1226,7 @@ describe("createFilesRouter — download", () => {
         authorize: () => ({ disposition: 'inline; filename="a.txt"' }),
         downloadMode,
       }).handle(get("op=download&key=a.txt"));
+
       expect(res.status).toBe(302);
       expect(res.headers.get("location")).toBe(
         "https://fake.local/a.txt?expires=300"
@@ -1101,11 +1237,13 @@ describe("createFilesRouter — download", () => {
   test("download redirects without a disposition when forceDownloadDisposition is off", async () => {
     const adapter = refusing();
     await seed(adapter, "a.txt", "hello");
+
     const res = await router({
       adapter,
       forceDownloadDisposition: false,
       operations: ["download"],
     }).handle(get("op=download&key=a.txt"));
+
     expect(res.status).toBe(302);
   });
 
@@ -1114,36 +1252,47 @@ describe("createFilesRouter — download", () => {
       adapter: signing(),
       operations: ["download"],
     }).handle(get("op=download&key=missing.txt"));
+
     expect(res.status).toBe(404);
   });
 
   test("forced proxy mode + missing key", async () => {
     const adapter = signing();
     await seed(adapter, "a.txt", "hello");
+
     const r = router({
       adapter,
       downloadMode: "proxy",
       operations: ["download"],
     });
+
     expect((await r.handle(get("op=download&key=a.txt"))).status).toBe(200);
     expect((await r.handle(get("op=download"))).status).toBe(422);
   });
 });
 
+const asTenantUser = (tenant: string, user: string, body: unknown) =>
+  post(body, { "x-tenant": tenant, "x-user": user });
+
+const asUser = (user: string, body: unknown) => post(body, { "x-user": user });
+
 describe("createFilesRouter — upload", () => {
   test("presign + proxy + complete (non-signing adapter)", async () => {
     const adapter = memory();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       operations: ["upload"],
     });
+
     const presign = await r.handle(
       post({
         files: [{ name: "x.txt", size: 5, type: "text/plain" }],
         op: "presign",
       })
     );
+
     const { uploads } = (await presign.json()) as {
       uploads: {
         id: string;
@@ -1151,14 +1300,17 @@ describe("createFilesRouter — upload", () => {
         target: { method: string; url: string };
       }[];
     };
+
     expect(first(uploads).target.url).toContain("op=proxy");
 
     // drive the proxy target
     const proxyUrl = new URL(first(uploads).target.url);
     const token = proxyUrl.searchParams.get("token") as string;
+
     const up = await r.handle(
       put(`op=proxy&token=${encodeURIComponent(token)}`, "hello")
     );
+
     expect(up.status).toBe(200);
 
     const complete = await r.handle(
@@ -1167,37 +1319,44 @@ describe("createFilesRouter — upload", () => {
         op: "complete",
       })
     );
+
     const done = (await complete.json()) as { files: { size: number }[] };
     expect(first(done.files).size).toBe(5);
   });
 
   test("presign returns a real signed target on a signing adapter", async () => {
     const adapter = signing();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       operations: ["upload"],
     });
+
     const presign = await r.handle(
       post({
         files: [{ name: "x.bin", size: 3, type: "application/octet-stream" }],
         op: "presign",
       })
     );
+
     const { uploads } = (await presign.json()) as {
       uploads: { target: { url: string } }[];
     };
+
     expect(first(uploads).target.url).toContain("fake.local");
   });
 
   test("complete rejects an oversized object against maxUploadSize and removes it", async () => {
     const adapter = memory();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       maxUploadSize: 3,
       operations: ["upload"],
     });
+
     // A client can understate the size at presign and then put more bytes
     // straight to storage; `complete` holds it to what it declared.
     const presign = await r.handle(
@@ -1206,16 +1365,20 @@ describe("createFilesRouter — upload", () => {
         op: "presign",
       })
     );
+
     const { uploads } = (await presign.json()) as {
       uploads: { id: string; key: string; target: { url: string } }[];
     };
+
     await createFiles({ adapter }).upload(first(uploads).key, "0123456789");
+
     const complete = await r.handle(
       post({
         completions: [{ id: first(uploads).id, key: first(uploads).key }],
         op: "complete",
       })
     );
+
     const body = (await complete.json()) as {
       files: unknown[];
       errors?: {
@@ -1223,6 +1386,7 @@ describe("createFilesRouter — upload", () => {
         error: { code: string; message: string; reason?: string };
       }[];
     };
+
     expect(body.files).toHaveLength(0);
     expect(first(body.errors ?? []).key).toBe(first(uploads).key);
     expect(first(body.errors ?? []).error).toMatchObject({
@@ -1238,17 +1402,20 @@ describe("createFilesRouter — upload", () => {
   test("complete reports a failed removal of an oversized object, and ignores one already gone", async () => {
     const base = memory();
     let deleteError: FilesError | undefined;
+
     const adapter: Adapter = {
       ...base,
       delete: (key, opts) =>
         deleteError ? Promise.reject(deleteError) : base.delete(key, opts),
     };
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       maxUploadSize: 3,
       operations: ["upload"],
     });
+
     const oversized = async () => {
       const presign = await r.handle(
         post({
@@ -1256,17 +1423,21 @@ describe("createFilesRouter — upload", () => {
           op: "presign",
         })
       );
+
       const minted = first(
         (await readJson<{ uploads: { id: string; key: string }[] }>(presign))
           .uploads
       );
+
       await createFiles({ adapter: base }).upload(minted.key, "0123456789");
+
       const complete = await r.handle(
         post({
           completions: [{ id: minted.id, key: minted.key }],
           op: "complete",
         })
       );
+
       return first(
         (await readJson<{ errors: { error: { message: string } }[] }>(complete))
           .errors
@@ -1286,10 +1457,12 @@ describe("createFilesRouter — upload", () => {
 
   test("presign refuses a declared size over maxUploadSize before signing", async () => {
     const signed: string[] = [];
+
     const adapter = {
       ...signing(),
       signedUploadUrl: (key: string) => {
         signed.push(key);
+
         return Promise.resolve({
           headers: {},
           method: "PUT" as const,
@@ -1297,12 +1470,14 @@ describe("createFilesRouter — upload", () => {
         });
       },
     } satisfies Adapter;
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       maxUploadSize: 5,
       operations: ["upload"],
     });
+
     const res = await r.handle(
       post({
         files: [
@@ -1312,10 +1487,13 @@ describe("createFilesRouter — upload", () => {
         op: "presign",
       })
     );
+
     expect(res.status).toBe(422);
+
     const { error } = await readJson<{
       error: { code: string; message: string; reason?: string };
     }>(res);
+
     expect(error).toEqual({
       code: "Validation",
       message: "upload exceeds maxUploadSize",
@@ -1330,12 +1508,14 @@ describe("createFilesRouter — upload", () => {
         op: "presign",
       })
     );
+
     expect(ok.status).toBe(200);
     expect(signed).toHaveLength(1);
   });
 
   test("complete refuses a token minted under another caller's keyPrefix", async () => {
     const adapter = memory();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
@@ -1343,14 +1523,14 @@ describe("createFilesRouter — upload", () => {
         keyPrefix: `users/${req.headers.get("x-user") ?? "anon"}/`,
       }),
     });
-    const as = (user: string, body: unknown) => post(body, { "x-user": user });
 
     const presign = await r.handle(
-      as("alice", {
+      asUser("alice", {
         files: [{ name: "secret.txt", size: 5, type: "text/plain" }],
         op: "presign",
       })
     );
+
     const minted = first(
       (
         await readJson<{
@@ -1358,10 +1538,12 @@ describe("createFilesRouter — upload", () => {
         }>(presign)
       ).uploads
     );
+
     // The proxy PUT is a bearer-token upload: the token alone authorizes it.
     const up = await r.handle(
       new Request(minted.target.url, { body: "hello", method: "PUT" })
     );
+
     expect(up.status).toBe(200);
     await createFiles({ adapter }).upload(
       `users/alice/${minted.key}`,
@@ -1374,11 +1556,12 @@ describe("createFilesRouter — upload", () => {
     // Bob replays Alice's token: refused per completion, and the response
     // never carries Alice's storage key or metadata.
     const stolen = await r.handle(
-      as("bob", {
+      asUser("bob", {
         completions: [{ id: minted.id, key: "whatever.txt" }],
         op: "complete",
       })
     );
+
     expect(stolen.status).toBe(200);
     const text = await stolen.text();
     expect(text).not.toContain("users/alice");
@@ -1401,14 +1584,16 @@ describe("createFilesRouter — upload", () => {
 
     // Alice herself still completes it.
     const own = await r.handle(
-      as("alice", {
+      asUser("alice", {
         completions: [{ id: minted.id, key: minted.key }],
         op: "complete",
       })
     );
+
     const done = await readJson<{
       files: { key: string; metadata?: Record<string, string> }[];
     }>(own);
+
     expect(first(done.files).key).toBe(minted.key);
     expect(first(done.files).metadata).toEqual({ owner: "alice" });
   });
@@ -1417,6 +1602,7 @@ describe("createFilesRouter — upload", () => {
     // One shared store; each tenant's `files` instance is scoped by its own
     // `prefix`, and `authorize` adds a per-user `keyPrefix` on top.
     const shared = memory();
+
     const r = createFilesRouter({
       allowedOrigins: () => true,
       authorize: ({ req }) => ({
@@ -1430,15 +1616,14 @@ describe("createFilesRouter — upload", () => {
       now: () => NOW,
       secret: SECRET,
     });
-    const as = (tenant: string, user: string, body: unknown) =>
-      post(body, { "x-tenant": tenant, "x-user": user });
 
     const presign = await r.handle(
-      as("acme", "alice", {
+      asTenantUser("acme", "alice", {
         files: [{ name: "a.txt", size: 5, type: "text/plain" }],
         op: "presign",
       })
     );
+
     const minted = first(
       (
         await readJson<{
@@ -1446,6 +1631,7 @@ describe("createFilesRouter — upload", () => {
         }>(presign)
       ).uploads
     );
+
     const up = await r.handle(
       new Request(minted.target.url, {
         body: "hello",
@@ -1453,6 +1639,7 @@ describe("createFilesRouter — upload", () => {
         method: "PUT",
       })
     );
+
     expect(up.status).toBe(200);
     expect(
       await createFiles({ adapter: shared }).exists(
@@ -1466,7 +1653,7 @@ describe("createFilesRouter — upload", () => {
         errors?: { key: string; error: { code: string } }[];
       }>(
         await r.handle(
-          as(tenant, user, {
+          asTenantUser(tenant, user, {
             completions: [{ id: minted.id, key: minted.key }],
             op: "complete",
           })
@@ -1491,14 +1678,17 @@ describe("createFilesRouter — upload", () => {
 
   test("explicit-key upload through the endpoint", async () => {
     const adapter = memory();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       operations: ["upload"],
     });
+
     const res = await r.handle(
       put("op=upload&key=hi.txt", "hello", { "content-type": "text/plain" })
     );
+
     expect(res.status).toBe(200);
     const { file } = await readJson<{ file: Record<string, unknown> }>(res);
     expect(file.key).toBe("hi.txt");
@@ -1512,6 +1702,7 @@ describe("createFilesRouter — upload", () => {
   test("per-request files factory: ?bucket= survives the proxy round-trip", async () => {
     const filesInstance = createFiles({ adapter: memory() });
     const imagesInstance = createFiles({ adapter: memory() });
+
     const r = createFilesRouter({
       allowedOrigins: () => true,
       files: (req) =>
@@ -1533,9 +1724,11 @@ describe("createFilesRouter — upload", () => {
         method: "POST",
       })
     );
+
     const { uploads } = (await presign.json()) as {
       uploads: { id: string; key: string; target: { url: string } }[];
     };
+
     // the minted proxy target keeps the caller's routing query
     const target = new URL(first(uploads).target.url);
     expect(target.searchParams.get("bucket")).toBe("images");
@@ -1544,6 +1737,7 @@ describe("createFilesRouter — upload", () => {
     const up = await r.handle(
       new Request(target, { body: "hello", method: "PUT" })
     );
+
     expect(up.status).toBe(200);
 
     const complete = await r.handle(
@@ -1556,6 +1750,7 @@ describe("createFilesRouter — upload", () => {
         method: "POST",
       })
     );
+
     expect(complete.status).toBe(200);
 
     // bytes landed in the images bucket only
@@ -1566,6 +1761,7 @@ describe("createFilesRouter — upload", () => {
   test("proxy upload token is bound to the query it was minted under", async () => {
     const privateInstance = createFiles({ adapter: memory() });
     const imagesInstance = createFiles({ adapter: memory() });
+
     const r = createFilesRouter({
       allowedOrigins: () => true,
       // uploads are allowed into images only — never into the private bucket
@@ -1584,6 +1780,7 @@ describe("createFilesRouter — upload", () => {
       now: () => NOW,
       secret: SECRET,
     });
+
     const presignAt = async (query: string) => {
       const presign = await r.handle(
         new Request(`${ENDPOINT}?${query}`, {
@@ -1595,10 +1792,13 @@ describe("createFilesRouter — upload", () => {
           method: "POST",
         })
       );
+
       expect(presign.status).toBe(200);
+
       const { uploads } = (await presign.json()) as {
         uploads: { id: string; key: string; target: { url: string } }[];
       };
+
       return first(uploads);
     };
 
@@ -1606,9 +1806,11 @@ describe("createFilesRouter — upload", () => {
     const minted = await presignAt("bucket=images");
     const target = new URL(minted.target.url);
     target.searchParams.set("bucket", "private");
+
     const swapped = await r.handle(
       new Request(target, { body: "hello", method: "PUT" })
     );
+
     expect(swapped.status).toBe(401);
     expect(
       (await readJson<{ error: { message: string } }>(swapped)).error.message
@@ -1627,11 +1829,14 @@ describe("createFilesRouter — upload", () => {
         method: "POST",
       })
     );
+
     expect(complete.status).toBe(200);
+
     const completeBody = (await complete.json()) as {
       files: unknown[];
       errors?: { key: string; error: { code: string; message: string } }[];
     };
+
     expect(completeBody.files).toEqual([]);
     expect(first(completeBody.errors ?? []).error.code).toBe("Unauthorized");
     expect(first(completeBody.errors ?? []).error.message).toContain(
@@ -1640,6 +1845,7 @@ describe("createFilesRouter — upload", () => {
 
     // the binding is canonical: pair order and the routing params don't matter
     const reordered = await presignAt("tenant=t1&bucket=images");
+
     const up = await r.handle(
       new Request(
         `${ENDPOINT}?bucket=images&tenant=t1&op=proxy&token=${encodeURIComponent(
@@ -1648,6 +1854,7 @@ describe("createFilesRouter — upload", () => {
         { body: "hello", method: "PUT" }
       )
     );
+
     expect(up.status).toBe(200);
     expect(await imagesInstance.exists(reordered.key)).toBe(true);
   });
@@ -1659,24 +1866,28 @@ describe("createFilesRouter — upload", () => {
     // bytes in the images bucket outside the scope its `authorize` enforces.
     const filesInstance = createFiles({ adapter: memory() });
     const imagesInstance = createFiles({ adapter: memory() });
+
     const uploads = createFilesRouter({
       authorize: () => ({ keyPrefix: "users/1/" }),
       files: filesInstance,
       now: () => NOW,
       secret: SECRET,
     });
+
     const images = createFilesRouter({
       authorize: () => ({ keyPrefix: "public/" }),
       files: imagesInstance,
       now: () => NOW,
       secret: SECRET,
     });
+
     const presign = await uploads.handle(
       post({
         files: [{ name: "x.html", size: 4, type: "text/html" }],
         op: "presign",
       })
     );
+
     const minted = first(
       (
         await readJson<{
@@ -1684,9 +1895,11 @@ describe("createFilesRouter — upload", () => {
         }>(presign)
       ).uploads
     );
+
     const token = new URL(minted.target.url).searchParams.get(
       "token"
     ) as string;
+
     const imagesEndpoint = "https://app.test/api/images";
 
     const replayed = await images.handle(
@@ -1695,6 +1908,7 @@ describe("createFilesRouter — upload", () => {
         { body: "evil", method: "PUT" }
       )
     );
+
     expect(replayed.status).toBe(401);
     expect(
       (await readJson<{ error: { message: string } }>(replayed)).error.message
@@ -1711,6 +1925,7 @@ describe("createFilesRouter — upload", () => {
         method: "POST",
       })
     );
+
     expect(
       first(
         (await readJson<{ errors: { error: { code: string } }[] }>(complete))
@@ -1722,6 +1937,7 @@ describe("createFilesRouter — upload", () => {
     const up = await uploads.handle(
       put(`op=proxy&token=${encodeURIComponent(token)}`, "okay")
     );
+
     expect(up.status).toBe(200);
     expect(await filesInstance.exists(`users/1/${minted.key}`)).toBe(true);
   });
@@ -1734,14 +1950,17 @@ describe("createFilesRouter — upload", () => {
 
   test("signed-upload-url op", async () => {
     const adapter = signing();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       operations: ["signedUploadUrl"],
     });
+
     const res = await r.handle(
       post({ expiresIn: 60, key: "k.bin", op: "signed-upload-url" })
     );
+
     expect(
       (await readJson<{ signed: { method: string } }>(res)).signed.method
     ).toBe("PUT");
@@ -1749,10 +1968,12 @@ describe("createFilesRouter — upload", () => {
 
   test("signed-upload-url op clamps maxSize to maxUploadSize", async () => {
     const seen: SignUploadOptions[] = [];
+
     const adapter = {
       ...signing(),
       signedUploadUrl: (_key: string, opts: SignUploadOptions) => {
         seen.push(opts);
+
         return Promise.resolve({
           headers: {},
           method: "PUT" as const,
@@ -1760,6 +1981,7 @@ describe("createFilesRouter — upload", () => {
         });
       },
     } satisfies Adapter;
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
@@ -1797,9 +2019,11 @@ describe("createFilesRouter — protocol errors", () => {
       allowedOrigins: ["https://trusted.test"],
       authorize: allowAll,
     });
+
     const res = await r.handle(
       post({ key: "a", op: "delete" }, { origin: "https://evil.test" })
     );
+
     expect(res.status).toBe(403);
     expect(
       (await readJson<{ error: { reason: string } }>(res)).error.reason
@@ -1809,14 +2033,17 @@ describe("createFilesRouter — protocol errors", () => {
   test("an oversized JSON body is refused with 413", async () => {
     const r = router({ maxJsonBodySize: 64, operations: ["head"] });
     const big = JSON.stringify({ key: "x".repeat(200), op: "head" });
+
     // Declared too large up front (refused before the body is read).
     const declared = await r.handle(
       post(JSON.parse(big), { "content-length": String(big.length) })
     );
+
     expect(declared.status).toBe(413);
     expect(
       (await readJson<{ error: { reason: string } }>(declared)).error.reason
     ).toBe("size");
+
     // Streamed without a length: refused once the running total passes the cap.
     const streamed = await r.handle(
       new Request(ENDPOINT, {
@@ -1834,6 +2061,7 @@ describe("createFilesRouter — protocol errors", () => {
         method: "POST",
       })
     );
+
     expect(streamed.status).toBe(413);
     // No body at all is just invalid JSON.
     const empty = await r.handle(new Request(ENDPOINT, { method: "POST" }));
@@ -1846,11 +2074,13 @@ describe("createFilesRouter — protocol errors", () => {
 
   test("invalid JSON, unknown op, unsupported method", async () => {
     const r = router({ authorize: allowAll });
+
     const bad = new Request(ENDPOINT, {
       body: "{not json",
       headers: { "content-type": "application/json" },
       method: "POST",
     });
+
     expect((await r.handle(bad)).status).toBe(422);
     expect((await r.handle(post({ op: "frobnicate" }))).status).toBe(422);
     expect(
@@ -1861,11 +2091,13 @@ describe("createFilesRouter — protocol errors", () => {
   test("a verified token can be hand-minted and completed", async () => {
     const adapter = memory();
     await createFiles({ adapter }).upload("manual", "data");
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       operations: ["upload"],
     });
+
     const id = await signToken(
       {
         exp: NOW + 60_000,
@@ -1875,9 +2107,11 @@ describe("createFilesRouter — protocol errors", () => {
       },
       SECRET
     );
+
     const res = await r.handle(
       post({ completions: [{ id, key: "manual" }], op: "complete" })
     );
+
     expect(
       first((await readJson<{ files: { key: string }[] }>(res)).files).key
     ).toBe("manual");
@@ -1886,43 +2120,48 @@ describe("createFilesRouter — protocol errors", () => {
   test("per-request files factory", async () => {
     const adapter = memory();
     await seed(adapter, "a", "1");
+
     const r = createFilesRouter({
       files: () => createFiles({ adapter }),
       operations: ["head"],
       secret: SECRET,
     });
+
     expect((await r.handle(post({ key: "a", op: "head" }))).status).toBe(200);
   });
 });
 
+const abortedEnvelope = async (res: Response) => {
+  expect(res.status).toBe(500);
+  expect(
+    (await readJson<{ error: { message: string } }>(res)).error.message
+  ).toContain("aborted");
+};
+
+// By the time each op reaches storage the client has gone (the request's
+// signal fired while the per-request `files` factory ran), so the storage
+// call must see the signal and stop rather than finish for nobody.
+const disconnecting = (adapter: Adapter) => {
+  const controller = new AbortController();
+  const files = createFiles({ adapter });
+
+  const r = createFilesRouter({
+    allowedOrigins: () => true,
+    downloadMode: "redirect",
+    files: () => {
+      controller.abort();
+
+      return files;
+    },
+    now: () => NOW,
+    operations: ["download", "signedUploadUrl", "upload", "url"],
+    secret: SECRET,
+  });
+
+  return { files, r, signal: controller.signal };
+};
+
 describe("createFilesRouter — request signal", () => {
-  // By the time each op reaches storage the client has gone (the request's
-  // signal fired while the per-request `files` factory ran), so the storage
-  // call must see the signal and stop rather than finish for nobody.
-  const disconnecting = (adapter: Adapter) => {
-    const controller = new AbortController();
-    const files = createFiles({ adapter });
-    const r = createFilesRouter({
-      allowedOrigins: () => true,
-      downloadMode: "redirect",
-      files: () => {
-        controller.abort();
-        return files;
-      },
-      now: () => NOW,
-      operations: ["download", "signedUploadUrl", "upload", "url"],
-      secret: SECRET,
-    });
-    return { files, r, signal: controller.signal };
-  };
-
-  const abortedEnvelope = async (res: Response) => {
-    expect(res.status).toBe(500);
-    expect(
-      (await readJson<{ error: { message: string } }>(res)).error.message
-    ).toContain("aborted");
-  };
-
   test("url, the download redirect, and signed-upload-url stop", async () => {
     const adapter = signing();
     await seed(adapter, "a.txt", "hello");
@@ -1974,6 +2213,7 @@ describe("createFilesRouter — request signal", () => {
     expect(await explicit.files.exists("a.txt")).toBe(false);
 
     const proxy = disconnecting(memory());
+
     const token = await signToken(
       {
         exp: NOW + 60_000,
@@ -1984,6 +2224,7 @@ describe("createFilesRouter — request signal", () => {
       },
       SECRET
     );
+
     await abortedEnvelope(
       await proxy.r.handle(
         new Request(`${ENDPOINT}?op=proxy&token=${encodeURIComponent(token)}`, {
@@ -1998,6 +2239,7 @@ describe("createFilesRouter — request signal", () => {
 
   test("presign and complete hand storage the signal", async () => {
     const presign = disconnecting(signing());
+
     const res = await presign.r.handle(
       new Request(ENDPOINT, {
         body: JSON.stringify({
@@ -2008,6 +2250,7 @@ describe("createFilesRouter — request signal", () => {
         signal: presign.signal,
       })
     );
+
     // the signing call sees the abort, which surfaces (the client is gone)
     // rather than being masked as a proxy fallback
     expect(res.status).toBe(500);
@@ -2017,6 +2260,7 @@ describe("createFilesRouter — request signal", () => {
     const adapter = memory();
     await seed(adapter, "done.txt", "hi");
     const complete = disconnecting(adapter);
+
     const id = await signToken(
       {
         exp: NOW + 60_000,
@@ -2026,6 +2270,7 @@ describe("createFilesRouter — request signal", () => {
       },
       SECRET
     );
+
     const body = await readJson<{
       files: unknown[];
       errors: { error: { aborted: boolean } }[];
@@ -2041,6 +2286,7 @@ describe("createFilesRouter — request signal", () => {
         })
       )
     );
+
     expect(body.files).toEqual([]);
     expect(first(body.errors).error.aborted).toBe(true);
   });
@@ -2066,6 +2312,7 @@ const tokenOf = (url: string): string =>
 // The JSON payload of an upload token (signed, not encrypted).
 const payloadOf = (token: string): { exp: number; via?: string } => {
   const [body = ""] = token.split(".");
+
   return JSON.parse(atob(body.replaceAll("-", "+").replaceAll("_", "/"))) as {
     exp: number;
     via?: string;
@@ -2081,6 +2328,7 @@ const presignOne = async (
   const res = await r.handle(
     post({ files: [file ?? TEXT_FILE], op: "presign" })
   );
+
   return first((await readJson<Uploads>(res)).uploads);
 };
 
@@ -2100,16 +2348,17 @@ const leaky = (code: FilesError["code"], opts = {}) =>
     opts
   );
 
-describe("createFilesRouter — proxied download headers", () => {
-  const serve = async (contentType: string, opts = {}) => {
-    const adapter = memory();
-    await createFiles({ adapter }).upload("f", "body", { contentType });
-    const r = router({ adapter, operations: ["download"], ...opts });
-    return r.handle(get("op=download&key=f"));
-  };
+const serveDownload = async (contentType: string, opts = {}) => {
+  const adapter = memory();
+  await createFiles({ adapter }).upload("f", "body", { contentType });
+  const r = router({ adapter, operations: ["download"], ...opts });
 
+  return r.handle(get("op=download&key=f"));
+};
+
+describe("createFilesRouter — proxied download headers", () => {
   test("tenant-relative download URLs are never cached", async () => {
-    const res = await serve("image/png");
+    const res = await serveDownload("image/png");
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("private, no-store");
   });
@@ -2123,15 +2372,18 @@ describe("createFilesRouter — proxied download headers", () => {
       "text/xml",
       "application/octet-stream",
     ];
+
     for (const type of sandboxed) {
       // oxlint-disable-next-line no-await-in-loop -- one object per case
-      const res = await serve(type, {
+      const res = await serveDownload(type, {
         authorize: () => ({ disposition: "inline" }),
       });
+
       expect(res.headers.get("content-security-policy")).toBe(
         "sandbox; default-src 'none'; style-src 'unsafe-inline'"
       );
     }
+
     for (const type of [
       "image/png",
       "IMAGE/JPEG",
@@ -2140,9 +2392,10 @@ describe("createFilesRouter — proxied download headers", () => {
       "application/pdf",
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- one object per case
-      const res = await serve(type, {
+      const res = await serveDownload(type, {
         authorize: () => ({ disposition: "inline" }),
       });
+
       expect(res.headers.get("content-security-policy")).toBeNull();
     }
   });
@@ -2158,11 +2411,13 @@ describe("createFilesRouter — proxied download headers", () => {
       const adapter = memory({
         initial: { f: { body: "<script>alert(1)</script>", contentType } },
       });
+
       const r = router({
         adapter,
         authorize: () => ({ disposition: "inline" }),
         operations: ["download"],
       });
+
       // oxlint-disable-next-line no-await-in-loop -- one object per case
       const res = await r.handle(get("op=download&key=f"));
       expect(res.status).toBe(200);
@@ -2179,24 +2434,31 @@ describe("createFilesRouter — proxied download headers", () => {
         "docs/résumé.pdf": "pdf",
       },
     });
+
     const r = router({ adapter, operations: ["download"] });
+
     const ascii = await r.handle(
       get(`op=download&key=${encodeURIComponent("docs/q3 report.pdf")}`)
     );
+
     expect(ascii.headers.get("content-disposition")).toBe(
       'attachment; filename="q3 report.pdf"'
     );
+
     const unicode = await r.handle(
       get(`op=download&key=${encodeURIComponent("docs/résumé.pdf")}`)
     );
+
     expect(unicode.headers.get("content-disposition")).toBe(
       "attachment; filename=\"r_sum_.pdf\"; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf"
     );
+
     // A disposition `authorize` chose is sent exactly as given.
     const chosen = router({
       adapter,
       authorize: () => ({ disposition: "attachment" }),
     });
+
     expect(
       (
         await chosen.handle(
@@ -2210,14 +2472,17 @@ describe("createFilesRouter — proxied download headers", () => {
     const adapter = withCapabilities(fakeAdapter({ supportsRange: true }), {
       signedUrl: { supported: false },
     });
+
     await seed(adapter, "a.txt", "0123456789");
     const r = router({ adapter, operations: ["download"] });
     const full = await r.handle(get("op=download&key=a.txt"));
     expect(full.status).toBe(200);
     expect(filesMeta(full)).toMatchObject({ key: "a.txt", size: 10 });
+
     const slice = await r.handle(
       get("op=download&key=a.txt", { range: "bytes=2-4" })
     );
+
     expect(slice.status).toBe(206);
     expect(filesMeta(slice).size).toBeUndefined();
   });
@@ -2226,16 +2491,21 @@ describe("createFilesRouter — proxied download headers", () => {
     const base = withCapabilities(fakeAdapter({ supportsRange: true }), {
       signedUrl: { supported: false },
     });
+
     await seed(base, "a.txt", "0123456789");
     let downloads = 0;
+
     const adapter: Adapter = {
       ...base,
       download: (key, opts) => {
         downloads += 1;
+
         return base.download(key, opts);
       },
     };
+
     const r = router({ adapter, operations: ["download"] });
+
     const head = await r.handle(
       new Request(`${ENDPOINT}?op=download&key=a.txt`, {
         // Range applies to GET alone, so a HEAD describes the whole object.
@@ -2243,6 +2513,7 @@ describe("createFilesRouter — proxied download headers", () => {
         method: "HEAD",
       })
     );
+
     expect(head.status).toBe(200);
     expect(head.body).toBeNull();
     expect(head.headers.get("content-length")).toBe("10");
@@ -2256,12 +2527,14 @@ describe("createFilesRouter — proxied download headers", () => {
     // On a signing adapter, a HEAD gets the same redirect a GET would.
     const signer = signing();
     await seed(signer, "a.txt", "hello");
+
     const redirected = await router({
       adapter: signer,
       operations: ["download"],
     }).handle(
       new Request(`${ENDPOINT}?op=download&key=a.txt`, { method: "HEAD" })
     );
+
     expect(redirected.status).toBe(302);
   });
 });
@@ -2272,6 +2545,7 @@ describe("createFilesRouter — redirect fallbacks", () => {
       ...NO_SIGNING,
       publicUrl: true,
     });
+
     const adapter: Adapter = {
       ...base,
       url: () =>
@@ -2279,12 +2553,15 @@ describe("createFilesRouter — redirect fallbacks", () => {
           new FilesError("Unsupported", "policy wants a disposition")
         ),
     };
+
     await seed(adapter, "a.txt", "hello");
+
     const auto = router({
       adapter,
       forceDownloadDisposition: false,
       operations: ["download"],
     });
+
     const res = await auto.handle(get("op=download&key=a.txt"));
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("hello");
@@ -2295,6 +2572,7 @@ describe("createFilesRouter — redirect fallbacks", () => {
       forceDownloadDisposition: false,
       operations: ["download"],
     });
+
     expect((await redirect.handle(get("op=download&key=a.txt"))).status).toBe(
       422
     );
@@ -2303,12 +2581,15 @@ describe("createFilesRouter — redirect fallbacks", () => {
       ...base,
       url: () => Promise.reject(new FilesError("Provider", "cdn down")),
     };
+
     await seed(broken, "a.txt", "hello");
+
     const failing = router({
       adapter: broken,
       forceDownloadDisposition: false,
       operations: ["download"],
     });
+
     expect((await failing.handle(get("op=download&key=a.txt"))).status).toBe(
       500
     );
@@ -2316,10 +2597,12 @@ describe("createFilesRouter — redirect fallbacks", () => {
 
   test("any Unsupported refusal on the signed path also falls back", async () => {
     const base = signing();
+
     const adapter: Adapter = {
       ...base,
       url: () => Promise.reject(new FilesError("Unsupported", "not today")),
     };
+
     await seed(adapter, "a.txt", "hello");
     const r = router({ adapter, operations: ["download"] });
     expect((await r.handle(get("op=download&key=a.txt"))).status).toBe(200);
@@ -2330,6 +2613,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
   test("a plain Error from authorize is a generic 500, handed to onError", async () => {
     const reported: [unknown, Request][] = [];
     const leak = new Error("postgres://admin:hunter2@10.0.0.5 refused");
+
     const r = router({
       authorize: () => {
         throw leak;
@@ -2338,6 +2622,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
         reported.push([error, req]);
       },
     });
+
     const res = await r.handle(post({ key: "a", op: "head" }));
     expect(res.status).toBe(500);
     const body = await readJson<Envelope>(res);
@@ -2353,6 +2638,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
 
   test("a FilesError or RouterError is not reported, and a throwing onError is contained", async () => {
     let calls = 0;
+
     const quiet = router({
       authorize: () => {
         throw new FilesError("Unauthorized", "sign in");
@@ -2361,6 +2647,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
         calls += 1;
       },
     });
+
     expect((await quiet.handle(post({ key: "a", op: "head" }))).status).toBe(
       401
     );
@@ -2377,6 +2664,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
         throw new Error("logger down");
       },
     });
+
     const res = await noisy.handle(post({ key: "a", op: "head" }));
     expect(res.status).toBe(500);
     expect((await readJson<Envelope>(res)).error.message).toBe(
@@ -2390,6 +2678,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
     console.error = (...args: unknown[]) => {
       logged.push(args);
     };
+
     try {
       const r = router({
         authorize: () => {
@@ -2397,10 +2686,12 @@ describe("createFilesRouter — error messages stay on the server", () => {
           throw "string thrown";
         },
       });
+
       expect((await r.handle(post({ key: "a", op: "head" }))).status).toBe(500);
     } finally {
       console.error = original;
     }
+
     expect(logged).toEqual([
       ["files-sdk/api: unexpected error", "string thrown"],
     ]);
@@ -2418,6 +2709,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
     const bulk = await readJson<{
       errors: { key: string; error: { code: string; message: string } }[];
     }>(await r.handle(post({ keys: ["gone.txt"], op: "head-many" })));
+
     expect(first(bulk.errors).key).toBe("gone.txt");
     expect(first(bulk.errors).error.code).toBe("NotFound");
     expect(first(bulk.errors).error.message).toBe("not found");
@@ -2425,16 +2717,19 @@ describe("createFilesRouter — error messages stay on the server", () => {
 
   test("an SDK refusal naming both ends of a copy names both client keys", async () => {
     const base = memory();
+
     const adapter: Adapter = {
       ...base,
       copy: (from, to) =>
         Promise.reject(new FilesError("Invalid", `${from} -> ${to} refused`)),
     };
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       authorize: () => ({ keyPrefix: "users/u1/" }),
     });
+
     const res = await r.handle(post({ from: "a", op: "copy", to: "a/b" }));
     expect(res.status).toBe(422);
     expect((await readJson<Envelope>(res)).error.message).toBe(
@@ -2444,6 +2739,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
 
   test("an Unsupported list refusal is rewritten to the client prefix", async () => {
     const base = memory();
+
     const adapter: Adapter = {
       ...base,
       list: (opts) =>
@@ -2451,6 +2747,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
           new FilesError("Unsupported", `cannot list ${String(opts?.prefix)}`)
         ),
     };
+
     const r = router({ adapter, authorize: () => ({ keyPrefix: "t/" }) });
     const res = await r.handle(post({ op: "list", prefix: "docs/" }));
     expect((await readJson<Envelope>(res)).error.message).toBe(
@@ -2477,8 +2774,10 @@ describe("createFilesRouter — error messages stay on the server", () => {
       ],
       [leaky("Provider", { aborted: true }), 500, "request aborted", false],
     ];
+
     for (const [error, status, message, isReported] of cases) {
       const reported: unknown[] = [];
+
       const r = router({
         adapter: { ...memory(), head: () => Promise.reject(error) },
         authorize: () => ({ keyPrefix: "t/" }),
@@ -2486,6 +2785,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
           reported.push(e);
         },
       });
+
       // oxlint-disable-next-line no-await-in-loop -- one router per case
       const res = await r.handle(post({ key: "a.txt", op: "head" }));
       expect(res.status).toBe(status);
@@ -2499,6 +2799,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
     // A bulk entry is withheld the same way, and reported the same way.
     const reported: unknown[] = [];
     const failing = leaky("Provider");
+
     const bulk = router({
       adapter: { ...memory(), head: () => Promise.reject(failing) },
       onError: (e) => {
@@ -2506,14 +2807,17 @@ describe("createFilesRouter — error messages stay on the server", () => {
       },
       operations: ["head"],
     });
+
     const many = await readJson<{
       errors: { error: { message: string } }[];
     }>(await bulk.handle(post({ keys: ["a.txt"], op: "head-many" })));
+
     expect(first(many.errors).error.message).toBe("storage provider error");
     expect(reported).toEqual([failing]);
 
     // So is a `complete` entry whose `head` fails.
     reported.length = 0;
+
     const completing = router({
       adapter: { ...memory(), head: () => Promise.reject(failing) },
       allowedOrigins: () => true,
@@ -2522,7 +2826,9 @@ describe("createFilesRouter — error messages stay on the server", () => {
       },
       operations: ["upload"],
     });
+
     const upload = await presignOne(completing);
+
     const completed = await readJson<{
       errors: { error: { code: string; message: string } }[];
     }>(
@@ -2533,6 +2839,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
         })
       )
     );
+
     expect(first(completed.errors).error).toMatchObject({
       code: "Provider",
       message: "storage provider error",
@@ -2546,6 +2853,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
         throw new FilesError("NotFound", "video not found");
       },
     });
+
     const denied = await fromAuthorize.handle(post({ key: "a", op: "head" }));
     expect(denied.status).toBe(404);
     expect((await readJson<Envelope>(denied)).error.message).toBe(
@@ -2559,6 +2867,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
       operations: ["head"],
       secret: SECRET,
     });
+
     const unknown = await fromFactory.handle(post({ key: "a", op: "head" }));
     expect(unknown.status).toBe(401);
     expect((await readJson<Envelope>(unknown)).error.message).toBe(
@@ -2572,6 +2881,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
       },
       operations: ["upload"],
     });
+
     const locked = await fromHook.handle(put("op=upload&key=a.txt", "x"));
     expect(locked.status).toBe(409);
     expect((await readJson<Envelope>(locked)).error.message).toBe(
@@ -2585,6 +2895,7 @@ describe("createFilesRouter — key safety", () => {
     const r = router({
       authorize: () => ({ keyPrefix: "users/u1/" }),
     });
+
     for (const key of [
       "..\\u2\\secret.txt",
       "a\\..\\..\\u2\\secret.txt",
@@ -2598,6 +2909,7 @@ describe("createFilesRouter — key safety", () => {
       // the refusal names the client's key, not the scoped one
       expect(message).toBe(`unsafe key: ${key}`);
     }
+
     // A leading backslash is refused like a leading slash (the resolved key
     // would be drive-rooted on Windows).
     const bare = router({ operations: ["head"] });
@@ -2622,14 +2934,18 @@ describe("createFilesRouter — search scan budget", () => {
       ["a", "b", "c", "d", "e"].map((k) => files.upload(`${k}.txt`, k))
     );
     const r = router({ adapter, maxSearchScan: 3, operations: ["search"] });
+
     const none = await readJson<{ matches: unknown[]; truncated: boolean }>(
       await r.handle(post({ op: "search", pattern: "*.png" }))
     );
+
     expect(none).toEqual({ matches: [], truncated: true });
+
     const some = await readJson<{
       matches: { key: string }[];
       truncated: boolean;
     }>(await r.handle(post({ op: "search", pattern: "*.txt" })));
+
     expect(some.matches.map((m) => m.key)).toEqual(["a.txt", "b.txt", "c.txt"]);
     expect(some.truncated).toBe(true);
     // Exactly the budget, with nothing left over, is a complete walk.
@@ -2647,16 +2963,20 @@ describe("createFilesRouter — search scan budget", () => {
 describe("createFilesRouter — upload tokens", () => {
   test("a direct-to-storage token doesn't redeem at the proxy", async () => {
     const adapter = signing();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       operations: ["upload"],
     });
+
     const upload = await presignOne(r);
     expect(upload.target.url).toContain("fake.local");
+
     const res = await r.handle(
       put(`op=proxy&token=${encodeURIComponent(upload.id)}`, "hello")
     );
+
     expect(res.status).toBe(401);
     expect((await readJson<Envelope>(res)).error.message).toContain(
       "not issued for the proxy"
@@ -2666,18 +2986,21 @@ describe("createFilesRouter — upload tokens", () => {
   test("complete redeems a token within the grace period after it expires", async () => {
     let now = NOW;
     const adapter = memory();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       now: () => now,
       operations: ["upload"],
     });
+
     const upload = await presignOne(r);
     const proxyQuery = `op=proxy&token=${encodeURIComponent(tokenOf(upload.target.url))}`;
     now += 290_000;
     expect((await r.handle(put(proxyQuery, "bytes"))).status).toBe(200);
     // The body finished streaming after the 300s window; complete still works.
     now += 110_000;
+
     const done = await readJson<{ files: { key: string }[] }>(
       await r.handle(
         post({
@@ -2686,11 +3009,13 @@ describe("createFilesRouter — upload tokens", () => {
         })
       )
     );
+
     expect(first(done.files).key).toBe(upload.key);
     // ...but the proxy PUT itself is held to the window.
     expect((await r.handle(put(proxyQuery, "more"))).status).toBe(401);
     // Past the grace period the token is spent.
     now = NOW + 300_000 + 3_600_000 + 1;
+
     const late = await readJson<{ errors: { error: { message: string } }[] }>(
       await r.handle(
         post({
@@ -2699,22 +3024,26 @@ describe("createFilesRouter — upload tokens", () => {
         })
       )
     );
+
     expect(first(late.errors).error.message).toBe("upload token expired");
   });
 
   test("completeGracePeriod: 0 ends complete at the token's expiry", async () => {
     let now = NOW;
+
     const r = router({
       allowedOrigins: () => true,
       completeGracePeriod: 0,
       now: () => now,
       operations: ["upload"],
     });
+
     const upload = await presignOne(r);
     await r.handle(
       put(`op=proxy&token=${encodeURIComponent(upload.id)}`, "bytes")
     );
     now += 300_001;
+
     const res = await readJson<{ errors?: unknown[] }>(
       await r.handle(
         post({
@@ -2723,6 +3052,7 @@ describe("createFilesRouter — upload tokens", () => {
         })
       )
     );
+
     expect(res.errors).toHaveLength(1);
   });
 
@@ -2732,11 +3062,13 @@ describe("createFilesRouter — upload tokens", () => {
     const adapter = withCapabilities(fakeAdapter(), {
       signedUpload: { maxExpiresIn: 30, supported: true },
     });
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       operations: ["upload"],
     });
+
     const proxied = await presignOne(r);
     expect(proxied.target.url).toContain("op=proxy");
     expect(payloadOf(proxied.id)).toMatchObject({
@@ -2747,12 +3079,14 @@ describe("createFilesRouter — upload tokens", () => {
     const signed = await presignOne(r, { name: "a.bin", size: 1, type: "" });
     expect(signed.target.url).toContain("fake.local");
     expect(payloadOf(signed.id).exp).toBe(NOW + 30_000);
+
     // authorize's maxExpiresIn still caps the proxy token.
     const capped = router({
       adapter,
       allowedOrigins: () => true,
       authorize: () => ({ maxExpiresIn: 60 }),
     });
+
     expect(payloadOf((await presignOne(capped)).id).exp).toBe(NOW + 60_000);
   });
 
@@ -2760,6 +3094,7 @@ describe("createFilesRouter — upload tokens", () => {
     let inFlight = 0;
     let peak = 0;
     const base = signing();
+
     const adapter: Adapter = {
       ...base,
       signedUploadUrl: async (key, opts) => {
@@ -2767,36 +3102,44 @@ describe("createFilesRouter — upload tokens", () => {
         peak = Math.max(peak, inFlight);
         await Bun.sleep(2);
         inFlight -= 1;
+
         return base.signedUploadUrl(key, opts);
       },
     };
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       maxConcurrency: 2,
       operations: ["upload"],
     });
+
     const file = { name: "a.txt", size: 1, type: "text/plain" };
+
     const res = await readJson<Uploads>(
       await r.handle(
         post({ files: Array.from({ length: 6 }, () => file), op: "presign" })
       )
     );
+
     expect(res.uploads).toHaveLength(6);
     expect(peak).toBe(2);
   });
 
   test("complete honors authorize's filterKeys", async () => {
     let hidden = false;
+
     const r = router({
       allowedOrigins: () => true,
       authorize: () => ({ filterKeys: () => !hidden }),
     });
+
     const upload = await presignOne(r);
     await r.handle(
       put(`op=proxy&token=${encodeURIComponent(upload.id)}`, "bytes")
     );
     hidden = true;
+
     const body = await readJson<{
       files: unknown[];
       errors: { key: string; error: { code: string; reason?: string } }[];
@@ -2808,6 +3151,7 @@ describe("createFilesRouter — upload tokens", () => {
         })
       )
     );
+
     expect(body.files).toEqual([]);
     expect(first(body.errors)).toMatchObject({
       error: { code: "Forbidden", reason: "forbidden" },
@@ -2819,12 +3163,14 @@ describe("createFilesRouter — upload tokens", () => {
 describe("createFilesRouter — authorize params", () => {
   test("presign and the keyed upload tell authorize what the client declared", async () => {
     const seen: { operation: string; params: unknown }[] = [];
+
     const r = router({
       allowedOrigins: () => true,
       authorize: ({ operation, params }) => {
         seen.push({ operation, params });
       },
     });
+
     const file = { name: "photo.png", size: 5, type: "image/png" };
     await r.handle(post({ expiresIn: 60, files: [file], op: "presign" }));
     await r.handle(post({ files: [file], op: "presign" }));
@@ -2848,30 +3194,37 @@ describe("createFilesRouter — bulk ops and a gone client", () => {
   test("head-many / exists-many / delete-many stop before touching storage", async () => {
     let calls = 0;
     const base = memory();
+
     const adapter: Adapter = {
       ...base,
       delete: (key, opts) => {
         calls += 1;
+
         return base.delete(key, opts);
       },
       head: (key, opts) => {
         calls += 1;
+
         return base.head(key, opts);
       },
     };
+
     const controller = new AbortController();
     const files = createFiles({ adapter });
     await files.upload("a.txt", "x");
     calls = 0;
+
     const r = createFilesRouter({
       allowedOrigins: () => true,
       files: () => {
         controller.abort();
+
         return files;
       },
       operations: ["head", "exists", "delete"],
       secret: SECRET,
     });
+
     for (const op of ["head-many", "exists-many", "delete-many"]) {
       // oxlint-disable-next-line no-await-in-loop -- one op per case
       const res = await r.handle(
@@ -2881,12 +3234,14 @@ describe("createFilesRouter — bulk ops and a gone client", () => {
           signal: controller.signal,
         })
       );
+
       expect(res.status).toBe(500);
       // oxlint-disable-next-line no-await-in-loop -- one op per case
       expect((await readJson<Envelope>(res)).error.message).toContain(
         "aborted"
       );
     }
+
     expect(calls).toBe(0);
     expect(await files.exists("a.txt")).toBe(true);
   });
@@ -2897,11 +3252,13 @@ describe("createFilesRouter — client content types", () => {
 
   test("a content type that isn't one media type is refused at every entry", async () => {
     const adapter = signing();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       operations: ["upload", "signedUploadUrl"],
     });
+
     const refusals = [
       await r.handle(
         put("op=upload&key=x.png", "<script>", { "content-type": COMMA_TYPE })
@@ -2921,6 +3278,7 @@ describe("createFilesRouter — client content types", () => {
         })
       ),
     ];
+
     for (const res of refusals) {
       expect(res.status).toBe(422);
       // oxlint-disable-next-line no-await-in-loop -- one response per entry
@@ -2929,6 +3287,7 @@ describe("createFilesRouter — client content types", () => {
         reason: "type",
       });
     }
+
     expect(await createFiles({ adapter }).exists("x.png")).toBe(false);
   });
 
@@ -2959,6 +3318,7 @@ describe("createFilesRouter — upload token binding", () => {
     // A host-selected factory: each tenant's host gets its own instance.
     const a = createFiles({ adapter: memory() });
     const b = createFiles({ adapter: memory() });
+
     const r = createFilesRouter({
       allowedOrigins: () => true,
       files: (req) => (new URL(req.url).host === "a.app.test" ? a : b),
@@ -2966,6 +3326,7 @@ describe("createFilesRouter — upload token binding", () => {
       operations: ["upload"],
       secret: SECRET,
     });
+
     const presigned = first(
       (
         await readJson<Uploads>(
@@ -2978,11 +3339,14 @@ describe("createFilesRouter — upload token binding", () => {
         )
       ).uploads
     );
+
     const elsewhere = new URL(presigned.target.url);
     elsewhere.host = "b.app.test";
+
     const res = await r.handle(
       new Request(elsewhere, { body: "bytes", method: "PUT" })
     );
+
     expect(res.status).toBe(401);
     expect((await readJson<Envelope>(res)).error.message).toBe(
       "upload token was issued for a different origin"
@@ -3002,6 +3366,7 @@ describe("createFilesRouter — upload token binding", () => {
         })
       )
     );
+
     expect(first(completed.errors).error).toMatchObject({
       code: "Unauthorized",
       message: "upload token was issued for a different origin",
@@ -3011,6 +3376,7 @@ describe("createFilesRouter — upload token binding", () => {
     const home = await r.handle(
       new Request(presigned.target.url, { body: "bytes", method: "PUT" })
     );
+
     expect(home.status).toBe(200);
     expect(await a.exists(presigned.key)).toBe(true);
   });
@@ -3018,6 +3384,7 @@ describe("createFilesRouter — upload token binding", () => {
   test("a token holds the upload to the size authorize approved", async () => {
     const adapter = memory();
     const sizes: unknown[] = [];
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
@@ -3027,23 +3394,29 @@ describe("createFilesRouter — upload token binding", () => {
       },
       maxUploadSize: 1000,
     });
+
     const upload = await presignOne(r, { name: "a.txt", size: 5, type: "" });
     expect(sizes).toEqual([[{ name: "a.txt", size: 5, type: "" }]]);
     expect(payloadOf(upload.id)).toMatchObject({ maxSize: 5 });
     const token = encodeURIComponent(tokenOf(upload.target.url));
+
     const declared = await r.handle(
       put(`op=proxy&token=${token}`, "0123456789", { "content-length": "10" })
     );
+
     expect(declared.status).toBe(422);
+
     const streamed = await r.handle(
       put(`op=proxy&token=${token}`, "0123456789")
     );
+
     expect(streamed.status).toBe(422);
     expect((await readJson<Envelope>(streamed)).error.reason).toBe("size");
     expect(await createFiles({ adapter }).exists(upload.key)).toBe(false);
 
     // Bytes that reach storage some other way are still caught at complete.
     await createFiles({ adapter }).upload(upload.key, "0123456789");
+
     const completed = await readJson<{
       errors: { error: { message: string; reason?: string } }[];
     }>(
@@ -3054,6 +3427,7 @@ describe("createFilesRouter — upload token binding", () => {
         })
       )
     );
+
     expect(first(completed.errors).error).toMatchObject({
       message: "uploaded object is 10 bytes, exceeds maxSize 5",
       reason: "size",
@@ -3063,19 +3437,23 @@ describe("createFilesRouter — upload token binding", () => {
   test("a signed target binds the declared size when storage can", async () => {
     const maxSizes: (number | undefined)[] = [];
     const base = signing();
+
     const adapter: Adapter = {
       ...base,
       signedUploadUrl: (key, opts) => {
         maxSizes.push(opts.maxSize);
+
         return base.signedUploadUrl(key, opts);
       },
     };
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       maxUploadSize: 1000,
       operations: ["upload"],
     });
+
     await presignOne(r, { name: "a.txt", size: 5, type: "text/plain" });
     expect(maxSizes).toEqual([5]);
 
@@ -3084,6 +3462,7 @@ describe("createFilesRouter — upload token binding", () => {
     const loose = withCapabilities(fakeAdapter(), {
       signedUpload: { contentType: true, supported: true },
     });
+
     const unbound = await presignOne(
       router({
         adapter: loose,
@@ -3092,6 +3471,7 @@ describe("createFilesRouter — upload token binding", () => {
       }),
       { name: "c.txt", size: 5, type: "text/plain" }
     );
+
     expect(unbound.target.url).toContain("fake.local");
     expect(payloadOf(unbound.id)).toMatchObject({ maxSize: 5 });
   });
@@ -3102,6 +3482,7 @@ describe("createFilesRouter — upload token binding", () => {
       maxUploadSize: 1000,
       operations: ["upload"],
     });
+
     const unknown = first(
       (
         await readJson<Uploads>(
@@ -3111,68 +3492,83 @@ describe("createFilesRouter — upload token binding", () => {
         )
       ).uploads
     );
+
     expect(payloadOf(unknown.id)).toMatchObject({ maxSize: 1000 });
+
     for (const size of [-1, 1.5]) {
       // oxlint-disable-next-line no-await-in-loop -- one size per case
       const res = await r.handle(
         post({ files: [{ name: "a", size, type: "" }], op: "presign" })
       );
+
       expect(res.status).toBe(422);
     }
   });
 });
 
+const emptyPut = (query: string) =>
+  new Request(`${ENDPOINT}?${query}`, {
+    headers: { "content-length": "0" },
+    method: "PUT",
+  });
+
 describe("createFilesRouter — zero-byte uploads", () => {
   test("a PUT with Content-Length: 0 and no body stream is an empty upload", async () => {
     // Bun.serve, Deno, and workerd hand such a request a null body.
     const adapter = memory();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       maxUploadSize: 10,
       operations: ["upload"],
     });
-    const empty = (query: string) =>
-      new Request(`${ENDPOINT}?${query}`, {
-        headers: { "content-length": "0" },
-        method: "PUT",
-      });
-    const keyed = await r.handle(empty("op=upload&key=empty.txt"));
+
+    const keyed = await r.handle(emptyPut("op=upload&key=empty.txt"));
     expect(keyed.status).toBe(200);
     expect((await createFiles({ adapter }).head("empty.txt")).size).toBe(0);
 
     const upload = await presignOne(r, { name: "e.txt", size: 0, type: "" });
+
     const proxied = await r.handle(
-      empty(`op=proxy&token=${encodeURIComponent(tokenOf(upload.target.url))}`)
+      emptyPut(
+        `op=proxy&token=${encodeURIComponent(tokenOf(upload.target.url))}`
+      )
     );
+
     expect(proxied.status).toBe(200);
     expect((await createFiles({ adapter }).head(upload.key)).size).toBe(0);
   });
 });
 
-describe("createFilesRouter — reserved storage, however it's spelled", () => {
-  const withPlugins = async () => {
-    const adapter = memory();
-    const files = createFiles({
-      adapter,
-      plugins: [versioning(), softDelete()],
-    });
-    await files.upload("a.txt", "v1");
-    await files.upload("a.txt", "v2");
-    await files.upload("b.txt", "x");
-    await files.delete("b.txt");
-    const r = createFilesRouter({
-      allowedOrigins: () => true,
-      files,
-      now: () => NOW,
-      operations: ["head", "delete", "download", "list", "restoreVersion"],
-      secret: SECRET,
-    });
-    return { files, r };
-  };
+const withPlugins = async () => {
+  const adapter = memory();
 
+  const files = createFiles({
+    adapter,
+    plugins: [versioning(), softDelete()],
+  });
+
+  await files.upload("a.txt", "v1");
+  await files.upload("a.txt", "v2");
+  await files.upload("b.txt", "x");
+  await files.delete("b.txt");
+
+  const r = createFilesRouter({
+    allowedOrigins: () => true,
+    files,
+    now: () => NOW,
+    operations: ["head", "delete", "download", "list", "restoreVersion"],
+    secret: SECRET,
+  });
+
+  return { files, r };
+};
+
+describe("createFilesRouter — reserved storage, however it's spelled", () => {
   test("case and backslash variants of a reserved prefix are refused", async () => {
     const { files, r } = await withPlugins();
+
     for (const key of [
       ".TRASH/b.txt",
       ".Trash/b.txt",
@@ -3186,6 +3582,7 @@ describe("createFilesRouter — reserved storage, however it's spelled", () => {
       const del = await r.handle(post({ key, op: "delete" }));
       expect(del.status).toBe(403);
     }
+
     expect(
       (await r.handle(post({ op: "list", prefix: ".TRASH/" }))).status
     ).toBe(403);
@@ -3194,6 +3591,7 @@ describe("createFilesRouter — reserved storage, however it's spelled", () => {
 
   test("a versionId that could leave the key's version dir is refused", async () => {
     const { r } = await withPlugins();
+
     for (const versionId of [
       "",
       ".",
@@ -3207,6 +3605,7 @@ describe("createFilesRouter — reserved storage, however it's spelled", () => {
       const res = await r.handle(
         post({ key: "a.txt", op: "restore-version", versionId })
       );
+
       expect(res.status).toBe(422);
     }
   });
@@ -3220,17 +3619,22 @@ describe("createFilesRouter — search page size", () => {
       Array.from({ length: 50 }, (_, i) => files.upload(`k${i}.txt`, "x"))
     );
     const limits: (number | undefined)[] = [];
+
     const adapter: Adapter = {
       ...base,
       list: (opts) => {
         limits.push(opts?.limit);
+
         return base.list(opts);
       },
     };
+
     const r = router({ adapter, operations: ["search"] });
+
     const res = await readJson<{ matches: unknown[]; truncated: boolean }>(
       await r.handle(post({ limit: 1, op: "search", pattern: "nomatch*" }))
     );
+
     expect(res).toEqual({ matches: [], truncated: false });
     expect(limits).toEqual([1000]);
   });
@@ -3241,10 +3645,12 @@ const typeBinding = (seen: (UrlOptions | undefined)[]): Adapter => {
   const base = withCapabilities(fakeAdapter(), {
     signedUrl: { contentType: true, disposition: true, supported: true },
   });
+
   return {
     ...base,
     url: (key, opts) => {
       seen.push(opts);
+
       return base.url(key, opts);
     },
   };
@@ -3265,9 +3671,11 @@ describe("createFilesRouter — authorize responseContentType", () => {
     const seen: (UrlOptions | undefined)[] = [];
     const adapter = typeBinding(seen);
     await seedTyped(adapter, "a.pdf", "application/octet-stream");
+
     const res = await router({ adapter, authorize: inlinePdf }).handle(
       post({ key: "a.pdf", op: "url" })
     );
+
     expect(res.status).toBe(200);
     expect(seen.at(-1)).toMatchObject({
       responseContentDisposition: 'inline; filename="a.pdf"',
@@ -3283,13 +3691,17 @@ describe("createFilesRouter — authorize responseContentType", () => {
   test("url refuses authorize's responseContentType where it can't be bound", async () => {
     const adapter = signing();
     await seedTyped(adapter, "a.pdf", "application/octet-stream");
+
     const res = await router({ adapter, authorize: inlinePdf }).handle(
       post({ key: "a.pdf", op: "url" })
     );
+
     expect(res.status).toBe(422);
+
     const { error } = await readJson<{
       error: { code: string; message: string };
     }>(res);
+
     expect(error.code).toBe("Unsupported");
     expect(error.message).toContain("cannot set Content-Type");
     expect(error.message).toContain("Use download");
@@ -3298,6 +3710,7 @@ describe("createFilesRouter — authorize responseContentType", () => {
   test("url explains a plugin's refusal of authorize's responseContentType the same way", async () => {
     const adapter = typeBinding([]);
     await seedTyped(adapter, "a.pdf", "application/octet-stream");
+
     const files = createFiles({
       adapter,
       plugins: [
@@ -3310,16 +3723,20 @@ describe("createFilesRouter — authorize responseContentType", () => {
         },
       ],
     });
+
     const res = await createFilesRouter({
       authorize: inlinePdf,
       files,
       now: () => NOW,
       secret: SECRET,
     }).handle(post({ key: "a.pdf", op: "url" }));
+
     expect(res.status).toBe(422);
+
     const { error } = await readJson<{
       error: { code: string; message: string };
     }>(res);
+
     expect(error.code).toBe("Unsupported");
     expect(error.message).toContain("cannot set Content-Type");
   });
@@ -3329,15 +3746,20 @@ describe("createFilesRouter — authorize responseContentType", () => {
       ...NO_SIGNING,
       publicUrl: true,
     });
+
     await seedTyped(adapter, "a.pdf", "application/octet-stream");
+
     const res = await router({
       adapter,
       authorize: () => ({ maxExpiresIn: 600, responseContentType: PDF }),
     }).handle(post({ key: "a.pdf", op: "url" }));
+
     expect(res.status).toBe(422);
+
     const { error } = await readJson<{
       error: { code: string; message: string };
     }>(res);
+
     expect(error.code).toBe("Unsupported");
     expect(error.message).toContain("cannot set Content-Type");
   });
@@ -3346,9 +3768,11 @@ describe("createFilesRouter — authorize responseContentType", () => {
     const seen: (UrlOptions | undefined)[] = [];
     const adapter = typeBinding(seen);
     await seedTyped(adapter, "a.pdf", "application/octet-stream");
+
     const res = await router({ adapter, authorize: inlinePdf }).handle(
       get("op=download&key=a.pdf")
     );
+
     expect(res.status).toBe(302);
     expect(seen.at(-1)).toMatchObject({
       responseContentDisposition: 'inline; filename="a.pdf"',
@@ -3365,11 +3789,13 @@ describe("createFilesRouter — authorize responseContentType", () => {
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- one adapter per case
       await seedTyped(adapter, "a.pdf", "application/octet-stream");
+
       // oxlint-disable-next-line no-await-in-loop -- one adapter per case
       const res = await router({
         adapter,
         authorize: () => ({ disposition: "inline", responseContentType: PDF }),
       }).handle(get("op=download&key=a.pdf"));
+
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toBe(PDF);
       expect(res.headers.get("content-disposition")).toBe("inline");
@@ -3383,6 +3809,7 @@ describe("createFilesRouter — authorize responseContentType", () => {
   test("the proxy's sandbox judges the overridden type, not the stored one", async () => {
     const adapter = memory();
     await seedTyped(adapter, "a.png", "image/png");
+
     const r = router({
       adapter,
       authorize: () => ({
@@ -3390,11 +3817,13 @@ describe("createFilesRouter — authorize responseContentType", () => {
         responseContentType: "text/html",
       }),
     });
+
     for (const method of ["GET", "HEAD"]) {
       // oxlint-disable-next-line no-await-in-loop -- one method per case
       const res = await r.handle(
         new Request(`${ENDPOINT}?op=download&key=a.png`, { method })
       );
+
       expect(res.headers.get("content-type")).toBe("text/html");
       expect(res.headers.get("content-security-policy")).toBe(
         "sandbox; default-src 'none'; style-src 'unsafe-inline'"
@@ -3407,11 +3836,13 @@ describe("createFilesRouter — authorize responseContentType", () => {
   test("download in redirect mode surfaces the refusal instead of proxying", async () => {
     const adapter = signing();
     await seedTyped(adapter, "a.pdf", "application/octet-stream");
+
     const res = await router({
       adapter,
       authorize: inlinePdf,
       downloadMode: "redirect",
     }).handle(get("op=download&key=a.pdf"));
+
     expect(res.status).toBe(422);
     expect((await readJson<{ error: { code: string } }>(res)).error.code).toBe(
       "Unsupported"
@@ -3421,6 +3852,7 @@ describe("createFilesRouter — authorize responseContentType", () => {
   test("a responseContentType that isn't exactly one media type is refused", async () => {
     const adapter = memory();
     await seedTyped(adapter, "a.pdf", "application/pdf");
+
     // A plain-JS hook can return a non-string too.
     for (const contentType of [
       "image/png, text/html",
@@ -3434,6 +3866,7 @@ describe("createFilesRouter — authorize responseContentType", () => {
         adapter,
         authorize: () => ({ responseContentType: contentType as string }),
       }).handle(get("op=download&key=a.pdf"));
+
       expect(res.status).toBe(422);
       // oxlint-disable-next-line no-await-in-loop -- drain each body
       const { error } = await readJson<{ error: { code: string } }>(res);
@@ -3449,11 +3882,13 @@ describe("createFilesRouter — header values a response can't carry", () => {
 
   test("a non-ASCII client content type is refused at every JSON entry", async () => {
     const adapter = memory();
+
     const r = router({
       adapter,
       allowedOrigins: () => true,
       operations: ["upload", "signedUploadUrl"],
     });
+
     const refusals = [
       await r.handle(
         post({
@@ -3470,6 +3905,7 @@ describe("createFilesRouter — header values a response can't carry", () => {
         })
       ),
     ];
+
     for (const res of refusals) {
       expect(res.status).toBe(422);
       // oxlint-disable-next-line no-await-in-loop -- one response per entry
@@ -3487,12 +3923,14 @@ describe("createFilesRouter — header values a response can't carry", () => {
       contentType: UNSENDABLE_TYPE,
     });
     const errors: unknown[] = [];
+
     const r = router({
       adapter,
       downloadMode: "proxy",
       onError: (error) => errors.push(error),
       operations: ["download"],
     });
+
     const res = await r.handle(get("op=download&key=a.png"));
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/octet-stream");
@@ -3504,18 +3942,22 @@ describe("createFilesRouter — header values a response can't carry", () => {
     const base = memory();
     await seed(base, "a.pdf", "pdf");
     let opened = 0;
+
     const adapter: Adapter = {
       ...base,
       download: (key, opts) => {
         opened += 1;
+
         return base.download(key, opts);
       },
     };
+
     for (const disposition of [
       'inline; filename="日本.pdf"',
       "inline\r\nx-injected: 1",
     ]) {
       const errors: unknown[] = [];
+
       // oxlint-disable-next-line no-await-in-loop -- one value per case
       const res = await router({
         adapter,
@@ -3523,6 +3965,7 @@ describe("createFilesRouter — header values a response can't carry", () => {
         downloadMode: "proxy",
         onError: (error) => errors.push(error),
       }).handle(get("op=download&key=a.pdf"));
+
       expect(res.status).toBe(422);
       // oxlint-disable-next-line no-await-in-loop -- drain each body
       const { error } = await readJson<Envelope>(res);
@@ -3530,7 +3973,9 @@ describe("createFilesRouter — header values a response can't carry", () => {
       expect(error.message).toContain("Content-Disposition");
       expect(errors).toEqual([]);
     }
+
     expect(opened).toBe(0);
+
     // A Latin-1 name and an RFC 6266 `filename*` are both sendable.
     const ok = await router({
       adapter,
@@ -3540,6 +3985,7 @@ describe("createFilesRouter — header values a response can't carry", () => {
       }),
       downloadMode: "proxy",
     }).handle(get("op=download&key=a.pdf"));
+
     expect(ok.status).toBe(200);
     expect(await ok.text()).toBe("pdf");
   });
@@ -3551,14 +3997,18 @@ describe("createFilesRouter — search glob head stays inside the scope", () => 
     await seed(base, "u1/a.png", "mine");
     await seed(base, "u2/b.png", "theirs");
     const prefixes: (string | undefined)[] = [];
+
     const adapter: Adapter = {
       ...base,
       list: (opts) => {
         prefixes.push(opts?.prefix);
+
         return base.list(opts);
       },
     };
+
     const r = router({ adapter, authorize: () => ({ keyPrefix: "u1/" }) });
+
     for (const pattern of ["../u2/*", "/u2/*", "x/../../u2/*"]) {
       // oxlint-disable-next-line no-await-in-loop -- one pattern per case
       const res = await r.handle(post({ op: "search", pattern }));
@@ -3568,13 +4018,16 @@ describe("createFilesRouter — search glob head stays inside the scope", () => 
         matches: [],
       });
     }
+
     // Every walk stayed on the caller's own prefix.
     expect(prefixes).toEqual(["u1/", "u1/", "u1/"]);
     // A safe head is still pushed down.
     prefixes.length = 0;
+
     const scoped = await readJson<{ matches: { key: string }[] }>(
       await r.handle(post({ op: "search", pattern: "sub/*.png" }))
     );
+
     expect(scoped.matches).toEqual([]);
     expect(prefixes).toEqual(["u1/sub"]);
   });
@@ -3584,6 +4037,7 @@ describe("createFilesRouter — presign expiresIn", () => {
   test("a non-positive or fractional expiresIn is refused instead of minting a dead token", async () => {
     for (const adapter of [memory(), signing()]) {
       const r = router({ adapter, operations: ["upload"] });
+
       for (const expiresIn of [0, -1, 1.5]) {
         // oxlint-disable-next-line no-await-in-loop -- one value per case
         const res = await r.handle(
@@ -3593,12 +4047,14 @@ describe("createFilesRouter — presign expiresIn", () => {
             op: "presign",
           })
         );
+
         expect(res.status).toBe(422);
         // oxlint-disable-next-line no-await-in-loop -- drain each body
         expect((await readJson<Envelope>(res)).error.message).toBe(
           "expected a positive integer: expiresIn"
         );
       }
+
       // oxlint-disable-next-line no-await-in-loop -- one adapter per case
       const ok = await r.handle(
         post({
@@ -3607,6 +4063,7 @@ describe("createFilesRouter — presign expiresIn", () => {
           op: "presign",
         })
       );
+
       expect(ok.status).toBe(200);
     }
   });
@@ -3617,18 +4074,23 @@ describe("createFilesRouter — empty key under a keyPrefix", () => {
     const base = memory();
     await seed(base, "users/1/a.txt", "hello");
     const touched: string[] = [];
+
     const adapter: Adapter = {
       ...base,
       delete: (key, opts) => {
         touched.push(key);
+
         return base.delete(key, opts);
       },
       head: (key, opts) => {
         touched.push(key);
+
         return base.head(key, opts);
       },
     };
+
     const r = router({ adapter, authorize: () => ({ keyPrefix: "users/1/" }) });
+
     for (const body of [
       { key: "", op: "head" },
       { key: "", op: "delete" },
@@ -3645,6 +4107,7 @@ describe("createFilesRouter — empty key under a keyPrefix", () => {
         reason: "key",
       });
     }
+
     expect(touched).toEqual([]);
   });
 });

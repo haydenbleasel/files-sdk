@@ -39,10 +39,12 @@ export type {
   AuthorizeResult,
   Scope,
 } from "../internal/files-router/authorize.js";
+
 export type {
   FilesOperation,
   InferUploadData,
 } from "../internal/files-router/protocol.js";
+
 export type {
   CompletionRecord,
   CompletionStore,
@@ -51,7 +53,9 @@ export type {
   UploadedFileInfo,
   UploadVia,
 } from "../internal/files-router/upload-complete.js";
+
 export { UploadRejectedError } from "../internal/files-router/upload-complete.js";
+
 export type { AllowedOrigins } from "../internal/router-core/origin.js";
 
 export interface CreateFilesRouterOptions<TData = unknown, TContext = unknown> {
@@ -169,15 +173,19 @@ const resolveSecret = (secret: string | undefined): string => {
   if (secret) {
     return secret;
   }
+
   const env =
     typeof process === "undefined" ? undefined : process.env?.FILES_API_SECRET;
+
   if (env) {
     return env;
   }
+
   // oxlint-disable-next-line no-console -- a single construction-time warning.
   console.warn(
     "files-sdk/api: no `secret` and no FILES_API_SECRET — using a per-process random fallback. Uploads will not verify across load-balanced instances. Set a stable secret in production."
   );
+
   return `${crypto.randomUUID()}${crypto.randomUUID()}`;
 };
 
@@ -206,6 +214,7 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
 
   const secret = resolveSecret(opts.secret);
   const operations = opts.operations ? new Set(opts.operations) : undefined;
+
   const base = {
     allowedOrigins: opts.allowedOrigins,
     // SAFETY: `TContext` only types what `authorize` returns as `context` and
@@ -244,7 +253,9 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
     HandlerContext,
     "files" | "req" | "proxyUrl" | "redactions" | "reportError" | "reserved"
   >;
+
   const maxJsonBodySize = opts.maxJsonBodySize ?? DEFAULT_MAX_JSON_BODY_SIZE;
+
   const onError =
     opts.onError ??
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- receives whatever was thrown
@@ -255,6 +266,7 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
 
   const handle = async (req: Request): Promise<Response> => {
     const redactions = new Map<string, string>();
+
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- takes any thrown value
     const reportError = (error: unknown): void => {
       try {
@@ -263,11 +275,14 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
         // a throwing logger must not turn into a second failure
       }
     };
+
     try {
       const parsed = await parseRequest(req, maxJsonBodySize);
+
       const files = isFunction(opts.files)
         ? await resolveFiles(opts.files, req)
         : opts.files;
+
       const proxyUrl = (token: string): string => {
         const url = new URL(req.url);
         // Keep the caller's own query (e.g. a `?bucket=` hint consumed by a
@@ -276,8 +291,10 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
         url.searchParams.delete("key");
         url.searchParams.set("op", "proxy");
         url.searchParams.set("token", token);
+
         return url.toString();
       };
+
       const ctx: HandlerContext = {
         ...base,
         files,
@@ -287,12 +304,15 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
         req,
         reserved: reservedKeyPrefixes(files),
       };
+
       return buildResponse(await dispatch(ctx, parsed));
     } catch (error) {
       if (isReportedError(error)) {
         reportError(error);
       }
+
       const { body, status } = toErrorResult(error, redactions);
+
       return buildResponse({ body, kind: "json", status });
     }
   };

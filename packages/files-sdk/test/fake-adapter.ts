@@ -36,40 +36,52 @@ const bytesOf = async (body: Body): Promise<Uint8Array> => {
   if (typeof body === "string") {
     return new TextEncoder().encode(body);
   }
+
   if (body instanceof Uint8Array) {
     return body;
   }
+
   if (body instanceof ArrayBuffer) {
     return new Uint8Array(body);
   }
+
   if (ArrayBuffer.isView(body)) {
     const v = body as ArrayBufferView;
+
     return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
   }
+
   if (body instanceof Blob) {
     return new Uint8Array(await body.arrayBuffer());
   }
+
   // ReadableStream
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+
   while (true) {
     // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
     const { value, done } = await reader.read();
+
     if (done) {
       break;
     }
+
     if (value) {
       chunks.push(value);
       total += value.byteLength;
     }
   }
+
   const out = new Uint8Array(total);
   let offset = 0;
+
   for (const c of chunks) {
     out.set(c, offset);
     offset += c.byteLength;
   }
+
   return out;
 };
 
@@ -77,9 +89,11 @@ const compareKeys = (a: string, b: string): number => {
   if (a < b) {
     return -1;
   }
+
   if (a > b) {
     return 1;
   }
+
   return 0;
 };
 
@@ -114,8 +128,10 @@ export const fakeAdapter = (config?: {
 }): FakeAdapter => {
   const store = new Map<string, Entry>();
   let counter = 0;
+
   const nextEtag = () => {
     counter += 1;
+
     return `"etag-${counter}"`;
   };
 
@@ -133,10 +149,13 @@ export const fakeAdapter = (config?: {
     },
     copy(from: string, to: string): Promise<void> {
       const entry = store.get(from);
+
       if (!entry) {
         throw new FilesError("NotFound", `not found: ${from}`);
       }
+
       store.set(to, { ...entry, etag: nextEtag(), uploadedAt: Date.now() });
+
       return Promise.resolve();
     },
     // `fail/…` keys fail the same way on the single and batch paths, so a
@@ -147,7 +166,9 @@ export const fakeAdapter = (config?: {
           new FilesError("Provider", `delete failed: ${key}`)
         );
       }
+
       store.delete(key);
+
       return Promise.resolve();
     },
     deleteMany(
@@ -156,36 +177,46 @@ export const fakeAdapter = (config?: {
     ): Promise<DeleteManyResult> {
       const deleted: string[] = [];
       const errors: NonNullable<DeleteManyResult["errors"]> = [];
+
       for (const key of keys) {
         if (key.startsWith("fail/")) {
           errors.push({
             error: new FilesError("Provider", `delete failed: ${key}`),
             key,
           });
+
           if (opts?.stopOnError) {
             break;
           }
+
           continue;
         }
+
         store.delete(key);
         deleted.push(key);
       }
+
       if (errors.length === 0) {
         return Promise.resolve({ results: deleted });
       }
+
       return Promise.resolve({ errors, results: deleted });
     },
     download(key: string, downloadOpts?: DownloadOptions): Promise<StoredFile> {
       const entry = store.get(key);
+
       if (!entry) {
         throw new FilesError("NotFound", `not found: ${key}`);
       }
+
       const range = downloadOpts?.range;
+
       if (range) {
         const sliced = entry.bytes.subarray(
           range.start,
           range.end === undefined ? undefined : range.end + 1
         );
+
         return Promise.resolve(
           createStoredFile(
             {
@@ -200,6 +231,7 @@ export const fakeAdapter = (config?: {
           )
         );
       }
+
       return Promise.resolve(toStored(key, entry));
     },
     exists(key: string): Promise<boolean> {
@@ -210,18 +242,22 @@ export const fakeAdapter = (config?: {
     },
     head(key: string): Promise<FileInfo> {
       const entry = store.get(key);
+
       if (!entry) {
         throw new FilesError("NotFound", `not found: ${key}`);
       }
+
       return Promise.resolve(toInfo(key, entry));
     },
     list(opts?: ListOptions): Promise<ListResult> {
       const prefix = opts?.prefix ?? "";
       const limit = opts?.limit ?? 1000;
       const cursor = opts?.cursor;
+
       const sorted = [...store.entries()]
         .filter(([k]) => k.startsWith(prefix))
         .toSorted(([a], [b]) => compareKeys(a, b));
+
       if (opts?.delimiter) {
         const page = paginateHierarchy(
           sorted.map(([k]) => k),
@@ -232,22 +268,28 @@ export const fakeAdapter = (config?: {
             ...(cursor !== undefined && { cursor }),
           }
         );
+
         const pageKeys = new Set(page.items);
+
         return Promise.resolve({
           cursor: page.cursor,
-          items: sorted
-            .filter(([k]) => pageKeys.has(k))
-            .map(([k, e]) => toInfo(k, e)),
+          items: sorted.flatMap(([k, e]) =>
+            pageKeys.has(k) ? [toInfo(k, e)] : []
+          ),
           ...(page.prefixes.length && { prefixes: page.prefixes }),
         });
       }
+
       const start = cursor ? sorted.findIndex(([k]) => k > cursor) : 0;
+
       const slice = sorted.slice(
         start === -1 ? sorted.length : start,
         (start === -1 ? sorted.length : start) + limit
       );
+
       const lastKey = slice.at(-1)?.[0];
       const more = start + slice.length < sorted.length;
+
       return Promise.resolve({
         cursor: more && lastKey ? lastKey : undefined,
         items: slice.map(([k, e]) => toInfo(k, e)),
@@ -271,6 +313,7 @@ export const fakeAdapter = (config?: {
       opts?: UploadOptions
     ): Promise<UploadResult> {
       const bytes = await bytesOf(body);
+
       const entry: Entry = {
         bytes,
         cacheControl: opts?.cacheControl,
@@ -279,7 +322,9 @@ export const fakeAdapter = (config?: {
         metadata: opts?.metadata,
         uploadedAt: Date.now(),
       };
+
       store.set(key, entry);
+
       return {
         contentType: entry.contentType,
         etag: entry.etag,
@@ -292,7 +337,9 @@ export const fakeAdapter = (config?: {
       if (!store.has(key)) {
         throw new FilesError("NotFound", `not found: ${key}`);
       }
+
       const expires = opts?.expiresIn ?? 3600;
+
       return Promise.resolve(
         `https://fake.local/${encodeURIComponent(key)}?expires=${expires}`
       );

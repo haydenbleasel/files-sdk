@@ -40,11 +40,13 @@ const allEntrypoints = [
 const reactEntry = path.resolve(srcDir, "react/index.ts");
 const vueEntry = path.resolve(srcDir, "vue/index.ts");
 const svelteEntry = path.resolve(srcDir, "svelte/index.ts");
+
 // Client framework bindings are each built standalone so the emitted module
 // imports only its framework (`react`/`vue`/`svelte`) and inlines its deps — no
 // shared `node:module` chunk, and (for React) the `"use client"` banner lands on
 // the actual module the consumer imports.
 const clientFrameworkEntries = new Set([reactEntry, vueEntry, svelteEntry]);
+
 const edgeEntrypoints = [
   "api",
   "client",
@@ -54,8 +56,10 @@ const edgeEntrypoints = [
   "sveltekit",
   "tanstack-start",
 ].map((sub) => path.resolve(srcDir, `${sub}/index.ts`));
+
 const isEdge = (entry: string) =>
   clientFrameworkEntries.has(entry) || edgeEntrypoints.includes(entry);
+
 const nodeEntrypoints = allEntrypoints.filter((entry) => !isEdge(entry));
 
 const buildJs = async ({
@@ -78,10 +82,12 @@ const buildJs = async ({
     splitting,
     target: "node",
   });
+
   if (!result.success) {
     for (const log of result.logs) {
       console.error(log.message);
     }
+
     throw new Error("JS bundle failed");
   }
 };
@@ -97,17 +103,21 @@ const run = async (cmd: string[], label: string) => {
     stderr: "pipe",
     stdout: "pipe",
   });
+
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
+
   if (stdout) {
     process.stdout.write(stdout);
   }
+
   if (stderr) {
     process.stderr.write(stderr);
   }
+
   if (code !== 0) {
     throw new Error(`${label} failed (exit ${code})`);
   }
@@ -136,9 +146,11 @@ const build = async ({ docs = true } = {}) => {
     splitting: false,
   });
   await buildTypes();
+
   if (docs) {
     await copyDocs();
   }
+
   console.log(
     `build: dist/ ready in ${(performance.now() - start).toFixed(0)}ms`
   );
@@ -149,6 +161,7 @@ await build();
 if (process.argv.includes("--watch")) {
   console.log("build: watching src/ for changes…");
   let timer: ReturnType<typeof setTimeout> | undefined;
+
   // Skip the docs copy on rebuilds — SDK source changes don't touch the docs.
   const rebuild = async () => {
     try {
@@ -157,6 +170,7 @@ if (process.argv.includes("--watch")) {
       console.error(error);
     }
   };
+
   fsWatch(srcDir, { recursive: true }, () => {
     clearTimeout(timer);
     timer = setTimeout(rebuild, 150);

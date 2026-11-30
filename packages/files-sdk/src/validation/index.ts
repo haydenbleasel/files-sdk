@@ -82,6 +82,7 @@ export interface ValidationOptions {
 const baseType = (value: string): string => {
   const semicolon = value.indexOf(";");
   const essence = semicolon === -1 ? value : value.slice(0, semicolon);
+
   return essence.trim().toLowerCase();
 };
 
@@ -94,8 +95,10 @@ const typeIsAllowed = (
   allowed: readonly string[]
 ): boolean => {
   const group = essence.slice(0, essence.indexOf("/") + 1);
+
   return allowed.some((entry) => {
     const pattern = baseType(entry);
+
     return (
       pattern === essence ||
       (pattern.endsWith("/*") && pattern.slice(0, -1) === group)
@@ -111,6 +114,7 @@ const typeIsAllowed = (
  */
 const storedType = (type: string, essence: string): string => {
   const semicolon = type.indexOf(";");
+
   return semicolon === -1 ? essence : `${essence}${type.slice(semicolon)}`;
 };
 
@@ -130,9 +134,11 @@ const resolveUploadType = (
   if (contentType) {
     return contentType;
   }
+
   if (body instanceof Blob && body.type) {
     return body.type;
   }
+
   return inferTypeFromName(key);
 };
 
@@ -148,9 +154,11 @@ const UTF8_FOUR_BYTES = 0x1_00_00;
  */
 const utf8ByteLength = (value: string): number => {
   let bytes = 0;
+
   for (let i = 0; i < value.length; i += 1) {
     // SAFETY: `i < value.length`, so there's a code point at `i`.
     const code = value.codePointAt(i) as number;
+
     if (code < UTF8_TWO_BYTES) {
       bytes += 1;
     } else if (code < UTF8_THREE_BYTES) {
@@ -163,6 +171,7 @@ const utf8ByteLength = (value: string): number => {
       i += 1;
     }
   }
+
   return bytes;
 };
 
@@ -177,10 +186,12 @@ const capped = (
   key: string
 ): ReadableStream<Uint8Array> => {
   let seen = 0;
+
   return stream.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         seen += chunk.byteLength;
+
         if (seen > maxSize) {
           controller.error(
             new ValidationError(
@@ -188,8 +199,10 @@ const capped = (
               `validation: "${key}" is over the ${maxSize}-byte limit (stopped reading at ${seen} bytes)`
             )
           );
+
           return;
         }
+
         controller.enqueue(chunk);
       },
     })
@@ -212,16 +225,21 @@ const measure = async (
   if (isString(body)) {
     return { size: utf8ByteLength(body) };
   }
+
   if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
     return { size: body.byteLength };
   }
+
   if (body instanceof Blob && Number.isFinite(body.size)) {
     return { size: body.size };
   }
+
   const stream = body instanceof Blob ? body.stream() : body;
+
   const buffered = await collectStream(
     maxSize === undefined ? stream : capped(stream, maxSize, key)
   );
+
   return { buffered, size: buffered.byteLength };
 };
 
@@ -288,6 +306,7 @@ const measure = async (
  */
 export const validation = (options: ValidationOptions = {}): FilesPlugin => {
   const { allowedTypes, key: keyRule, maxSize, minSize } = options;
+
   const hasBodyRule =
     allowedTypes !== undefined ||
     maxSize !== undefined ||
@@ -297,7 +316,9 @@ export const validation = (options: ValidationOptions = {}): FilesPlugin => {
     if (keyRule === undefined) {
       return;
     }
+
     const ok = isFunction(keyRule) ? keyRule(value) : keyRule.test(value);
+
     if (!ok) {
       throw new ValidationError(
         "key",
@@ -313,6 +334,7 @@ export const validation = (options: ValidationOptions = {}): FilesPlugin => {
         `validation: "${key}" is ${size} bytes, over the ${maxSize}-byte limit`
       );
     }
+
     if (minSize !== undefined && size < minSize) {
       throw new ValidationError(
         "size",
@@ -341,47 +363,56 @@ export const validation = (options: ValidationOptions = {}): FilesPlugin => {
     wrap: handlers({
       copy: (op, next) => {
         assertKey(op.to);
+
         return next(op);
       },
       move: (op, next) => {
         assertKey(op.to);
+
         return next(op);
       },
       signedUploadUrl: (op, next) => {
         assertKey(op.key);
+
         if (hasBodyRule) {
           throw new FilesError(
             "Unsupported",
             "validation: signedUploadUrl() bypasses size and type checks (the client uploads directly, never through the plugin); upload through the Files instance to enforce them"
           );
         }
+
         return next(op);
       },
       upload: async (op, next) => {
         assertKey(op.key);
         let checked = op;
+
         if (allowedTypes !== undefined) {
           const type = resolveUploadType(
             op.options?.contentType,
             op.body,
             op.key
           );
+
           // Parse strictly before matching: a loose read of
           // `image/png;a=b, text/html` sees `image/png`, but a browser
           // renders the stored value as its last entry, `text/html`.
           const essence = mediaTypeEssence(type);
+
           if (essence === undefined) {
             throw new ValidationError(
               "type",
               `validation: "${op.key}" has a malformed content type ${JSON.stringify(type)}; declare exactly one media type, like "image/png"`
             );
           }
+
           if (!typeIsAllowed(essence, allowedTypes)) {
             throw new ValidationError(
               "type",
               `validation: "${op.key}" has type "${essence}", which is not one of the allowed types (${allowedTypes.join(", ")})`
             );
           }
+
           // Store the type that was approved. A key-inferred type would
           // otherwise be dropped (core never infers from the key), and the
           // object would land as the adapter's default instead.
@@ -390,16 +421,20 @@ export const validation = (options: ValidationOptions = {}): FilesPlugin => {
             options: { ...op.options, contentType: storedType(type, essence) },
           };
         }
+
         // No size rule → nothing left to inspect; forward the body untouched
         // so streaming and resumable uploads keep working.
         if (maxSize === undefined && minSize === undefined) {
           return next(checked);
         }
+
         const { buffered, size } = await measure(op.body, op.key, maxSize);
         assertSize(size, op.key);
+
         if (buffered === undefined) {
           return next(checked);
         }
+
         // The stream was drained to measure it: forward the buffer, so the
         // check stays outside the retry loop and a retry replays the same
         // bytes. A drained Blob's own type rides along, since bare bytes no
@@ -408,6 +443,7 @@ export const validation = (options: ValidationOptions = {}): FilesPlugin => {
           op.body instanceof Blob && checked.options?.contentType === undefined
             ? op.body.type
             : "";
+
         return next({
           ...checked,
           body: buffered,

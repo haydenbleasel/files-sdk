@@ -20,10 +20,12 @@ const ENV_KEYS = [
 // Clear every credential env var for the duration of `run`, then restore.
 const withoutCredentialEnv = <T>(run: () => T): T => {
   const saved = ENV_KEYS.map((key) => [key, process.env[key]] as const);
+
   for (const key of ENV_KEYS) {
     // oxlint-disable-next-line no-dynamic-delete
     delete process.env[key];
   }
+
   try {
     return run();
   } finally {
@@ -42,6 +44,7 @@ describe("rustfs adapter", () => {
       bucket: "uploads",
       endpoint: "http://localhost:9000",
     });
+
     expect(adapter.name).toBe("rustfs");
     // The lazy proxy advertises the s3 engine's capability flags, so range
     // downloads work on RustFS like every other s3-compatible adapter.
@@ -65,6 +68,7 @@ describe("rustfs adapter", () => {
       forcePathStyle: false,
       region: "eu-central-1",
     });
+
     await adapter.url("a.txt");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("eu-central-1");
@@ -77,6 +81,7 @@ describe("rustfs adapter", () => {
       bucket: "uploads",
       endpoint: "http://localhost:9000",
     });
+
     expect(adapter.raw).toBeUndefined();
     await adapter.url("a.txt");
     expect(adapter.raw).toBeInstanceOf(S3Client);
@@ -100,11 +105,13 @@ describe("rustfs adapter", () => {
     withoutCredentialEnv(() => {
       process.env.RUSTFS_ACCESS_KEY_ID = "ENVKEY";
       process.env.RUSTFS_SECRET_ACCESS_KEY = "ENVSECRET";
+
       const adapter = rustfs({
         bucket: "uploads",
         client: "fetch",
         endpoint: "http://localhost:9000",
       });
+
       expect(adapter.name).toBe("rustfs-fetch");
     });
   });
@@ -115,12 +122,14 @@ describe("rustfs adapter", () => {
     const pending = withoutCredentialEnv(() => {
       process.env.RUSTFS_ACCESS_KEY = "SERVERKEY";
       process.env.RUSTFS_SECRET_KEY = "SERVERSECRET";
+
       return rustfs({
         bucket: "uploads",
         client: "fetch",
         endpoint: "http://localhost:9000",
       }).url("a.txt");
     });
+
     const signed = new URL(await pending);
     expect(signed.searchParams.get("X-Amz-Credential")).toStartWith(
       "SERVERKEY/"
@@ -133,6 +142,7 @@ describe("rustfs adapter", () => {
       bucket: "uploads",
       endpoint: "http://localhost:9000",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -146,6 +156,7 @@ describe("rustfs adapter", () => {
       endpoint: "http://localhost:9000",
       publicBaseUrl: "https://cdn.example.com",
     });
+
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
   });
 
@@ -158,6 +169,7 @@ describe("rustfs adapter", () => {
         publicBaseUrl: "https://cdn.example.com",
       }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     expect(files.capabilities.signedUrl.disposition).toBe(true);
     expect(await files.url("a.txt")).toBe("https://cdn.example.com/a.txt");
@@ -174,6 +186,7 @@ describe("rustfs adapter", () => {
       defaultUrlExpiresIn: 90,
       endpoint: "http://localhost:9000",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=90");
   });
 
@@ -182,6 +195,7 @@ describe("rustfs adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: rustfs({
         ...creds,
@@ -189,6 +203,7 @@ describe("rustfs adapter", () => {
         endpoint: "http://localhost:9000",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -198,6 +213,7 @@ describe("rustfs adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: rustfs({
         ...creds,
@@ -223,6 +239,7 @@ describe("rustfs adapter", () => {
     // Bypass the SDK mock and exercise the error mapper directly: the rustfs
     // adapter configures it to use 'RustFS error' as the Provider fallback.
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const err = mapS3Error(
       { $metadata: { httpStatusCode: 500 } },
       {
@@ -232,23 +249,24 @@ describe("rustfs adapter", () => {
         Unauthorized: "Unauthorized",
       }
     );
+
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("RustFS error");
   });
 });
 
+const makeFetch = (overrides: Partial<Parameters<typeof rustfs>[0]> = {}) =>
+  rustfs({
+    ...creds,
+    bucket: "uploads",
+    client: "fetch",
+    endpoint: "http://localhost:9000",
+    ...overrides,
+  });
+
 // The fetch engine keeps RustFS's defaults (path style, region, error label)
 // that reaching for the generic s3Fetch() drops — the #155 footgun.
 describe("rustfs adapter — fetch engine", () => {
-  const makeFetch = (overrides: Partial<Parameters<typeof rustfs>[0]> = {}) =>
-    rustfs({
-      ...creds,
-      bucket: "uploads",
-      client: "fetch",
-      endpoint: "http://localhost:9000",
-      ...overrides,
-    });
-
   test("identifies as rustfs-fetch with an AwsClient raw and no multipart", () => {
     const adapter = makeFetch();
     expect(adapter.name).toBe("rustfs-fetch");
@@ -283,6 +301,7 @@ describe("rustfs adapter — fetch engine", () => {
         "a.txt"
       )
     );
+
     expect(url.hostname).toBe("uploads.localhost");
     expect(url.pathname).toBe("/a.txt");
     expect(url.searchParams.get("X-Amz-Credential")).toContain(
@@ -302,6 +321,7 @@ describe("rustfs adapter — fetch engine", () => {
     const files = new Files({
       adapter: makeFetch({ publicBaseUrl: "https://cdn.example.com" }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     const signed = new URL(await files.url("a.txt", { expiresIn: 90 }));
     expect(signed.origin).toBe("http://localhost:9000");
@@ -324,6 +344,7 @@ describe("rustfs adapter — fetch engine", () => {
     const adapter = makeFetch({
       fetch: () => Promise.resolve(new Response("not xml", { status: 500 })),
     });
+
     await expect(adapter.download("a.txt")).rejects.toMatchObject({
       code: "Provider",
       message: "RustFS error",
@@ -336,12 +357,14 @@ describe("rustfs adapter — fetch engine", () => {
 const stubGlobal = (name: string, value?: unknown) => {
   const target = globalThis as Record<string, unknown>;
   const original = Object.getOwnPropertyDescriptor(globalThis, name);
+
   if (value === undefined) {
     // oxlint-disable-next-line no-dynamic-delete
     delete target[name];
   } else {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
+
   return () => {
     if (original) {
       Object.defineProperty(globalThis, name, original);
@@ -352,21 +375,22 @@ const stubGlobal = (name: string, value?: unknown) => {
   };
 };
 
-describe("rustfs adapter — engine default on Cloudflare Workers", () => {
-  const make = (client?: "aws-sdk" | "fetch") =>
-    rustfs({
-      ...creds,
-      bucket: "uploads",
-      ...(client && { client }),
-      endpoint: "http://rustfs.internal:9000",
-    });
+const makeWithEngine = (client?: "aws-sdk" | "fetch") =>
+  rustfs({
+    ...creds,
+    bucket: "uploads",
+    ...(client && { client }),
+    endpoint: "http://rustfs.internal:9000",
+  });
 
+describe("rustfs adapter — engine default on Cloudflare Workers", () => {
   test("defaults to the fetch engine on workerd (aws-sdk needs DOMParser)", () => {
     const restore = stubGlobal("navigator", {
       userAgent: "Cloudflare-Workers",
     });
+
     try {
-      expect(make().name).toBe("rustfs-fetch");
+      expect(makeWithEngine().name).toBe("rustfs-fetch");
     } finally {
       restore();
     }
@@ -376,9 +400,11 @@ describe("rustfs adapter — engine default on Cloudflare Workers", () => {
     const restoreNavigator = stubGlobal("navigator", {
       userAgent: "Cloudflare-Workers",
     });
+
     const restoreParser = stubGlobal("DOMParser", () => null);
+
     try {
-      expect(make().name).toBe("rustfs");
+      expect(makeWithEngine().name).toBe("rustfs");
     } finally {
       restoreParser();
       restoreNavigator();
@@ -389,8 +415,9 @@ describe("rustfs adapter — engine default on Cloudflare Workers", () => {
     const restore = stubGlobal("navigator", {
       userAgent: "Cloudflare-Workers",
     });
+
     try {
-      expect(make("aws-sdk").name).toBe("rustfs");
+      expect(makeWithEngine("aws-sdk").name).toBe("rustfs");
     } finally {
       restore();
     }

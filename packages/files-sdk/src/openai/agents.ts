@@ -224,6 +224,7 @@ export function createAgentsFileTools({
   // boolean patched onto a built tool would fail on the first call.
   const optionsFor = (name: FileToolName): AgentsToolOverrides => {
     const override = overrides?.[name];
+
     return {
       ...(isWriteTool(name) && {
         needsApproval: resolveApproval(name, requireApproval),

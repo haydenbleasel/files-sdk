@@ -19,6 +19,7 @@ import { filesystem, githubReleases } from "blume/sources";
 const blumeRequire = createRequire(
   createRequire(import.meta.url).resolve("blume/package.json")
 );
+
 const blumeRoot = path.dirname(blumeRequire.resolve("blume/package.json"));
 const blumeTypescript = blumeRequire.resolve("typescript");
 

@@ -70,14 +70,36 @@ const packageJson = JSON.parse(
 
 const allEnvNames = (vars: EnvVar[]): Set<string> => {
   const names = new Set<string>();
+
   for (const envVar of vars) {
     names.add(envVar.key);
+
     for (const alias of envVar.aliases ?? []) {
       names.add(alias);
     }
   }
+
   return names;
 };
+
+/** Every `.ts` file in an adapter's folder, concatenated. */
+const adapterSource = (slug: string): string => {
+  const dir = path.join(ROOT, "src", slug);
+
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".ts"))
+    .map((name) => readFileSync(path.join(dir, name), "utf-8"))
+    .join("\n");
+};
+
+const readEnvKeys = (slug: string): Set<string> =>
+  new Set(
+    [
+      ...adapterSource(slug).matchAll(
+        /readEnv\(\s*["'](?<env>[^"']+)["']\s*\)/gu
+      ),
+    ].map((match) => match[1] as string)
+  );
 
 describe("providers catalog", () => {
   test("each entry's slug matches its key", () => {
@@ -95,6 +117,7 @@ describe("providers catalog", () => {
       .filter((key) => !NON_PROVIDER_EXPORTS.has(key))
       .map((key) => key.replace(/^\.\//u, ""))
       .toSorted();
+
     expect(CATALOG_SLUGS).toEqual(exportSlugs);
   });
 
@@ -102,7 +125,9 @@ describe("providers catalog", () => {
     const expected = PROVIDER_NAMES.filter(
       (slug) => !CLI_EXCLUDED_PROVIDERS.has(slug)
     );
+
     expect([...CLI_PROVIDER_NAMES]).toEqual(expected);
+
     // Every exclusion must still be a real provider — no stale entries.
     for (const slug of CLI_EXCLUDED_PROVIDERS) {
       expect(getProvider(slug)).toBeDefined();
@@ -119,30 +144,15 @@ describe("providers catalog", () => {
   // catalog forgets, and a catalog entry outliving the read. `sdk-chain` vars
   // (AWS/GCS credential chains, etc.) are listed for completeness but never
   // read by files-sdk, so the reverse check skips them.
-  const adapterSource = (slug: string): string => {
-    const dir = path.join(ROOT, "src", slug);
-    return readdirSync(dir)
-      .filter((name) => name.endsWith(".ts"))
-      .map((name) => readFileSync(path.join(dir, name), "utf-8"))
-      .join("\n");
-  };
-
-  const readEnvKeys = (slug: string): Set<string> =>
-    new Set(
-      [
-        ...adapterSource(slug).matchAll(
-          /readEnv\(\s*["'](?<env>[^"']+)["']\s*\)/gu
-        ),
-      ].map((match) => match[1] as string)
-    );
-
   describe("each adapter's readEnv keys are declared in the catalog", () => {
     for (const slug of PROVIDER_NAMES) {
       test(slug, () => {
         const declared = allEnvNames(listEnvVars(slug));
+
         const undeclared = [...readEnvKeys(slug)].filter(
           (key) => !declared.has(key)
         );
+
         expect(undeclared).toEqual([]);
       });
     }
@@ -152,6 +162,7 @@ describe("providers catalog", () => {
     for (const slug of PROVIDER_NAMES) {
       test(slug, () => {
         const source = adapterSource(slug);
+
         const unread = [
           ...allEnvNames(
             listEnvVars(slug).filter((envVar) => envVar.readBy === "files-sdk")
@@ -159,6 +170,7 @@ describe("providers catalog", () => {
         ].filter(
           (key) => !source.includes(`"${key}"`) && !source.includes(`'${key}'`)
         );
+
         expect(unread).toEqual([]);
       });
     }
@@ -205,6 +217,7 @@ describe("getProvider", () => {
     const bunnyRequired = getProvider("bunny-storage")?.env.required?.map(
       (envVar) => envVar.key
     );
+
     expect(bunnyRequired).toContain("BUNNY_STORAGE_REGION");
     const firebase = getProvider("firebase-storage")?.env;
     expect(firebase?.required).toBeUndefined();
@@ -234,6 +247,7 @@ describe("listEnvVars", () => {
     const occurrences = listEnvVars("azure").filter(
       (envVar) => envVar.key === "AZURE_STORAGE_ACCOUNT_NAME"
     );
+
     expect(occurrences).toHaveLength(1);
   });
 
@@ -260,6 +274,7 @@ describe("getSecretEnvVars", () => {
   test("is always a secret-only subset of listEnvVars for every provider", () => {
     for (const slug of PROVIDER_NAMES) {
       const allKeys = new Set(listEnvVars(slug).map((envVar) => envVar.key));
+
       for (const secret of getSecretEnvVars(slug)) {
         expect(secret.secret).toBe(true);
         expect(allKeys.has(secret.key)).toBe(true);

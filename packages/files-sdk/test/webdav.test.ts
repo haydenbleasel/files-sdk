@@ -29,15 +29,20 @@ const parseRange = (
   length: number
 ): { start: number; end: number } | undefined => {
   const raw = headers?.Range ?? headers?.range;
+
   if (!raw) {
     return;
   }
+
   const match = /bytes=(?<start>\d+)-(?<end>\d*)/u.exec(raw);
+
   if (!match?.groups) {
     return;
   }
+
   const start = Number(match.groups.start);
   const end = match.groups.end === "" ? length - 1 : Number(match.groups.end);
+
   return { end, start };
 };
 
@@ -48,13 +53,17 @@ const toBytes = (data: unknown): Uint8Array => {
   if (data instanceof ArrayBuffer) {
     return new Uint8Array(data);
   }
+
   if (ArrayBuffer.isView(data)) {
     const view = data as ArrayBufferView;
+
     return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
   }
+
   if (typeof data === "string") {
     return new TextEncoder().encode(data);
   }
+
   throw new Error("unexpected put payload");
 };
 
@@ -64,10 +73,13 @@ const makeFakeClient = () =>
   ({
     async copyFile(from: string, to: string) {
       const entry = store.get(from);
+
       if (!entry) {
         throw webdavError(404, "Not Found");
       }
+
       store.set(to, { ...entry });
+
       return await Promise.resolve();
     },
     createDirectory(dir: string) {
@@ -75,20 +87,25 @@ const makeFakeClient = () =>
         // Exercises ensureParentDir's best-effort catch.
         return Promise.reject(webdavError(405, "Method Not Allowed"));
       }
+
       return Promise.resolve();
     },
     customRequest(remote: string, opts: { headers?: Record<string, string> }) {
       const entry = store.get(remote);
+
       if (!entry) {
         return Promise.reject(webdavError(404, "Not Found"));
       }
+
       if (remote.endsWith("empty-body.txt")) {
         return Promise.resolve(new Response(null, { status: 200 }));
       }
+
       if (remote.endsWith("no-length.txt")) {
         // Streaming (chunked) body with no Content-Length or Last-Modified
         // header; a Range is still honored.
         const slice = parseRange(opts.headers, entry.bytes.length);
+
         const stream = new ReadableStream<Uint8Array>({
           start(c) {
             c.enqueue(
@@ -99,6 +116,7 @@ const makeFakeClient = () =>
             c.close();
           },
         });
+
         return Promise.resolve(
           new Response(stream, {
             headers: { "content-type": entry.type ?? "text/plain" },
@@ -106,13 +124,17 @@ const makeFakeClient = () =>
           })
         );
       }
+
       const ignoresRange = remote.endsWith("no-range.txt");
+
       const range = ignoresRange
         ? undefined
         : parseRange(opts.headers, entry.bytes.length);
+
       const bytes = range
         ? entry.bytes.subarray(range.start, range.end + 1)
         : entry.bytes;
+
       return Promise.resolve(
         new Response(body(bytes), {
           headers: {
@@ -128,20 +150,26 @@ const makeFakeClient = () =>
       if (remote.endsWith("boom.txt")) {
         return Promise.reject(webdavError(500, "Internal Server Error"));
       }
+
       if (!store.has(remote)) {
         return Promise.reject(webdavError(404, "Not Found"));
       }
+
       store.delete(remote);
+
       return Promise.resolve();
     },
     getDirectoryContents(dir: string) {
       const prefix = dirPrefix(dir);
       const children = new Map<string, "directory" | "file">();
+
       for (const key of store.keys()) {
         const rel = key.replace(/^\//u, "");
+
         if (prefix && !rel.startsWith(`${prefix}/`)) {
           continue;
         }
+
         const rest = prefix ? rel.slice(prefix.length + 1) : rel;
         const slash = rest.indexOf("/");
         children.set(
@@ -149,9 +177,11 @@ const makeFakeClient = () =>
           slash === -1 ? "file" : "directory"
         );
       }
+
       const entries: FileStat[] = [...children].map(([basename, type]) => {
         const remote = prefix ? `/${prefix}/${basename}` : `/${basename}`;
         const entry = store.get(remote);
+
         return {
           basename,
           etag: null,
@@ -162,6 +192,7 @@ const makeFakeClient = () =>
           type,
         };
       });
+
       return Promise.resolve(entries);
     },
     getFileContents(
@@ -169,19 +200,25 @@ const makeFakeClient = () =>
       opts: { details?: boolean; headers?: Record<string, string> }
     ) {
       const entry = store.get(remote);
+
       if (!entry) {
         return Promise.reject(webdavError(404, "Not Found"));
       }
+
       const ignoresRange = remote.endsWith("no-range.txt");
+
       const range = ignoresRange
         ? undefined
         : parseRange(opts.headers, entry.bytes.length);
+
       const bytes = range
         ? entry.bytes.subarray(range.start, range.end + 1)
         : entry.bytes;
+
       const rangeRequested = Boolean(
         parseRange(opts.headers, entry.bytes.length)
       );
+
       // The adapter always reads with `details: true`.
       return Promise.resolve({
         data: Buffer.from(bytes),
@@ -195,10 +232,12 @@ const makeFakeClient = () =>
     },
     moveFile(from: string, to: string) {
       const entry = store.get(from);
+
       if (entry) {
         store.set(to, entry);
         store.delete(from);
       }
+
       return Promise.resolve();
     },
     async putFileContents(
@@ -212,10 +251,12 @@ const makeFakeClient = () =>
           type: opts.headers["Content-Type"],
         }),
       });
+
       return await Promise.resolve(true);
     },
     stat(remote: string) {
       const entry = store.get(remote);
+
       if (entry) {
         return Promise.resolve<FileStat>({
           basename: remote.split("/").pop() ?? remote,
@@ -227,6 +268,7 @@ const makeFakeClient = () =>
           type: "file",
         });
       }
+
       // A path that's a prefix of stored keys is a directory.
       for (const key of store.keys()) {
         if (key.startsWith(`${remote}/`)) {
@@ -240,6 +282,7 @@ const makeFakeClient = () =>
           });
         }
       }
+
       return Promise.reject(webdavError(404, "Not Found"));
     },
   }) as unknown as WebDAVClient;
@@ -367,10 +410,12 @@ describe("webdav adapter", () => {
   test("download honors an open-ended range as a stream", async () => {
     const files = newFiles();
     await files.upload("r.txt", "0123456789");
+
     const part = await files.download("r.txt", {
       as: "stream",
       range: { start: 4 },
     });
+
     expect(await part.text()).toBe("456789");
     expect(part.size).toBe(6);
   });
@@ -393,6 +438,7 @@ describe("webdav adapter", () => {
 
   test("a server that ignores Range has its full-object response cancelled (stream path)", async () => {
     let cancelled = false;
+
     const client = {
       ...makeFakeClient(),
       customRequest: () =>
@@ -410,6 +456,7 @@ describe("webdav adapter", () => {
           )
         ),
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }) });
     await expect(
       files.download("big.bin", { as: "stream", range: { start: 0 } })
@@ -439,16 +486,19 @@ describe("webdav adapter", () => {
   test("a ranged stream without content-length sizes the slice from PROPFIND", async () => {
     const files = newFiles();
     await files.upload("no-length.txt", "0123456789");
+
     const got = await files.download("no-length.txt", {
       as: "stream",
       range: { end: 5, start: 2 },
     });
+
     expect(got.size).toBe(4);
     expect(await got.text()).toBe("2345");
   });
 
   test("a failed size lookup cancels the chunked body and throws", async () => {
     let cancelled = false;
+
     const client = {
       customRequest() {
         return Promise.resolve(
@@ -466,6 +516,7 @@ describe("webdav adapter", () => {
         return Promise.reject(webdavError(403, "Forbidden"));
       },
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }), retries: 0 });
     await expect(
       files.download("a.txt", { as: "stream" })
@@ -538,12 +589,14 @@ describe("webdav adapter", () => {
 
   test("uploading a ReadableStream buffers and looks up the size", async () => {
     const files = newFiles();
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new TextEncoder().encode("streamy"));
         c.close();
       },
     });
+
     const result = await files.upload("s.bin", stream);
     expect(result.size).toBe(7);
     const got = await files.download("s.bin");
@@ -610,6 +663,7 @@ describe("webdav adapter", () => {
       const caps = newFiles(
         publicBaseUrl === undefined ? undefined : { publicBaseUrl }
       ).capabilities;
+
       expect(caps.cacheControl).toBe(false);
       expect(caps.delimiter).toBe("any");
       expect(caps.metadata).toBe(false);
@@ -643,29 +697,33 @@ describe("webdav adapter", () => {
   });
 });
 
-describe("webdav collections are not objects", () => {
-  // Wraps the fake so the test can see which mutating requests went out.
-  const tracked = () => {
-    const client = makeFakeClient();
-    const calls: string[] = [];
-    const { copyFile, deleteFile, moveFile } = client;
-    client.deleteFile = ((remote: string) => {
-      calls.push(`DELETE ${remote}`);
-      return deleteFile.call(client, remote);
-    }) as WebDAVClient["deleteFile"];
-    client.copyFile = ((from: string, to: string) => {
-      calls.push(`COPY ${from} ${to}`);
-      return copyFile.call(client, from, to);
-    }) as WebDAVClient["copyFile"];
-    client.moveFile = ((from: string, to: string) => {
-      calls.push(`MOVE ${from} ${to}`);
-      return moveFile.call(client, from, to);
-    }) as WebDAVClient["moveFile"];
-    return { calls, files: new Files({ adapter: webdav({ client }) }) };
-  };
+// Wraps the fake so the test can see which mutating requests went out.
+const trackedClient = () => {
+  const client = makeFakeClient();
+  const calls: string[] = [];
+  const { copyFile, deleteFile, moveFile } = client;
+  client.deleteFile = ((remote: string) => {
+    calls.push(`DELETE ${remote}`);
 
+    return deleteFile.call(client, remote);
+  }) as WebDAVClient["deleteFile"];
+  client.copyFile = ((from: string, to: string) => {
+    calls.push(`COPY ${from} ${to}`);
+
+    return copyFile.call(client, from, to);
+  }) as WebDAVClient["copyFile"];
+  client.moveFile = ((from: string, to: string) => {
+    calls.push(`MOVE ${from} ${to}`);
+
+    return moveFile.call(client, from, to);
+  }) as WebDAVClient["moveFile"];
+
+  return { calls, files: new Files({ adapter: webdav({ client }) }) };
+};
+
+describe("webdav collections are not objects", () => {
   test("delete of a collection's key is a no-op, never a recursive DELETE", async () => {
-    const { calls, files } = tracked();
+    const { calls, files } = trackedClient();
     await files.upload("photos/a.jpg", "a");
     await files.delete("photos");
     await files.delete("photos/");
@@ -674,7 +732,7 @@ describe("webdav collections are not objects", () => {
   });
 
   test("delete of a missing key skips the DELETE", async () => {
-    const { calls, files } = tracked();
+    const { calls, files } = trackedClient();
     await files.delete("never.txt");
     expect(calls).toEqual([]);
   });
@@ -684,6 +742,7 @@ describe("webdav collections are not objects", () => {
       deleteFile: () => Promise.reject(webdavError(404, "Not Found")),
       stat: () => Promise.resolve({ type: "file" }),
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }) });
     await expect(files.delete("a.txt")).resolves.toBeUndefined();
   });
@@ -697,6 +756,7 @@ describe("webdav collections are not objects", () => {
           status: 200,
         }),
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }) });
     const file = await files.download("data.json");
     expect(await file.text()).toBe("{}");
@@ -709,6 +769,7 @@ describe("webdav collections are not objects", () => {
     const client = {
       putFileContents: () => Promise.reject(webdavError(403, "Forbidden")),
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }) });
     await expect(files.upload("a.txt", "x")).rejects.toMatchObject({
       code: "Unauthorized",
@@ -719,6 +780,7 @@ describe("webdav collections are not objects", () => {
     const client = {
       stat: () => Promise.reject(webdavError(403, "Forbidden")),
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }) });
     await expect(files.delete("a.txt")).rejects.toMatchObject({
       code: "Unauthorized",
@@ -726,7 +788,7 @@ describe("webdav collections are not objects", () => {
   });
 
   test("copy and move refuse a collection source as NotFound", async () => {
-    const { calls, files } = tracked();
+    const { calls, files } = trackedClient();
     await files.upload("photos/a.jpg", "a");
     await expect(files.copy("photos", "backup")).rejects.toMatchObject({
       code: "NotFound",
@@ -739,7 +801,7 @@ describe("webdav collections are not objects", () => {
   });
 
   test("copy and move refuse a collection destination as Conflict", async () => {
-    const { calls, files } = tracked();
+    const { calls, files } = trackedClient();
     await files.upload("a.txt", "a");
     await files.upload("photos/b.jpg", "b");
     await expect(files.copy("a.txt", "photos")).rejects.toMatchObject({
@@ -753,7 +815,7 @@ describe("webdav collections are not objects", () => {
   });
 
   test("copy and move onto an existing file overwrite it", async () => {
-    const { files } = tracked();
+    const { files } = trackedClient();
     await files.upload("a.txt", "new");
     await files.upload("b.txt", "old");
     await files.copy("a.txt", "b.txt");
@@ -792,6 +854,7 @@ describe("webdav edge cases (injected client)", () => {
         } as FileStat);
       },
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }) });
     const meta = await files.head("a.json");
     expect(meta.contentType).toBe("application/json");
@@ -804,6 +867,7 @@ describe("webdav edge cases (injected client)", () => {
         return Promise.reject(webdavError(404, "Not Found"));
       },
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }) });
     const result = await files.list();
     expect(result.items).toEqual([]);
@@ -845,6 +909,7 @@ describe("webdav edge cases (injected client)", () => {
         return Promise.reject(webdavError(403, "Forbidden"));
       },
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }) });
     await expect(files.list()).rejects.toMatchObject({ code: "Unauthorized" });
   });
@@ -864,6 +929,7 @@ describe("webdav edge cases (injected client)", () => {
         });
       },
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }) });
     const got = await files.download("n.txt", { as: "stream" });
     expect(got.size).toBe(9);
@@ -881,6 +947,7 @@ describe("webdav edge cases (injected client)", () => {
           ? Promise.resolve({ type: "file" })
           : Promise.reject(webdavError(404, "Not Found")),
     } as unknown as WebDAVClient;
+
     const files = new Files({ adapter: webdav({ client }) });
     await expect(files.move("a.txt", "b/c.txt")).rejects.toMatchObject({
       code: "Provider",
@@ -896,6 +963,7 @@ describe("webdav connection config", () => {
       password: "p",
       username: "u",
     });
+
     expect(adapter.raw).toBeDefined();
     expect(adapter.root).toBe("/");
   });
@@ -906,6 +974,7 @@ describe("webdav connection config", () => {
       baseUrl: "https://dav.example.com",
       username: "u",
     });
+
     expect(adapter.raw).toBeDefined();
   });
 
@@ -915,6 +984,7 @@ describe("webdav connection config", () => {
       password: "p",
       username: "u",
     });
+
     expect(adapter.raw).toBeDefined();
   });
 
@@ -924,6 +994,7 @@ describe("webdav connection config", () => {
       baseUrl: "https://dav.example.com",
       token: { access_token: "abc", token_type: "Bearer" },
     });
+
     expect(adapter.raw).toBeDefined();
   });
 
@@ -934,6 +1005,7 @@ describe("webdav connection config", () => {
       baseUrl: "https://dav.example.com",
       token: { access_token: "abc", token_type: "Bearer" },
     });
+
     expect(adapter.raw.getHeaders()).toMatchObject({
       Authorization: "Bearer abc",
     });
@@ -945,6 +1017,7 @@ describe("webdav connection config", () => {
       baseUrl: "https://dav.example.com",
       token: { access_token: "abc", token_type: "Bearer" },
     });
+
     expect(adapter.raw.getHeaders().Authorization).toBeUndefined();
   });
 
@@ -953,6 +1026,7 @@ describe("webdav connection config", () => {
     process.env.WEBDAV_USERNAME = "u";
     process.env.WEBDAV_PASSWORD = "p";
     process.env.WEBDAV_AUTH_TYPE = "digest";
+
     try {
       const adapter = webdav();
       expect(adapter.raw).toBeDefined();

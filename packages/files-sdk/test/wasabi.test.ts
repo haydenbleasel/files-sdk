@@ -14,6 +14,7 @@ describe("wasabi adapter", () => {
       region: "us-east-1",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("wasabi");
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("us-east-1");
@@ -32,6 +33,7 @@ describe("wasabi adapter", () => {
       region: "eu-central-1",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.region()).toBe("eu-central-1");
     const endpoint = await client.config.endpoint?.();
@@ -46,6 +48,7 @@ describe("wasabi adapter", () => {
       region: "us-east-1",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("custom.example.com");
@@ -60,6 +63,7 @@ describe("wasabi adapter", () => {
       region: "us-east-1",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     expect(await client.config.forcePathStyle).toBe(true);
   });
@@ -80,6 +84,7 @@ describe("wasabi adapter", () => {
     const oldSecret = process.env.WASABI_SECRET_ACCESS_KEY;
     delete process.env.WASABI_ACCESS_KEY_ID;
     delete process.env.WASABI_SECRET_ACCESS_KEY;
+
     try {
       expect(() => wasabi({ bucket: "uploads", region: "us-east-1" })).toThrow(
         /credentials/u
@@ -88,6 +93,7 @@ describe("wasabi adapter", () => {
       if (oldKey) {
         process.env.WASABI_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret) {
         process.env.WASABI_SECRET_ACCESS_KEY = oldSecret;
       }
@@ -99,11 +105,13 @@ describe("wasabi adapter", () => {
     const oldSecret = process.env.WASABI_SECRET_ACCESS_KEY;
     process.env.WASABI_ACCESS_KEY_ID = "ENV_KEY";
     process.env.WASABI_SECRET_ACCESS_KEY = "ENV_SECRET";
+
     try {
       const adapter = wasabi({
         bucket: "uploads",
         region: "us-east-1",
       });
+
       const client = adapter.raw as S3Client;
       const creds = await client.config.credentials();
       expect(creds.accessKeyId).toBe("ENV_KEY");
@@ -114,6 +122,7 @@ describe("wasabi adapter", () => {
       } else {
         process.env.WASABI_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret === undefined) {
         delete process.env.WASABI_SECRET_ACCESS_KEY;
       } else {
@@ -129,6 +138,7 @@ describe("wasabi adapter", () => {
       region: "us-east-1",
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -144,6 +154,7 @@ describe("wasabi adapter", () => {
       region: "us-east-1",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -155,6 +166,7 @@ describe("wasabi adapter", () => {
       region: "us-east-1",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
   });
 
@@ -163,6 +175,7 @@ describe("wasabi adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: wasabi({
         accessKeyId: "AKID",
@@ -171,6 +184,7 @@ describe("wasabi adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -180,6 +194,7 @@ describe("wasabi adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: wasabi({
         accessKeyId: "AKID",
@@ -206,16 +221,19 @@ describe("wasabi adapter", () => {
     // Bypass the SDK mock and exercise the error mapper directly: the wasabi
     // adapter configures it to use 'Wasabi error' as the Provider fallback.
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const wasabiMessages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "Wasabi error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error(
       { $metadata: { httpStatusCode: 500 } },
       wasabiMessages
     );
+
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("Wasabi error");
   });

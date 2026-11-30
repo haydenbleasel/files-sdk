@@ -122,6 +122,7 @@ interface GraphDriveList {
 
 const parseSiteUrl = (url: string) => {
   let parsed: URL;
+
   try {
     parsed = new URL(url);
   } catch {
@@ -130,6 +131,7 @@ const parseSiteUrl = (url: string) => {
       `sharepoint: siteUrl "${url}" is not a valid URL.`
     );
   }
+
   return {
     hostname: parsed.host,
     sitePath: parsed.pathname.replace(/^\/+/u, ""),
@@ -141,13 +143,17 @@ const envCredentials = ():
   | undefined => {
   const tenantId =
     readEnv("SHAREPOINT_TENANT_ID") ?? readEnv("ONEDRIVE_TENANT_ID");
+
   const clientId =
     readEnv("SHAREPOINT_CLIENT_ID") ?? readEnv("ONEDRIVE_CLIENT_ID");
+
   const clientSecret =
     readEnv("SHAREPOINT_CLIENT_SECRET") ?? readEnv("ONEDRIVE_CLIENT_SECRET");
+
   if (tenantId && clientId && clientSecret) {
     return { clientId, clientSecret, tenantId };
   }
+
   return undefined;
 };
 
@@ -160,24 +166,32 @@ const buildOneDriveAuthOptions = (
   if (opts.client) {
     return { client: opts.client };
   }
+
   if (opts.clientCredentials) {
     return { clientCredentials: opts.clientCredentials };
   }
+
   if (opts.oauth) {
     return { oauth: opts.oauth };
   }
+
   if (opts.accessToken !== undefined) {
     return { accessToken: opts.accessToken };
   }
+
   const envToken =
     readEnv("SHAREPOINT_ACCESS_TOKEN") ?? readEnv("ONEDRIVE_ACCESS_TOKEN");
+
   if (envToken) {
     return { accessToken: envToken };
   }
+
   const envCreds = envCredentials();
+
   if (envCreds) {
     return { clientCredentials: envCreds };
   }
+
   throw new FilesError(
     "Invalid",
     "sharepoint: missing auth. Pass `clientCredentials`, `oauth`, `accessToken`, or `client`. Env fallbacks: SHAREPOINT_ACCESS_TOKEN, or SHAREPOINT_TENANT_ID + SHAREPOINT_CLIENT_ID + SHAREPOINT_CLIENT_SECRET (or the ONEDRIVE_ equivalents)."
@@ -211,31 +225,39 @@ const resolveSiteId = async (
 ): Promise<string> => {
   const readSiteEnv = (name: string): string | undefined =>
     namesSite(opts) ? undefined : readEnv(name);
+
   const explicit = opts.siteId ?? readSiteEnv("SHAREPOINT_SITE_ID");
+
   if (explicit) {
     return explicit;
   }
+
   const url = opts.siteUrl ?? readSiteEnv("SHAREPOINT_SITE_URL");
   let hostname = opts.hostname ?? readEnv("SHAREPOINT_HOSTNAME");
   let { sitePath } = opts;
+
   if (url) {
     const parsed = parseSiteUrl(url);
     ({ hostname } = parsed);
     ({ sitePath } = parsed);
   }
+
   if (!hostname) {
     throw new FilesError(
       "Invalid",
       "sharepoint: site selection required. Pass `siteId`, `siteUrl`, or `hostname` (with optional `sitePath`)."
     );
   }
+
   const path = sitePath
     ? `/sites/${hostname}:/${sitePath.replace(/^\/+/u, "")}`
     : `/sites/${hostname}`;
+
   // SAFETY: the Graph client types every parsed response as `any`; `GET
   // /sites/{host}:{path}` returns a `site` resource, whose `id` we still
   // check below before trusting it.
   const site = (await client.api(path).get()) as GraphSite;
+
   if (!site.id) {
     const sitePathSuffix = sitePath ? `/${sitePath}` : "";
     throw new FilesError(
@@ -243,6 +265,7 @@ const resolveSiteId = async (
       `sharepoint: site lookup for "${hostname}${sitePathSuffix}" returned no id.`
     );
   }
+
   return site.id;
 };
 
@@ -257,16 +280,20 @@ const resolveDriveId = async (
   const drives = (await client
     .api(`/sites/${siteId}/drives`)
     .get()) as GraphDriveList;
+
   const match = (drives.value ?? []).find((d) => d.name === documentLibrary);
+
   if (!match?.id) {
     const available = (drives.value ?? [])
       .flatMap((d) => (d.name ? [d.name] : []))
       .join(", ");
+
     throw new FilesError(
       "Invalid",
       `sharepoint: document library "${documentLibrary}" not found on site. Available libraries: ${available || "(none)"}`
     );
   }
+
   return match.id;
 };
 
@@ -289,6 +316,7 @@ const relabelError = (cause: unknown) => {
       }
     );
   }
+
   return cause;
 };
 
@@ -301,10 +329,12 @@ export const sharepoint = (
   // Memoized resolver — the first method call triggers Graph traffic to
   // resolve siteId/driveId; subsequent calls reuse the result.
   let resolved: Promise<OneDriveAdapter> | undefined;
+
   const resolve = (): Promise<OneDriveAdapter> => {
     if (resolved) {
       return resolved;
     }
+
     resolved = (async (): Promise<OneDriveAdapter> => {
       try {
         // SHAREPOINT_DRIVE_ID likewise only stands in when no option picks a
@@ -314,13 +344,17 @@ export const sharepoint = (
           (namesSite(opts) || isSet(opts.documentLibrary)
             ? undefined
             : readEnv("SHAREPOINT_DRIVE_ID"));
+
         let driveId: string;
+
         if (explicitDriveId) {
           driveId = explicitDriveId;
         } else {
           const siteId = await resolveSiteId(resolverClient, opts);
+
           const libraryName =
             opts.documentLibrary ?? readEnv("SHAREPOINT_DOCUMENT_LIBRARY");
+
           if (libraryName) {
             driveId = await resolveDriveId(resolverClient, siteId, libraryName);
           } else {
@@ -330,15 +364,18 @@ export const sharepoint = (
             const defaultDrive = (await resolverClient
               .api(`/sites/${siteId}/drive`)
               .get()) as GraphDrive;
+
             if (!defaultDrive.id) {
               throw new FilesError(
                 "Provider",
                 `sharepoint: default drive lookup for site "${siteId}" returned no id.`
               );
             }
+
             driveId = defaultDrive.id;
           }
         }
+
         return onedrive({
           client: resolverClient,
           driveId,
@@ -360,6 +397,7 @@ export const sharepoint = (
         throw mapGraphError(error);
       }
     })();
+
     return resolved;
   };
 
@@ -368,6 +406,7 @@ export const sharepoint = (
   ): Promise<T> => {
     try {
       const inner = await resolve();
+
       return await fn(inner);
     } catch (error) {
       throw relabelError(error);
@@ -387,26 +426,35 @@ export const sharepoint = (
     let adopted: ResumableUploadSession | undefined;
     let resolvedDriver: OffsetResumableDriver | undefined;
     let pending: Promise<OffsetResumableDriver> | undefined;
+
     const create = async (): Promise<OffsetResumableDriver> => {
       const inner = await resolve();
       const created = inner.resumableUpload(key, driverOpts);
+
       if (adopted) {
         created.adopt(adopted);
       }
+
       resolvedDriver = created;
+
       return created;
     };
+
     const driver = (): Promise<OffsetResumableDriver> => {
       pending ??= create();
+
       return pending;
     };
+
     const withDriver = <T>(
       fn: (inner: OffsetResumableDriver) => Promise<T>
     ): Promise<T> =>
       call(async () => {
         const inner = await driver();
+
         return await fn(inner);
       });
+
     return {
       adopt(session) {
         adopted = session;
@@ -424,6 +472,7 @@ export const sharepoint = (
             "sharepoint: upload session not started."
           );
         }
+
         return resolvedDriver.partSize;
       },
       probe: () => withDriver((inner) => inner.probe()),

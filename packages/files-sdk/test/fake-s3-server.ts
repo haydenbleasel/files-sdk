@@ -63,13 +63,17 @@ const parseRange = (
   size: number
 ): { start: number; end: number } | null => {
   const match = /^bytes=(?<from>\d+)-(?<to>\d*)$/u.exec(header);
+
   if (!match?.groups) {
     return null;
   }
+
   const start = Number(match.groups.from);
+
   const end = match.groups.to
     ? Math.min(Number(match.groups.to), size - 1)
     : size - 1;
+
   return { end, start };
 };
 
@@ -81,35 +85,43 @@ const listResponse = (
   const delimiter = params.get("delimiter");
   const maxKeys = Number(params.get("max-keys") ?? 1000);
   const token = params.get("continuation-token");
+
   const matching = [...store.keys()]
     .filter((key) => key.startsWith(prefix))
     .toSorted();
+
   const contents: string[] = [];
   const prefixes = new Set<string>();
   let truncated = false;
   let nextToken = "";
+
   for (const key of matching) {
     if (token && key <= token) {
       continue;
     }
+
     if (delimiter) {
       const rest = key.slice(prefix.length);
       const at = rest.indexOf(delimiter);
+
       if (at !== -1) {
         prefixes.add(prefix + rest.slice(0, at + delimiter.length));
         continue;
       }
     }
+
     if (contents.length >= maxKeys) {
       truncated = true;
       break;
     }
+
     const obj = store.get(key) as FakeS3Object;
     contents.push(
       `<Contents><Key>${escapeXml(key)}</Key><Size>${obj.bytes.byteLength}</Size><ETag>&quot;${obj.etag}&quot;</ETag><LastModified>${new Date(obj.lastModified).toISOString()}</LastModified></Contents>`
     );
     nextToken = key;
   }
+
   const xml = [
     `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult>`,
     `<IsTruncated>${truncated}</IsTruncated>`,
@@ -122,6 +134,7 @@ const listResponse = (
     ),
     "</ListBucketResult>",
   ].join("");
+
   return new Response(xml, {
     headers: { "content-type": "application/xml" },
     status: 200,
@@ -139,54 +152,70 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
     // oxlint-disable-next-line sonarjs/cognitive-complexity -- a flat method+path dispatch table; splitting it hides the request routing this fake exists to model
     fetchImpl: (request: Request): Promise<Response> => {
       requests.push(request);
+
       const respond = async (): Promise<Response> => {
         if (fake.denyAll) {
           return errorResponse(403, "AccessDenied", "Access Denied");
         }
+
         const url = new URL(request.url);
+
         if (
           url.pathname !== `/${bucket}` &&
           !url.pathname.startsWith(`/${bucket}/`)
         ) {
           return errorResponse(404, "NoSuchBucket", "No such bucket");
         }
+
         const key = decodeURIComponent(
           url.pathname.slice(`/${bucket}/`.length)
         );
+
         if (request.method === "GET" && url.searchParams.has("list-type")) {
           return listResponse(store, url.searchParams);
         }
+
         if (request.method === "PUT") {
           const copySource = request.headers.get("x-amz-copy-source");
+
           if (copySource) {
             if (fake.failNextCopyWith200) {
               fake.failNextCopyWith200 = false;
+
               return new Response(
                 errorXml("InternalError", "Copy failed mid-flight"),
                 { status: 200 }
               );
             }
+
             const sourceKey = decodeURIComponent(
               copySource.replace(`/${bucket}/`, "")
             );
+
             const source = store.get(sourceKey);
+
             if (!source) {
               return errorResponse(404, "NoSuchKey", "No such key");
             }
+
             nextEtag += 1;
             store.set(key, { ...source, etag: `etag-${nextEtag}` });
+
             return new Response(
               `<CopyObjectResult><ETag>&quot;etag-${nextEtag}&quot;</ETag></CopyObjectResult>`,
               { status: 200 }
             );
           }
+
           const bytes = new Uint8Array(await request.arrayBuffer());
           const meta: Record<string, string> = {};
+
           for (const [name, value] of request.headers) {
             if (name.startsWith("x-amz-meta-")) {
               meta[name.slice("x-amz-meta-".length)] = value;
             }
           }
+
           nextEtag += 1;
           const cacheControl = request.headers.get("cache-control");
           store.set(key, {
@@ -198,33 +227,43 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
             type:
               request.headers.get("content-type") ?? "application/octet-stream",
           });
+
           return new Response(null, {
             headers: { etag: `"etag-${nextEtag}"` },
             status: 200,
           });
         }
+
         if (request.method === "DELETE") {
           store.delete(key);
+
           return new Response(null, { status: 204 });
         }
+
         // GET / HEAD on an object.
         const obj = store.get(key);
+
         if (!obj) {
           return request.method === "HEAD"
             ? new Response(null, { status: 404 })
             : errorResponse(404, "NoSuchKey", "No such key");
         }
+
         if (request.method === "HEAD") {
           return new Response(null, {
             headers: objectHeaders(obj),
             status: 200,
           });
         }
+
         const rangeHeader = request.headers.get("range");
+
         if (rangeHeader) {
           const range = parseRange(rangeHeader, obj.bytes.byteLength);
+
           if (range) {
             const slice = obj.bytes.slice(range.start, range.end + 1);
+
             return new Response(slice, {
               headers: {
                 ...objectHeaders(obj),
@@ -235,11 +274,13 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
             });
           }
         }
+
         return new Response(new Uint8Array(obj.bytes), {
           headers: objectHeaders(obj),
           status: 200,
         });
       };
+
       return respond();
     },
     requests,
@@ -255,5 +296,6 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
     },
     store,
   };
+
   return fake;
 };

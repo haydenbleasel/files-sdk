@@ -115,13 +115,16 @@ export const mapGCSError = makeErrorMapper({
     // values (e.g. "ENOTFOUND") fall through to Provider — we don't try to
     // classify network errors as anything more specific.
     let status: number | undefined;
+
     if (e && "code" in e && isNumber(e.code)) {
       status = e.code;
     } else if (e && "status" in e && isNumber(e.status)) {
       ({ status } = e);
     }
+
     const message =
       e && "message" in e && isString(e.message) ? e.message : undefined;
+
     return {
       ...(message && { message }),
       ...(status !== undefined && { status }),
@@ -153,6 +156,7 @@ const writeObject = async (
   signal: AbortSignal | undefined
 ): Promise<void> => {
   const writeStream = file.createWriteStream(writeOpts);
+
   if (report) {
     writeStream.on("progress", (evt: { bytesWritten?: number }) =>
       report(
@@ -162,10 +166,12 @@ const writeObject = async (
       )
     );
   }
+
   const source =
     data instanceof ReadableStream
       ? toNodeReadable(data)
       : Readable.from(uint8ToBuffer(data));
+
   await pipeline(source, writeStream, signal ? { signal } : {});
 };
 
@@ -184,8 +190,10 @@ const uploadedMetadata = async (
   if (file.metadata?.etag) {
     return file.metadata;
   }
+
   try {
     const [meta] = await file.getMetadata();
+
     return meta;
   } catch {
     return file.metadata;
@@ -207,6 +215,7 @@ const metaToStored = (meta: FileMetadata | undefined): StoredObjectMeta => {
   // always a string record.
   const userMeta = meta?.metadata as Record<string, string> | undefined;
   const updated = meta?.updated;
+
   return {
     contentType: meta?.contentType ?? "application/octet-stream",
     ...(meta?.etag && { etag: meta.etag }),
@@ -218,12 +227,14 @@ const metaToStored = (meta: FileMetadata | undefined): StoredObjectMeta => {
 
 export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
   const { bucket: bucketName, publicBaseUrl } = opts;
+
   if (!bucketName) {
     throw new FilesError(
       "Invalid",
       "gcs adapter: missing bucket. Pass `bucket`."
     );
   }
+
   const projectId =
     opts.projectId ??
     readEnv("GOOGLE_CLOUD_PROJECT") ??
@@ -234,7 +245,9 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
     ...(opts.keyFilename && { keyFilename: opts.keyFilename }),
     ...(opts.credentials && { credentials: opts.credentials }),
   });
+
   const bucket = storage.bucket(bucketName);
+
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
 
@@ -292,6 +305,7 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
       try {
         const file = bucket.file(key);
         const range = downloadOpts?.range;
+
         // GCS's `start`/`end` byte offsets are inclusive on both ends, so a
         // ByteRange maps over with no translation.
         const rangeOpts = range
@@ -300,12 +314,14 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
               ...(range.end !== undefined && { end: range.end }),
             }
           : undefined;
+
         if (downloadOpts?.as === "stream") {
           // Stream path needs metadata up front for size/type — the stream
           // itself only carries bytes. One extra round trip vs. the buffer
           // path; same trade-off as S3's HEAD-then-GET on stream downloads.
           const [meta] = await file.getMetadata();
           const m = metaToStored(meta);
+
           return createStoredFile(
             { key, ...m, ...(range && { size: rangedSize(m.size, range) }) },
             {
@@ -314,16 +330,19 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
             }
           );
         }
+
         // Buffer path: parallel fetch of body and metadata so we surface
         // etag/lastModified/contentType without serialized round trips.
         const [downloadResult, metaResult] = await Promise.all([
           file.download(rangeOpts),
           file.getMetadata(),
         ]);
+
         const [buf] = downloadResult;
         const [meta] = metaResult;
         const m = metaToStored(meta);
         const bytes = bufferToUint8(buf);
+
         return createStoredFile(
           { key, ...m, size: bytes.byteLength },
           { data: bytes, kind: "buffer" }
@@ -335,18 +354,22 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
     async exists(key) {
       try {
         const [exists] = await bucket.file(key).exists();
+
         return exists;
       } catch (error) {
         const mapped = mapGCSError(error);
+
         if (mapped.code === "NotFound") {
           return false;
         }
+
         throw mapped;
       }
     },
     async head(key) {
       try {
         const [meta] = await bucket.file(key).getMetadata();
+
         return { key, ...metaToStored(meta) };
       } catch (error) {
         throw mapGCSError(error);
@@ -363,17 +386,21 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
           ...(options?.cursor && { pageToken: options.cursor }),
           ...(options?.delimiter && { delimiter: options.delimiter }),
         });
+
         const items: FileInfo[] = files.map((f) => ({
           key: f.name,
           ...metaToStored(f.metadata),
         }));
+
         const cursor = nextQuery?.pageToken;
+
         // The raw API response is untyped; `prefixes` is the JSON string list
         // of common prefixes for a delimiter listing.
         const prefixes =
           isJsonObject(apiResponse) && isJsonArray(apiResponse.prefixes)
             ? apiResponse.prefixes.filter(isString)
             : undefined;
+
         return {
           items,
           ...(cursor && { cursor }),
@@ -396,6 +423,7 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
     },
     async signedUploadUrl(key, signOpts): Promise<SignedUpload> {
       assertV4ExpiresIn(signOpts.expiresIn);
+
       // A size floor rides on the POST policy's `content-length-range`, which
       // only `maxSize` selects. A signed PUT has no size condition at all, so
       // a positive `minSize` on its own can't be enforced. (`0` asks for
@@ -410,16 +438,21 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
           "gcs: `minSize` is enforced only by the signed POST policy that `maxSize` selects; a signed PUT has no size condition. Pass `maxSize` as well, or omit `minSize`."
         );
       }
+
       try {
         const file = bucket.file(key);
+
         if (signOpts.maxSize !== undefined) {
           const minSize = signOpts.minSize ?? 1;
+
           const conditions: unknown[][] = [
             ["content-length-range", minSize, signOpts.maxSize],
           ];
+
           if (signOpts.contentType) {
             conditions.push(["eq", "$Content-Type", signOpts.contentType]);
           }
+
           const policyOpts: GenerateSignedPostPolicyV4Options = {
             conditions,
             expires: expiresAt(signOpts.expiresIn),
@@ -427,15 +460,19 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
               fields: { "content-type": signOpts.contentType },
             }),
           };
+
           const [policy] = await file.generateSignedPostPolicyV4(policyOpts);
+
           return { fields: policy.fields, method: "POST", url: policy.url };
         }
+
         const [url] = await file.getSignedUrl({
           action: "write",
           expires: expiresAt(signOpts.expiresIn),
           version: "v4",
           ...(signOpts.contentType && { contentType: signOpts.contentType }),
         });
+
         return {
           ...(signOpts.contentType && {
             headers: { "Content-Type": signOpts.contentType },
@@ -450,13 +487,16 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
     async upload(key, body, options) {
       const { cacheControl, metadata, multipart, onProgress, signal } =
         options ?? {};
+
       const { data, contentType, contentLength } = await normalizeBody(
         body,
         options?.contentType
       );
+
       const file = bucket.file(key);
       const wantsMultipart = isMultipartRequested(multipart);
       const chunkSize = resumableChunkSize(multipart);
+
       const writeOpts = {
         contentType,
         metadata: {
@@ -472,6 +512,7 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
         resumable: Boolean(onProgress) || wantsMultipart,
         ...(chunkSize !== undefined && { chunkSize }),
       };
+
       try {
         await writeObject(
           file,
@@ -484,8 +525,10 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
       } catch (error) {
         throw signal?.aborted ? abortError(signal.reason) : mapGCSError(error);
       }
+
       const meta = await uploadedMetadata(file);
       const updated = meta?.updated;
+
       return {
         contentType,
         ...(meta?.etag && { etag: meta.etag }),
@@ -501,11 +544,14 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
         responseContentDisposition: urlOpts?.responseContentDisposition,
         responseContentType: urlOpts?.responseContentType,
       });
+
       if (strategy === "public" && publicBaseUrl) {
         return joinPublicUrl(publicBaseUrl, key);
       }
+
       const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
       assertV4ExpiresIn(expiresIn);
+
       try {
         const [signed] = await bucket.file(key).getSignedUrl({
           action: "read",
@@ -518,6 +564,7 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
             responseType: urlOpts.responseContentType,
           }),
         });
+
         return signed;
       } catch (error) {
         throw mapGCSError(error);

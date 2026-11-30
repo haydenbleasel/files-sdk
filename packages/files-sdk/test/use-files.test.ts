@@ -19,6 +19,7 @@ import { FilesError } from "../src/internal/errors.js";
 // `ReadableStream#pipeThrough` rejects; the in-process gateway these tests call
 // pipes upload bodies through one (it runs server-side for real), so keep Bun's.
 const { TransformStream: NativeTransformStream } = globalThis;
+
 beforeAll(() => {
   GlobalRegistrator.register();
   globalThis.TransformStream = NativeTransformStream;
@@ -26,18 +27,22 @@ beforeAll(() => {
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
 });
+
 afterAll(() => GlobalRegistrator.unregister());
 
 const { act, cleanup, renderHook, waitFor } =
   await import("@testing-library/react");
+
 const { createFiles } = await import("../src/index.js");
 const { createFilesRouter } = await import("../src/api/index.js");
 const { memory } = await import("../src/memory/index.js");
 const { softDelete } = await import("../src/soft-delete/index.js");
 const { versioning } = await import("../src/versioning/index.js");
 const { useFiles } = await import("../src/react/use-files.js");
+
 const { useFile, useList, useSearch } =
   await import("../src/react/use-files-query.js");
+
 const React = await import("react");
 const { renderToString } = await import("react-dom/server");
 
@@ -65,12 +70,15 @@ const config = (
     ],
     secret: "react-secret",
   });
+
   const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
     router.handle(new Request(input, init))) as typeof fetch;
+
   const transport: Transport = async (req) => {
     const raw = req.body as Blob | Uint8Array<ArrayBuffer> | null;
     const total = raw instanceof Blob ? raw.size : (raw?.byteLength ?? 0);
     req.onProgress?.(total, total);
+
     const res = await router.handle(
       new Request(req.url, {
         body: raw,
@@ -78,8 +86,10 @@ const config = (
         method: req.method,
       })
     );
+
     return { status: res.status, text: await res.text() };
   };
+
   return { endpoint: "https://app.test/api/files", fetchImpl, transport };
 };
 
@@ -97,8 +107,10 @@ const pluginConfig = (files: Files) => {
     ],
     secret: "react-secret",
   });
+
   const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
     router.handle(new Request(input, init))) as typeof fetch;
+
   const transport: Transport = async (req) => {
     const res = await router.handle(
       new Request(req.url, {
@@ -107,8 +119,10 @@ const pluginConfig = (files: Files) => {
         method: req.method,
       })
     );
+
     return { status: res.status, text: await res.text() };
   };
+
   return { endpoint: "https://app.test/api/files", fetchImpl, transport };
 };
 
@@ -125,14 +139,23 @@ const pendingFetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
   // oxlint-disable-next-line promise/avoid-new -- settles only on abort
   new Promise<Response>((_resolve, reject) => {
     const signal = init?.signal;
+
     if (signal?.aborted) {
       reject(signal.reason);
+
       return;
     }
+
     signal?.addEventListener("abort", () => reject(signal.reason));
   })) as typeof fetch;
 
 afterEach(() => cleanup());
+
+const SsrProbe = () => {
+  useFiles(config(memory()));
+
+  return null;
+};
 
 describe("useFiles", () => {
   test("uploads and surfaces ambient state", async () => {
@@ -223,11 +246,7 @@ describe("useFiles", () => {
   });
 
   test("renders under SSR (server snapshot)", () => {
-    const Comp = () => {
-      useFiles(config(memory()));
-      return null;
-    };
-    expect(() => renderToString(React.createElement(Comp))).not.toThrow();
+    expect(() => renderToString(React.createElement(SsrProbe))).not.toThrow();
   });
 
   test("captures errors and reset() clears them", async () => {
@@ -249,6 +268,7 @@ describe("useFiles", () => {
     const adapter = memory();
     await createFiles({ adapter }).upload("seed", "data");
     const controller = new AbortController();
+
     const { result } = renderHook(() =>
       useFiles({ ...config(adapter), signal: controller.signal })
     );
@@ -276,23 +296,29 @@ describe("useFiles", () => {
     });
 
     const seen: string[] = [];
+
     for await (const f of result.current.listAll()) {
       seen.push(f.key);
     }
+
     expect(seen).toContain("seed");
 
     const matches: string[] = [];
+
     for await (const f of result.current.search("k*")) {
       matches.push(f.key);
     }
+
     expect(matches).toContain("k.txt");
     // The client's `{ truncated }` summary survives the hook's error wrapper.
     const it = result.current.search("k*", { maxResults: 1 });
     let step = await it.next();
+
     while (!step.done) {
       // oxlint-disable-next-line no-await-in-loop -- drain to the return value
       step = await it.next();
     }
+
     expect(step.value).toEqual({ truncated: matches.length > 1 });
 
     // an upload that fails routes through the error path
@@ -308,12 +334,15 @@ describe("useFiles", () => {
     const adapter = memory();
     const base = config(adapter);
     const gate = Promise.withResolvers<null>();
+
     const transport: Transport = async (req) => {
       if (req.url.includes("slow")) {
         await gate.promise;
       }
+
       return base.transport(req);
     };
+
     const { result } = renderHook(() => useFiles({ ...base, transport }));
 
     await act(async () => {
@@ -364,6 +393,7 @@ describe("useFiles", () => {
 
   test("an upload stopped by abort() ends as aborted", async () => {
     const base = config(memory());
+
     const { result } = renderHook(() =>
       useFiles({ ...base, transport: hanging })
     );
@@ -402,11 +432,14 @@ describe("useFiles", () => {
       operations: ["head"],
       secret: "s",
     });
+
     const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
       router.handle(new Request(input, init))) as typeof fetch;
+
     const { result } = renderHook(() =>
       useFiles({ endpoint: "https://app.test/api/files", fetchImpl })
     );
+
     await act(async () => {
       await expect(async () => {
         for await (const _file of result.current.listAll()) {
@@ -449,11 +482,13 @@ describe("useFiles errors are FilesErrors", () => {
     const { result } = renderHook(() =>
       useFiles({ ...config(memory()), fetchImpl: pendingFetch })
     );
+
     let caught: unknown;
     await act(async () => {
       const pending = result.current.list().catch((error: unknown) => {
         caught = error;
       });
+
       result.current.abort(new Error("stop"));
       await pending;
     });
@@ -467,12 +502,14 @@ describe("useFiles errors are FilesErrors", () => {
 
   test("a network failure rejects with the same FilesError the hook records", async () => {
     const network = new TypeError("Failed to fetch");
+
     const { result } = renderHook(() =>
       useFiles({
         endpoint: "https://app.test/api/files",
         fetchImpl: (() => Promise.reject(network)) as unknown as typeof fetch,
       })
     );
+
     let caught: unknown;
     await act(async () => {
       caught = await result.current.head("k").catch((error: unknown) => error);
@@ -517,14 +554,17 @@ describe("reactive query data belongs to one input", () => {
     await createFiles({ adapter }).upload("a.txt", "aaaa");
     const cfg = config(adapter);
     const renders: { k?: string; data?: string; isLoading: boolean }[] = [];
+
     const { rerender, result } = renderHook(
       ({ k }: { k: string | undefined }) => {
         const query = useFile(k, cfg);
         renders.push({ data: query.data?.key, isLoading: query.isLoading, k });
+
         return query;
       },
       { initialProps: { k: "a.txt" as string | undefined } }
     );
+
     await waitFor(() => expect(result.current.data?.key).toBe("a.txt"));
 
     rerender({ k: "missing.txt" });
@@ -552,6 +592,7 @@ describe("reactive query data belongs to one input", () => {
     await createFiles({ adapter }).upload("a.txt", "aaaa");
     const base = config(adapter);
     let failing = false;
+
     const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
       failing
         ? Promise.resolve(
@@ -561,9 +602,11 @@ describe("reactive query data belongs to one input", () => {
             )
           )
         : base.fetchImpl(input, init)) as typeof fetch;
+
     const { result } = renderHook(() =>
       useFile("a.txt", { ...base, fetchImpl })
     );
+
     await waitFor(() => expect(result.current.data?.key).toBe("a.txt"));
     failing = true;
     act(() => {
@@ -581,6 +624,7 @@ describe("reactive queries honor the hook-level signal", () => {
   test("an already-aborted signal settles the query with an aborted error", async () => {
     const controller = new AbortController();
     controller.abort(new Error("gone"));
+
     const { result } = renderHook(() =>
       useList(
         {},
@@ -591,6 +635,7 @@ describe("reactive queries honor the hook-level signal", () => {
         }
       )
     );
+
     await waitFor(() => expect(result.current.isFetching).toBe(false));
     expect(result.current.error).toMatchObject({
       aborted: true,
@@ -600,6 +645,7 @@ describe("reactive queries honor the hook-level signal", () => {
 
   test("aborting the signal mid-flight cancels the request", async () => {
     const controller = new AbortController();
+
     const { result } = renderHook(() =>
       useSearch(
         "*",
@@ -611,6 +657,7 @@ describe("reactive queries honor the hook-level signal", () => {
         }
       )
     );
+
     expect(result.current.isFetching).toBe(true);
     act(() => {
       controller.abort(new Error("stop"));
@@ -623,9 +670,11 @@ describe("reactive queries honor the hook-level signal", () => {
     const { signal } = new AbortController();
     const added = spyOn(signal, "addEventListener");
     const removed = spyOn(signal, "removeEventListener");
+
     const { result, unmount } = renderHook(() =>
       useList({}, { ...config(memory()), signal })
     );
+
     await waitFor(() => expect(result.current.data).toBeDefined());
     expect(added).toHaveBeenCalledTimes(1);
     expect(removed).toHaveBeenCalledWith("abort", added.mock.calls[0]?.[1]);
@@ -640,6 +689,7 @@ describe("reactive queries honor the hook-level signal", () => {
         }
       )
     );
+
     expect(added).toHaveBeenCalledTimes(2);
     pending.unmount();
     expect(removed).toHaveBeenCalledWith("abort", added.mock.calls[1]?.[1]);
@@ -672,6 +722,7 @@ describe("reactive query hooks", () => {
     const imagesFiles = createFiles({ adapter: images });
     await docsFiles.upload("d.txt", "1");
     await imagesFiles.upload("i.png", "2");
+
     const router = createFilesRouter({
       files: (req) =>
         new URL(req.url).searchParams.get("bucket") === "images"
@@ -680,13 +731,16 @@ describe("reactive query hooks", () => {
       operations: ["list"],
       secret: "s",
     });
+
     const fetchImpl = ((i: RequestInfo | URL, init?: RequestInit) =>
       router.handle(new Request(i, init))) as typeof fetch;
+
     const { rerender, result } = renderHook(
       ({ endpoint }: { endpoint: string }) =>
         useList({}, { endpoint, fetchImpl }),
       { initialProps: { endpoint: "https://app.test/api/files" } }
     );
+
     await waitFor(() =>
       expect(result.current.data?.items.map((f) => f.key)).toEqual(["d.txt"])
     );
@@ -725,9 +779,11 @@ describe("reactive query hooks", () => {
     await createFiles({ adapter }).upload("x/1", "a");
     await createFiles({ adapter }).upload("x/2", "b");
     const pattern = /x\/1/u;
+
     const { result } = renderHook(() =>
       useSearch(pattern, {}, config(adapter))
     );
+
     await waitFor(() =>
       expect(result.current.data?.map((f) => f.key)).toEqual(["x/1"])
     );
@@ -739,6 +795,7 @@ describe("reactive query hooks", () => {
       operations: [],
       secret: "s",
     });
+
     const { result } = renderHook(() =>
       useList(
         {},
@@ -749,6 +806,7 @@ describe("reactive query hooks", () => {
         }
       )
     );
+
     await waitFor(() => expect(result.current.error).toBeDefined());
   });
 });

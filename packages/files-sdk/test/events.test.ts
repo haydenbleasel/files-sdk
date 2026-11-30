@@ -21,9 +21,11 @@ const keyed = (list: readonly FileEvent[]) =>
 
 const collect = () => {
   const seen: FileEvent[] = [];
+
   const handler = (event: FileEvent) => {
     seen.push(event);
   };
+
   return { handler, seen };
 };
 
@@ -90,11 +92,13 @@ describe("memory adapter events", () => {
 
   test("the instance prefix is stripped and other keys dropped", async () => {
     const adapter = memory();
+
     const files = createFiles({
       adapter,
       plugins: [events()],
       prefix: "tenant",
     });
+
     const { handler, seen } = collect();
     files.events.on("*", handler);
     await files.upload("a.txt", "x");
@@ -190,10 +194,12 @@ describe("on()", () => {
 describe("dispatch / emit errors", () => {
   test("dispatch rejects after trying every event; onError sees each failure", async () => {
     const onError = mock();
+
     const files = createFiles({
       adapter: providerAdapter("s3"),
       plugins: [events({ onError })],
     });
+
     const ok = collect();
     files.events.on("created", "bad/**", () => {
       throw new Error("handler broke");
@@ -228,6 +234,7 @@ describe("dispatch / emit errors", () => {
       adapter: providerAdapter("s3"),
       plugins: [events()],
     });
+
     const list = await files.events.dispatch({ Records: [s3Record("a")] });
     expect(list.map((e) => e.key)).toEqual(["a"]);
   });
@@ -255,6 +262,7 @@ describe("dispatch / emit errors", () => {
         }),
       ],
     });
+
     throwing.events.on("*", () => {
       throw new Error("boom");
     });
@@ -265,26 +273,31 @@ describe("dispatch / emit errors", () => {
 
 const storeOf = () => {
   const seen = new Map<string, number>();
+
   const store: EventDedupeStore = {
     add: (id, ttl) => {
       seen.set(id, ttl);
     },
     has: (id) => seen.has(id),
   };
+
   return { seen, store };
 };
 
 describe("dedupe", () => {
   test("a redelivered id is skipped; a failed one stays eligible", async () => {
     const { seen, store } = storeOf();
+
     const files = createFiles({
       adapter: providerAdapter("s3"),
       plugins: [events({ dedupe: store, dedupeTtl: 1000, onError: () => {} })],
     });
+
     let calls = 0;
     let fail = true;
     files.events.on("created", () => {
       calls += 1;
+
       if (fail) {
         throw new Error("transient");
       }
@@ -301,10 +314,12 @@ describe("dedupe", () => {
 
   test("the TTL defaults to a day", async () => {
     const { seen, store } = storeOf();
+
     const files = createFiles({
       adapter: providerAdapter("s3"),
       plugins: [events({ dedupe: store })],
     });
+
     await files.events.dispatch({ Records: [s3Record("a")] });
     expect([...seen.values()]).toEqual([86_400_000]);
   });
@@ -316,6 +331,7 @@ describe("the sdk source", () => {
       adapter: fakeAdapter(),
       plugins: [events({ sdk: true })],
     });
+
     const { handler, seen } = collect();
     files.events.on("*", handler);
     await files.upload("a.txt", "abcd", { contentType: "text/plain" });
@@ -352,6 +368,7 @@ describe("the sdk source", () => {
       adapter: fakeAdapter(),
       plugins: [events({ sdk: true })],
     });
+
     const { handler, seen } = collect();
     files.events.on("*", handler);
     await expect(files.copy("missing", "x")).rejects.toThrow();
@@ -365,6 +382,7 @@ describe("the sdk source", () => {
 
   test("an upload result without an etag or lastModified", async () => {
     const base = fakeAdapter();
+
     const adapter: Adapter = {
       ...base,
       upload: async (...args) => {
@@ -373,9 +391,11 @@ describe("the sdk source", () => {
           lastModified: _l,
           ...rest
         } = await base.upload(...args);
+
         return rest;
       },
     };
+
     const files = createFiles({ adapter, plugins: [events({ sdk: true })] });
     const { handler, seen } = collect();
     files.events.on("*", handler);
@@ -389,6 +409,7 @@ describe("the sdk source", () => {
 describe("events({ sdk: true }) and plugin order", () => {
   test("listed after a plugin that maps storage events, the instance refuses to build", () => {
     const key = crypto.getRandomValues(new Uint8Array(32));
+
     const mappers: FilesPlugin[] = [
       versioning(),
       softDelete(),
@@ -398,6 +419,7 @@ describe("events({ sdk: true }) and plugin order", () => {
       tiering({ cold: memory(), route: archiveRoute }),
       tiering({ cold: memory(), fallback: true, route: archiveRoute }),
     ];
+
     for (const outer of mappers) {
       expect(() =>
         createFiles({
@@ -422,10 +444,12 @@ describe("events({ sdk: true }) and plugin order", () => {
     const passthrough: FilesPlugin = { event: (event) => event, name: "noop" };
     const plain: FilesPlugin = { name: "plain" };
     const dropper: FilesPlugin = { event: () => null, name: "dropper" };
+
     const inspector: FilesPlugin = {
       event: (event) => ("size" in event ? { ...event } : event),
       name: "inspector",
     };
+
     expect(() =>
       createFiles({
         adapter: memory(),
@@ -433,6 +457,7 @@ describe("events({ sdk: true }) and plugin order", () => {
       })
     ).toThrow("list events() first");
     const prefix = "tenant";
+
     for (const outer of [passthrough, plain]) {
       expect(() =>
         createFiles({
@@ -442,6 +467,7 @@ describe("events({ sdk: true }) and plugin order", () => {
         })
       ).not.toThrow();
     }
+
     expect(() =>
       createFiles({
         adapter: memory(),
@@ -462,6 +488,7 @@ describe("events({ sdk: true }) and plugin order", () => {
       adapter: memory(),
       plugins: [events({ sdk: true }), versioning()],
     });
+
     const { handler, seen } = collect();
     files.events.on("*", handler);
     await files.upload("a.txt", "1");
@@ -483,7 +510,9 @@ describe("on() and plugins that refuse provider events", () => {
         tiering({ cold: memory(), fallback: true, route: archiveRoute }),
       ],
     });
+
     expect(() => forced.events.on("*", () => {})).toThrow("fallback: true");
+
     // tiering({ fallback: true }) declares no format: on() works, and the
     // memory adapter's own (unmappable) changes aren't subscribed to.
     const files = createFiles({
@@ -493,6 +522,7 @@ describe("on() and plugins that refuse provider events", () => {
         tiering({ cold: memory(), fallback: true, route: archiveRoute }),
       ],
     });
+
     expect(files.events.format).toBeUndefined();
     const { handler, seen } = collect();
     files.events.on("*", handler);
@@ -525,6 +555,7 @@ describe("installation", () => {
       adapter: providerAdapter("hetzner"),
       plugins: [events()],
     });
+
     expect(files.events.format).toBeUndefined();
     await expect(files.events.parse({})).rejects.toThrow(
       "the hetzner adapter has no notification format"
@@ -533,10 +564,12 @@ describe("installation", () => {
       code: "Unsupported",
       permanent: true,
     });
+
     const explicit = createFiles({
       adapter: providerAdapter("hetzner"),
       plugins: [events({ format: "s3" })],
     });
+
     expect(explicit.events.format).toBe("s3");
     expect(
       await explicit.events.parse({ Records: [s3Record("a")] })
@@ -574,10 +607,12 @@ describe("plugin event hooks", () => {
 
   test("dedup drops blobs and clears pointer size/etag", () => {
     expect(fold([dedup()], provider(".dedup/abc"))).toBeNull();
+
     const pointer = fold(
       [dedup({ prefix: "blobs" })],
       provider("a.png", { size: 0 })
     );
+
     expect(pointer?.size).toBeUndefined();
     expect(pointer?.etag).toBeUndefined();
     expect(fold([dedup({ prefix: "blobs" })], provider("blobs/x"))).toBeNull();
@@ -606,24 +641,30 @@ describe("plugin event hooks", () => {
 
   test("hooks fold innermost first, after the prefix is stripped", () => {
     const calls: string[] = [];
+
     const tag =
       (name: string): FilesPlugin["event"] =>
       (event) => {
         calls.push(`${name}:${event.key}`);
+
         return event;
       };
+
     const plugins: FilesPlugin[] = [
       { event: tag("outer"), name: "outer" },
       { name: "no-hook" },
       { event: tag("inner"), name: "inner" },
     ];
+
     fold(plugins, provider("p/a.txt"), "p");
     expect(calls).toEqual(["inner:a.txt", "outer:a.txt"]);
     calls.length = 0;
+
     const dropping: FilesPlugin[] = [
       { event: tag("outer"), name: "outer" },
       { event: () => null, name: "inner" },
     ];
+
     expect(fold(dropping, provider("a"))).toBeNull();
     expect(calls).toEqual([]);
   });
@@ -646,8 +687,10 @@ describe("gateway completions", () => {
       adapter: fakeAdapter(),
       plugins: [events()],
     });
+
     const { handler, seen } = collect();
     files.events.on("created", handler);
+
     const router = createFilesRouter({
       allowedOrigins: () => true,
       authorize: () => ({ keyPrefix: "u1/" }),
@@ -655,12 +698,14 @@ describe("gateway completions", () => {
       onUploadComplete: () => "row",
       secret: "s",
     });
+
     const put = await router.handle(
       new Request("https://app.test/api/files?op=upload&key=a.txt", {
         body: "hello",
         method: "PUT",
       })
     );
+
     expect(put.status).toBe(200);
     expect(keyed(seen)).toEqual(["gateway:created:u1/a.txt"]);
     expect(seen[0]).toMatchObject({ provider: "fake", size: 5 });
@@ -672,6 +717,7 @@ describe("gateway completions", () => {
       operations: ["upload"],
       secret: "s",
     });
+
     const presign = await plain.handle(
       new Request("https://app.test/api/files", {
         body: JSON.stringify({
@@ -682,9 +728,11 @@ describe("gateway completions", () => {
         method: "POST",
       })
     );
+
     const { uploads } = (await presign.json()) as {
       uploads: { id: string; key: string; target: { url: string } }[];
     };
+
     const [upload] = uploads;
     const token = new URL(upload?.target.url ?? "").searchParams.get("token");
     await plain.handle(
@@ -708,25 +756,30 @@ describe("gateway completions", () => {
 
   test("a failing handler doesn't fail the upload", async () => {
     const onError = mock();
+
     const files = createFiles({
       adapter: fakeAdapter(),
       plugins: [events({ onError })],
     });
+
     files.events.on("created", () => {
       throw new Error("indexer down");
     });
+
     const router = createFilesRouter({
       allowedOrigins: () => true,
       files,
       operations: ["upload"],
       secret: "s",
     });
+
     const res = await router.handle(
       new Request("https://app.test/api/files?op=upload&key=a.txt", {
         body: "x",
         method: "PUT",
       })
     );
+
     expect(res.status).toBe(200);
     expect(onError).toHaveBeenCalledTimes(1);
   });

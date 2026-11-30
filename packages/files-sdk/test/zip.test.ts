@@ -20,21 +20,27 @@ const collect = async (
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+
   for (;;) {
     // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
     const { done, value } = await reader.read();
+
     if (done) {
       break;
     }
+
     chunks.push(value);
     total += value.byteLength;
   }
+
   const out = new Uint8Array(total);
   let at = 0;
+
   for (const chunk of chunks) {
     out.set(chunk, at);
     at += chunk.byteLength;
   }
+
   return out;
 };
 
@@ -45,11 +51,13 @@ const collect = async (
  */
 const chunkedAdapter = (chunkSize: number): Adapter => {
   const inner = fakeAdapter();
+
   return {
     ...inner,
     async download(key: string, opts?: DownloadOptions): Promise<StoredFile> {
       const file = await inner.download(key, opts);
       const bytes = new Uint8Array(await file.arrayBuffer());
+
       return createStoredFile(
         {
           contentType: file.contentType,
@@ -63,6 +71,7 @@ const chunkedAdapter = (chunkSize: number): Adapter => {
                 for (let at = 0; at < bytes.byteLength; at += chunkSize) {
                   controller.enqueue(bytes.subarray(at, at + chunkSize));
                 }
+
                 controller.close();
               },
             }),
@@ -76,11 +85,13 @@ const chunkedAdapter = (chunkSize: number): Adapter => {
 /** An adapter that declares an impossible (>4 GiB) size on every download. */
 const oversizedAdapter = (): Adapter => {
   const inner = fakeAdapter();
+
   return {
     ...inner,
     async download(key: string, opts?: DownloadOptions): Promise<StoredFile> {
       const file = await inner.download(key, opts);
       const bytes = new Uint8Array(await file.arrayBuffer());
+
       return createStoredFile(
         { contentType: file.contentType, key: file.key, size: 2 ** 32 },
         { data: bytes, kind: "buffer" }
@@ -96,12 +107,15 @@ const oversizedAdapter = (): Adapter => {
 /** Bitwise (table-free) CRC-32 — independent of the plugin's implementation. */
 const crcOf = (data: Uint8Array): number => {
   let crc = 0xff_ff_ff_ff;
+
   for (const byte of data) {
     crc ^= byte;
+
     for (let bit = 0; bit < 8; bit += 1) {
       crc = crc & 1 ? 0xed_b8_83_20 ^ (crc >>> 1) : crc >>> 1;
     }
   }
+
   // oxlint-disable-next-line unicorn/prefer-math-trunc -- `>>> 0` reinterprets the signed CRC as unsigned; Math.trunc would not.
   return (crc ^ 0xff_ff_ff_ff) >>> 0;
 };
@@ -110,11 +124,14 @@ const concat = (parts: Uint8Array[]): Uint8Array => {
   const out = new Uint8Array(
     parts.reduce((total, part) => total + part.byteLength, 0)
   );
+
   let at = 0;
+
   for (const part of parts) {
     out.set(part, at);
     at += part.byteLength;
   }
+
   return out;
 };
 
@@ -143,6 +160,7 @@ const craftZip = (
   const parts: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
+
   for (const entry of entries) {
     const data = entry.data ?? new Uint8Array(0);
     const name = entry.rawName ?? encoder.encode(entry.name);
@@ -182,6 +200,7 @@ const craftZip = (
     central.push(record);
     offset += local.byteLength + data.byteLength;
   }
+
   const directory = concat(central);
   const eocd = new Uint8Array(22);
   const eocdView = new DataView(eocd.buffer);
@@ -190,6 +209,7 @@ const craftZip = (
   eocdView.setUint16(10, overrides.count ?? entries.length, true);
   eocdView.setUint32(12, directory.byteLength, true);
   eocdView.setUint32(16, overrides.directoryOffset ?? offset, true);
+
   return concat([...parts, directory, eocd]);
 };
 
@@ -199,13 +219,16 @@ describe("zip plugin — writing archives", () => {
   test("requests each entry as a stream so bodies are never buffered whole", async () => {
     const inner = fakeAdapter();
     const seen: { key: string; as: DownloadOptions["as"] }[] = [];
+
     const spy: Adapter = {
       ...inner,
       download(key: string, opts?: DownloadOptions): Promise<StoredFile> {
         seen.push({ as: opts?.as, key });
+
         return inner.download(key, opts);
       },
     };
+
     const files = withZip(spy);
     await files.upload("a.txt", "alpha");
     await files.upload("docs/b.txt", "bravo");
@@ -381,6 +404,7 @@ describe("zip plugin — writing archives", () => {
   test("a missing key surfaces as a NotFound error on the stream", async () => {
     const files = withZip();
     expect.assertions(2);
+
     try {
       await collect(files.zip(["ghost.txt"]));
     } catch (error) {
@@ -402,6 +426,7 @@ describe("zip plugin — writing archives", () => {
 
   test("no listing or download starts until the stream is read", async () => {
     const calls: string[] = [];
+
     const files = createFiles({
       adapter: fakeAdapter(),
       hooks: {
@@ -411,6 +436,7 @@ describe("zip plugin — writing archives", () => {
       },
       plugins: [zip()],
     });
+
     await files.upload("r/a.txt", "a");
     await files.upload("r/b.txt", "b");
     calls.length = 0;
@@ -440,10 +466,12 @@ describe("zip plugin — writing archives", () => {
 describe("zip plugin — reading archives", () => {
   test("extracts a foreign archive (stored, no data descriptors)", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { data: TEXT.encode("alpha"), name: "a.txt" },
       { data: TEXT.encode("<b>bold</b>"), name: "page.html" },
     ]);
+
     await files.upload("in.zip", crafted);
 
     const results = await files.unzip("in.zip", { into: "out" });
@@ -456,26 +484,31 @@ describe("zip plugin — reading archives", () => {
 
   test("directory entries are skipped; filter narrows extraction", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { name: "dir/" },
       { data: TEXT.encode("keep"), name: "dir/keep.md" },
       { data: TEXT.encode("drop"), name: "dir/drop.txt" },
     ]);
+
     await files.upload("in.zip", crafted);
 
     const results = await files.unzip("in.zip", {
       filter: (name) => name.endsWith(".md"),
     });
+
     expect(results.map((r) => r.key)).toEqual(["dir/keep.md"]);
     expect(await files.exists("dir/drop.txt")).toBe(false);
   });
 
   test("unzip enforces the configured entry count limit", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { data: TEXT.encode("a"), name: "a.txt" },
       { data: TEXT.encode("b"), name: "b.txt" },
     ]);
+
     await files.upload("in.zip", crafted);
 
     await expect(files.unzip("in.zip", { maxEntries: 1 })).rejects.toThrow(
@@ -485,9 +518,11 @@ describe("zip plugin — reading archives", () => {
 
   test("unzip enforces the configured per-entry size limit", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { data: TEXT.encode("abc"), name: "a.txt", size: 4 },
     ]);
+
     await files.upload("in.zip", crafted);
 
     await expect(files.unzip("in.zip", { maxEntrySize: 3 })).rejects.toThrow(
@@ -497,10 +532,12 @@ describe("zip plugin — reading archives", () => {
 
   test("unzip enforces the configured total size limit", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { data: TEXT.encode("abc"), name: "a.txt" },
       { data: TEXT.encode("def"), name: "b.txt" },
     ]);
+
     await files.upload("in.zip", crafted);
 
     await expect(files.unzip("in.zip", { maxTotalSize: 5 })).rejects.toThrow(
@@ -510,9 +547,11 @@ describe("zip plugin — reading archives", () => {
 
   test("zip-slip entry names fail closed", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { data: TEXT.encode("evil"), name: "../../etc/passwd" },
     ]);
+
     await files.upload("in.zip", crafted);
 
     await expect(files.unzip("in.zip", { into: "safe/" })).rejects.toThrow(
@@ -523,10 +562,12 @@ describe("zip plugin — reading archives", () => {
 
   test("duplicate entry names fail closed instead of overwriting", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { data: TEXT.encode("first"), name: "a.txt" },
       { data: TEXT.encode("second"), name: "a.txt" },
     ]);
+
     await files.upload("in.zip", crafted);
 
     await expect(files.unzip("in.zip", { into: "out" })).rejects.toThrow(
@@ -552,6 +593,7 @@ describe("zip plugin — reading archives", () => {
     field[4] = 1;
     view.setUint32(5, crc ?? crcOf(rawName), true);
     field.set(utf8, 9);
+
     return field;
   };
 
@@ -560,6 +602,7 @@ describe("zip plugin — reading archives", () => {
     // 0x8A is "è". Decoded as lossy UTF-8 both became U+FFFD — garbled keys,
     // and two entries colliding on one name.
     const files = withZip();
+
     const crafted = craftZip([
       {
         data: TEXT.encode("e-acute"),
@@ -578,6 +621,7 @@ describe("zip plugin — reading archives", () => {
         rawName: Uint8Array.from([0xc9, 0xcd, 0xbb, 0xff]),
       },
     ]);
+
     await files.upload("in.zip", crafted);
     const results = await files.unzip("in.zip");
     expect(results.map((r) => r.key)).toEqual([
@@ -591,12 +635,14 @@ describe("zip plugin — reading archives", () => {
 
   test("UTF-8 names decode as UTF-8 with or without the flag", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       // Flagged, as the spec asks (and as this plugin's writer does).
       { data: TEXT.encode("1"), flags: 0x08_00, name: "na\u00EFve.txt" },
       // Unflagged, as plenty of tools write it.
       { data: TEXT.encode("2"), name: "\u65E5\u672C.txt" },
     ]);
+
     await files.upload("in.zip", crafted);
     const results = await files.unzip("in.zip");
     expect(results.map((r) => r.key)).toEqual([
@@ -607,6 +653,7 @@ describe("zip plugin — reading archives", () => {
 
   test("a name flagged UTF-8 that isn't valid UTF-8 fails closed", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       {
         data: TEXT.encode("x"),
@@ -615,6 +662,7 @@ describe("zip plugin — reading archives", () => {
         rawName: Uint8Array.from([0x61, 0x82, 0x2e, 0x74]),
       },
     ]);
+
     await files.upload("in.zip", crafted);
     await expect(files.unzip("in.zip")).rejects.toMatchObject({
       code: "Invalid",
@@ -628,6 +676,7 @@ describe("zip plugin — reading archives", () => {
     const stale = TEXT.encode("old.txt");
     // A field from another tool ahead of it is skipped over.
     const other = Uint8Array.from([0x55, 0x54, 0x01, 0x00, 0x00]);
+
     const crafted = craftZip([
       {
         data: TEXT.encode("1"),
@@ -648,6 +697,7 @@ describe("zip plugin — reading archives", () => {
         name: "plain.txt",
       },
     ]);
+
     await files.upload("in.zip", crafted);
     const results = await files.unzip("in.zip");
     expect(results.map((r) => r.key)).toEqual([
@@ -662,9 +712,11 @@ describe("zip plugin — reading archives", () => {
     const legacy = TEXT.encode("a.txt");
     const field = unicodePathExtra(legacy, "ab");
     field[10] = 0xff;
+
     const crafted = craftZip([
       { data: TEXT.encode("x"), extra: field, name: "a.txt" },
     ]);
+
     await files.upload("in.zip", crafted);
     await expect(files.unzip("in.zip")).rejects.toMatchObject({
       code: "Invalid",
@@ -673,9 +725,11 @@ describe("zip plugin — reading archives", () => {
 
   test("encrypted entries are refused", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { data: TEXT.encode("secret"), flags: 0x00_01, name: "s.txt" },
     ]);
+
     await files.upload("in.zip", crafted);
     await expect(files.unzip("in.zip")).rejects.toThrow(
       "contains encrypted entries"
@@ -684,9 +738,11 @@ describe("zip plugin — reading archives", () => {
 
   test("unknown compression methods are refused", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { data: TEXT.encode("??"), method: 99, name: "weird.bin" },
     ]);
+
     await files.upload("in.zip", crafted);
     await expect(files.unzip("in.zip")).rejects.toThrow(
       "unsupported compression method 99"
@@ -695,9 +751,11 @@ describe("zip plugin — reading archives", () => {
 
   test("a wrong CRC fails the integrity check", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { crc: 1234, data: TEXT.encode("tampered"), name: "t.txt" },
     ]);
+
     await files.upload("in.zip", crafted);
     await expect(files.unzip("in.zip")).rejects.toThrow(
       'entry "t.txt" failed its CRC/size check'
@@ -706,6 +764,7 @@ describe("zip plugin — reading archives", () => {
 
   test("garbage deflate data fails to inflate", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       {
         data: new Uint8Array([0xff, 0xff, 0xff, 0xff]),
@@ -714,12 +773,14 @@ describe("zip plugin — reading archives", () => {
         size: 100,
       },
     ]);
+
     await files.upload("in.zip", crafted);
     await expect(files.unzip("in.zip")).rejects.toThrow("failed to inflate");
   });
 
   test("an entry inflating past its declared size is corrupt, not over a configured limit", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       {
         data: deflateSync(TEXT.encode("x".repeat(5000))),
@@ -728,6 +789,7 @@ describe("zip plugin — reading archives", () => {
         size: 10,
       },
     ]);
+
     await files.upload("in.zip", crafted);
     await expect(files.unzip("in.zip")).rejects.toThrow(
       'entry "bomb.txt" inflates past its declared size'
@@ -750,33 +812,40 @@ describe("zip plugin — reading archives", () => {
 
   test("ZIP64 end-record markers are refused", async () => {
     const files = withZip();
+
     const byCount = craftZip([{ data: TEXT.encode("x"), name: "a" }], {
       count: 0xff_ff,
     });
+
     await files.upload("count.zip", byCount);
     await expect(files.unzip("count.zip")).rejects.toThrow("ZIP64");
 
     const byOffset = craftZip([{ data: TEXT.encode("x"), name: "a" }], {
       directoryOffset: 0xff_ff_ff_ff,
     });
+
     await files.upload("offset.zip", byOffset);
     await expect(files.unzip("offset.zip")).rejects.toThrow("ZIP64");
   });
 
   test("ZIP64 per-entry size markers are refused", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { csize: 0xff_ff_ff_ff, data: TEXT.encode("x"), name: "a" },
     ]);
+
     await files.upload("in.zip", crafted);
     await expect(files.unzip("in.zip")).rejects.toThrow("ZIP64");
   });
 
   test("a count beyond the actual records is a truncated directory", async () => {
     const files = withZip();
+
     const crafted = craftZip([{ data: TEXT.encode("x"), name: "a" }], {
       count: 2,
     });
+
     await files.upload("in.zip", crafted);
     await expect(files.unzip("in.zip")).rejects.toThrow(
       "truncated central directory"
@@ -796,9 +865,11 @@ describe("zip plugin — reading archives", () => {
 
   test("data running past the end of the file is rejected", async () => {
     const files = withZip();
+
     const crafted = craftZip([
       { csize: 1000, data: TEXT.encode("abc"), name: "a", size: 1000 },
     ]);
+
     await files.upload("in.zip", crafted);
     await expect(files.unzip("in.zip")).rejects.toThrow(
       'truncated data for "a"'
@@ -812,6 +883,7 @@ describe("zip plugin — composition", () => {
       adapter: fakeAdapter(),
       plugins: [compression(), zip()],
     });
+
     const body = "compressible ".repeat(1000);
     await files.upload("a.txt", body);
 

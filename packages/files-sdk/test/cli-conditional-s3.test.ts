@@ -24,6 +24,7 @@ import type { CommonRunOpts } from "../src/cli/commands.js";
 const s3Mock = mockClient(S3Client);
 
 type WriteFn = typeof process.stdout.write;
+
 const origOut = process.stdout.write.bind(process.stdout) as WriteFn;
 const stdout: string[] = [];
 
@@ -39,6 +40,7 @@ beforeEach(async () => {
         ? chunk
         : Buffer.from(chunk as Uint8Array).toString("utf-8")
     );
+
     return true;
   }) as WriteFn;
 });

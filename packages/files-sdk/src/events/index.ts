@@ -34,8 +34,11 @@ export type {
   FileEventSource,
   FileEventType,
 } from "../internal/events.js";
+
 export type { EventFormat } from "./formats/index.js";
+
 export { EVENT_FORMATS } from "./formats/index.js";
+
 export type {
   EventsWebhookOptions,
   GoogleOidcOptions,
@@ -202,12 +205,15 @@ const flatten = (input: unknown, headers?: Headers): Delivery[] => {
   if (Array.isArray(input)) {
     return input.flatMap((item) => flatten(item, headers));
   }
+
   if (isString(input)) {
     return flatten(decode(input), headers);
   }
+
   if (isJsonObject(input)) {
     return [{ body: input, ...(headers && { headers }) }];
   }
+
   throw new FilesError(
     "Invalid",
     "files-sdk/events: expected a Request, a JSON string, an object, or an array of them"
@@ -218,14 +224,17 @@ const flatten = (input: unknown, headers?: Headers): Delivery[] => {
 const toDeliveries = async (input: unknown): Promise<Delivery[]> => {
   if (input instanceof Request) {
     const text = await input.text();
+
     return flatten(decode(text), input.headers);
   }
+
   return flatten(input);
 };
 
 const handlerFailure = (failures: readonly unknown[]): FilesError => {
   const [first] = failures;
   const message = first instanceof Error ? first.message : String(first);
+
   const error = new FilesError(
     "Provider",
     failures.length === 1
@@ -235,7 +244,9 @@ const handlerFailure = (failures: readonly unknown[]): FilesError => {
       ? first
       : new AggregateError(failures, "files-sdk/events: handlers failed")
   );
+
   handlerFailures.add(error);
+
   return error;
 };
 
@@ -254,6 +265,7 @@ const sdkEvents = (
   provider: string
 ): FileEvent[] => {
   const base = { provider, source: "sdk" as const, time: Date.now() };
+
   const event = (
     type: FileEventType,
     key: string,
@@ -266,11 +278,13 @@ const sdkEvents = (
     type,
     ...extra,
   });
+
   switch (op.kind) {
     case "upload": {
       // SAFETY: the engine pairs each op with its own verb's result — an
       // upload's `next` resolves to its `UploadResult`.
       const uploaded = result as UploadResult;
+
       return [
         event("created", op.key, {
           contentType: uploaded.contentType,
@@ -280,15 +294,19 @@ const sdkEvents = (
         }),
       ];
     }
+
     case "delete": {
       return [event("deleted", op.key)];
     }
+
     case "copy": {
       return [event("created", op.to)];
     }
+
     case "move": {
       return [event("deleted", op.from), event("created", op.to)];
     }
+
     default: {
       return [];
     }
@@ -325,7 +343,9 @@ const memoryFeed = (
   if (adapter.name !== "memory" || !("subscribe" in adapter)) {
     return undefined;
   }
+
   const { subscribe } = adapter;
+
   // SAFETY: the memory adapter (name "memory") is the only adapter with a
   // `subscribe` member, and its signature is `MemoryAdapter["subscribe"]`.
   return isFunction(subscribe)
@@ -335,6 +355,11 @@ const memoryFeed = (
         ) => void,
       }
     : undefined;
+};
+
+// Fold the startup probe: throws when a plugin refuses provider events.
+const probe = (files: Files): void => {
+  files[FOLD_PROVIDER_EVENT](probeOf(files));
 };
 
 /**
@@ -362,18 +387,22 @@ export const events = (
       `events(): unknown format "${String(options.format)}" (expected one of ${EVENT_FORMATS.join(", ")})`
     );
   }
+
   const registrations: Registration[] = [];
   const inflight = new Set<Promise<void>>();
   const onError = options.onError ?? defaultOnError;
   const ttl = options.dedupeTtl ?? DAY;
+
   const run = async (event: FileEvent, failures: unknown[]): Promise<void> => {
     if (await options.dedupe?.has(event.id)) {
       return;
     }
+
     let ok = true;
     // A snapshot, so a handler that registers or removes one mid-delivery
     // doesn't change who sees this event.
     const snapshot = [...registrations];
+
     for (const registration of snapshot) {
       if (
         (registration.type !== "*" && registration.type !== event.type) ||
@@ -381,12 +410,14 @@ export const events = (
       ) {
         continue;
       }
+
       try {
         // oxlint-disable-next-line no-await-in-loop -- handlers run in registration order, one at a time
         await registration.handler(event);
       } catch (error) {
         ok = false;
         failures.push(error);
+
         try {
           onError(error, event);
         } catch {
@@ -394,6 +425,7 @@ export const events = (
         }
       }
     }
+
     if (ok) {
       await options.dedupe?.add(event.id, ttl);
     }
@@ -402,10 +434,12 @@ export const events = (
   const emit = async (input: FileEvent | readonly FileEvent[]) => {
     const list: readonly FileEvent[] = Array.isArray(input) ? input : [input];
     const failures: unknown[] = [];
+
     for (const event of list) {
       // oxlint-disable-next-line no-await-in-loop -- events are handled in delivery order
       await run(event, failures);
     }
+
     if (failures.length > 0) {
       throw handlerFailure(failures);
     }
@@ -415,6 +449,7 @@ export const events = (
   // delivery nobody awaits. Never rejects: failures already went to `onError`.
   const emitQuietly = async (list: readonly FileEvent[]): Promise<void> => {
     await Promise.resolve();
+
     try {
       await emit(list);
     } catch {
@@ -428,6 +463,7 @@ export const events = (
     if (list.length === 0) {
       return;
     }
+
     const done = emitQuietly(list);
     inflight.add(done);
     await done;
@@ -440,10 +476,13 @@ export const events = (
 
   const parserOf = (files: Files): EventParser => {
     const format = formatOf(files);
+
     if (format) {
       return parserFor(format);
     }
+
     const { name } = files.adapter;
+
     // The adapter declares a format, but a plugin's `capabilities` hook
     // turned it off: passing `format` would only hit that plugin's refusal.
     if (files.adapter.capabilities?.events) {
@@ -452,6 +491,7 @@ export const events = (
         `files-sdk/events: the ${name} adapter has no notification format on this instance: a plugin turned provider events off (tiering with \`fallback: true\` does, since it can't map them); react to gateway uploads or events({ sdk: true }) instead`
       );
     }
+
     throw new FilesError(
       "Unsupported",
       `files-sdk/events: the ${name} adapter has no notification format; pass a \`format\` (${EVENT_FORMATS.join(", ")}) if its provider sends one of them`
@@ -472,6 +512,7 @@ export const events = (
     deliveries: readonly Delivery[]
   ): FileEvent[] => {
     const only = bucketFilter(files);
+
     return deliveries.flatMap((delivery) =>
       parser
         .parse(delivery, { adapter: files.adapter })
@@ -479,19 +520,16 @@ export const events = (
           if (only !== undefined && bucket !== undefined && bucket !== only) {
             return [];
           }
+
           const folded = files[FOLD_PROVIDER_EVENT]({
             ...raw,
             provider: files.adapter.name,
             source: "provider",
           });
+
           return folded ? [folded] : [];
         })
     );
-  };
-
-  // Fold the startup probe: throws when a plugin refuses provider events.
-  const probe = (files: Files): void => {
-    files[FOLD_PROVIDER_EVENT](probeOf(files));
   };
 
   const settled = async (): Promise<void> => {
@@ -513,6 +551,7 @@ export const events = (
     const dispatch = async (input: unknown): Promise<FileEvent[]> => {
       const list = await parse(input);
       await emit(list);
+
       return list;
     };
 
@@ -522,9 +561,11 @@ export const events = (
         subscribed || formatOf(files) === undefined
           ? undefined
           : memoryFeed(files.adapter);
+
       if (!feed) {
         return;
       }
+
       subscribed = true;
       const parser = parserFor("memory");
       feed.subscribe((change) => {
@@ -538,15 +579,18 @@ export const events = (
       maybeHandler?: EventHandler
     ): (() => void) => {
       const pattern = isString(patternOrHandler) ? patternOrHandler : "**";
+
       const handler = isString(patternOrHandler)
         ? maybeHandler
         : patternOrHandler;
+
       if (!isFunction(handler)) {
         throw new FilesError(
           "Invalid",
           "files.events.on(): expected a handler function"
         );
       }
+
       // Where provider events can arrive, a plugin that refuses them fails
       // here, not silently on every delivery. (An instance with no format —
       // `tiering({ fallback: true })` declares none — still gets gateway and
@@ -554,15 +598,19 @@ export const events = (
       if (formatOf(files) !== undefined) {
         probe(files);
       }
+
       const registration: Registration = {
         handler,
         matches: globMatcher(pattern, false),
         type,
       };
+
       registrations.push(registration);
       subscribeMemory();
+
       return () => {
         const index = registrations.indexOf(registration);
+
         if (index !== -1) {
           registrations.splice(index, 1);
         }
@@ -572,6 +620,7 @@ export const events = (
     const webhook = (opts: EventsWebhookOptions): WebhookHandler => {
       const parser = parserOf(files);
       probe(files);
+
       return createWebhook(opts, {
         decode: (body, headers) => flatten(decode(body), headers),
         emit,
@@ -612,36 +661,45 @@ export const events = (
   const outerMapsEvents = (files: Files): boolean => {
     let handed: FileEvent | undefined;
     let touched = false;
+
     const touch = (): void => {
       touched = true;
     };
+
     tap = (event) => {
       handed = new Proxy(
         { ...event },
         {
           get: (target, property, receiver) => {
             touch();
+
             // oxlint-disable-next-line anti-slop/no-reflect-get -- a transparent Proxy trap forwards the read unchanged; it parses no input
             return Reflect.get(target, property, receiver);
           },
           getOwnPropertyDescriptor: (target, property) => {
             touch();
+
             return Reflect.getOwnPropertyDescriptor(target, property);
           },
           has: (target, property) => {
             touch();
+
             return Reflect.has(target, property);
           },
           ownKeys: (target) => {
             touch();
+
             return Reflect.ownKeys(target);
           },
         }
       );
+
       return handed;
     };
+
     try {
       const out = files[FOLD_PROVIDER_EVENT](probeOf(files));
+
       return handed !== undefined && (touched || out !== handed);
     } catch {
       return handed !== undefined;
@@ -658,9 +716,11 @@ export const events = (
     next: PluginNext
   ): Promise<OperationResult<FilesOperation>> => {
     const result = await next(op);
+
     if (owner) {
       background(sdkEvents(op, result, owner.files.adapter.name));
     }
+
     return result;
   }) as FilesPlugin["wrap"];
 
@@ -677,13 +737,16 @@ export const events = (
           "events(): this plugin is already installed on another Files instance; create one events() per instance"
         );
       }
+
       if (options.sdk && outerMapsEvents(files)) {
         throw new FilesError(
           "Invalid",
           "events({ sdk: true }): a plugin listed before events() maps storage keys or sizes (versioning, softDelete, dedup, encryption, compression, tiering…), so the sdk source would report its internal keys and stored sizes; list events() first in `plugins`"
         );
       }
+
       owner ??= { files, namespace: namespaceFor(files) };
+
       return { events: owner.namespace };
     },
     name: "events",

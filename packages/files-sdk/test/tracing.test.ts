@@ -32,9 +32,11 @@ const bytes = (data: string): Uint8Array => new TextEncoder().encode(data);
 // synchronously the moment it ends, so getFinishedSpans() reflects every closed
 // span (presence in the list therefore also proves the span was ended).
 const exporter = new InMemorySpanExporter();
+
 const provider = new BasicTracerProvider({
   spanProcessors: [new SimpleSpanProcessor(exporter)],
 });
+
 const tracer = provider.getTracer("test");
 
 const named = (name: string): ReadableSpan[] =>
@@ -156,6 +158,7 @@ describe("tracing", () => {
       adapter: memory(),
       plugins: [tracing({ spanPrefix: "storage.", tracer })],
     });
+
     await files.upload("a.txt", bytes("hi"));
     expect(named("storage.upload")).toHaveLength(1);
   });
@@ -184,14 +187,17 @@ describe("tracing", () => {
   test("opens a single span across retries", async () => {
     const base = memory();
     let attempts = 0;
+
     const files = new Files({
       adapter: {
         ...base,
         exists(key: string, opts?: OperationOptions) {
           attempts += 1;
+
           if (attempts === 1) {
             throw new Error("temporary");
           }
+
           return base.exists(key, opts);
         },
       },
@@ -219,6 +225,7 @@ describe("tracing", () => {
       adapter: memory(),
       plugins: [tracing({ tracer })],
     });
+
     await files.upload("a.txt", bytes("hi"));
     expect(named("files.upload")).toHaveLength(1);
   });
@@ -226,9 +233,11 @@ describe("tracing", () => {
   test("records redacted conditional success and error outcomes", async () => {
     const plugin = tracing({ tracer });
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("tracing wrap missing");
     }
+
     const create: Extract<
       ConditionalFilesOperation,
       { kind: "upload"; mode: "create" }
@@ -238,6 +247,7 @@ describe("tracing", () => {
       kind: "upload",
       mode: "create",
     };
+
     await wrap(create, (() =>
       Promise.resolve({
         contentType: "text/plain",
@@ -245,16 +255,19 @@ describe("tracing", () => {
         key: "a.txt",
         size: 5,
       })) as PluginNext);
+
     const exact: Extract<ConditionalFilesOperation, { kind: "download" }> = {
       etag: "secret-etag",
       key: "a.txt",
       kind: "download",
       mode: "exact",
     };
+
     await wrap(exact, (() =>
       Promise.reject(
         new FilesError("Conflict", "stale ETag")
       )) as PluginNext).catch(() => {});
+
     const matchedDelete: Extract<
       ConditionalFilesOperation,
       { kind: "delete" }
@@ -264,7 +277,9 @@ describe("tracing", () => {
       kind: "delete",
       mode: "match",
     };
+
     await wrap(matchedDelete, (() => Promise.resolve()) as PluginNext);
+
     const conditionalCopy: Extract<
       ConditionalFilesOperation,
       { kind: "copy" }
@@ -276,6 +291,7 @@ describe("tracing", () => {
       source: { etag: "secret-etag" },
       to: "copy.txt",
     };
+
     await wrap(conditionalCopy, (() => Promise.resolve()) as PluginNext);
 
     const [upload] = named("files.upload");
@@ -327,14 +343,17 @@ describe("tracing — span nesting", () => {
   test("runs the operation with its span active so sub-work nests beneath it", async () => {
     exporter.reset();
     let activeSpanId: string | undefined;
+
     const probe: FilesPlugin = {
       name: "probe",
       wrap: (op, next) => {
         // Inner plugin runs while tracing's span is active.
         activeSpanId = trace.getActiveSpan()?.spanContext().spanId;
+
         return next(op);
       },
     };
+
     const files = createFiles({
       adapter: memory(),
       plugins: [tracing({ tracer }), probe],
@@ -351,6 +370,7 @@ describe("tracing — span nesting", () => {
 
   test("nests the op span under the caller's active span", async () => {
     exporter.reset();
+
     const files = createFiles({
       adapter: memory(),
       plugins: [tracing({ tracer })],

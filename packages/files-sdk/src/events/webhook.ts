@@ -19,6 +19,7 @@ import type { GoogleOidcOptions } from "./verify.js";
 import { googleOidcVerifier, verifyToken } from "./verify.js";
 
 export type { SnsVerifyOptions } from "./sns.js";
+
 export type { GoogleOidcOptions } from "./verify.js";
 
 /** The provider's own delivery signature: B2, Cloudinary, Appwrite, Box. */
@@ -126,50 +127,64 @@ const authenticator = (
       // Something in front of the endpoint authenticates: nothing to check.
     };
   }
+
   if ("token" in verify) {
     if (!verify.token) {
       throw misconfigured("verify.token must be a non-empty secret");
     }
+
     return (req) => {
       verifyToken(req, verify.token);
     };
   }
+
   if ("google" in verify) {
     const check = googleOidcVerifier(verify.google);
+
     return async (req) => {
       await check(req);
     };
   }
+
   if ("sns" in verify) {
     if (parser.format !== "s3") {
       throw misconfigured(
         "verify.sns is for S3 notifications delivered by SNS"
       );
     }
+
     const check = snsVerifier(verify.sns);
+
     return async (req, body) => {
       // Only the signed fields: an unsigned `Records`, `EventSource` or `Sns`
       // riding alongside a genuine message must never reach the parser.
       const signed = await check(req, await body());
       const answer = await snsHandshake(signed, verify.sns);
+
       return answer ? { answer } : { verified: JSON.stringify(signed) };
     };
   }
+
   const { verifySignature } = parser;
+
   if (!verifySignature) {
     throw misconfigured(
       `${parser.format} deliveries carry no signature; authenticate with verify: { token }`
     );
   }
+
   if (!verify.secret) {
     throw misconfigured("verify.secret must be a non-empty secret");
   }
+
   if (parser.format === "appwrite" && !verify.url) {
     throw misconfigured(
       "Appwrite signs the webhook URL; pass verify.url exactly as configured in Appwrite"
     );
   }
+
   const now = verify.now ?? Date.now;
+
   return async (req, body) => {
     await verifySignature({
       body: await body(),
@@ -193,6 +208,7 @@ export const createWebhook = (
       "pass `verify` ({ token }, { google }, { secret }, { sns }, or false when something upstream authenticates)"
     );
   }
+
   const { parser } = deps;
   const authenticate = authenticator(opts.verify, parser);
   const onError = opts.onError ?? defaultOnError;
@@ -204,6 +220,7 @@ export const createWebhook = (
     } catch {
       // a throwing reporter can't change the answer
     }
+
     return errorResponse(500, "files-sdk/events: the delivery failed");
   };
 
@@ -214,9 +231,11 @@ export const createWebhook = (
     if (cause instanceof FilesError && cause.code === "Unauthorized") {
       return errorResponse(401, cause.message);
     }
+
     if (cause instanceof FilesError && cause.code === "Provider") {
       return errorResponse(502, cause.message);
     }
+
     return unexpected(cause, req);
   };
 
@@ -233,42 +252,57 @@ export const createWebhook = (
       // A reachability check (RustFS probes its targets before delivering).
       return new Response(null, { status: 200 });
     }
+
     if (req.method !== "POST" && req.method !== "OPTIONS") {
       return new Response(null, { headers: { Allow: "POST" }, status: 405 });
     }
+
     let raw: Promise<string> | undefined;
+
     const readBody = (): Promise<string> => {
       raw ??= req.method === "POST" ? req.text() : Promise.resolve("");
+
       return raw;
     };
+
     let verified: string | undefined;
+
     try {
       const authenticated = await authenticate(req, readBody);
+
       if (authenticated && "answer" in authenticated) {
         return authenticated.answer;
       }
+
       verified = authenticated?.verified;
     } catch (error) {
       return authFailure(error, req);
     }
+
     const body = verified === undefined ? await readBody() : verified;
+
     if (req.method === "OPTIONS") {
       return (
         parser.handshake?.(req, []) ??
         new Response(null, { headers: { Allow: "POST" }, status: 204 })
       );
     }
+
     let events: FileEvent[];
+
     try {
       const deliveries = deps.decode(body, req.headers);
       const handshake = parser.handshake?.(req, deliveries);
+
       if (handshake) {
         return handshake;
       }
+
       events = deps.normalize(parser, deliveries);
     } catch (error) {
       return parseFailure(error, req);
     }
+
     try {
       await deps.emit(events);
     } catch (error) {
@@ -278,6 +312,7 @@ export const createWebhook = (
         ? errorResponse(500, "files-sdk/events: a handler failed")
         : unexpected(error, req);
     }
+
     return Response.json({ received: events.length });
   };
 

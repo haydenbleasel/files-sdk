@@ -182,15 +182,19 @@ const declaredSize = (body: Body): number | undefined => {
   if (isString(body)) {
     return new TextEncoder().encode(body).byteLength;
   }
+
   if (body instanceof Blob) {
     return body.size;
   }
+
   if (body instanceof ArrayBuffer) {
     return body.byteLength;
   }
+
   if (ArrayBuffer.isView(body)) {
     return body.byteLength;
   }
+
   // A ReadableStream has no declared length — route it by key alone.
   return undefined;
 };
@@ -213,11 +217,13 @@ const evict = async (
 ): Promise<boolean> => {
   try {
     await runner.delete(key, opts);
+
     return true;
   } catch (error) {
     if (isNotFound(error)) {
       return false;
     }
+
     throw error;
   }
 };
@@ -227,6 +233,7 @@ const byKey = (a: FileInfo, b: FileInfo): number => {
   if (a.key < b.key) {
     return -1;
   }
+
   return a.key > b.key ? 1 : 0;
 };
 
@@ -246,6 +253,7 @@ const transferAcross = async (
   // it), and `file.stream()` would then merely replay that buffer — a
   // multi-GB cross-tier copy would materialize the object in memory.
   const file = await src.download(from, { ...opts, as: "stream" });
+
   const uploadOpts: UploadOptions = {
     // The caller's `signal` / `timeout` govern the upload leg too — it's the
     // bulk of a cross-tier copy, and without them a hung destination tier
@@ -255,7 +263,9 @@ const transferAcross = async (
     ...(file.metadata &&
       Object.keys(file.metadata).length > 0 && { metadata: file.metadata }),
   };
+
   const body = file.stream();
+
   try {
     await dst.upload(to, body, uploadOpts);
   } catch (error) {
@@ -267,6 +277,7 @@ const transferAcross = async (
     } catch {
       // Locked by the destination adapter, which then owns releasing it.
     }
+
     throw error;
   }
 };
@@ -292,6 +303,7 @@ interface ListCursor {
 const decodeCursor = (raw: string): ListCursor | undefined => {
   try {
     const parsed: JsonValue = JSON.parse(raw);
+
     // SAFETY: a tiering cursor is the composite this plugin minted with
     // `JSON.stringify(... satisfies ListCursor)`, so a decoded object carries
     // its slots; every slot read is optional-chained, so a foreign object
@@ -327,16 +339,22 @@ const fetchTierPage = async (
   if (!fresh && slot === undefined) {
     return undefined;
   }
+
   const cursor = fresh ? undefined : (slot?.cursor ?? undefined);
+
   const page = await runner.list(
     cursor === undefined ? base : { ...base, cursor }
   );
+
   const skip = fresh ? undefined : slot?.skip;
+
   const items =
     skip === undefined ? page.items : page.items.filter((f) => f.key > skip);
+
   const prefixes = (page.prefixes ?? []).filter(
     (p) => skip === undefined || p > skip
   );
+
   return {
     items,
     prefixes,
@@ -352,12 +370,15 @@ const fetchTierPage = async (
 const pageMax = (page: TierPage): string | undefined => {
   const lastItem = page.items.at(-1)?.key;
   const lastPrefix = page.prefixes.at(-1);
+
   if (lastItem === undefined) {
     return lastPrefix;
   }
+
   if (lastPrefix === undefined) {
     return lastItem;
   }
+
   return lastItem > lastPrefix ? lastItem : lastPrefix;
 };
 
@@ -383,18 +404,23 @@ interface EmissionBound {
  */
 const emissionBound = (pages: (TierPage | undefined)[]): EmissionBound => {
   let bound: string | undefined;
+
   for (const page of pages) {
     if (page?.next === undefined) {
       continue;
     }
+
     const max = pageMax(page);
+
     if (max === undefined) {
       return { emitNone: true };
     }
+
     if (bound === undefined || max < bound) {
       bound = max;
     }
   }
+
   return bound === undefined ? { emitAll: true } : { bound };
 };
 
@@ -409,6 +435,7 @@ const splitAtBound = (page: TierPage, bound: EmissionBound): PageSplit => {
   if (bound.emitAll) {
     return { emit: page, held: false };
   }
+
   if (bound.emitNone) {
     // Holding only applies to a page that actually has entries — the tier
     // that produced the empty page must advance its cursor, or the merged
@@ -418,11 +445,13 @@ const splitAtBound = (page: TierPage, bound: EmissionBound): PageSplit => {
       held: page.items.length > 0 || page.prefixes.length > 0,
     };
   }
+
   // SAFETY: `emissionBound` sets exactly one of `emitAll`, `emitNone`, or
   // `bound`; the two flags were ruled out above, so the key bound is present.
   const limit = bound.bound as string;
   const items = page.items.filter((f) => f.key <= limit);
   const prefixes = page.prefixes.filter((p) => p <= limit);
+
   return {
     emit: { ...page, items, prefixes },
     held:
@@ -442,8 +471,10 @@ const nextSlot = (
     // Re-fetch the same page next round and drop what was emitted this round
     // (`emitNone` emitted nothing, so the previous skip still stands).
     const skip = bound.emitNone ? previousSkip : bound.bound;
+
     return { cursor: page.queriedWith, ...(skip !== undefined && { skip }) };
   }
+
   return page.next === undefined ? undefined : { cursor: page.next };
 };
 
@@ -461,8 +492,10 @@ const tierOutcome = (
   if (page === undefined) {
     return {};
   }
+
   const { emit, held } = splitAtBound(page, bound);
   const slot = nextSlot(page, held, bound, previousSkip);
+
   return { emit, ...(slot !== undefined && { slot }) };
 };
 
@@ -470,6 +503,7 @@ const tierOutcome = (
 const mergeItems = (pages: (TierPage | undefined)[]): FileInfo[] => {
   const seen = new Set<string>();
   const items: FileInfo[] = [];
+
   for (const page of pages) {
     for (const file of page?.items ?? []) {
       if (!seen.has(file.key)) {
@@ -478,17 +512,20 @@ const mergeItems = (pages: (TierPage | undefined)[]): FileInfo[] => {
       }
     }
   }
+
   return items.toSorted(byKey);
 };
 
 /** Union both tiers' emitted delimiter prefixes, sorted. */
 const mergePrefixes = (pages: (TierPage | undefined)[]): string[] => {
   const set = new Set<string>();
+
   for (const page of pages) {
     for (const prefix of page?.prefixes ?? []) {
       set.add(prefix);
     }
   }
+
   return [...set].toSorted();
 };
 
@@ -570,16 +607,20 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
   if (!options?.cold) {
     throw new FilesError("Invalid", "tiering: a cold adapter is required");
   }
+
   if (!isFunction(options.route)) {
     throw new FilesError("Invalid", "tiering: a route function is required");
   }
+
   const { route } = options;
   const fallback = options.fallback ?? false;
   // The cold adapter's own capability snapshot, read through a plain Files
   // over it (capabilities don't depend on the instance defaults).
   const coldProbe = new Files({ adapter: options.cold });
+
   const coldFor = (defaults: OperationOptions): TierRunner =>
     runnerFor(new Files({ adapter: options.cold, ...defaults }));
+
   // Rebuilt in `extend` (the only hook that sees the outer instance) so the
   // cold tier's internal Files inherits its `timeout` / `retries` / `signal`
   // defaults — a hung cold backend is then cut off the same way the hot tier
@@ -596,9 +637,11 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     key: string
   ): Promise<Tier | undefined> => {
     const guess = route({ key });
+
     if (await pick(hot, guess).exists(key)) {
       return guess;
     }
+
     return (await pick(hot, otherTier(guess)).exists(key))
       ? otherTier(guess)
       : undefined;
@@ -611,15 +654,18 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     run: (runner: TierRunner) => Promise<T>
   ): Promise<T> => {
     const guess = route({ key });
+
     if (!fallback) {
       return run(pick(hot, guess));
     }
+
     try {
       return await run(pick(hot, guess));
     } catch (error) {
       if (isNotFound(error)) {
         return run(pick(hot, otherTier(guess)));
       }
+
       throw error;
     }
   };
@@ -630,12 +676,15 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     opts?: OperationOptions
   ): Promise<boolean> => {
     const guess = route({ key });
+
     if (await pick(hot, guess).exists(key, opts)) {
       return true;
     }
+
     if (!fallback) {
       return false;
     }
+
     return pick(hot, otherTier(guess)).exists(key, opts);
   };
 
@@ -648,11 +697,13 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     const size = declaredSize(body);
     const tier = route({ key, ...(size !== undefined && { size }) });
     const result = await pick(hot, tier).upload(key, body, opts);
+
     if (fallback) {
       // Keep a single copy: a re-upload that flips tiers would otherwise leave a
       // stale shadow that a fallback read could surface first.
       await evict(pick(hot, otherTier(tier)), key);
     }
+
     return result;
   };
 
@@ -667,18 +718,22 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
       // Only when *both* report `NotFound` is the key gone everywhere; then
       // surface that, as a single backend with the same contract would.
       const routed = route({ key });
+
       const deleted = [
         await evict(pick(hot, routed), key, opts),
         await evict(pick(hot, otherTier(routed)), key, opts),
       ];
+
       if (!deleted.includes(true)) {
         throw new FilesError(
           "NotFound",
           `tiering: nothing stored for "${key}"`
         );
       }
+
       return;
     }
+
     await pick(hot, route({ key })).delete(key, opts);
   };
 
@@ -692,17 +747,21 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     const srcTier = fallback
       ? ((await locate(hot, from)) ?? route({ key: from }))
       : route({ key: from });
+
     const dstTier = route({ key: to });
     const src = pick(hot, srcTier);
     const dst = pick(hot, dstTier);
+
     if (srcTier === dstTier) {
       await (isMove ? src.move(from, to, opts) : src.copy(from, to, opts));
     } else {
       await transferAcross(src, dst, from, to, opts);
+
       if (isMove) {
         await src.delete(from, opts);
       }
     }
+
     if (fallback) {
       // Drop any stale copy of the destination key in the tier it didn't land in.
       await evict(pick(hot, otherTier(dstTier)), to, opts);
@@ -717,12 +776,14 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     const { cursor: rawCursor, ...base } = opts ?? {};
     const fresh = rawCursor === undefined;
     const parsed = fresh ? undefined : decodeCursor(rawCursor);
+
     if (!fresh && parsed === undefined) {
       throw new FilesError(
         "Invalid",
         "tiering: invalid list cursor — pass back the cursor a tiering list returned"
       );
     }
+
     const [hotPage, coldPage] = await Promise.all([
       fetchTierPage(hot, base, parsed?.h, fresh),
       fetchTierPage(cold, base, parsed?.c, fresh),
@@ -734,6 +795,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
 
     const items = mergeItems([hotOut.emit, coldOut.emit]);
     const prefixes = mergePrefixes([hotOut.emit, coldOut.emit]);
+
     const cursor =
       hotOut.slot === undefined && coldOut.slot === undefined
         ? undefined
@@ -741,6 +803,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
             ...(hotOut.slot !== undefined && { h: hotOut.slot }),
             ...(coldOut.slot !== undefined && { c: coldOut.slot }),
           } satisfies ListCursor);
+
     return {
       items,
       ...(prefixes.length > 0 && { prefixes }),
@@ -756,42 +819,56 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
       case "upload": {
         return uploadRouted(hot, op.key, op.body, op.options);
       }
+
       case "download": {
         return readThrough(hot, op.key, (r) => r.download(op.key, op.options));
       }
+
       case "head": {
         return readThrough(hot, op.key, (r) => r.head(op.key, op.options));
       }
+
       case "url": {
         if (!fallback) {
           return pick(hot, route({ key: op.key })).url(op.key, op.options);
         }
+
         // A presigning adapter mints a URL without checking the object
         // exists, so a read-through miss never happens here: sign against
         // the tier that actually holds the key (the routed tier when neither
         // does), or a size-routed / `tier()`-moved object gets a dead link.
         const tier = (await locate(hot, op.key)) ?? route({ key: op.key });
+
         return pick(hot, tier).url(op.key, op.options);
       }
+
       case "exists": {
         return existsAcross(hot, op.key, op.options);
       }
+
       // delete / copy / move resolve to no value, like the verbs they run.
       case "delete": {
         await deleteRouted(hot, op.key, op.options);
+
         return;
       }
+
       case "copy": {
         await copyOrMove(hot, op.from, op.to, false, op.options);
+
         return;
       }
+
       case "move": {
         await copyOrMove(hot, op.from, op.to, true, op.options);
+
         return;
       }
+
       case "list": {
         return listMerged(hot, op.options);
       }
+
       default: {
         // signedUploadUrl: sign against the tier the key would upload to.
         // SAFETY: `Files.signedUploadUrl` requires its options (`expiresIn` is
@@ -821,6 +898,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
         "cross-tier routing cannot preserve one native compare-and-set"
       );
     }
+
     return dispatch(runnerViaNext(next), op);
   }) as NonNullable<FilesPlugin["wrap"]>;
 
@@ -863,11 +941,13 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
           "tiering: provider events can't be mapped with fallback: true (a hot-tier delete may be a move to cold); use gateway or events({ sdk: true }) events instead"
         );
       }
+
       return route({ key: event.key }) === "hot" ? event : null;
     },
     extend: (files) => {
       const { defaults } = files;
       cold = coldFor(defaults);
+
       // The hot tier, addressed directly for the extend methods (which have no
       // `next`). Built over the instance's own adapter so it never re-enters the
       // tiering wrap — `files.tierOf(...)` would otherwise recurse. The instance
@@ -882,6 +962,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
           ...(files.prefix && { prefix: files.prefix }),
         })
       );
+
       return {
         tier: async (key, target) => {
           // `hot` / `cold` are internal instances that don't inherit the
@@ -893,6 +974,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
               "Cannot call tier() on a read-only Files instance."
             );
           }
+
           // Anything but "hot" picks the cold runner, so an untyped target
           // ("warm", "Cold") on a cold object would copy it onto itself and
           // then delete it.
@@ -902,16 +984,20 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
               `tiering: tier() target must be "hot" or "cold", received ${JSON.stringify(target)}`
             );
           }
+
           const current = await locate(hot, key);
+
           if (current === undefined) {
             throw new FilesError(
               "NotFound",
               `tiering: nothing stored for "${key}"`
             );
           }
+
           if (current === target) {
             return;
           }
+
           await transferAcross(pick(hot, current), pick(hot, target), key, key);
           await pick(hot, current).delete(key);
         },

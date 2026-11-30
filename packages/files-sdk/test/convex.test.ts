@@ -22,9 +22,11 @@ import { expectDispositionRefusal } from "./disposition-refusal.js";
 // breaks the build rather than silently shipping a broken adapter.
 const acceptsActionCtx = (c: GenericActionCtx<GenericDataModel>): ConvexCtx =>
   c;
+
 const acceptsMutationCtx = (
   c: GenericMutationCtx<GenericDataModel>
 ): ConvexCtx => c;
+
 const acceptsQueryCtx = (c: GenericQueryCtx<GenericDataModel>): ConvexCtx => c;
 
 // --- In-memory fake of Convex's storage + system table --------------------
@@ -62,14 +64,17 @@ const makeBackend = () => {
       creationTime,
       sha256: sha256Hex(bytes),
     });
+
     return id;
   };
 
   const docOf = (id: string) => {
     const e = store.get(id);
+
     if (!e) {
       return null;
     }
+
     return {
       _creationTime: e.creationTime,
       _id: id,
@@ -82,6 +87,7 @@ const makeBackend = () => {
   const reader = {
     getMetadata: (id: string) => {
       const e = store.get(id);
+
       return Promise.resolve(
         e
           ? {
@@ -103,7 +109,9 @@ const makeBackend = () => {
       if (!store.has(id)) {
         return Promise.reject(new Error("storage id not found"));
       }
+
       store.delete(id);
+
       return Promise.resolve();
     },
     generateUploadUrl: () =>
@@ -113,6 +121,7 @@ const makeBackend = () => {
   const action = {
     get: (id: string) => {
       const e = store.get(id);
+
       return Promise.resolve(
         e
           ? new Blob(
@@ -142,6 +151,7 @@ const makeBackend = () => {
         const start = cursor ? Number(cursor) : 0;
         const slice = ids.slice(start, start + numItems);
         const next = start + slice.length;
+
         return Promise.resolve({
           continueCursor: String(next),
           isDone: next >= ids.length,
@@ -201,6 +211,7 @@ describe("convex adapter", () => {
 
     test("a failed metadata read after store still returns the new id", async () => {
       const { actionCtx } = makeBackend();
+
       const adapter = convex({
         ctx: {
           storage: {
@@ -209,6 +220,7 @@ describe("convex adapter", () => {
           },
         },
       });
+
       const result = await adapter.upload("k", "hello");
       expect(result).toEqual({
         contentType: "text/plain; charset=utf-8",
@@ -235,6 +247,7 @@ describe("convex adapter", () => {
         "k",
         new Blob(["blobby"], { type: "text/html" })
       );
+
       const blobDown = await adapter.download(blobUp.key);
       // Bun's Blob appends `;charset=utf-8` to text MIME types; Convex's
       // runtime stores it verbatim. Assert the base type, not the charset.
@@ -247,6 +260,7 @@ describe("convex adapter", () => {
           c.close();
         },
       });
+
       const streamUp = await adapter.upload("k", stream);
       const streamDown = await adapter.download(streamUp.key);
       expect(await streamDown.text()).toBe("streamed");
@@ -255,9 +269,11 @@ describe("convex adapter", () => {
     test("explicit contentType wins", async () => {
       const { actionCtx } = makeBackend();
       const adapter = convex({ ctx: actionCtx });
+
       const up = await adapter.upload("k", "x", {
         contentType: "application/json",
       });
+
       const jsonDown = await adapter.download(up.key);
       expect(up.contentType).toContain("application/json");
       expect(jsonDown.type).toContain("application/json");
@@ -441,9 +457,11 @@ describe("convex adapter", () => {
   describe("capabilities", () => {
     test("declares no signing and no server-side copy", () => {
       const { actionCtx } = makeBackend();
+
       const { capabilities } = new Files({
         adapter: convex({ ctx: actionCtx }),
       });
+
       expect(capabilities).toMatchObject({
         cacheControl: false,
         delimiter: false,
@@ -482,11 +500,13 @@ describe("convex adapter", () => {
   describe("list (query context)", () => {
     test("lists stored files keyed by storage id, paginating via cursor", async () => {
       const backend = makeBackend();
+
       const ids = [
         backend.put(new TextEncoder().encode("one")),
         backend.put(new TextEncoder().encode("two")),
         backend.put(new TextEncoder().encode("three")),
       ];
+
       const adapter = convex({ ctx: backend.queryCtx });
 
       const first = await adapter.list({ limit: 2 });
@@ -520,9 +540,11 @@ describe("convex adapter", () => {
       // context that carries both (e.g. a custom ctx merging the two) gets
       // `_creationTime` as `lastModified` from both writes and reads.
       const backend = makeBackend();
+
       const adapter = convex({
         ctx: { db: backend.mutationCtx.db, storage: backend.actionCtx.storage },
       });
+
       const up = await adapter.upload("k", "dated");
       const created = backend.store.get(up.key)?.creationTime;
       expect(created).toBeNumber();
@@ -542,6 +564,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.resolve(null),
         },
       };
+
       const file = await convex({ ctx }).download("kg000000");
       expect(file.contentType).toBe("image/png");
       expect(file.size).toBe(4);
@@ -565,11 +588,13 @@ describe("convex adapter", () => {
   describe("error mapping", () => {
     test("a thrown FilesError passes through unchanged (Provider stays Provider)", async () => {
       const sentinel = new FilesError("Provider", "boom from getUrl");
+
       const ctx: ConvexCtx = {
         storage: {
           getUrl: () => Promise.reject(sentinel),
         },
       };
+
       const adapter = convex({ ctx });
       // exists() routes the thrown error through mapConvexError; a FilesError
       // is returned as-is, and a non-NotFound code re-throws.
@@ -582,6 +607,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.reject(new Error("storage id does not exist")),
         },
       };
+
       const adapter = convex({ ctx });
       // exists() maps NotFound to false rather than throwing.
       expect(await adapter.exists("kg000000")).toBe(false);
@@ -593,6 +619,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.reject(new Error("network exploded")),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(adapter.url("kg000000")).rejects.toMatchObject({
         code: "Provider",
@@ -606,6 +633,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.reject(new Error("permission denied")),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(adapter.exists("kg000000")).rejects.toMatchObject({
         code: "Provider",
@@ -645,6 +673,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.resolve(null),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(adapter.head("kg000000")).rejects.toMatchObject({
         code: "NotFound",
@@ -662,6 +691,7 @@ describe("convex adapter", () => {
             Promise.resolve("https://fake.convex.cloud/api/storage/kg000000"),
         },
       };
+
       const adapter = convex({ ctx });
       const file = await adapter.head("kg000000");
       expect(file.size).toBe(0);
@@ -683,6 +713,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.resolve(null),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(adapter.head("kg000000")).rejects.toMatchObject({
         code: "Provider",
@@ -698,6 +729,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.reject(new Error("getUrl exploded")),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(adapter.head("kg000000")).rejects.toMatchObject({
         code: "Provider",
@@ -722,6 +754,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.resolve(null),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(adapter.delete("kg000000")).resolves.toBeUndefined();
     });
@@ -733,6 +766,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.resolve(null),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(adapter.delete("kg000000")).rejects.toMatchObject({
         code: "Provider",
@@ -749,6 +783,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.resolve(null),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(adapter.download("kg000000")).rejects.toMatchObject({
         code: "Provider",
@@ -772,6 +807,7 @@ describe("convex adapter", () => {
           getUrl: () => Promise.resolve(null),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(adapter.list()).rejects.toMatchObject({
         code: "Provider",
@@ -783,15 +819,18 @@ describe("convex adapter", () => {
   describe("signedUploadUrl errors", () => {
     test("signedUploadUrl does not mint an unbound Convex upload URL", async () => {
       let called = false;
+
       const ctx: ConvexCtx = {
         storage: {
           generateUploadUrl: () => {
             called = true;
+
             return Promise.resolve("https://fake.convex.cloud/upload");
           },
           getUrl: () => Promise.resolve(null),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(
         adapter.signedUploadUrl("k", { expiresIn: 60 })
@@ -808,6 +847,7 @@ describe("convex adapter", () => {
           store: () => Promise.reject(new Error("store blew up")),
         },
       };
+
       const adapter = convex({ ctx });
       await expect(adapter.upload("k", "x")).rejects.toMatchObject({
         code: "Provider",

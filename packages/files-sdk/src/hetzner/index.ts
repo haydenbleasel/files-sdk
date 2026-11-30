@@ -56,6 +56,7 @@ export type HetznerAdapter = Adapter<S3Client>;
 
 export const hetzner = (opts: HetznerAdapterOptions): HetznerAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("HCLOUD_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("HCLOUD_SECRET_ACCESS_KEY");
 
@@ -65,6 +66,7 @@ export const hetzner = (opts: HetznerAdapterOptions): HetznerAdapter => {
       'hetzner adapter: missing region. Pass `region` (e.g. "fsn1").'
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

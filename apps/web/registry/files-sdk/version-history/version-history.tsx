@@ -21,11 +21,14 @@ const formatBytes = (bytes: number): string => {
   if (bytes === 0) {
     return "0 B";
   }
+
   const units = ["B", "KB", "MB", "GB", "TB"];
+
   const exponent = Math.min(
     Math.floor(Math.log(bytes) / Math.log(1024)),
     units.length - 1
   );
+
   return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 };
 
@@ -58,8 +61,10 @@ export const VersionHistory = ({
     requestRef.current += 1;
     const request = requestRef.current;
     setIsLoading(true);
+
     try {
       const next = await filesRef.current.versions(fileKey);
+
       if (request === requestRef.current) {
         setVersions(next);
       }
@@ -82,6 +87,7 @@ export const VersionHistory = ({
   const restore = useCallback(
     async (versionId: string) => {
       setRestoring(versionId);
+
       try {
         const file = await filesRef.current.restoreVersion(fileKey, versionId);
         await refresh();

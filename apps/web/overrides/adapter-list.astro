@@ -23,14 +23,17 @@ const adapters = ADAPTERS.toSorted((a, b) =>
   (adapter) =>
     RECOMMENDED_PROVIDERS.has(adapter.slug) === (group === "recommended")
 );
+
 const large = group === "recommended";
 
 // Colors sit on the inner spans: Blume's unlayered `.prose :where(a)` color
 // would win over a utility on the link itself.
 const ROW =
   "group -mx-2 flex items-center justify-between gap-4 px-2 hover:bg-highlighter focus-visible:outline-2 focus-visible:outline-foreground";
+
 const LABEL = "text-foreground group-hover:text-neutral-950";
 const MUTED = "text-muted-foreground group-hover:text-neutral-950";
+
 const SLUG =
   "shrink-0 font-mono text-[0.8125rem]/6 text-muted-foreground group-hover:text-neutral-700 max-sm:hidden";
 ---

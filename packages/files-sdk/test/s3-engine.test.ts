@@ -29,12 +29,15 @@ describe("loadS3Sdk", () => {
       new Error("Cannot find package '@aws-sdk/client-s3'"),
       { code: "ERR_MODULE_NOT_FOUND" }
     );
+
     let thrown: unknown;
+
     try {
       await loadS3Sdk("r2-http", () => Promise.reject(missing));
     } catch (error) {
       thrown = error;
     }
+
     expect(thrown).toBeInstanceOf(FilesError);
     const { cause, code, message, permanent } = thrown as FilesError;
     expect({ cause, code, permanent }).toEqual({
@@ -43,6 +46,7 @@ describe("loadS3Sdk", () => {
       permanent: true,
     });
     expect(message).toStartWith('r2-http adapter: client "aws-sdk" requires');
+
     for (const hint of [
       "@aws-sdk/client-s3",
       "@aws-sdk/s3-presigned-post",
@@ -91,6 +95,7 @@ describe("lazyS3Adapter", () => {
       },
       "minio"
     );
+
     expect(adapter.bucket).toBe("uploads");
   });
 });

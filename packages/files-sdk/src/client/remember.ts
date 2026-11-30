@@ -63,12 +63,14 @@ export const signalledFetch = (
     init?: RequestInit
   ): Promise<Response> => {
     const signal = signalFor(init?.signal ?? undefined);
+
     try {
       return await baseFetch(input, { ...init, signal });
     } catch (error) {
       throw signal.aborted ? abortError(signal.reason) : error;
     }
   };
+
   // SAFETY: the client only ever calls `fetchImpl(input, init)`; the runtime
   // `typeof fetch` also declares static helpers (Bun's `preconnect`) that no
   // client code path reads.
@@ -91,10 +93,13 @@ export const followSignal = (
   if (external?.aborted) {
     controller.abort(external.reason);
   }
+
   if (!external || external.aborted) {
     return nothingToDetach;
   }
+
   const onAbort = () => controller.abort(external.reason);
   external.addEventListener("abort", onAbort, { once: true });
+
   return () => external.removeEventListener("abort", onAbort);
 };

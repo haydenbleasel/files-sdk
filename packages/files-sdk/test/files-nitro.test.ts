@@ -22,6 +22,7 @@ let server: Server | undefined;
 
 const serve = (router: FilesApi): Promise<string> => {
   const handler = createRouteHandler(router);
+
   const s = createServer((req, res) => {
     const event: NitroEvent = { node: { req, res } };
     handler(event)
@@ -33,20 +34,24 @@ const serve = (router: FilesApi): Promise<string> => {
         }
       });
   });
+
   server = s;
   const ready = Promise.withResolvers<string>();
   s.listen(0, "127.0.0.1", () => {
     const addr = s.address() as AddressInfo;
     ready.resolve(`http://127.0.0.1:${addr.port}/api/files`);
   });
+
   return ready.promise;
 };
 
 afterEach(async () => {
   const s = server;
+
   if (!s) {
     return;
   }
+
   server = undefined;
   const closed = Promise.withResolvers<null>();
   s.close(() => {
@@ -61,6 +66,7 @@ describe("files-sdk/nitro", () => {
       files: createFiles({ adapter: memory() }),
       operations: ["capabilities"],
     });
+
     const url = await serve(router);
 
     const res = await fetch(url, {
@@ -68,6 +74,7 @@ describe("files-sdk/nitro", () => {
       headers: { "content-type": "application/json" },
       method: "POST",
     });
+
     expect(res.status).toBe(200);
     const body = (await res.json()) as { capabilities: { rangeRead: boolean } };
     expect(typeof body.capabilities.rangeRead).toBe("boolean");
@@ -77,17 +84,20 @@ describe("files-sdk/nitro", () => {
     const router: FilesApi = {
       handle: async (req) => new Response(`${req.method}:${await req.text()}`),
     };
+
     const url = await serve(router);
 
     const res = await fetch(`${url}?op=upload&key=a.txt`, {
       body: "the-bytes",
       method: "PUT",
     });
+
     expect(await res.text()).toBe("PUT:the-bytes");
   });
 
   test("aborts the request signal when the client disconnects mid-stream", async () => {
     const upstreamAborted = Promise.withResolvers<null>();
+
     const router: FilesApi = {
       handle: (req) =>
         Promise.resolve(
@@ -97,6 +107,7 @@ describe("files-sdk/nitro", () => {
                 controller.enqueue(new Uint8Array([1]));
                 req.signal.addEventListener("abort", () => {
                   upstreamAborted.resolve(null);
+
                   // The binding may already have cancelled the stream when it
                   // tore down the response (Bun does); closing again throws.
                   try {
@@ -110,6 +121,7 @@ describe("files-sdk/nitro", () => {
           )
         ),
     };
+
     const url = await serve(router);
 
     const ac = new AbortController();
@@ -126,9 +138,11 @@ describe("files-sdk/nitro", () => {
 
   test("does not accumulate socket listeners across keep-alive requests", async () => {
     const counts: number[] = [];
+
     const handler = createRouteHandler({
       handle: () => Promise.resolve(new Response("ok")),
     });
+
     const s = createServer((req, res) => {
       const event: NitroEvent = { node: { req, res } };
       res.once("close", () => {
@@ -136,6 +150,7 @@ describe("files-sdk/nitro", () => {
       });
       void handler(event).then((response) => sendWebResponse(res, response));
     });
+
     server = s;
     const ready = Promise.withResolvers<number>();
     s.listen(0, "127.0.0.1", () => {
@@ -143,8 +158,10 @@ describe("files-sdk/nitro", () => {
     });
     const port = await ready.promise;
     const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+
     for (let i = 0; i < 15; i += 1) {
       const done = Promise.withResolvers<null>();
+
       const req = httpRequest(
         { agent, host: "127.0.0.1", method: "GET", path: "/api/files", port },
         (res: IncomingMessage) => {
@@ -152,10 +169,12 @@ describe("files-sdk/nitro", () => {
           res.on("end", () => done.resolve(null));
         }
       );
+
       req.end();
       // oxlint-disable-next-line no-await-in-loop -- sequential requests share one keep-alive socket
       await done.promise;
     }
+
     agent.destroy();
     expect(counts).toHaveLength(15);
     // Every request detached its listener: the count never grows.
@@ -204,6 +223,7 @@ describe("files-sdk/nitro — in-process requests", () => {
       "/api/files",
       eventHandler(createRouteHandler(capabilitiesRouter()))
     );
+
     const res = await toWebHandler(app)(
       new Request("https://app.test/api/files", {
         body: JSON.stringify({ op: "capabilities" }),
@@ -211,6 +231,7 @@ describe("files-sdk/nitro — in-process requests", () => {
         method: "POST",
       })
     );
+
     expect(res.status).toBe(200);
     const body = (await res.json()) as { capabilities: { rangeRead: boolean } };
     expect(typeof body.capabilities.rangeRead).toBe("boolean");
@@ -222,12 +243,14 @@ describe("files-sdk/nitro — in-process requests", () => {
       "/api/files",
       eventHandler(createRouteHandler(capabilitiesRouter()))
     );
+
     const res = await toPlainHandler(app)({
       body: JSON.stringify({ op: "capabilities" }),
       headers: { "content-type": "application/json", host: "app.test" },
       method: "POST",
       path: "/api/files",
     });
+
     expect(res.status).toBe(200);
     const text = await new Response(res.body as BodyInit).text();
     expect(JSON.parse(text).capabilities).toBeDefined();
@@ -235,6 +258,7 @@ describe("files-sdk/nitro — in-process requests", () => {
 
   test("reads req.body / req.rawBody in every shape h3 accepts", async () => {
     const handler = createRouteHandler(echo);
+
     const cases: [Record<string, unknown>, string][] = [
       [{ body: "text" }, "text"],
       [{ body: new TextEncoder().encode("bytes") }, "bytes"],
@@ -248,12 +272,14 @@ describe("files-sdk/nitro — in-process requests", () => {
       [{ body: null }, ""],
       [{}, ""],
     ];
+
     for (const [fields, expected] of cases) {
       // oxlint-disable-next-line no-await-in-loop -- sequential assertions
       const res = await handler(mockEvent(fields));
       // oxlint-disable-next-line no-await-in-loop -- sequential assertions
       expect(await res.text()).toBe(`POST /api/files:${expected}`);
     }
+
     const get = await handler(mockEvent({ body: "ignored" }, "GET"));
     expect(await get.text()).toBe("GET /api/files:");
   });
@@ -266,6 +292,7 @@ describe("files-sdk/nitro — h3 2", () => {
       "/api/files",
       defineHandler(createRouteHandler(capabilitiesRouter()))
     );
+
     const res = await app.fetch(
       new Request("https://app.test/api/files", {
         body: JSON.stringify({ op: "capabilities" }),
@@ -273,6 +300,7 @@ describe("files-sdk/nitro — h3 2", () => {
         method: "POST",
       })
     );
+
     expect(res.status).toBe(200);
     const body = (await res.json()) as { capabilities: { rangeRead: boolean } };
     expect(typeof body.capabilities.rangeRead).toBe("boolean");
@@ -283,12 +311,14 @@ describe("files-sdk/nitro — h3 2", () => {
       "/api/files",
       defineHandler(createRouteHandler(echo))
     );
+
     const res = await app.fetch(
       new Request("https://app.test/api/files?op=upload&key=a.txt", {
         body: "the-bytes",
         method: "PUT",
       })
     );
+
     expect(await res.text()).toBe("PUT /api/files:the-bytes");
   });
 
@@ -297,6 +327,7 @@ describe("files-sdk/nitro — h3 2", () => {
       node: { req: {} },
       req: new Request("https://app.test/api/files", { method: "DELETE" }),
     });
+
     expect(await res.text()).toBe("DELETE /api/files:");
   });
 

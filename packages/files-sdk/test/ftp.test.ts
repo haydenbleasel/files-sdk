@@ -21,9 +21,11 @@ const STABLE_MTIME = new Date("2024-01-02T03:04:05Z");
 // cwd at the login dir ("") except briefly during an upload.
 let store: Map<string, Buffer>;
 let symlinks: Set<string>;
+
 // Directories created via ensureDir. A directory also exists implicitly when
 // a stored key lives under it (uploadFrom's own ensureDir put it there).
 let dirs: Set<string>;
+
 // When set, RNTO onto an existing file is refused (IIS-style) instead of
 // replacing it (the Unix-server default).
 let renameRefusesExisting = false;
@@ -32,11 +34,13 @@ const dirExists = (dir: string): boolean => {
   if (!dir || dirs.has(dir)) {
     return true;
   }
+
   for (const key of store.keys()) {
     if (key.startsWith(`${dir}/`)) {
       return true;
     }
   }
+
   return false;
 };
 
@@ -47,15 +51,19 @@ const normalizeDir = (dir: string): string => {
   if (dir === "." || dir === "/" || dir === "") {
     return "";
   }
+
   let d = dir.startsWith("./") ? dir.slice(2) : dir;
+
   if (d.startsWith("/")) {
     d = d.slice(1);
   }
+
   return d.endsWith("/") ? d.slice(0, -1) : d;
 };
 
 const parentDir = (path: string): string => {
   const idx = path.lastIndexOf("/");
+
   return idx === -1 ? "" : path.slice(0, idx);
 };
 
@@ -63,22 +71,28 @@ const makeFakeClient = () => {
   let cwd = "";
   let progress: ((info: { bytesOverall: number }) => void) | undefined;
   const resolve = (path: string): string => (cwd ? `${cwd}/${path}` : path);
+
   return {
     async appendFrom(source: Readable, path: string) {
       // APPE never creates the parent directory: a real server answers 550.
       if (!dirExists(parentDir(resolve(path)))) {
         throw ftpError(550, "550 Failed to open file.");
       }
+
       const chunks: Buffer[] = [];
+
       for await (const chunk of source) {
         chunks.push(Buffer.from(chunk as Buffer));
       }
+
       const existing = store.get(resolve(path)) ?? Buffer.alloc(0);
       store.set(resolve(path), Buffer.concat([existing, ...chunks]));
+
       return { code: 226 };
     },
     cd(path: string) {
       cwd = normalizeDir(path);
+
       return Promise.resolve({ code: 250 });
     },
     close() {
@@ -86,12 +100,15 @@ const makeFakeClient = () => {
     },
     async downloadTo(dest: Writable, path: string, startAt?: number) {
       const entry = store.get(resolve(path));
+
       if (!entry) {
         throw ftpError(550, "550 File not found");
       }
+
       // `startAt` issues REST: begin the transfer at that byte offset.
       dest.end(startAt ? entry.subarray(startAt) : entry);
       await once(dest, "finish");
+
       return { code: 226 };
     },
     ensureDir(dir: string) {
@@ -99,33 +116,43 @@ const makeFakeClient = () => {
       // so a failure partway through leaves the cwd inside the tree. A
       // "denied" segment models a server refusing that mkdir.
       let acc = "";
+
       for (const segment of normalizeDir(dir).split("/")) {
         if (segment === "denied") {
           cwd = acc;
+
           return Promise.reject(ftpError(550, "550 Permission denied"));
         }
+
         acc = acc ? `${acc}/${segment}` : segment;
         dirs.add(acc);
       }
+
       cwd = acc;
+
       return Promise.resolve();
     },
     lastMod(path: string) {
       if (!store.has(resolve(path))) {
         return Promise.reject(ftpError(550, "550 not found"));
       }
+
       return Promise.resolve(STABLE_MTIME);
     },
     list(dir: string) {
       const prefix = normalizeDir(resolve(dir));
+
       if (!dirExists(prefix)) {
         return Promise.reject(ftpError(550, "550 No such directory"));
       }
+
       const children = new Map<string, "file" | "dir">();
+
       for (const key of store.keys()) {
         if (prefix && !key.startsWith(`${prefix}/`)) {
           continue;
         }
+
         const rest = prefix ? key.slice(prefix.length + 1) : key;
         const slash = rest.indexOf("/");
         children.set(
@@ -133,6 +160,7 @@ const makeFakeClient = () => {
           slash === -1 ? "file" : "dir"
         );
       }
+
       const entries = [...children].map(([name, kind]) => ({
         isDirectory: kind === "dir",
         isFile: kind === "file",
@@ -144,6 +172,7 @@ const makeFakeClient = () => {
             ? (store.get(prefix ? `${prefix}/${name}` : name)?.length ?? 0)
             : 0,
       }));
+
       for (const link of symlinks) {
         if (parentDir(link) === prefix) {
           entries.push({
@@ -156,6 +185,7 @@ const makeFakeClient = () => {
           });
         }
       }
+
       return Promise.resolve(entries);
     },
     pwd() {
@@ -163,13 +193,16 @@ const makeFakeClient = () => {
     },
     remove(path: string, ignoreErrorCodes?: boolean) {
       const target = resolve(path);
+
       if (target.includes("boom")) {
         // Transport failure that ignoreErrorCodes doesn't swallow.
         return Promise.reject(
           Object.assign(new Error("connection reset"), { code: "ECONNRESET" })
         );
       }
+
       let reply: Error | undefined;
+
       if (target.includes("locked")) {
         reply = ftpError(550, "550 Permission denied");
       } else if (target.includes("busy")) {
@@ -177,6 +210,7 @@ const makeFakeClient = () => {
       } else if (!store.has(target)) {
         reply = ftpError(550, "550 not found");
       }
+
       if (reply) {
         // Like basic-ftp's sendIgnoringError: the flag swallows EVERY FTP
         // error reply, not just "not found".
@@ -184,27 +218,35 @@ const makeFakeClient = () => {
           ? Promise.resolve({ code: 250 })
           : Promise.reject(reply);
       }
+
       store.delete(target);
+
       return Promise.resolve({ code: 250 });
     },
     rename(from: string, to: string) {
       const src = resolve(from);
       const entry = store.get(src);
+
       if (!entry) {
         return Promise.reject(ftpError(550, "550 not found"));
       }
+
       if (renameRefusesExisting && store.has(resolve(to))) {
         return Promise.reject(ftpError(550, "550 File exists"));
       }
+
       store.delete(src);
       store.set(resolve(to), entry);
+
       return Promise.resolve({ code: 250 });
     },
     size(path: string) {
       const entry = store.get(resolve(path));
+
       if (!entry) {
         return Promise.reject(ftpError(550, "550 not found"));
       }
+
       return Promise.resolve(entry.length);
     },
     trackProgress(handler?: (info: { bytesOverall: number }) => void) {
@@ -213,13 +255,16 @@ const makeFakeClient = () => {
     async uploadFrom(source: Readable, path: string) {
       const chunks: Buffer[] = [];
       let bytesOverall = 0;
+
       for await (const chunk of source) {
         const buf = Buffer.from(chunk as Buffer);
         chunks.push(buf);
         bytesOverall += buf.length;
         progress?.({ bytesOverall });
       }
+
       store.set(resolve(path), Buffer.concat(chunks));
+
       return { code: 226 };
     },
   } as unknown as Client;
@@ -230,22 +275,27 @@ const makeFakeClient = () => {
 // module-level store) plus access()/close() to model the connection lifecycle.
 let ftpAccessConfigs: unknown[] = [];
 let ftpCloseCount = 0;
+
 // When set, access() (connect + login) rejects with this error.
 let ftpAccessError: Error | undefined;
+
 // When set, close() throws this error.
 let ftpCloseError: Error | undefined;
+
 // oxlint-disable-next-line typescript/no-extraneous-class -- the adapter does `new Client()`, so the stub must be constructable.
 class MockBasicFtpClient {
   constructor(_timeout?: number) {
     Object.assign(this, makeFakeClient(), {
       access: (config: unknown) => {
         ftpAccessConfigs.push(config);
+
         return ftpAccessError
           ? Promise.reject(ftpAccessError)
           : Promise.resolve({ code: 220 });
       },
       close: () => {
         ftpCloseCount += 1;
+
         if (ftpCloseError) {
           throw ftpCloseError;
         }
@@ -413,6 +463,7 @@ describe("ftp adapter", () => {
         return Promise.reject(ftpError(550, "550 not found"));
       },
     } as unknown as Client;
+
     const files = new Files({ adapter: ftp({ client }) });
     await expect(files.delete("a.txt")).rejects.toMatchObject({
       code: "Provider",
@@ -458,8 +509,10 @@ describe("ftp adapter", () => {
     const renames: string[][] = [];
     client.rename = (from: string, to: string) => {
       renames.push([from, to]);
+
       return Promise.resolve({ code: 250, message: "" });
     };
+
     const files = new Files({ adapter: ftp({ client }) });
     await files.upload("dir/a.txt", "A");
     await expect(files.move("dir", "other")).rejects.toMatchObject({
@@ -522,8 +575,10 @@ describe("ftp adapter", () => {
     let deletes = 0;
     client.remove = () => {
       deletes += 1;
+
       return Promise.resolve({ code: 250, message: "", rawMessage: "" });
     };
+
     store.set("A.txt", Buffer.from("A"));
     const files = new Files({ adapter: ftp({ client }), retries: 0 });
     await expect(files.move("A.txt", "a.txt")).rejects.toBeInstanceOf(
@@ -613,10 +668,12 @@ describe("ftp adapter", () => {
     async (_label, key) => {
       const files = newFiles();
       await files.upload("a.txt", "x");
+
       const refused = {
         code: "Invalid",
         message: expect.stringMatching(/line breaks/u),
       };
+
       await expect(files.upload(key, "x")).rejects.toMatchObject(refused);
       await expect(files.download(key)).rejects.toMatchObject(refused);
       await expect(
@@ -677,6 +734,7 @@ describe("ftp adapter", () => {
       const caps = newFiles(
         publicBaseUrl === undefined ? undefined : { publicBaseUrl }
       ).capabilities;
+
       expect(caps.cacheControl).toBe(false);
       expect(caps.delimiter).toBe("any");
       expect(caps.metadata).toBe(false);
@@ -737,9 +795,11 @@ describe("ftp connect-per-op (mocked basic-ftp)", () => {
     // mapper (530 → Unauthorized, not a retryable Provider) and the half-open
     // control connection must be closed.
     ftpAccessError = ftpError(530, "530 Login incorrect.");
+
     const files = new Files({
       adapter: ftp({ host: "h", password: "bad", user: "u" }),
     });
+
     await expect(files.upload("a.txt", "x")).rejects.toMatchObject({
       code: "Unauthorized",
     });
@@ -764,6 +824,7 @@ describe("ftp connect-per-op (mocked basic-ftp)", () => {
     const files = new Files({
       adapter: ftp({ host: "ftp.example.com", password: "p", user: "u" }),
     });
+
     await files.upload("a.txt", "hello");
     const got = await files.download("a.txt");
     expect(await got.text()).toBe("hello");
@@ -779,6 +840,7 @@ describe("ftp connect-per-op (mocked basic-ftp)", () => {
 
   test("FTP_SECURE=implicit reaches the access config", async () => {
     process.env.FTP_SECURE = "implicit";
+
     try {
       const files = new Files({ adapter: ftp({ host: "h", user: "u" }) });
       await files.exists("missing.txt");
@@ -790,6 +852,7 @@ describe("ftp connect-per-op (mocked basic-ftp)", () => {
 
   test("FTP_SECURE=true reaches the access config", async () => {
     process.env.FTP_SECURE = "true";
+
     try {
       const files = new Files({ adapter: ftp({ host: "h", user: "u" }) });
       await files.exists("missing.txt");
@@ -814,15 +877,18 @@ describe("ftp connect-per-op (mocked basic-ftp)", () => {
     const controller = new AbortController();
     let enqueue!: (chunk: Uint8Array) => void;
     let close!: () => void;
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         enqueue = (chunk) => c.enqueue(chunk);
         close = () => c.close();
       },
     });
+
     const pending = files.upload("a.txt", stream, {
       signal: controller.signal,
     });
+
     // Push one chunk and let the upload park in `uploadFrom`'s `for await`,
     // having already registered its abort listener.
     enqueue(new TextEncoder().encode("partial"));
@@ -859,26 +925,34 @@ const makeStrictClient = (base: Client = makeFakeClient()) => {
   const state = { closed: false, commands: [] as string[] };
   let busy = false;
   const target = base as unknown as Record<string, unknown>;
+
   const client = new Proxy(target, {
     get(obj, prop) {
       const value = obj[prop as string];
+
       if (!(typeof prop === "string" && FTP_TASKS.has(prop))) {
         return value;
       }
+
       const fn = value as (...args: unknown[]) => Promise<unknown>;
+
       return async (...args: unknown[]) => {
         if (busy) {
           state.closed = true;
         }
+
         if (state.closed) {
           throw new Error(
             "User launched a task while another one is still running"
           );
         }
+
         busy = true;
         state.commands.push(`${prop} ${String(args[0])}`);
+
         try {
           await sleep(1);
+
           return await fn.apply(obj, args);
         } finally {
           busy = false;
@@ -886,6 +960,7 @@ const makeStrictClient = (base: Client = makeFakeClient()) => {
       };
     },
   }) as unknown as Client;
+
   return { client, state };
 };
 
@@ -902,16 +977,21 @@ const makeGatedDownloads = () => {
         waiters.push(resolve);
       });
     }
+
     dest.end(store.get(path));
     await once(dest, "finish");
+
     return { code: 226, message: "", rawMessage: "" };
   };
+
   const finishTransfer = (): void => {
     finished = true;
+
     for (const wake of waiters.splice(0)) {
       wake();
     }
   };
+
   return { base, finishTransfer };
 };
 
@@ -921,6 +1001,7 @@ describe("ftp injected client: one command at a time", () => {
     store.set("a.txt", Buffer.from("aaa"));
     store.set("b.txt", Buffer.from("bb"));
     const files = new Files({ adapter: ftp({ client }), retries: 0 });
+
     const [a, b, got, uploaded, there] = await Promise.all([
       files.head("a.txt"),
       files.head("b.txt"),
@@ -928,6 +1009,7 @@ describe("ftp injected client: one command at a time", () => {
       files.upload("dir/c.txt", "c"),
       files.exists("b.txt"),
     ]);
+
     expect([a.size, b.size, await got.text(), uploaded.size, there]).toEqual([
       3,
       2,
@@ -946,9 +1028,11 @@ describe("ftp injected client: one command at a time", () => {
     const { client, state } = makeStrictClient();
     const files = new Files({ adapter: ftp({ client }), retries: 0 });
     const keys = Array.from({ length: 10 }, (_, i) => `k${i}.txt`);
+
     const uploaded = await files.upload(
       keys.map((key) => ({ body: key, key }))
     );
+
     expect(uploaded.errors).toBeUndefined();
     const heads = await files.head(keys);
     expect(heads.errors).toBeUndefined();
@@ -960,10 +1044,12 @@ describe("ftp injected client: one command at a time", () => {
     const { client, state } = makeStrictClient();
     store.set("ok.txt", Buffer.from("ok"));
     const files = new Files({ adapter: ftp({ client }), retries: 0 });
+
     const [missing, found] = await Promise.allSettled([
       files.head("missing.txt"),
       files.head("ok.txt"),
     ]);
+
     expect(missing).toMatchObject({
       reason: { code: "NotFound" },
       status: "rejected",
@@ -1021,10 +1107,12 @@ describe("ftp injected client: one command at a time", () => {
     const adapter = ftp({ client: makeStrictClient(base).client });
     const got = await adapter.download("s.txt", { as: "stream" });
     const controller = new AbortController();
+
     const queued = adapter.download("s.txt", {
       as: "stream",
       signal: controller.signal,
     });
+
     controller.abort(new Error("stop"));
     finishTransfer();
     expect(await got.text()).toBe("x");
@@ -1086,9 +1174,11 @@ describe("ftp edge cases (injected client)", () => {
     const files = newFiles();
     await files.upload("ok.txt", "1");
     await files.upload("after.txt", "2");
+
     const result = await files.delete(["ok.txt", "boom.txt", "after.txt"], {
       stopOnError: true,
     });
+
     expect(result.results).toEqual(["ok.txt"]);
     expect(result.errors?.map((e) => e.key)).toEqual(["boom.txt"]);
     expect(store.has("after.txt")).toBe(true);
@@ -1099,10 +1189,12 @@ describe("ftp edge cases (injected client)", () => {
     const files = new Files({ adapter });
     await files.upload("ok.txt", "1");
     await files.upload("after.txt", "2");
+
     const result = await adapter.deleteMany?.(
       ["ok.txt", "boom.txt", "after.txt"],
       { stopOnError: true }
     );
+
     expect(result?.results).toEqual(["ok.txt"]);
     expect(result?.errors?.map((e) => e.key)).toEqual(["boom.txt"]);
     expect(store.has("after.txt")).toBe(true);
@@ -1117,6 +1209,7 @@ describe("ftp edge cases (injected client)", () => {
           // Outlives the instance's timeout.
           await sleep(60);
         }
+
         return remove(path, ignoreErrorCodes);
       },
     });
@@ -1132,9 +1225,11 @@ describe("ftp edge cases (injected client)", () => {
       "slow.txt",
       "c.txt",
     ]);
+
     for (const entry of result.errors ?? []) {
       expect(entry.error.timedOut).toBe(true);
     }
+
     // Once the in-flight delete settles, the adapter stops instead of moving
     // on to keys the caller was told weren't deleted.
     await sleep(100);
@@ -1144,16 +1239,20 @@ describe("ftp edge cases (injected client)", () => {
 
   test("uploading a ReadableStream looks up the size after transfer", async () => {
     const files = newFiles();
+
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         c.enqueue(new TextEncoder().encode("streamy"));
         c.close();
       },
     });
+
     const events: { loaded: number; total?: number }[] = [];
+
     const result = await files.upload("s.bin", stream, {
       onProgress: (p) => events.push(p),
     });
+
     expect(result.size).toBe(7);
     // An unknown-length stream reports bytes sent with no total.
     expect(events).toEqual([{ loaded: 7 }]);
@@ -1163,6 +1262,7 @@ describe("ftp edge cases (injected client)", () => {
     const files = new Files({
       adapter: ftp({ client: makeFakeClient(), root: "base" }),
     });
+
     await files.upload("a.txt", "hi");
     expect(store.has("base/a.txt")).toBe(true);
     const listed = await files.list();
@@ -1192,10 +1292,12 @@ describe("ftp edge cases (injected client)", () => {
     const files = newFiles();
     await files.upload("s.txt", "streamed");
     const controller = new AbortController();
+
     const got = await files.download("s.txt", {
       as: "stream",
       signal: controller.signal,
     });
+
     expect(got.size).toBe(8);
     // Aborting runs the registered handler (destroy + release).
     controller.abort();
@@ -1218,15 +1320,18 @@ describe("ftp edge cases (injected client)", () => {
       removed.push(fn);
       remove(type, fn as EventListener);
     }) as typeof signal.removeEventListener;
+
     const files = new Files({
       adapter: ftp({ client: makeFakeClient() }),
       signal,
     });
+
     await files.upload("s.txt", "streamed");
     const got = await files.download("s.txt", { as: "stream" });
     expect(await got.text()).toBe("streamed");
     await sleep(0);
     expect(added.length).toBeGreaterThan(0);
+
     for (const fn of added) {
       expect(removed).toContain(fn);
     }
@@ -1238,6 +1343,7 @@ describe("ftp edge cases (injected client)", () => {
     const files = new Files({
       adapter: ftp({ client: makeFakeClient(), root: "/" }),
     });
+
     const result = await files.upload("file.txt", "hi");
     expect(result.size).toBe(2);
     // Pre-seed a nested tree (stored at the resolved relative paths the walk
@@ -1266,6 +1372,7 @@ describe("ftp edge cases (injected client)", () => {
         return Promise.resolve(3);
       },
     } as unknown as Client;
+
     const files = new Files({ adapter: ftp({ client }) });
     const meta = await files.head("a.txt");
     expect(meta.size).toBe(3);
@@ -1284,6 +1391,7 @@ describe("ftp edge cases (injected client)", () => {
         return Promise.resolve(3);
       },
     } as unknown as Client;
+
     const files = new Files({ adapter: ftp({ client }) });
     const meta = await files.head("a.txt");
     expect(meta.size).toBe(3);
@@ -1312,6 +1420,7 @@ describe("ftp edge cases (injected client)", () => {
         return Promise.resolve(10);
       },
     } as unknown as Client;
+
     const files = new Files({ adapter: ftp({ client }) });
     const got = await files.download("a.txt", { as: "stream" });
     expect(got.size).toBe(10);
@@ -1329,6 +1438,7 @@ describe("ftp edge cases (injected client)", () => {
         return Promise.reject(ftpError(550, "550 not found"));
       },
     } as unknown as Client;
+
     const files = new Files({ adapter: ftp({ client }) });
     const result = await files.list();
     expect(result.items).toEqual([]);
@@ -1373,6 +1483,7 @@ describe("ftp edge cases (injected client)", () => {
         return Promise.reject(ftpError(450, "450 Directory busy"));
       },
     } as unknown as Client;
+
     const files = new Files({ adapter: ftp({ client }) });
     await expect(files.list()).rejects.toMatchObject({ code: "Provider" });
   });
@@ -1386,6 +1497,7 @@ describe("ftp edge cases (injected client)", () => {
         return Promise.reject(ftpError(530, "530 not logged in"));
       },
     } as unknown as Client;
+
     const files = new Files({ adapter: ftp({ client }) });
     await expect(files.list()).rejects.toMatchObject({ code: "Unauthorized" });
   });
@@ -1413,14 +1525,26 @@ describe("mapFtpError", () => {
   });
 });
 
+const driverFor = (client: Client, key: string): OffsetResumableDriver => {
+  const adapter = ftp({ client });
+
+  if (!adapter.resumableUpload) {
+    throw new Error("ftp adapter lost resumableUpload");
+  }
+
+  return adapter.resumableUpload(key, {}) as OffsetResumableDriver;
+};
+
 describe("ftp resumable uploads", () => {
   test("fresh upload appends chunks and completes", async () => {
     const files = newFiles();
     const control = new UploadControl();
+
     const result = await files.upload("big.bin", "abcdefghijkl", {
       control,
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     expect(control.status).toBe("completed");
     const got = await files.download("big.bin");
@@ -1433,10 +1557,12 @@ describe("ftp resumable uploads", () => {
     // create it (restoring the cwd) the same way plain upload() and move() do.
     const client = makeFakeClient();
     const files = new Files({ adapter: ftp({ client }) });
+
     const result = await files.upload("videos/clips/clip.bin", "abcdefghijkl", {
       control: new UploadControl(),
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     expect(dirs.has("videos/clips")).toBe(true);
     expect(await client.pwd()).toBe("");
@@ -1448,6 +1574,7 @@ describe("ftp resumable uploads", () => {
     const writer = newFiles();
     const control = new UploadControl();
     let paused = false;
+
     const pending = writer
       .upload("r.bin", "abcdefghijkl", {
         control,
@@ -1462,16 +1589,19 @@ describe("ftp resumable uploads", () => {
       .catch(() => {
         // Abandoned — resumed below against the same remote store.
       });
+
     await sleep(0);
     await sleep(0);
     const token = structuredClone(control.toJSON()) as ResumableUploadSession;
     expect(token.provider).toBe("ftp");
 
     const resumer = newFiles();
+
     const result = await resumer.upload("r.bin", "abcdefghijkl", {
       control: UploadControl.from(token),
       multipart: { concurrency: 1, partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     const got = await resumer.download("r.bin");
     expect(await got.text()).toBe("abcdefghijkl");
@@ -1482,6 +1612,7 @@ describe("ftp resumable uploads", () => {
     const files = newFiles();
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("a.bin", "abcdefghijkl", {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -1491,6 +1622,7 @@ describe("ftp resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(await files.exists("a.bin")).toBe(false);
@@ -1506,18 +1638,23 @@ describe("ftp resumable uploads", () => {
     let failNext = true;
     client.appendFrom = async (source: Readable, path: string) => {
       const result = await realAppend(source, path);
+
       if (failNext && path.includes("lost.bin")) {
         failNext = false;
         throw ftpError(421, "421 reply lost");
       }
+
       return result;
     };
+
     const files = new Files({ adapter: ftp({ client }) });
+
     const result = await files.upload("lost.bin", "abcdefghijkl", {
       control: new UploadControl(),
       multipart: { concurrency: 1, partSize: 4 },
       retries: 2,
     });
+
     expect(result.size).toBe(12);
     const got = await files.download("lost.bin");
     expect(await got.text()).toBe("abcdefghijkl");
@@ -1527,8 +1664,10 @@ describe("ftp resumable uploads", () => {
     const files = newFiles();
     await files.upload("r.bin", "old");
     const control = new UploadControl();
+
     const { promise: reachedPause, resolve: onPause } =
       Promise.withResolvers<undefined>();
+
     const pending = files
       .upload("r.bin", "abcdefghijkl", {
         control,
@@ -1543,6 +1682,7 @@ describe("ftp resumable uploads", () => {
       .catch(() => {
         // Abandoned — resumed below.
       });
+
     await reachedPause;
     // The key still serves the old bytes; the partial sits beside it and
     // never shows up in list().
@@ -1552,10 +1692,12 @@ describe("ftp resumable uploads", () => {
     expect(listed.items.map((i) => i.key)).toEqual(["r.bin"]);
 
     const token = structuredClone(control.toJSON()) as ResumableUploadSession;
+
     const result = await newFiles().upload("r.bin", "abcdefghijkl", {
       control: UploadControl.from(token),
       multipart: { concurrency: 1, partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     expect(store.get("r.bin")?.toString()).toBe("abcdefghijkl");
     expect(store.has("r.bin.fls-part")).toBe(false);
@@ -1567,6 +1709,7 @@ describe("ftp resumable uploads", () => {
     await files.upload("a.bin", "old");
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("a.bin", "abcdefghijkl", {
       control,
       multipart: { concurrency: 1, partSize: 4 },
@@ -1576,6 +1719,7 @@ describe("ftp resumable uploads", () => {
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(store.get("a.bin")?.toString()).toBe("old");
@@ -1586,22 +1730,16 @@ describe("ftp resumable uploads", () => {
     renameRefusesExisting = true;
     const files = newFiles();
     await files.upload("w.bin", "old");
+
     const result = await files.upload("w.bin", "abcdefghijkl", {
       control: new UploadControl(),
       multipart: { partSize: 4 },
     });
+
     expect(result.size).toBe(12);
     expect(store.get("w.bin")?.toString()).toBe("abcdefghijkl");
     expect(store.has("w.bin.fls-part")).toBe(false);
   });
-
-  const driverFor = (client: Client, key: string): OffsetResumableDriver => {
-    const adapter = ftp({ client });
-    if (!adapter.resumableUpload) {
-      throw new Error("ftp adapter lost resumableUpload");
-    }
-    return adapter.resumableUpload(key, {}) as OffsetResumableDriver;
-  };
 
   test("probe starts from zero when no partial is staged", async () => {
     await expect(driverFor(makeFakeClient(), "t.bin").probe()).resolves.toEqual(
@@ -1626,10 +1764,12 @@ describe("ftp resumable uploads", () => {
     let sizeCalls = 0;
     client.size = (path: string) => {
       sizeCalls += 1;
+
       return sizeCalls === 1
         ? realSize(path)
         : Promise.reject(ftpError(550, "550 not found"));
     };
+
     client.rename = () => Promise.reject(ftpError(550, "550 not found"));
     store.set("t.bin", Buffer.from("old"));
     store.set("t.bin.fls-part", Buffer.from("new"));
@@ -1700,12 +1840,14 @@ describe("ftp resumable uploads", () => {
 
   test("resuming a non-ftp token throws", async () => {
     const files = newFiles();
+
     const token = {
       bucket: "b",
       key: "x.bin",
       provider: "gcs",
       uri: "u",
     } as ResumableUploadSession;
+
     await expect(
       files.upload("x.bin", "data", { control: UploadControl.from(token) })
     ).rejects.toMatchObject({

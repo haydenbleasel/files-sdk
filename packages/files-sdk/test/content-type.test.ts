@@ -15,6 +15,7 @@ const withContentType = (
 
 const bytes = (...values: number[]): Uint8Array<ArrayBuffer> =>
   new Uint8Array(values);
+
 const ascii = (text: string): Uint8Array<ArrayBuffer> =>
   new Uint8Array(new TextEncoder().encode(text));
 
@@ -22,6 +23,7 @@ const PNG = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0);
 const JPEG = bytes(0xff, 0xd8, 0xff, 0xe0, 0, 0);
 const GIF = ascii("GIF89a....");
 const BMP = ascii("BM......");
+
 const WEBP = bytes(
   0x52,
   0x49,
@@ -36,6 +38,7 @@ const WEBP = bytes(
   0x42,
   0x50
 );
+
 const TIFF_LE = bytes(0x49, 0x49, 0x2a, 0x00);
 const TIFF_BE = bytes(0x4d, 0x4d, 0x00, 0x2a);
 const ICO = bytes(0x00, 0x00, 0x01, 0x00);
@@ -43,6 +46,7 @@ const PDF = ascii("%PDF-1.7\n...");
 
 const typeOf = async (files: Files, key: string): Promise<string> => {
   const file = await files.head(key);
+
   return file.contentType;
 };
 
@@ -52,6 +56,7 @@ const streamOf = (...chunks: Uint8Array[]): ReadableStream<Uint8Array> =>
       for (const chunk of chunks) {
         controller.enqueue(chunk);
       }
+
       controller.close();
     },
   });
@@ -382,6 +387,7 @@ describe("contentType plugin — streams", () => {
 
   test("cancelling the replayed body cancels the source stream", async () => {
     let sourceCancelled = false;
+
     const source = new ReadableStream<Uint8Array>({
       cancel() {
         sourceCancelled = true;
@@ -393,15 +399,18 @@ describe("contentType plugin — streams", () => {
         controller.enqueue(chunk);
       },
     });
+
     const adapter: Adapter = {
       ...fakeAdapter(),
       async upload(key, body) {
         const reader = (body as ReadableStream<Uint8Array>).getReader();
         await reader.read();
         await reader.cancel();
+
         return { contentType: "image/png", key, size: 0 };
       },
     };
+
     const files = new Files({ adapter, plugins: [contentType()] });
     await files.upload("img", source);
     expect(sourceCancelled).toBe(true);
@@ -412,6 +421,7 @@ describe("contentType plugin — streams", () => {
     // body — the peeked source (a request body, an fd) must be cancelled,
     // not left locked and open.
     let sourceCancelled = false;
+
     const source = new ReadableStream<Uint8Array>({
       cancel() {
         sourceCancelled = true;
@@ -422,6 +432,7 @@ describe("contentType plugin — streams", () => {
         controller.enqueue(chunk);
       },
     });
+
     const files = withContentType({ onMismatch: "reject" });
     await expect(
       files.upload("avatar.png", source, { contentType: "image/png" })
@@ -440,6 +451,7 @@ describe("contentType plugin — streams", () => {
         controller.enqueue(chunk);
       },
     });
+
     const files = withContentType({ onMismatch: "reject" });
     await expect(
       files.upload("avatar.png", source, { contentType: "image/png" })
@@ -453,10 +465,12 @@ describe("contentType plugin — pass-through verbs", () => {
     await expect(
       files.signedUploadUrl("a.png", { expiresIn: 60 })
     ).rejects.toThrow(/bypasses magic-byte sniffing/u);
+
     // …and says so up front, so the gateway proxies uploads instead.
     const signing = withCapabilities(fakeAdapter(), {
       signedUpload: { supported: true },
     });
+
     expect(
       new Files({ adapter: signing, plugins: [contentType()] }).capabilities
         .signedUpload.supported
@@ -479,6 +493,7 @@ describe("contentType plugin — pass-through verbs", () => {
 describe("contentType plugin — rejections are permanent", () => {
   test("an outer failover() doesn't re-send a rejected write to a plugin-less secondary", async () => {
     const secondary = fakeAdapter();
+
     const files = new Files({
       adapter: fakeAdapter(),
       plugins: [
@@ -486,11 +501,13 @@ describe("contentType plugin — rejections are permanent", () => {
         contentType({ onMismatch: "reject", onUnknown: "reject" }),
       ],
     });
+
     const rejections = [
       () => files.upload("avatar.png", "<html><body>hi</body></html>"),
       () => files.upload("notes.bin", "plain words"),
       () => files.signedUploadUrl("avatar.png", { expiresIn: 60 }),
     ];
+
     for (const rejected of rejections) {
       // eslint-disable-next-line no-await-in-loop -- each rejection is inspected on its own
       const failure = await rejected().catch((error: unknown) => error);
@@ -498,6 +515,7 @@ describe("contentType plugin — rejections are permanent", () => {
       expect((failure as FilesError).permanent).toBe(true);
       expect((failure as FilesError).message).toMatch(/^contentType: /u);
     }
+
     expect(secondary.raw.size).toBe(0);
   });
 });
@@ -516,6 +534,7 @@ describe("contentType plugin — malformed declared types", () => {
     ] satisfies ContentTypeOptions[]) {
       const adapter = fakeAdapter();
       const files = withContentType(options, adapter);
+
       // A PNG polyglot (matches the claimed image) and unknown bytes (kept as
       // declared under onUnknown: "trust") alike.
       for (const body of [PNG, ascii("<b>hi</b> words")]) {
@@ -523,10 +542,12 @@ describe("contentType plugin — malformed declared types", () => {
         const failure = await files
           .upload("x.png", body, { contentType: declared })
           .catch((error: unknown) => error);
+
         expect(failure).toBeInstanceOf(FilesError);
         expect(failure).toMatchObject({ code: "Invalid", permanent: true });
         expect(String(failure)).toMatch(/malformed content type/u);
       }
+
       expect(adapter.raw.size).toBe(0);
     }
   });
@@ -564,6 +585,7 @@ describe("contentType plugin — malformed declared types", () => {
 
   test("the polyglot never reaches a validation() allowlist", async () => {
     const adapter = fakeAdapter();
+
     const files = new Files({
       adapter,
       plugins: [
@@ -571,6 +593,7 @@ describe("contentType plugin — malformed declared types", () => {
         validation({ allowedTypes: ["image/png"] }),
       ],
     });
+
     await expect(
       files.upload("x.png", PNG, { contentType: "image/png;a=b, text/html" })
     ).rejects.toMatchObject({ code: "Invalid" });
@@ -583,6 +606,7 @@ describe("contentType plugin — XML under a media type", () => {
 
   test("an XHTML root never passes as an image/*+xml type", async () => {
     const adapter = fakeAdapter();
+
     const files = new Files({
       adapter,
       plugins: [
@@ -590,6 +614,7 @@ describe("contentType plugin — XML under a media type", () => {
         validation({ allowedTypes: ["image/*"] }),
       ],
     });
+
     await expect(
       files.upload("avatar.png", XHTML, { contentType: "image/x+xml" })
     ).rejects.toThrow(/its bytes are "application\/xhtml\+xml"/u);
@@ -617,6 +642,7 @@ describe("contentType plugin — XML under a media type", () => {
     // Script nested below an innocuous root still runs when a browser
     // renders the document, so the image label is refused.
     const nested = `<?xml version="1.0"?><x><s:script xmlns:s="http://www.w3.org/1999/xhtml">alert(1)</s:script></x>`;
+
     for (const declared of ["image/x+xml", "video/x+xml", "audio/x+xml"]) {
       // eslint-disable-next-line no-await-in-loop -- each claim is inspected on its own
       await expect(

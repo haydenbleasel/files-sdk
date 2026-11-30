@@ -60,6 +60,7 @@ const TITLES: Record<Action, string> = {
 
 const parentOf = (key: string): string => {
   const slash = key.lastIndexOf("/");
+
   return slash === -1 ? "" : key.slice(0, slash + 1);
 };
 
@@ -113,8 +114,10 @@ export const FileActions = ({
     if (!action) {
       return;
     }
+
     setBusy(true);
     setActionError(undefined);
+
     try {
       if (action === "delete") {
         await files.delete(fileKey);
@@ -125,6 +128,7 @@ export const FileActions = ({
         const target = action === "rename" ? parentOf(fileKey) + dest : dest;
         await files.move(fileKey, target);
       }
+
       setAction(null);
       onChanged?.();
     } catch (error) {
@@ -138,6 +142,7 @@ export const FileActions = ({
 
   const isRename = action === "rename";
   const isDelete = action === "delete";
+
   const destUnchanged =
     action === "rename"
       ? fileKey.slice(parentOf(fileKey).length) === dest

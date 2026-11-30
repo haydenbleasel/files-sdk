@@ -29,16 +29,20 @@ import { FilesError } from "../src/internal/errors.js";
 const collect = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
+
   for (;;) {
     // eslint-disable-next-line no-await-in-loop -- sequentially draining a stream reader
     const { done, value } = await reader.read();
+
     if (done) {
       break;
     }
+
     if (value) {
       chunks.push(value);
     }
   }
+
   return Buffer.concat(chunks).toString("utf-8");
 };
 
@@ -115,11 +119,14 @@ describe("cli/io", () => {
 
 describe("cli/io filesystem helpers", () => {
   const tmp: string[] = [];
+
   const mkroot = async (): Promise<string> => {
     const dir = await mkdtemp(path.join(tmpdir(), "files-sdk-io-"));
     tmp.push(dir);
+
     return dir;
   };
+
   afterEach(async () => {
     await Promise.all(
       tmp.splice(0).map((d) => rm(d, { force: true, recursive: true }))
@@ -181,10 +188,12 @@ describe("cli/io filesystem helpers", () => {
     // check that appends another one ("//") refused every key.
     const dir = await mkroot();
     const { root } = path.parse(dir);
+
     const key = path
       .relative(root, path.join(dir, "at-root.txt"))
       .split(path.sep)
       .join("/");
+
     const dest = await writeBodyToDir(fakeStoredFile(key, "rooted"), root);
     expect(dest).toBe(path.join(dir, "at-root.txt"));
     expect(await readFile(dest, "utf-8")).toBe("rooted");
@@ -241,6 +250,7 @@ describe("cli/program", () => {
   test("global flags include the documented set", () => {
     const program = buildProgram();
     const longs = program.options.map((o) => o.long);
+
     for (const flag of [
       "--provider",
       "--config-json",
@@ -269,12 +279,14 @@ describe("cli/program", () => {
     // `list` would still want a provider, so we just inspect parseOptions
     // (which doesn't dispatch any action).
     const program = buildProgram();
+
     const parsed = program.parseOptions([
       "--no-json",
       "--pretty",
       "--verbose",
       "--dry-run",
     ]);
+
     // parseOptions sets values on the program; check via opts()
     const opts = program.opts() as {
       json: boolean;
@@ -282,6 +294,7 @@ describe("cli/program", () => {
       verbose: boolean;
       dryRun: boolean;
     };
+
     expect(opts.json).toBe(false);
     expect(opts.pretty).toBe(true);
     expect(opts.verbose).toBe(true);
@@ -355,10 +368,12 @@ describe("cli/commands (fs integration)", () => {
     originalStderrWrite = process.stderr.write.bind(process.stderr);
     process.stdout.write = ((chunk: unknown) => {
       stdoutChunks.push(typeof chunk === "string" ? chunk : String(chunk));
+
       return true;
     }) as typeof process.stdout.write;
     process.stderr.write = ((chunk: unknown) => {
       stderrChunks.push(typeof chunk === "string" ? chunk : String(chunk));
+
       return true;
     }) as typeof process.stderr.write;
   });
@@ -384,10 +399,12 @@ describe("cli/commands (fs integration)", () => {
       file: src,
       key: "greetings/hi.txt",
     });
+
     const written = await readFile(
       path.join(root, "greetings/hi.txt"),
       "utf-8"
     );
+
     expect(written).toBe("hello");
     const payload = JSON.parse(captureStdout()) as { key: string };
     expect(payload.key).toBe("greetings/hi.txt");
@@ -457,9 +474,11 @@ describe("cli/commands (fs integration)", () => {
     stdoutChunks.length = 0;
 
     await runList({ ...common(), prefix: "logs/" });
+
     const result = JSON.parse(captureStdout()) as {
       items: { key: string }[];
     };
+
     const keys = result.items.map((i) => i.key).toSorted();
     expect(keys).toEqual(["logs/a.txt", "logs/b.txt"]);
   });
@@ -471,11 +490,13 @@ describe("cli/commands (fs integration)", () => {
       file: "/does/not/exist.txt",
       key: "skipped.txt",
     });
+
     const payload = JSON.parse(captureStdout()) as {
       action: string;
       dryRun: boolean;
       provider: string;
     };
+
     expect(payload).toMatchObject({
       action: "upload",
       dryRun: true,

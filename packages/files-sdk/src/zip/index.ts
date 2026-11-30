@@ -132,11 +132,13 @@ const DEFAULT_UNZIP_MAX_ENTRY_SIZE = 512 * 1024 * 1024;
 const DEFAULT_UNZIP_MAX_TOTAL_SIZE = 1024 * 1024 * 1024;
 
 const ENCODER = new TextEncoder();
+
 /** Strict: malformed UTF-8 throws instead of decoding to U+FFFD. */
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 /** General-purpose bit 11: the entry's name (and comment) are UTF-8. */
 const FLAG_UTF8 = 0x08_00;
+
 /** Info-ZIP Unicode Path extra field: a UTF-8 name beside a legacy one. */
 const EXTRA_UNICODE_PATH = 0x70_75;
 
@@ -150,10 +152,12 @@ const CP437_HIGH =
 
 const decodeCp437 = (bytes: Uint8Array): string => {
   let out = "";
+
   for (const byte of bytes) {
     out +=
       byte < 0x80 ? String.fromCodePoint(byte) : CP437_HIGH.charAt(byte - 0x80);
   }
+
   return out;
 };
 
@@ -181,23 +185,29 @@ const assertFits = (value: number, what: string): void => {
  */
 const CRC_TABLE = ((): Uint32Array => {
   const table = new Uint32Array(256);
+
   for (let i = 0; i < table.length; i += 1) {
     let crc = i;
+
     for (let bit = 0; bit < 8; bit += 1) {
       crc = crc & 1 ? 0xed_b8_83_20 ^ (crc >>> 1) : crc >>> 1;
     }
+
     table[i] = crc;
   }
+
   return table;
 })();
 
 /** CRC-32 of `bytes`, as the value ZIP records store. */
 const crc32 = (bytes: Uint8Array): number => {
   let crc = MAX_UINT32;
+
   for (const byte of bytes) {
     // SAFETY: the index is masked to 0..255 and the table has 256 entries.
     crc = (CRC_TABLE[(crc ^ byte) & 0xff] as number) ^ (crc >>> 8);
   }
+
   // oxlint-disable-next-line unicorn/prefer-math-trunc -- `>>> 0` reinterprets the signed 32-bit CRC as the unsigned value ZIP stores; Math.trunc would keep it negative.
   return (crc ^ MAX_UINT32) >>> 0;
 };
@@ -226,16 +236,20 @@ const assertSafeEntryName = (name: string, byteLength: number): void => {
   const reject = (why: string): never => {
     throw new FilesError("Invalid", `zip: entry name "${name}" ${why}`);
   };
+
   if (byteLength > MAX_UINT16) {
     reject("is longer than the ZIP format's 65535-byte limit");
   }
+
   if (name.includes("\\")) {
     reject("contains a backslash — use forward slashes");
   }
+
   for (const segment of name.split("/")) {
     if (segment === "") {
       reject("has an empty path segment (leading, trailing, or double slash)");
     }
+
     if (segment === "." || segment === "..") {
       reject('has a "." or ".." path segment');
     }
@@ -258,6 +272,7 @@ const resolveEntries = async (
   nameOf: (key: string) => string
 ): Promise<ResolvedEntry[]> => {
   const keys: string[] = [];
+
   if (isKeyList(selection)) {
     keys.push(...selection);
   } else {
@@ -265,6 +280,7 @@ const resolveEntries = async (
       keys.push(file.key);
     }
   }
+
   // `>=`, not `>`: an entry count of exactly 0xFFFF is the ZIP64 sentinel,
   // which readers (including this plugin's own unzip) treat as "the real
   // count lives in a ZIP64 record".
@@ -274,17 +290,22 @@ const resolveEntries = async (
       `zip: ${keys.length} entries reach the ZIP format's limit of 65535 — ZIP64 is unsupported by this plugin`
     );
   }
+
   const seen = new Set<string>();
+
   return keys.map((key) => {
     const name = nameOf(key);
     assertSafeEntryName(name, ENCODER.encode(name).byteLength);
+
     if (seen.has(name)) {
       throw new FilesError(
         "Invalid",
         `zip: two keys map to the same entry name "${name}" — disambiguate via the name option`
       );
     }
+
     seen.add(name);
+
     return { key, name };
   });
 };
@@ -309,6 +330,7 @@ const zipChunks = async function* zipChunks(
     selection,
     options.name ?? ((key) => key)
   );
+
   const deflate = options.method !== "store";
   // fflate pushes finished records through this callback synchronously as
   // bytes are fed in; they queue here and the generator yields them out. It
@@ -317,25 +339,30 @@ const zipChunks = async function* zipChunks(
   // `end()` — so every call carries a chunk.
   const queue: Uint8Array[] = [];
   let written = 0;
+
   const archive = new Zip((_error, chunk) => {
     queue.push(chunk);
     written += chunk.byteLength;
   });
+
   const drain = function* drain(): Generator<Uint8Array, void> {
     while (queue.length > 0) {
       // SAFETY: the loop guard just checked the queue is non-empty.
       yield queue.shift() as Uint8Array;
     }
   };
+
   // oxlint-disable-next-line eslint/no-unreachable-loop -- streams every entry in turn; the generator body's inner loop confuses the rule's CFG
   for (const entry of entries) {
     // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- archive is streamed record by record, one entry in flight at a time.
     const file = await files.download(entry.key, { as: "stream" });
     // Fail before streaming gigabytes that can't be represented anyway.
     assertFits(file.size, `entry "${entry.key}"`);
+
     const writer = deflate
       ? new ZipDeflate(entry.name)
       : new ZipPassThrough(entry.name);
+
     writer.mtime = clampDosTime(file.lastModified);
     archive.add(writer);
     yield* drain();
@@ -343,14 +370,17 @@ const zipChunks = async function* zipChunks(
     let size = 0;
     const reader = file.stream().getReader();
     let drained = false;
+
     try {
       for (;;) {
         // eslint-disable-next-line no-await-in-loop -- single body reader; chunks arrive sequentially.
         const { done, value } = await reader.read();
+
         if (done) {
           drained = true;
           break;
         }
+
         size += value.byteLength;
         assertFits(size, `entry "${entry.key}"`);
         writer.push(value, false);
@@ -367,9 +397,11 @@ const zipChunks = async function* zipChunks(
         await reader.cancel();
       }
     }
+
     writer.push(new Uint8Array(0), true);
     yield* drain();
   }
+
   // `written` now equals the central directory's start offset, the last value
   // that must fit a classic 32-bit field.
   assertFits(written, "the archive");
@@ -392,6 +424,7 @@ const streamFrom = (
       },
       async pull(controller) {
         const { done, value } = await chunks.next();
+
         if (done) {
           controller.close();
         } else {
@@ -438,12 +471,15 @@ const unicodePathName = (
 ): Uint8Array | undefined => {
   const view = new DataView(extra.buffer, extra.byteOffset, extra.byteLength);
   let at = 0;
+
   while (at + 4 <= extra.byteLength) {
     const id = view.getUint16(at, true);
     const end = at + 4 + view.getUint16(at + 2, true);
+
     if (end > extra.byteLength) {
       return;
     }
+
     // Version 1 (one byte), the legacy name's CRC-32, then the UTF-8 name.
     if (
       id === EXTRA_UNICODE_PATH &&
@@ -453,6 +489,7 @@ const unicodePathName = (
     ) {
       return extra.subarray(at + 9, end);
     }
+
     at = end;
   }
 };
@@ -475,6 +512,7 @@ const decodeEntryName = (
 ): string => {
   const unicode = unicodePathName(extra, rawName);
   const declared = unicode ?? ((flags & FLAG_UTF8) === 0 ? undefined : rawName);
+
   if (declared !== undefined) {
     try {
       return UTF8_DECODER.decode(declared);
@@ -486,6 +524,7 @@ const decodeEntryName = (
       );
     }
   }
+
   try {
     return UTF8_DECODER.decode(rawName);
   } catch {
@@ -508,22 +547,28 @@ const parseCentralDirectory = (
   // backwards for its signature.
   let eocd = -1;
   const floor = Math.max(0, bytes.byteLength - EOCD_SIZE - MAX_UINT16);
+
   for (let i = bytes.byteLength - EOCD_SIZE; i >= floor; i -= 1) {
     if (view.getUint32(i, true) === SIG_EOCD) {
       eocd = i;
       break;
     }
   }
+
   if (eocd === -1) {
     throw corrupt(key, "no end-of-central-directory record");
   }
+
   const count = view.getUint16(eocd + 10, true);
   const directoryOffset = view.getUint32(eocd + 16, true);
+
   if (count === MAX_UINT16 || directoryOffset === MAX_UINT32) {
     throw zip64Unsupported(key);
   }
+
   const entries: ParsedEntry[] = [];
   let at = directoryOffset;
+
   for (let i = 0; i < count; i += 1) {
     if (
       at + CENTRAL_RECORD_SIZE > eocd ||
@@ -531,18 +576,23 @@ const parseCentralDirectory = (
     ) {
       throw corrupt(key, "truncated central directory");
     }
+
     const flags = view.getUint16(at + 8, true);
+
     if ((flags & FLAG_ENCRYPTED) !== 0) {
       throw new FilesError(
         "Unsupported",
         `zip: "${key}" contains encrypted entries, which are unsupported`
       );
     }
+
     const compressedSize = view.getUint32(at + 20, true);
     const size = view.getUint32(at + 24, true);
+
     if (compressedSize === MAX_UINT32 || size === MAX_UINT32) {
       throw zip64Unsupported(key);
     }
+
     const nameLength = view.getUint16(at + 28, true);
     const extraLength = view.getUint16(at + 30, true);
     const commentLength = view.getUint16(at + 32, true);
@@ -565,6 +615,7 @@ const parseCentralDirectory = (
     });
     at += CENTRAL_RECORD_SIZE + nameLength + extraLength + commentLength;
   }
+
   return entries;
 };
 
@@ -577,14 +628,18 @@ const collectLimited = async (
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+
   for (;;) {
     // eslint-disable-next-line no-await-in-loop -- single stream reader; chunks arrive sequentially.
     const { done, value } = await reader.read();
+
     if (done) {
       break;
     }
+
     if (value) {
       total += value.byteLength;
+
       if (total > maxBytes) {
         // eslint-disable-next-line no-await-in-loop -- cancel the source once the size limit is exceeded.
         await reader.cancel();
@@ -593,15 +648,19 @@ const collectLimited = async (
         // entry — a corrupt or hostile record, not a configured limit.
         throw corrupt(key, `entry "${name}" inflates past its declared size`);
       }
+
       chunks.push(value);
     }
   }
+
   const out = new Uint8Array(total);
   let at = 0;
+
   for (const chunk of chunks) {
     out.set(chunk, at);
     at += chunk.byteLength;
   }
+
   return out;
 };
 
@@ -615,6 +674,7 @@ const inflate = async (
   const transform = new DecompressionStream("deflate-raw");
   const collected = collectLimited(transform.readable, maxBytes, key, name);
   const writer = transform.writable.getWriter();
+
   // Feed and drain concurrently (backpressure can deadlock otherwise), and
   // join via Promise.all so a corrupt-input failure on either side never
   // becomes an unhandled rejection.
@@ -622,7 +682,9 @@ const inflate = async (
     await writer.write(data);
     await writer.close();
   })();
+
   const [result] = await Promise.all([collected, pump]);
+
   return result;
 };
 
@@ -637,28 +699,35 @@ const extractEntry = async (
   // The central record points at the local header, whose own variable-length
   // fields (which may differ from the central copy) position the data.
   const local = entry.localOffset;
+
   if (
     local + LOCAL_HEADER_SIZE > bytes.byteLength ||
     view.getUint32(local, true) !== SIG_LOCAL
   ) {
     throw corrupt(key, `bad local header for "${entry.name}"`);
   }
+
   const start =
     local +
     LOCAL_HEADER_SIZE +
     view.getUint16(local + 26, true) +
     view.getUint16(local + 28, true);
+
   if (start + entry.compressedSize > bytes.byteLength) {
     throw corrupt(key, `truncated data for "${entry.name}"`);
   }
+
   const data = bytes.subarray(start, start + entry.compressedSize);
+
   if (entry.size > maxEntrySize) {
     throw new FilesError(
       "Invalid",
       `zip: entry "${entry.name}" in "${key}" exceeds the configured unzip size limit`
     );
   }
+
   let out: Uint8Array;
+
   if (entry.method === METHOD_STORE) {
     out = data;
   } else if (entry.method === METHOD_DEFLATE) {
@@ -668,6 +737,7 @@ const extractEntry = async (
       if (error instanceof FilesError) {
         throw error;
       }
+
       throw corrupt(key, `entry "${entry.name}" failed to inflate`, error);
     }
   } else {
@@ -676,9 +746,11 @@ const extractEntry = async (
       `zip: entry "${entry.name}" in "${key}" uses unsupported compression method ${entry.method}`
     );
   }
+
   if (out.byteLength !== entry.size || crc32(out) !== entry.crc) {
     throw corrupt(key, `entry "${entry.name}" failed its CRC/size check`);
   }
+
   return out;
 };
 
@@ -744,42 +816,54 @@ export const zip = (): FilesPlugin<ZipApi> => ({
       options: ZipOptions = {}
     ): ReadableStream<Uint8Array> =>
       streamFrom(zipChunks(files, selection, options));
+
     return {
       unzip: async (key, options = {}) => {
         const file = await files.download(key);
         const bytes = new Uint8Array(await file.arrayBuffer());
         const maxEntries = options.maxEntries ?? DEFAULT_UNZIP_MAX_ENTRIES;
+
         const maxEntrySize =
           options.maxEntrySize ?? DEFAULT_UNZIP_MAX_ENTRY_SIZE;
+
         const maxTotalSize =
           options.maxTotalSize ?? DEFAULT_UNZIP_MAX_TOTAL_SIZE;
+
         let into = options.into ?? "";
+
         if (into !== "" && !into.endsWith("/")) {
           into += "/";
         }
+
         const entries = parseCentralDirectory(bytes, key);
+
         if (entries.length > maxEntries) {
           throw new FilesError(
             "Invalid",
             `zip: "${key}" has ${entries.length} entries, exceeding the configured unzip entry limit`
           );
         }
+
         const results: UploadResult[] = [];
         const seen = new Set<string>();
         let totalSize = 0;
+
         // oxlint-disable-next-line sonarjs/too-many-break-or-continue-in-loop -- the guard-continues (skip dir entries, skip filtered names) are the clearest form of this extract loop.
         for (const entry of entries) {
           // A trailing slash marks a directory entry — nothing to store.
           if (entry.name.endsWith("/")) {
             continue;
           }
+
           if (options.filter && !options.filter(entry.name)) {
             continue;
           }
+
           assertSafeEntryName(
             entry.name,
             ENCODER.encode(entry.name).byteLength
           );
+
           // Two records with one path are ambiguous — which copy a tool shows
           // depends on how it reads the archive — and extracting both would
           // silently overwrite the first with the second. Fail closed, the
@@ -790,14 +874,17 @@ export const zip = (): FilesPlugin<ZipApi> => ({
               `zip: "${key}" has more than one entry named "${entry.name}"`
             );
           }
+
           seen.add(entry.name);
           totalSize += entry.size;
+
           if (totalSize > maxTotalSize) {
             throw new FilesError(
               "Invalid",
               `zip: "${key}" exceeds the configured unzip total size limit`
             );
           }
+
           // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- decompress entries one at a time to bound memory; running total-size guard is order-sensitive.
           const data = await extractEntry(bytes, entry, key, maxEntrySize);
           results.push(
@@ -807,6 +894,7 @@ export const zip = (): FilesPlugin<ZipApi> => ({
             })
           );
         }
+
         return results;
       },
       zip: create,

@@ -208,6 +208,7 @@ const extractBunS3Error = (cause: unknown): ErrorExtract => {
   const e = cause as BunS3ErrorFields | null | undefined;
   const code = e?.code ?? e?.Code;
   const status = e?.status ?? e?.statusCode ?? e?.$metadata?.httpStatusCode;
+
   return {
     ...(code && { code }),
     ...(e?.message && { message: e.message }),
@@ -244,13 +245,16 @@ const mapBunS3ErrorByCode = makeErrorMapper({
  */
 export const mapBunS3Error = (cause: unknown): FilesError => {
   const mapped = mapBunS3ErrorByCode(cause);
+
   if (cause instanceof FilesError || mapped.code !== "Provider") {
     return mapped;
   }
+
   // `InvalidRange` (416): the range starts past the end of the object. A
   // provider answer, so still `Provider`, but reissuing it can only fail the
   // same way.
   const { code, status } = extractBunS3Error(cause);
+
   return isUnsatisfiableRange(code, status)
     ? new FilesError("Provider", mapped.message, cause, { permanent: true })
     : mapped;
@@ -271,8 +275,10 @@ const isUnclassifiedBunError = (error: unknown): boolean => {
   if (!isObject(error)) {
     return false;
   }
+
   // SAFETY: an object; each field is read optionally.
   const e = error as BunS3ErrorFields;
+
   return (
     e.code === BUN_UNCLASSIFIED_CODE &&
     e.status === undefined &&
@@ -332,6 +338,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
     const conflicting = CLIENT_CONSTRUCTION_OPTS.filter(
       (key) => opts[key] !== undefined
     );
+
     if (conflicting.length > 0) {
       throw new FilesError(
         "Invalid",
@@ -339,6 +346,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       );
     }
   }
+
   const client =
     opts.client ??
     (() => {
@@ -351,12 +359,14 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           };
         }
       ).Bun;
+
       if (!bun?.S3Client) {
         throw new FilesError(
           "Invalid",
           "bun-s3 adapter: Bun.S3Client is only available in the Bun runtime. Pass `client: Bun.s3` or run under Bun."
         );
       }
+
       return new bun.S3Client({
         ...(opts.bucket && { bucket: opts.bucket }),
         ...(opts.region && { region: opts.region }),
@@ -369,8 +379,10 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         ...(opts.sessionToken && { sessionToken: opts.sessionToken }),
       });
     })();
+
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
+
   const { publicBaseUrl } = opts;
 
   /**
@@ -390,6 +402,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         }),
         { method: "HEAD" }
       );
+
       return res.ok ? undefined : res.status;
     } catch {
       return undefined;
@@ -408,15 +421,20 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
     error: unknown
   ): Promise<FilesError> => {
     const mapped = mapBunS3Error(error);
+
     if (!isUnclassifiedBunError(error)) {
       return mapped;
     }
+
     const status = await probeHeadStatus(key);
+
     const byStatus =
       status === undefined ? undefined : mapBunS3Error({ status });
+
     if (!byStatus || byStatus.code === "Provider") {
       return mapped;
     }
+
     return new FilesError(byStatus.code, byStatus.message, error);
   };
 
@@ -515,6 +533,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         // it rather than a second round trip.
         const sliceEnd = range?.end === undefined ? undefined : range.end + 1;
         const target = range ? file.slice(range.start, sliceEnd) : file;
+
         if (downloadOpts?.as === "stream") {
           return storedFromStat(
             key,
@@ -522,7 +541,9 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
             { factory: () => target.stream(), kind: "stream" }
           );
         }
+
         const bytes = await bytesFromFile(target);
+
         return storedFromStat(
           key,
           range ? statWithSize(stat, bytes.byteLength) : stat,
@@ -537,9 +558,11 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         return await client.exists(key);
       } catch (error) {
         const mapped = await mapHeadError(key, error);
+
         if (mapped.code === "NotFound") {
           return false;
         }
+
         throw mapped;
       }
     },
@@ -561,10 +584,12 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           ...(options?.cursor && { continuationToken: options.cursor }),
           ...(options?.delimiter && { delimiter: options.delimiter }),
         });
+
         const items = (result.contents ?? []).map((obj): FileInfo => {
           const lastModified = obj.lastModified
             ? new Date(obj.lastModified).getTime()
             : undefined;
+
           return {
             // A list response carries no `Content-Type`, so approximate it
             // from the key like the rest of the S3 family (`s3()`,
@@ -580,7 +605,9 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
             size: obj.size ?? 0,
           };
         });
+
         const prefixes = (result.commonPrefixes ?? []).map((p) => p.prefix);
+
         return {
           cursor: result.isTruncated ? result.nextContinuationToken : undefined,
           items,
@@ -597,17 +624,21 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       // before a resumable upload reaches here — Bun.s3 exposes neither.
       let uploadId: string | undefined;
       let contentType = DEFAULT_CONTENT_TYPE;
+
       const requirePending = () => {
         const entry =
           uploadId === undefined ? undefined : pending.get(uploadId);
+
         if (!entry) {
           throw new FilesError(
             "Unsupported",
             "bun-s3: resumable session not found — bun-s3 uploads are in-process only and can't resume in a new instance."
           );
         }
+
         return entry;
       };
+
       return {
         adopt(session: ResumableUploadSession) {
           if (session.provider !== "bun-s3") {
@@ -616,12 +647,14 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
               `Cannot resume a ${session.provider} session on a bun-s3 adapter.`
             );
           }
+
           if (session.key !== key) {
             throw new FilesError(
               "Invalid",
               "Resume token does not match this upload's key."
             );
           }
+
           ({ uploadId } = session);
           ({ contentType } = session);
         },
@@ -633,10 +666,12 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           } catch (error) {
             return Promise.reject(error);
           }
+
           uploadSeq += 1;
           uploadId = `bun-${uploadSeq}`;
           ({ contentType } = meta);
           pending.set(uploadId, { chunks: [], received: 0 });
+
           return Promise.resolve({
             contentType,
             key,
@@ -648,25 +683,30 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           const entry = requirePending();
           const bytes = new Uint8Array(entry.received);
           let offset = 0;
+
           for (const chunk of entry.chunks) {
             bytes.set(chunk, offset);
             offset += chunk.byteLength;
           }
+
           try {
             await client.write(key, bytes, { type: contentType });
           } catch (error) {
             throw mapBunS3Error(error);
           }
+
           // The object has committed, so the buffered session is done.
           // SAFETY: `requirePending()` above throws unless a session was
           // begun or adopted, which is what sets `uploadId`.
           pending.delete(uploadId as string);
+
           // Best-effort, as in `upload()`: the stat only decorates the result,
           // so a principal allowed PutObject but not HeadObject (or a
           // transient HEAD failure) must not turn a finished upload into an
           // error, whose retry would write the whole body again.
           try {
             const stat = await client.stat(key);
+
             return {
               contentType: stat.type || contentType,
               etag: stripEtag(stat.etag),
@@ -682,6 +722,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           if (uploadId !== undefined) {
             pending.delete(uploadId);
           }
+
           return Promise.resolve();
         },
         mode: "offset",
@@ -696,6 +737,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           const entry = requirePending();
           entry.chunks.push(new Uint8Array(data));
           entry.received = offset + data.byteLength;
+
           return Promise.resolve({ nextOffset: entry.received });
         },
       };
@@ -709,6 +751,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           )
         );
       }
+
       // Same gap for a size floor: a presigned PUT has no size condition.
       // `minSize: 0` asks for nothing, so it holds trivially.
       if (signOpts.minSize !== undefined && signOpts.minSize > 0) {
@@ -719,6 +762,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           )
         );
       }
+
       // Bun's presign signs only the `host` header. Its `type` option becomes
       // a `response-content-type` query parameter, which binds nothing on an
       // upload, so a presigned PUT can't enforce a Content-Type. Fail loud
@@ -731,15 +775,19 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           )
         );
       }
+
       const tooLong = expiresInError(signOpts.expiresIn);
+
       if (tooLong) {
         return Promise.reject(tooLong);
       }
+
       try {
         const url = client.presign(key, {
           expiresIn: signOpts.expiresIn,
           method: "PUT",
         });
+
         return Promise.resolve({ method: "PUT", url });
       } catch (error) {
         return Promise.reject(mapBunS3Error(error));
@@ -754,10 +802,12 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       });
 
       let contentType = options?.contentType;
+
       if (!contentType) {
         contentType = isString(body)
           ? "text/plain; charset=utf-8"
           : DEFAULT_CONTENT_TYPE;
+
         if (body instanceof Blob && body.type) {
           contentType = body.type;
         }
@@ -769,8 +819,10 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           body instanceof ReadableStream ? new Response(body) : body,
           { type: contentType }
         );
+
         try {
           const stat = await client.stat(key);
+
           return {
             contentType: stat.type || contentType,
             etag: stripEtag(stat.etag),
@@ -792,14 +844,18 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         responseContentDisposition: urlOpts?.responseContentDisposition,
         responseContentType: urlOpts?.responseContentType,
       });
+
       if (strategy === "public" && publicBaseUrl) {
         return Promise.resolve(joinPublicUrl(publicBaseUrl, key));
       }
+
       const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
       const tooLong = expiresInError(expiresIn);
+
       if (tooLong) {
         return Promise.reject(tooLong);
       }
+
       try {
         return Promise.resolve(
           client.presign(key, {

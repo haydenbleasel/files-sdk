@@ -80,16 +80,20 @@ export type S3FetchAdapter = Adapter<AwsClient> & { readonly bucket: string };
 
 export const s3Fetch = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
   const accessKeyId = opts.accessKeyId ?? readEnv("AWS_ACCESS_KEY_ID");
+
   const secretAccessKey =
     opts.secretAccessKey ?? readEnv("AWS_SECRET_ACCESS_KEY");
+
   // `AWS_SESSION_TOKEN` belongs to the env key pair. Pairing it with keys
   // passed explicitly (static R2 / MinIO keys on a Lambda or SSO shell, say)
   // would sign with an unrelated token and every request would 403.
   const keysFromEnv =
     opts.accessKeyId === undefined && opts.secretAccessKey === undefined;
+
   const sessionToken =
     opts.sessionToken ??
     (keysFromEnv ? readEnv("AWS_SESSION_TOKEN") : undefined);
+
   const region =
     opts.region ?? readEnv("AWS_REGION") ?? readEnv("AWS_DEFAULT_REGION");
 
@@ -99,6 +103,7 @@ export const s3Fetch = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
       "s3-fetch adapter: missing endpoint. Pass `endpoint` (e.g. https://s3.us-east-1.amazonaws.com)."
     );
   }
+
   if (!(accessKeyId && secretAccessKey)) {
     throw new FilesError(
       "Invalid",

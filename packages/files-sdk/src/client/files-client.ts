@@ -56,9 +56,11 @@ import { isNativeFileRef } from "./types.js";
 
 const DEFAULT_ENDPOINT = "/api/files";
 const DEFAULT_CONCURRENCY = 4;
+
 // What the SDK's body normalization stores a string body as when the caller
 // gives no `contentType`, so a client string upload lands the same way.
 const STRING_BODY_TYPE = "text/plain; charset=utf-8";
+
 // How much of a foreign error body's reason a client error message carries.
 const DETAIL_LIMIT = 200;
 
@@ -67,25 +69,31 @@ const mapCode = (code: string): FilesErrorCode => {
     case "NotFound": {
       return "NotFound";
     }
+
     case "Unauthorized":
     case "Forbidden": {
       return "Unauthorized";
     }
+
     case "Conflict": {
       return "Conflict";
     }
+
     case "ReadOnly": {
       return "ReadOnly";
     }
+
     // The gateway's request validation, and an SDK `Invalid` error (which
     // bulk results carry by their own code).
     case "Invalid":
     case "Validation": {
       return "Invalid";
     }
+
     case "Unsupported": {
       return "Unsupported";
     }
+
     // Includes any code a newer gateway adds, so an older client degrades
     // to the generic failure instead of crashing.
     default: {
@@ -107,6 +115,7 @@ const reviveBulk = (errors?: WireBulkError[]): BulkError[] | undefined =>
 
 const withErrors = <T extends object>(base: T, errors?: WireBulkError[]): T => {
   const revived = reviveBulk(errors);
+
   return revived ? { ...base, errors: revived } : base;
 };
 
@@ -144,6 +153,7 @@ const envelopeError = (
   body: JsonValue | undefined
 ): WireFilesError | undefined => {
   const error = isJsonObject(body) ? body.error : undefined;
+
   if (isJsonObject(error) && isString(error.code)) {
     return {
       aborted: error.aborted === true,
@@ -161,6 +171,7 @@ const envelopeError = (
  */
 const failureDetail = (body: JsonValue | undefined, text: string): string => {
   let parts: unknown[] = [];
+
   if (isJsonObject(body)) {
     const nested = isJsonObject(body.error) ? body.error.message : undefined;
     parts = [body.error, body.message, nested];
@@ -169,10 +180,12 @@ const failureDetail = (body: JsonValue | undefined, text: string): string => {
   } else if (body === undefined && !text.trimStart().startsWith("<")) {
     parts = [text];
   }
+
   const detail = [...new Set(parts.filter(isString))]
     .join(": ")
     .replaceAll(/\s+/gu, " ")
     .trim();
+
   return detail.length > DETAIL_LIMIT
     ? `${detail.slice(0, DETAIL_LIMIT)}…`
     : detail;
@@ -184,13 +197,16 @@ const statusCode = (status: number): FilesErrorCode => {
     case 403: {
       return "Unauthorized";
     }
+
     case 404: {
       return "NotFound";
     }
+
     case 409:
     case 412: {
       return "Conflict";
     }
+
     default: {
       return "Provider";
     }
@@ -216,7 +232,9 @@ const httpFailure = (
   if (status === 416) {
     return new FilesError("Invalid", "range not satisfiable", cause);
   }
+
   const detail = failureDetail(body, text);
+
   return new FilesError(
     statusCode(status),
     detail ? `${label}: ${detail}` : label,
@@ -240,9 +258,11 @@ const callFailure = (
   if (cause instanceof FilesError) {
     return cause;
   }
+
   if (signal?.aborted) {
     return abortError(signal.reason);
   }
+
   return isAbortError(cause) ? abortError(cause) : FilesError.wrap(cause);
 };
 
@@ -308,12 +328,15 @@ const toBody = (
         : body
     );
   }
+
   if (isString(body)) {
     return fromBlob(
       new Blob([body], { type: contentType || STRING_BODY_TYPE })
     );
   }
+
   const bytes = asBytes(body);
+
   try {
     return fromBlob(
       new Blob([bytes], contentType ? { type: contentType } : undefined)
@@ -353,6 +376,7 @@ const settleSucceeded = (
   state.key = key;
   state.loaded = state.total;
   state.progress = 1;
+
   if (data !== undefined) {
     state.data = data;
   }
@@ -379,6 +403,7 @@ const trackOne = (
   onProgress: UploadProgressCallback | undefined
 ): Tracked => {
   const states = [state];
+
   return {
     report: () => onProgress?.(aggregate(states), states),
     state,
@@ -396,10 +421,64 @@ const prepare = (body: UploadBody, contentType?: string): Prepared =>
 const keyedState = (key: string, prepared: Prepared): FileUploadState => {
   const state = initialState(prepared.ref ?? prepared.norm.body);
   state.key = key;
+
   if (prepared.norm?.type) {
     state.type = prepared.norm.type;
   }
+
   return state;
+};
+
+// The through-endpoint upload answers with the op's JSON body on 2xx and the
+// `{ error: WireFilesError }` envelope otherwise; any other failure body (a
+// storage host's, a proxy's error page) is classified by its status.
+const handleEndpointResult = <T>(status: number, text: string): T => {
+  const body = parseJson(text);
+
+  if (status < 200 || status >= 300) {
+    const wire = envelopeError(body);
+    throw wire
+      ? reviveError(wire)
+      : httpFailure(status, `upload failed (${status})`, body, text);
+  }
+
+  if (!isJsonObject(body)) {
+    throw new FilesError(
+      "Provider",
+      `gateway answered ${status} with a body that isn't JSON`
+    );
+  }
+
+  // SAFETY: a 2xx JSON body is the success envelope of the upload op — the
+  // wire shape `T` the caller pins from `protocol.ts`.
+  return body as T;
+};
+
+const wireError = async (res: Response): Promise<FilesError> => {
+  let text = "";
+
+  try {
+    text = await res.text();
+  } catch {
+    // An unreadable body is classified by its status alone.
+  }
+
+  const body = parseJson(text);
+  const wire = envelopeError(body);
+
+  if (wire) {
+    return reviveError(wire);
+  }
+
+  const origin = res.redirected ? "storage" : "gateway";
+
+  return httpFailure(
+    res.status,
+    `${origin} responded ${res.status}`,
+    body,
+    text,
+    res
+  );
 };
 
 export const createFilesClient = <TData = unknown>(
@@ -416,12 +495,14 @@ export const createFilesClient = <TData = unknown>(
   // stream the descriptor via RN's FormData without touching the bytes.
   const resolveRef = async (ref: NativeFileRef): Promise<Blob> => {
     const res = await fetchImpl(ref.uri);
+
     if (!res.ok) {
       throw new FilesError(
         "Provider",
         `could not read upload source ${ref.uri} (${res.status})`
       );
     }
+
     return res.blob();
   };
 
@@ -429,29 +510,8 @@ export const createFilesClient = <TData = unknown>(
     const raw = isFunction(config.headers)
       ? await config.headers()
       : config.headers;
-    return raw ? Object.fromEntries(new Headers(raw).entries()) : {};
-  };
 
-  const wireError = async (res: Response): Promise<FilesError> => {
-    let text = "";
-    try {
-      text = await res.text();
-    } catch {
-      // An unreadable body is classified by its status alone.
-    }
-    const body = parseJson(text);
-    const wire = envelopeError(body);
-    if (wire) {
-      return reviveError(wire);
-    }
-    const origin = res.redirected ? "storage" : "gateway";
-    return httpFailure(
-      res.status,
-      `${origin} responded ${res.status}`,
-      body,
-      text,
-      res
-    );
+    return raw ? Object.fromEntries(new Headers(raw).entries()) : {};
   };
 
   const post = async <T>(
@@ -470,9 +530,11 @@ export const createFilesClient = <TData = unknown>(
         method: "POST",
         signal,
       });
+
       if (!res.ok) {
         throw await wireError(res);
       }
+
       // SAFETY: a 2xx gateway response is the success envelope of the JSON op
       // named in `payload.op` — the wire shape `T` each caller pins from
       // `protocol.ts`; failures were already raised as `FilesError` above.
@@ -488,21 +550,26 @@ export const createFilesClient = <TData = unknown>(
   ): Promise<StoredFile> => {
     try {
       const headers = await resolveHeaders();
+
       if (opts?.range) {
         headers.range = `bytes=${opts.range.start}-${opts.range.end ?? ""}`;
       }
+
       const res = await fetchImpl(
         `${endpoint}${sep}op=download&key=${encodeURIComponent(key)}`,
         { headers, method: "GET", signal: opts?.signal }
       );
+
       if (!res.ok) {
         throw await wireError(res);
       }
+
       if (opts?.range) {
         // A gateway or storage host that ignores `Range` answers 200 with the
         // whole object; never hand that back as if it were the slice.
         assertRangeHonored(res.status, "files-sdk/client");
       }
+
       return decodeDownload(res, key);
     } catch (error) {
       throw callFailure(error, opts?.signal);
@@ -510,28 +577,6 @@ export const createFilesClient = <TData = unknown>(
   };
 
   // --- upload paths ---
-
-  // The through-endpoint upload answers with the op's JSON body on 2xx and the
-  // `{ error: WireFilesError }` envelope otherwise; any other failure body (a
-  // storage host's, a proxy's error page) is classified by its status.
-  const handleEndpointResult = <T>(status: number, text: string): T => {
-    const body = parseJson(text);
-    if (status < 200 || status >= 300) {
-      const wire = envelopeError(body);
-      throw wire
-        ? reviveError(wire)
-        : httpFailure(status, `upload failed (${status})`, body, text);
-    }
-    if (!isJsonObject(body)) {
-      throw new FilesError(
-        "Provider",
-        `gateway answered ${status} with a body that isn't JSON`
-      );
-    }
-    // SAFETY: a 2xx JSON body is the success envelope of the upload op — the
-    // wire shape `T` the caller pins from `protocol.ts`.
-    return body as T;
-  };
 
   const sendToTarget = async (
     target: PresignedUpload["target"],
@@ -549,6 +594,7 @@ export const createFilesClient = <TData = unknown>(
         ? { headers: target.headers }
         : { fields: target.fields }),
     });
+
     if (result.status < 200 || result.status >= 300) {
       // The gateway's own proxy PUT answers with its error envelope (a 409
       // once the upload has completed, a 422 over the size cap); a storage
@@ -568,6 +614,7 @@ export const createFilesClient = <TData = unknown>(
     state.type = type;
     state.status = "uploading";
     report();
+
     try {
       const presign = await post<{ uploads: PresignedUpload[] }>(
         {
@@ -585,10 +632,13 @@ export const createFilesClient = <TData = unknown>(
         },
         opts?.signal
       );
+
       const [first] = presign.uploads;
+
       if (!first) {
         throw new FilesError("Provider", "presign returned no upload target");
       }
+
       const { id, key, target } = first;
       state.key = key;
 
@@ -608,15 +658,19 @@ export const createFilesClient = <TData = unknown>(
         { completions: [{ id, key }], op: "complete" },
         opts?.signal
       );
+
       const [done] = complete.files;
+
       if (!done) {
         const error = complete.errors?.[0];
         throw error
           ? reviveError(error.error)
           : new FilesError("Provider", "upload did not complete");
       }
+
       settleSucceeded(state, done.key, done.data);
       report();
+
       return toOutcome(done);
     } catch (error) {
       const failure = callFailure(error, opts?.signal);
@@ -637,6 +691,7 @@ export const createFilesClient = <TData = unknown>(
     const { report, state } = tracked;
     state.status = "uploading";
     report();
+
     try {
       // The through-endpoint is a raw PUT, so a picker ref becomes a Blob
       // here; its declared type fills in when no explicit contentType is given.
@@ -646,8 +701,10 @@ export const createFilesClient = <TData = unknown>(
             opts?.contentType ?? prepared.ref.type
           )
         : prepared.norm;
+
       state.size = norm.size;
       state.total = norm.size;
+
       const result = await transport({
         body: norm.body,
         // The body's type is set last: a global `Content-Type` in `headers`
@@ -664,12 +721,15 @@ export const createFilesClient = <TData = unknown>(
         signal: opts?.signal,
         url: `${endpoint}${sep}op=upload&key=${encodeURIComponent(key)}`,
       });
+
       const parsed = handleEndpointResult<ExplicitUploadResponse>(
         result.status,
         result.text
       );
+
       settleSucceeded(state, parsed.file.key, parsed.file.data);
       report();
+
       return toOutcome(parsed.file);
     } catch (error) {
       const failure = callFailure(error, opts?.signal);
@@ -685,6 +745,7 @@ export const createFilesClient = <TData = unknown>(
     opts?: UploadCallOptions
   ): Promise<UploadOutcome> => {
     const prepared = prepare(body, opts?.contentType);
+
     return putExplicit(
       key,
       prepared,
@@ -709,10 +770,13 @@ export const createFilesClient = <TData = unknown>(
     // Every item gets its state up front, so the batch reports as one list.
     const entries = items.map((item) => {
       const prepared = prepare(item.body, item.contentType);
+
       return { item, prepared, state: keyedState(item.key, prepared) };
     });
+
     const states = entries.map((entry) => entry.state);
     const report = () => opts?.onProgress?.(aggregate(states), states);
+
     const { errors, results } = await mapMany(
       entries,
       (entry) => entry.item.key,
@@ -725,9 +789,11 @@ export const createFilesClient = <TData = unknown>(
         ),
       bulkOptions(opts)
     );
+
     // A `stopOnError` failure ends the batch: items that never started won't,
     // so settle them rather than leave them "pending" forever.
     const notStarted = states.filter((state) => state.status === "pending");
+
     for (const state of notStarted) {
       state.status = "aborted";
       state.error = new FilesError(
@@ -737,9 +803,11 @@ export const createFilesClient = <TData = unknown>(
         { aborted: true }
       );
     }
+
     if (notStarted.length > 0) {
       report();
     }
+
     return errors.length ? { errors, results } : { results };
   };
 
@@ -753,6 +821,7 @@ export const createFilesClient = <TData = unknown>(
       (key) => downloadOne(key, { as: opts?.as, signal: opts?.signal }),
       bulkOptions(opts)
     );
+
     return errors.length ? { errors, results } : { results };
   };
 
@@ -771,6 +840,7 @@ export const createFilesClient = <TData = unknown>(
         { op: "capabilities" },
         opts?.signal
       );
+
       return res.capabilities;
     },
 
@@ -789,8 +859,10 @@ export const createFilesClient = <TData = unknown>(
           },
           opts?.signal
         );
+
         return withErrors({ results: r.results }, r.errors);
       }
+
       // discard the { ok: true } envelope; single delete resolves to void
       await post({ key: keyOrKeys, op: "delete" }, opts?.signal);
     }) as FilesClient["delete"],
@@ -818,15 +890,18 @@ export const createFilesClient = <TData = unknown>(
           },
           opts?.signal
         );
+
         return withErrors(
           { existing: res.existing, missing: res.missing },
           res.errors
         );
       }
+
       const r = await post<{ exists: boolean }>(
         { key: keyOrKeys, op: "exists" },
         opts?.signal
       );
+
       return r.exists;
     }) as FilesClient["exists"],
 
@@ -844,12 +919,15 @@ export const createFilesClient = <TData = unknown>(
           },
           opts?.signal
         );
+
         return withErrors({ results: res.results.map(toFileInfo) }, res.errors);
       }
+
       const r = await post<{ file: WireFileInfo }>(
         { key: keyOrKeys, op: "head" },
         opts?.signal
       );
+
       return toFileInfo(r.file);
     }) as FilesClient["head"],
 
@@ -868,6 +946,7 @@ export const createFilesClient = <TData = unknown>(
         },
         opts?.signal
       );
+
       return {
         items: res.items.map(toFileInfo),
         ...(res.prefixes && { prefixes: res.prefixes }),
@@ -877,12 +956,15 @@ export const createFilesClient = <TData = unknown>(
 
     async *listAll(opts?: ListCallOptions) {
       let cursor = opts?.cursor;
+
       do {
         // eslint-disable-next-line no-await-in-loop -- pagination: each page's cursor comes from the previous response.
         const page = await client.list({ ...opts, cursor });
+
         for (const item of page.items) {
           yield item;
         }
+
         ({ cursor } = page);
       } while (cursor);
     },
@@ -903,6 +985,7 @@ export const createFilesClient = <TData = unknown>(
         { key, op: "restore-trashed" },
         opts?.signal
       );
+
       return toFileInfo(res.file);
     },
 
@@ -915,6 +998,7 @@ export const createFilesClient = <TData = unknown>(
         },
         opts?.signal
       );
+
       return toFileInfo(res.file);
     },
 
@@ -923,6 +1007,7 @@ export const createFilesClient = <TData = unknown>(
         pattern instanceof RegExp
           ? { flags: pattern.flags, isRegex: true, pattern: pattern.source }
           : { pattern };
+
       const res = await post<SearchResponse>(
         {
           op: "search",
@@ -939,9 +1024,11 @@ export const createFilesClient = <TData = unknown>(
         },
         opts?.signal
       );
+
       for (const match of res.matches) {
         yield toFileInfo(match);
       }
+
       // The gateway answers one bounded page: `truncated` says it stopped at
       // a result cap or its scan budget before the end, so more may match.
       return { truncated: res.truncated === true };
@@ -959,6 +1046,7 @@ export const createFilesClient = <TData = unknown>(
         },
         opts.signal
       );
+
       return res.signed;
     },
 
@@ -967,6 +1055,7 @@ export const createFilesClient = <TData = unknown>(
         { op: "trashed" },
         opts?.signal
       );
+
       return res.trashed;
     },
 
@@ -979,10 +1068,12 @@ export const createFilesClient = <TData = unknown>(
         // SAFETY: the `items[]` overload pairs an array with `UploadManyCallOptions`.
         return uploadMany(a, b as UploadManyCallOptions | undefined);
       }
+
       if (isString(a)) {
         // SAFETY: the `(key, body, opts?)` overload pairs a string key with a body.
         return uploadExplicit(a, b as UploadBody, c);
       }
+
       // SAFETY: the keyless `(file, opts?)` overload pairs a Blob/ref with options.
       return uploadKeyless(a, b as UploadCallOptions | undefined);
     }) as FilesClient["upload"],
@@ -999,6 +1090,7 @@ export const createFilesClient = <TData = unknown>(
         },
         opts?.signal
       );
+
       return res.url;
     },
 
@@ -1007,6 +1099,7 @@ export const createFilesClient = <TData = unknown>(
         { key, op: "versions" },
         opts?.signal
       );
+
       return res.versions;
     },
   };

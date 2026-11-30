@@ -58,24 +58,31 @@ const useQuery = <T>(
   let active = 0;
   let armed = false;
   let idled = false;
+
   // The stores' watcher re-runs `load`, which writes the stores: each only
   // calls the other after construction (nothing subscribes until `useQuery`
   // has returned).
   const watch = (nowActive: boolean): void => {
     if (nowActive) {
       active += 1;
+
       if (idled) {
         // oxlint-disable-next-line no-use-before-define -- only called once a subscriber exists, after `load` is defined
         load();
       }
+
       queueMicrotask(() => {
         armed ||= active > 0;
       });
+
       return;
     }
+
     active -= 1;
+
     if (active === 0 && armed) {
       armed = false;
+
       if (pending) {
         idled = true;
         stop?.();
@@ -91,12 +98,15 @@ const useQuery = <T>(
   const load = () => {
     stop?.();
     idled = false;
+
     if (!enabled) {
       pending = false;
       isFetching.set(false);
       isLoading.set(false);
+
       return;
     }
+
     const controller = new AbortController();
     // Unlike `stop`, an abort from the external signal settles the run.
     const detach = followSignal(controller, external);
@@ -106,6 +116,7 @@ const useQuery = <T>(
       detach();
       controller.abort();
     };
+
     pending = true;
     isFetching.set(true);
     isLoading.set(data.get() === undefined);
@@ -113,6 +124,7 @@ const useQuery = <T>(
     void (async () => {
       try {
         const result = await run(controller.signal);
+
         if (live) {
           pending = false;
           data.set(result);
@@ -133,6 +145,7 @@ const useQuery = <T>(
   };
 
   load();
+
   return { data, error: errorStore, isFetching, isLoading, refetch: load };
 };
 
@@ -141,6 +154,7 @@ export const useList = (
   config?: QueryConfig
 ): QueryReturn<ListResult> => {
   const client = makeClient(config);
+
   return useQuery(
     config?.enabled ?? true,
     (signal) => client.list({ ...opts, signal }),
@@ -153,6 +167,7 @@ export const useFile = (
   config?: QueryConfig
 ): QueryReturn<FileInfo> => {
   const client = makeClient(config);
+
   // SAFETY: `enabled` is false whenever `key` is undefined, and `useQuery`
   // never invokes `run` while disabled.
   return useQuery(
@@ -168,18 +183,21 @@ export const useSearch = (
   config?: QueryConfig
 ): QueryReturn<FileInfo[]> => {
   const client = makeClient(config);
+
   // SAFETY: `enabled` is false whenever `pattern` is undefined, and `useQuery`
   // never invokes `run` while disabled.
   return useQuery(
     (config?.enabled ?? true) && pattern !== undefined,
     async (signal) => {
       const out: FileInfo[] = [];
+
       for await (const file of client.search(pattern as string | RegExp, {
         ...opts,
         signal,
       })) {
         out.push(file);
       }
+
       return out;
     },
     config?.signal

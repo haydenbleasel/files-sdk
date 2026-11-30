@@ -26,6 +26,7 @@ describe("neon adapter", () => {
 
   beforeEach(() => {
     saved = {};
+
     for (const key of NEON_ENV_KEYS) {
       saved[key] = process.env[key];
       Reflect.deleteProperty(process.env, key);
@@ -49,6 +50,7 @@ describe("neon adapter", () => {
       endpoint: ENDPOINT,
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("neon");
     expect(adapter.bucket).toBe("images");
     const client = adapter.raw as S3Client;
@@ -89,12 +91,14 @@ describe("neon adapter", () => {
 
   test("falls back to NEON_STORAGE_REGION when AWS_REGION is unset", async () => {
     process.env.NEON_STORAGE_REGION = "eu-central-1";
+
     const adapter = neon({
       accessKeyId: "AKID",
       bucket: "images",
       endpoint: ENDPOINT,
       secretAccessKey: "SECRET",
     });
+
     expect(await (adapter.raw as S3Client).config.region()).toBe(
       "eu-central-1"
     );
@@ -102,12 +106,14 @@ describe("neon adapter", () => {
 
   test("explicit endpoint overrides the env var", async () => {
     process.env.AWS_ENDPOINT_URL_S3 = ENDPOINT;
+
     const adapter = neon({
       accessKeyId: "AKID",
       bucket: "images",
       endpoint: "https://custom.example.com:8443",
       secretAccessKey: "SECRET",
     });
+
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
     expect(endpoint?.hostname).toBe("custom.example.com");
@@ -131,6 +137,7 @@ describe("neon adapter", () => {
       endpoint: ENDPOINT,
       secretAccessKey: "SECRET",
     });
+
     const url = await adapter.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -146,6 +153,7 @@ describe("neon adapter", () => {
       endpoint: ENDPOINT,
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toContain("X-Amz-Expires=600");
   });
 
@@ -157,6 +165,7 @@ describe("neon adapter", () => {
       publicBaseUrl: "https://cdn.example.com",
       secretAccessKey: "SECRET",
     });
+
     expect(await adapter.url("a.txt")).toBe("https://cdn.example.com/a.txt");
   });
 
@@ -165,6 +174,7 @@ describe("neon adapter", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: neon({
         accessKeyId: "AKID",
@@ -173,6 +183,7 @@ describe("neon adapter", () => {
         secretAccessKey: "SECRET",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -182,6 +193,7 @@ describe("neon adapter", () => {
     const s3Mock = mockClient(S3Client);
     s3Mock.reset();
     const { HeadObjectCommand } = await import("@aws-sdk/client-s3");
+
     const files = new Files({
       adapter: neon({
         accessKeyId: "AKID",
@@ -208,16 +220,19 @@ describe("neon adapter", () => {
     // Bypass the SDK mock and exercise the error mapper directly: the neon
     // adapter configures it to use 'Neon error' as the Provider fallback.
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const neonMessages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "Neon error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error(
       { $metadata: { httpStatusCode: 500 } },
       neonMessages
     );
+
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("Neon error");
   });

@@ -79,11 +79,14 @@ export const MultipartUploader = ({
     if (!list?.length) {
       return;
     }
+
     const additions: QueueItem[] = [...list].map((file) => {
       const id = idRef.current;
       idRef.current += 1;
+
       return { file, id, progress: 0, status: "pending" };
     });
+
     setQueue((prev) => [...prev, ...additions]);
   }, []);
 
@@ -91,9 +94,11 @@ export const MultipartUploader = ({
     const pending = queue.filter(
       (item) => item.status === "pending" || item.status === "cancelled"
     );
+
     if (!pending.length) {
       return;
     }
+
     // Re-arm the hook in case a previous run was cancelled (aborted) controller.
     files.reset();
     // Anything removed before now is already out of this run's snapshot.
@@ -105,17 +110,22 @@ export const MultipartUploader = ({
     setIsUploading(true);
 
     let cursor = 0;
+
     const worker = async () => {
       while (!stopped() && cursor < pending.length) {
         const item = pending[cursor];
         cursor += 1;
+
         if (removedRef.current.has(item.id)) {
           continue;
         }
+
         patch(item.id, { error: undefined, progress: 0, status: "uploading" });
+
         try {
           const onProgress = (p: { fraction: number }) =>
             patch(item.id, { progress: p.fraction });
+
           const result = prefix
             ? // eslint-disable-next-line no-await-in-loop -- bounded-concurrency worker pulls items from a shared queue; each upload runs in order within its worker
               await files.upload(`${prefix}${item.file.name}`, item.file, {
@@ -124,6 +134,7 @@ export const MultipartUploader = ({
               })
             : // eslint-disable-next-line no-await-in-loop -- bounded-concurrency worker pulls items from a shared queue; each upload runs in order within its worker
               await files.upload(item.file, { onProgress });
+
           patch(item.id, { key: result.key, progress: 1, status: "success" });
           onUploaded?.({
             key: result.key,
@@ -150,6 +161,7 @@ export const MultipartUploader = ({
     await Promise.all(
       Array.from({ length: Math.min(concurrency, pending.length) }, worker)
     );
+
     if (run === runRef.current) {
       setIsUploading(false);
     }

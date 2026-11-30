@@ -121,12 +121,15 @@ const inferContentType = (body: Body, override?: string): string => {
   if (override) {
     return override;
   }
+
   if (isString(body)) {
     return "text/plain; charset=utf-8";
   }
+
   if (body instanceof Blob && body.type) {
     return body.type;
   }
+
   return "application/octet-stream";
 };
 
@@ -138,12 +141,15 @@ const seedBytes = (
   if (isString(body)) {
     return textEncoder.encode(body);
   }
+
   if (body instanceof Uint8Array) {
     return body;
   }
+
   if (body instanceof ArrayBuffer) {
     return new Uint8Array(body);
   }
+
   return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
 };
 
@@ -154,18 +160,23 @@ const bodyToBytes = async (
   if (isString(body)) {
     return textEncoder.encode(body);
   }
+
   if (body instanceof Uint8Array) {
     return body;
   }
+
   if (body instanceof ArrayBuffer) {
     return new Uint8Array(body);
   }
+
   if (body instanceof Blob) {
     return new Uint8Array(await body.arrayBuffer());
   }
+
   if (ArrayBuffer.isView(body)) {
     return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
   }
+
   // Under the caller's signal, so an abort or timeout cancels the stream
   // instead of reading it to the end.
   return await collectStream(body, signal);
@@ -215,10 +226,12 @@ interface PendingUpload {
 const concatChunks = (chunks: Uint8Array[], total: number): Uint8Array => {
   const out = new Uint8Array(total);
   let offset = 0;
+
   for (const chunk of chunks) {
     out.set(chunk, offset);
     offset += chunk.byteLength;
   }
+
   return out;
 };
 
@@ -233,14 +246,17 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
   let uploadSeq = 0;
   const listeners = new Set<(change: MemoryNotification) => void>();
   let sequence = 0;
+
   const notify = (
     change: Omit<MemoryNotification, "sequence" | "time">
   ): void => {
     if (listeners.size === 0) {
       return;
     }
+
     sequence += 1;
     const full: MemoryNotification = { ...change, sequence, time: Date.now() };
+
     for (const listener of listeners) {
       try {
         listener(full);
@@ -249,6 +265,7 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
       }
     }
   };
+
   const created = (key: string, entry: MemoryEntry): void => {
     notify({
       contentType: entry.contentType,
@@ -272,6 +289,7 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
     meta?: { metadata?: Record<string, string>; cacheControl?: string }
   ): MemoryEntry => {
     const copy = new Uint8Array(bytes);
+
     const entry: MemoryEntry = {
       bytes: copy,
       contentType,
@@ -280,8 +298,10 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
       ...(meta?.metadata && { metadata: { ...meta.metadata } }),
       ...(meta?.cacheControl && { cacheControl: meta.cacheControl }),
     };
+
     store.set(key, entry);
     created(key, entry);
+
     return entry;
   };
 
@@ -300,9 +320,11 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
 
   const getOrThrow = (key: string): MemoryEntry => {
     const entry = store.get(key);
+
     if (!entry) {
       throw new FilesError("NotFound", `memory: not found: ${key}`);
     }
+
     return entry;
   };
 
@@ -336,15 +358,18 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
       if (store.delete(key)) {
         notify({ key, type: "deleted" });
       }
+
       return Promise.resolve();
     },
     download(key, downloadOpts) {
       return defer(() => {
         const entry = getOrThrow(key);
         const range = downloadOpts?.range;
+
         if (!range) {
           return toStored(key, entry);
         }
+
         // `slice` copies just the requested window, so a reader can't reach
         // the stored bytes through `stream()` (see toStored). `end` is
         // inclusive, so +1.
@@ -352,6 +377,7 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
           range.start,
           range.end === undefined ? undefined : range.end + 1
         );
+
         return createStoredFile(
           {
             contentType: entry.contentType,
@@ -376,9 +402,11 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
       const prefix = options?.prefix ?? "";
       const limit = options?.limit ?? 1000;
       const cursor = options?.cursor;
+
       const sorted = [...store.entries()]
         .filter(([key]) => key.startsWith(prefix))
         .toSorted(([a], [b]) => compareKeys(a, b));
+
       // Cursor is the last key of the previous page; resume at the first key
       // strictly greater. Same scheme as the fs adapter for consistent
       // pagination across both.
@@ -392,7 +420,9 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
             ...(cursor !== undefined && { cursor }),
           }
         );
+
         const pageKeys = new Set(page.items);
+
         return Promise.resolve({
           items: sorted.flatMap(([key, entry]) =>
             pageKeys.has(key) ? [toInfo(key, entry)] : []
@@ -401,11 +431,13 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
           ...(page.prefixes.length && { prefixes: page.prefixes }),
         });
       }
+
       const startIdx = cursor ? sorted.findIndex(([key]) => key > cursor) : 0;
       const start = startIdx === -1 ? sorted.length : startIdx;
       const slice = sorted.slice(start, start + limit);
       const lastKey = slice.at(-1)?.[0];
       const more = start + slice.length < sorted.length;
+
       return Promise.resolve({
         items: slice.map(([key, entry]) => toInfo(key, entry)),
         ...(more && lastKey && { cursor: lastKey }),
@@ -428,17 +460,21 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
     resumableUpload(key, resumableOpts): OffsetResumableDriver {
       let uploadId: string | undefined;
       let contentType = "application/octet-stream";
+
       const requirePending = (): PendingUpload => {
         const entry =
           uploadId === undefined ? undefined : pending.get(uploadId);
+
         if (!entry) {
           throw new FilesError(
             "Invalid",
             "memory: resumable session not found — memory uploads are in-process only and can't resume in a new instance."
           );
         }
+
         return entry;
       };
+
       return {
         adopt(session: ResumableUploadSession) {
           if (session.provider !== "memory") {
@@ -447,12 +483,14 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
               `Cannot resume a ${session.provider} session on a memory adapter.`
             );
           }
+
           if (session.key !== key) {
             throw new FilesError(
               "Invalid",
               "Resume token does not match this upload's key."
             );
           }
+
           ({ uploadId } = session);
           ({ contentType } = session);
         },
@@ -461,6 +499,7 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
           uploadId = `mem-${uploadSeq}`;
           ({ contentType } = meta);
           pending.set(uploadId, { chunks: [], received: 0 });
+
           return Promise.resolve({
             contentType,
             key,
@@ -471,13 +510,16 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
         complete(): Promise<UploadResult> {
           const entry = requirePending();
           const bytes = concatChunks(entry.chunks, entry.received);
+
           const stored = put(key, bytes, contentType, {
             cacheControl: resumableOpts.cacheControl,
             metadata: resumableOpts.metadata,
           });
+
           // SAFETY: `requirePending()` above throws unless a session was
           // begun or adopted, which is what sets `uploadId`.
           pending.delete(uploadId as string);
+
           return Promise.resolve({
             contentType,
             etag: stored.etag,
@@ -490,6 +532,7 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
           if (uploadId !== undefined) {
             pending.delete(uploadId);
           }
+
           return Promise.resolve();
         },
         mode: "offset",
@@ -504,6 +547,7 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
           const entry = requirePending();
           entry.chunks.push(new Uint8Array(data));
           entry.received = offset + data.byteLength;
+
           return Promise.resolve({ nextOffset: entry.received });
         },
       };
@@ -524,6 +568,7 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
     },
     subscribe(listener) {
       listeners.add(listener);
+
       return () => {
         listeners.delete(listener);
       };
@@ -535,10 +580,12 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
       // aborted must not land.
       throwIfAborted(options?.signal);
       const contentType = inferContentType(body, options?.contentType);
+
       const entry = put(key, bytes, contentType, {
         cacheControl: options?.cacheControl,
         metadata: options?.metadata,
       });
+
       return {
         contentType,
         etag: entry.etag,
@@ -558,6 +605,7 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
             "memory: `expiresIn` is not supported. memory:// URLs have no signer, so they can't expire."
           );
         }
+
         // Surface a typo'd key the way a fetch against the URL would 404.
         getOrThrow(key);
         // Opaque, non-fetchable URL — there's no server backing the store. A
@@ -565,6 +613,7 @@ export const memory = (opts?: MemoryAdapterOptions): MemoryAdapter => {
         // enforces it) so gateway tests can observe the disposition a route
         // forces; the default call returns a clean `memory://${key}`.
         const disposition = urlOpts?.responseContentDisposition;
+
         return disposition
           ? `memory://${key}?${new URLSearchParams({ "response-content-disposition": disposition }).toString()}`
           : `memory://${key}`;

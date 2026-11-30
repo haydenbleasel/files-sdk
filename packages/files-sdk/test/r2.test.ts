@@ -61,6 +61,7 @@ describe("r2 adapter — HTTP path", () => {
       bucket: "uploads",
       secretAccessKey: "SECRET",
     });
+
     expect(adapter.name).toBe("r2-http");
     // The s3 adapter is loaded lazily, so `raw` is undefined until any
     // method has run. `head()` here forces the import (and is mocked away
@@ -81,6 +82,7 @@ describe("r2 adapter — HTTP path", () => {
       endpoint: "https://acct.eu.r2.cloudflarestorage.com",
       secretAccessKey: "SECRET",
     });
+
     await adapter.head("touch").catch(() => {});
     const client = adapter.raw as S3Client;
     const endpoint = await client.config.endpoint?.();
@@ -90,6 +92,7 @@ describe("r2 adapter — HTTP path", () => {
   test("endpoint override makes accountId optional (S3-compatible stand-ins)", async () => {
     const oldId = process.env.R2_ACCOUNT_ID;
     delete process.env.R2_ACCOUNT_ID;
+
     try {
       const adapter = r2({
         accessKeyId: "AKID",
@@ -97,6 +100,7 @@ describe("r2 adapter — HTTP path", () => {
         endpoint: "http://localhost:9000",
         secretAccessKey: "SECRET",
       });
+
       await adapter.head("touch").catch(() => {});
       const client = adapter.raw as S3Client;
       const endpoint = await client.config.endpoint?.();
@@ -113,6 +117,7 @@ describe("r2 adapter — HTTP path", () => {
     const oldSecret = process.env.R2_SECRET_ACCESS_KEY;
     delete process.env.R2_ACCESS_KEY_ID;
     delete process.env.R2_SECRET_ACCESS_KEY;
+
     try {
       expect(() => r2({ accountId: "ACCT", bucket: "uploads" })).toThrow(
         /credentials/u
@@ -121,6 +126,7 @@ describe("r2 adapter — HTTP path", () => {
       if (oldKey) {
         process.env.R2_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret) {
         process.env.R2_SECRET_ACCESS_KEY = oldSecret;
       }
@@ -134,15 +140,18 @@ describe("r2 adapter — HTTP path", () => {
     delete process.env.R2_ACCOUNT_ID;
     delete process.env.R2_ACCESS_KEY_ID;
     delete process.env.R2_SECRET_ACCESS_KEY;
+
     try {
       expect(() => r2({ bucket: "uploads" })).toThrow(/accountId/u);
     } finally {
       if (oldId) {
         process.env.R2_ACCOUNT_ID = oldId;
       }
+
       if (oldKey) {
         process.env.R2_ACCESS_KEY_ID = oldKey;
       }
+
       if (oldSecret) {
         process.env.R2_SECRET_ACCESS_KEY = oldSecret;
       }
@@ -158,6 +167,7 @@ describe("r2 adapter — HTTP path", () => {
         secretAccessKey: "S",
       }),
     });
+
     const url = await files.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("a.txt");
@@ -174,6 +184,7 @@ describe("r2 adapter — HTTP path", () => {
         secretAccessKey: "S",
       }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     expect(await files.url("a.txt")).toBe("https://pub.r2.dev/a.txt");
   });
@@ -188,6 +199,7 @@ describe("r2 adapter — HTTP path", () => {
         secretAccessKey: "S",
       }),
     });
+
     const signed = await files.url("a.txt", { expiresIn: 90 });
     expect(signed).toStartWith("https://acct.r2.cloudflarestorage.com/");
     expect(signed).toContain("X-Amz-Signature=");
@@ -206,6 +218,7 @@ describe("r2 adapter — HTTP path", () => {
           secretAccessKey: "S",
         }),
       });
+
       // eslint-disable-next-line no-await-in-loop -- one engine at a time
       expect(await files.url("a.txt")).toContain("X-Amz-Expires=120");
     }
@@ -216,6 +229,7 @@ describe("r2 adapter — HTTP path", () => {
     s3Mock.reset();
     const { PutObjectCommand } = await import("@aws-sdk/client-s3");
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"ok"' });
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -224,6 +238,7 @@ describe("r2 adapter — HTTP path", () => {
         secretAccessKey: "S",
       }),
     });
+
     const result = await files.upload("a.txt", "hi");
     expect(result.etag).toBe("ok");
     s3Mock.reset();
@@ -241,9 +256,11 @@ describe("r2 adapter — HTTP path", () => {
       const calls = s3Mock.commandCalls(CopyObjectCommand);
       expect(calls).toHaveLength(1);
       const [call] = calls;
+
       if (!call) {
         throw new Error("expected one CopyObjectCommand call");
       }
+
       const [{ input }] = call.args;
       expect(input.Bucket).toBe("uploads");
       expect(input.Key).toBe("to.txt");
@@ -286,12 +303,15 @@ describe("r2 adapter — HTTP path", () => {
         ...s3Mock.commandCalls(DeleteObjectCommand),
         ...s3Mock.commandCalls(CopyObjectCommand),
       ];
+
       expect(calls).toHaveLength(4);
+
       for (const call of calls) {
         const [, options] = call.args as [
           unknown,
           { abortSignal?: AbortSignal }?,
         ];
+
         expect(options).toEqual({ abortSignal: signal });
       }
     });
@@ -364,15 +384,19 @@ describe("r2 adapter — HTTP path", () => {
 
     test("signedUploadUrl returns a presigned PUT URL", async () => {
       const files = new Files({ adapter: makeAdapter() });
+
       const out = await files.signedUploadUrl("a.txt", {
         contentType: "text/plain",
         expiresIn: 60,
       });
+
       expect(out.method).toBe("PUT");
+
       if (out.method === "PUT") {
         expect(out.url).toContain("X-Amz-Signature=");
         expect(out.url).toContain("X-Amz-Expires=60");
       }
+
       // The aws-sdk engine binds the Content-Type, like the fetch engine.
       expect(
         new URL(out.url).searchParams.get("X-Amz-SignedHeaders")?.split(";")
@@ -401,10 +425,12 @@ describe("r2 adapter — HTTP path", () => {
         code: "Unsupported",
         message: expect.stringMatching(/^r2: `minSize` is not supported/u),
       });
+
       const out = await files.signedUploadUrl("a.txt", {
         expiresIn: 60,
         minSize: 0,
       });
+
       expect(out.method).toBe("PUT");
     });
 
@@ -436,12 +462,14 @@ describe("r2 adapter — HTTP path", () => {
     // fallback. mapS3Error reads the message off whatever object is thrown,
     // so a no-message object hits the configured default.
     const { mapS3Error } = await import("../src/s3/index.js");
+
     const r2Messages = {
       Conflict: "Conflict",
       NotFound: "Not found",
       Provider: "R2 error",
       Unauthorized: "Unauthorized",
     } as const;
+
     const err = mapS3Error({ $metadata: { httpStatusCode: 500 } }, r2Messages);
     expect(err.code).toBe("Provider");
     expect(err.message).toBe("R2 error");
@@ -469,29 +497,35 @@ const toBindingObject = ([k, v]: [string, BindingEntry]) => ({
 const fakeBinding = () => {
   const map = new Map<string, BindingEntry>();
   let counter = 0;
+
   const bucket = {
     // Like the real binding, takes one key or an array of keys per call.
     delete(keys: string | string[]) {
       for (const key of Array.isArray(keys) ? keys : [keys]) {
         map.delete(key);
       }
+
       return Promise.resolve();
     },
     get(key: string, opts?: { range?: { offset?: number; length?: number } }) {
       const entry = map.get(key);
+
       if (!entry) {
         return Promise.resolve(null);
       }
+
       // Honor the native range option: the body holds only the slice, while
       // `size` stays the full object size (as the real R2 binding reports).
       const range = opts?.range;
       const offset = range?.offset ?? 0;
+
       const slice = range
         ? entry.bytes.subarray(
             offset,
             range.length === undefined ? undefined : offset + range.length
           )
         : entry.bytes;
+
       return Promise.resolve({
         arrayBuffer: () =>
           Promise.resolve(
@@ -517,9 +551,11 @@ const fakeBinding = () => {
     },
     head(key: string) {
       const entry = map.get(key);
+
       if (!entry) {
         return Promise.resolve(null);
       }
+
       return Promise.resolve({
         customMetadata: entry.customMetadata,
         etag: entry.etag,
@@ -538,10 +574,12 @@ const fakeBinding = () => {
     }) {
       const prefix = opts?.prefix ?? "";
       const matched = [...map.entries()].filter(([k]) => k.startsWith(prefix));
+
       // Like the real R2 binding, only expose the metadata fields the caller
       // asked for via `include` — list() omits both by default.
       const project = (entry: [string, BindingEntry]) => {
         const obj = toBindingObject(entry);
+
         return {
           ...obj,
           customMetadata: opts?.include?.includes("customMetadata")
@@ -552,19 +590,23 @@ const fakeBinding = () => {
             : undefined,
         };
       };
+
       if (opts?.delimiter) {
         const delim = opts.delimiter;
         const objects: ReturnType<typeof toBindingObject>[] = [];
         const delimited = new Set<string>();
+
         for (const entry of matched) {
           const rest = entry[0].slice(prefix.length);
           const idx = rest.indexOf(delim);
+
           if (idx === -1) {
             objects.push(project(entry));
           } else {
             delimited.add(prefix + rest.slice(0, idx + delim.length));
           }
         }
+
         return Promise.resolve({
           cursor: undefined,
           delimitedPrefixes: [...delimited],
@@ -572,7 +614,9 @@ const fakeBinding = () => {
           truncated: false,
         });
       }
+
       const objects = matched.map(project);
+
       return Promise.resolve({
         cursor: undefined,
         delimitedPrefixes: [],
@@ -589,25 +633,31 @@ const fakeBinding = () => {
       }
     ) {
       let bytes: Uint8Array;
+
       if (typeof body === "string") {
         bytes = new TextEncoder().encode(body);
       } else if (body instanceof ReadableStream) {
         const chunks: Uint8Array[] = [];
         let total = 0;
         const reader = body.getReader();
+
         while (true) {
           // eslint-disable-next-line no-await-in-loop -- stream reader pulls are inherently sequential
           const { value, done } = await reader.read();
+
           if (done) {
             break;
           }
+
           if (value) {
             chunks.push(value);
             total += value.byteLength;
           }
         }
+
         bytes = new Uint8Array(total);
         let offset = 0;
+
         for (const c of chunks) {
           bytes.set(c, offset);
           offset += c.byteLength;
@@ -615,7 +665,9 @@ const fakeBinding = () => {
       } else {
         bytes = new Uint8Array(body);
       }
+
       counter += 1;
+
       const entry = {
         bytes,
         customMetadata: opts?.customMetadata,
@@ -624,7 +676,9 @@ const fakeBinding = () => {
         size: bytes.byteLength,
         uploaded: new Date(),
       };
+
       map.set(key, entry);
+
       return {
         customMetadata: entry.customMetadata,
         etag: entry.etag,
@@ -635,12 +689,14 @@ const fakeBinding = () => {
       };
     },
   };
+
   return { bucket, map };
 };
 
 describe("r2 adapter — Workers binding path", () => {
   test("upload + download via binding", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         binding: bucket as unknown as Parameters<typeof r2>[0] extends {
@@ -650,6 +706,7 @@ describe("r2 adapter — Workers binding path", () => {
           : never,
       }),
     });
+
     await files.upload("a.txt", "hello", { contentType: "text/plain" });
     const got = await files.download("a.txt");
     expect(await got.text()).toBe("hello");
@@ -669,10 +726,12 @@ describe("r2 adapter — Workers binding path", () => {
     const { bucket } = fakeBinding();
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
     await files.upload("r.txt", "0123456789");
+
     const got = await files.download("r.txt", {
       as: "stream",
       range: { start: 7 },
     });
+
     expect(got.size).toBe(3);
     expect(await got.text()).toBe("789");
   });
@@ -682,6 +741,7 @@ describe("r2 adapter — Workers binding path", () => {
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
     await files.upload("a.txt", "x");
     await files.delete("a.txt");
+
     try {
       await files.head("a.txt");
       throw new Error("should have thrown");
@@ -696,8 +756,10 @@ describe("r2 adapter — Workers binding path", () => {
     const remove = bucket.delete.bind(bucket);
     bucket.delete = (keys) => {
       calls.push(keys);
+
       return remove(keys);
     };
+
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
     await files.upload("a.txt", "a");
     await files.upload("b.txt", "b");
@@ -712,8 +774,10 @@ describe("r2 adapter — Workers binding path", () => {
     let calls = 0;
     bucket.delete = () => {
       calls += 1;
+
       return Promise.resolve();
     };
+
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
     const result = await files.delete([]);
     expect(result).toEqual({ results: [] });
@@ -726,6 +790,7 @@ describe("r2 adapter — Workers binding path", () => {
     const batches: string[][] = [];
     bucket.delete = ((batch: string[]) => {
       batches.push(batch);
+
       return batches.length === 2
         ? Promise.reject(
             Object.assign(new Error("denied"), {
@@ -751,12 +816,15 @@ describe("r2 adapter — Workers binding path", () => {
     const calls: (string | string[])[] = [];
     bucket.delete = (keys) => {
       calls.push(keys);
+
       return Promise.resolve();
     };
+
     const files = new Files({
       adapter: r2({ binding: bucket as never }),
       prefix: "uploads",
     });
+
     const result = await files.delete(["a.txt", "/a.txt", "b.txt", "a.txt"]);
     expect(calls).toEqual([["uploads/a.txt", "uploads/b.txt"]]);
     expect(result).toEqual({
@@ -771,17 +839,22 @@ describe("r2 adapter — Workers binding path", () => {
     const calls: (string | string[])[] = [];
     bucket.delete = (batch) => {
       calls.push(batch);
+
       if (calls.length === 2) {
         controller.abort(new Error("stop"));
+
         // oxlint-disable-next-line promise/avoid-new -- the binding call is still in flight when the abort lands.
         return new Promise<void>(() => {});
       }
+
       return Promise.resolve();
     };
+
     const files = new Files({
       adapter: r2({ binding: bucket as never }),
       signal: controller.signal,
     });
+
     const result = await files.delete(keys);
     expect(calls.map((batch) => batch.length)).toEqual([1000, 1000]);
     expect(result.results).toEqual(keys.slice(0, 1000));
@@ -794,16 +867,19 @@ describe("r2 adapter — Workers binding path", () => {
     const calls: (string | string[])[] = [];
     bucket.delete = (keys) => {
       calls.push(keys);
+
       return calls.length === 2
         ? Promise.reject(
             Object.assign(new Error("gone"), { code: 10_007, name: "R2Error" })
           )
         : Promise.resolve();
     };
+
     const result = await r2({ binding: bucket as never }).deleteMany?.(
       ["a.txt", "b.txt", "c.txt"],
       { stopOnError: true }
     );
+
     expect(result?.results).toEqual(["a.txt"]);
     expect(result?.errors?.map((e) => e.key)).toEqual(["b.txt"]);
     expect(result?.errors?.[0]?.error.code).toBe("NotFound");
@@ -839,6 +915,7 @@ describe("r2 adapter — Workers binding path", () => {
       Promise.reject(
         Object.assign(new Error("auth"), { code: 10_003, name: "R2Error" })
       )) as never;
+
     try {
       await files.exists("a.txt");
       throw new Error("should have thrown");
@@ -856,6 +933,7 @@ describe("r2 adapter — Workers binding path", () => {
       Promise.reject(
         Object.assign(new Error("auth"), { code: 10_003, name: "R2Error" })
       )) as never;
+
     try {
       await files.head("a.txt");
       throw new Error("should have thrown");
@@ -879,6 +957,7 @@ describe("r2 adapter — Workers binding path", () => {
     const { bucket } = fakeBinding();
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
     await files.upload("a.txt", "x");
+
     try {
       await files.url("a.txt", { responseContentDisposition: "attachment" });
       throw new Error("should have thrown");
@@ -886,6 +965,7 @@ describe("r2 adapter — Workers binding path", () => {
       expect((error as FilesError).code).toBe("Unsupported");
       expect((error as FilesError).message).toMatch(/HTTP credentials/u);
     }
+
     await expectDispositionRefusal(
       files.url("a.txt", { responseContentDisposition: "attachment" })
     );
@@ -894,6 +974,7 @@ describe("r2 adapter — Workers binding path", () => {
   test("signedUploadUrl from a plain binding throws Unsupported", async () => {
     const { bucket } = fakeBinding();
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
+
     try {
       await files.signedUploadUrl("a.txt", { expiresIn: 60 });
       throw new Error("should have thrown");
@@ -905,6 +986,7 @@ describe("r2 adapter — Workers binding path", () => {
   test("url() from a plain binding (no publicBaseUrl, no HTTP creds) throws Unsupported", async () => {
     const { bucket } = fakeBinding();
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
+
     try {
       await files.url("a.txt");
       throw new Error("should have thrown");
@@ -918,12 +1000,14 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("url() from a binding with publicBaseUrl returns the configured URL", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         binding: bucket as never,
         publicBaseUrl: "https://pub.r2.dev",
       }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     expect(files.capabilities.signedUrl.supported).toBe(false);
     expect(await files.url("a.txt")).toBe("https://pub.r2.dev/a.txt");
@@ -931,10 +1015,12 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("url() with expiresIn on a binding without HTTP creds throws instead of returning the permanent link", async () => {
     const { bucket } = fakeBinding();
+
     const adapter = r2({
       binding: bucket as never,
       publicBaseUrl: "https://pub.r2.dev",
     });
+
     // Through Files, the core gate refuses before the adapter is reached.
     await expect(
       new Files({ adapter }).url("a.txt", { expiresIn: 60 })
@@ -958,6 +1044,7 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("hybrid: binding + HTTP creds enables signed url() while reads still go through the binding", async () => {
     const { bucket, map } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -967,6 +1054,7 @@ describe("r2 adapter — Workers binding path", () => {
         secretAccessKey: "S",
       }),
     });
+
     await files.upload("a.txt", "via-binding", { contentType: "text/plain" });
     // Read goes through the binding (no AWS SDK call would succeed here
     // since the test runner has no real R2 endpoint anyway).
@@ -981,6 +1069,7 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("signedUrl capability: plain binding unsupported; hybrid and HTTP carry the SigV4 one-week cap", async () => {
     const { bucket } = fakeBinding();
+
     const cap = {
       contentType: true,
       disposition: true,
@@ -988,6 +1077,7 @@ describe("r2 adapter — Workers binding path", () => {
       maxExpiresIn: 604_800,
       supported: true,
     } as const;
+
     expect(
       new Files({ adapter: r2({ binding: bucket as never }) }).capabilities
         .signedUrl
@@ -997,6 +1087,7 @@ describe("r2 adapter — Workers binding path", () => {
       expiry: "none",
       supported: false,
     });
+
     const hybrid = r2({
       accessKeyId: "K",
       accountId: "ACCT",
@@ -1004,6 +1095,7 @@ describe("r2 adapter — Workers binding path", () => {
       bucket: "uploads",
       secretAccessKey: "S",
     });
+
     expect(new Files({ adapter: hybrid }).capabilities.signedUrl).toEqual(cap);
     await expect(
       hybrid.url("a.txt", { expiresIn: 604_801 })
@@ -1026,6 +1118,7 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("signedUpload capability: maxSize is never enforced (R2 has no POST Object); a plain binding can't sign", () => {
     const { bucket } = fakeBinding();
+
     // Every signing mode: a presigned PUT binding Content-Type, SigV4-capped,
     // with `maxSize` off even on the aws-sdk engine that could POST-policy it.
     const cap = {
@@ -1034,10 +1127,12 @@ describe("r2 adapter — Workers binding path", () => {
       maxSize: false,
       supported: true,
     };
+
     expect(
       new Files({ adapter: r2({ binding: bucket as never }) }).capabilities
         .signedUpload
     ).toEqual({ contentType: false, maxSize: false, supported: false });
+
     const hybrid = r2({
       accessKeyId: "K",
       accountId: "ACCT",
@@ -1045,6 +1140,7 @@ describe("r2 adapter — Workers binding path", () => {
       bucket: "uploads",
       secretAccessKey: "S",
     });
+
     expect(new Files({ adapter: hybrid }).capabilities.signedUpload).toEqual(
       cap
     );
@@ -1070,8 +1166,10 @@ describe("r2 adapter — Workers binding path", () => {
     const put = bucket.put.bind(bucket);
     bucket.put = (key, body, opts) => {
       seen.push(opts);
+
       return put(key, body, opts);
     };
+
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
     await files.upload("c.txt", "x", {
       cacheControl: "max-age=60",
@@ -1115,6 +1213,7 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("hybrid: endpoint override is honored by the signing fallback", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -1125,6 +1224,7 @@ describe("r2 adapter — Workers binding path", () => {
         secretAccessKey: "S",
       }),
     });
+
     await files.upload("a.txt", "via-binding");
     const url = await files.url("a.txt", { expiresIn: 60 });
     expect(url).toContain("acct.eu.r2.cloudflarestorage.com");
@@ -1133,6 +1233,7 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("hybrid: endpoint override stands in for accountId", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -1142,6 +1243,7 @@ describe("r2 adapter — Workers binding path", () => {
         secretAccessKey: "S",
       }),
     });
+
     await files.upload("a.txt", "via-binding");
     const url = await files.url("a.txt", { expiresIn: 60 });
     expect(url).toContain("acct.eu.r2.cloudflarestorage.com");
@@ -1150,6 +1252,7 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("hybrid: responseContentDisposition forces signing through publicBaseUrl", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -1160,18 +1263,22 @@ describe("r2 adapter — Workers binding path", () => {
         secretAccessKey: "S",
       }),
     });
+
     // Without disposition: publicBaseUrl wins.
     expect(await files.url("a.txt")).toBe("https://pub.r2.dev/a.txt");
+
     // With disposition: signing wins.
     const signed = await files.url("a.txt", {
       responseContentDisposition: "attachment",
     });
+
     expect(signed).toContain("X-Amz-Signature=");
     expect(signed).toContain("response-content-disposition=attachment");
   });
 
   test("hybrid: responseContentType forces signing through publicBaseUrl", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -1182,9 +1289,11 @@ describe("r2 adapter — Workers binding path", () => {
         secretAccessKey: "S",
       }),
     });
+
     const signed = new URL(
       await files.url("a.pdf", { responseContentType: "application/pdf" })
     );
+
     expect(signed.searchParams.get("X-Amz-Signature")).toBeTruthy();
     expect(signed.searchParams.get("response-content-type")).toBe(
       "application/pdf"
@@ -1193,10 +1302,12 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("a plain binding refuses responseContentType, even with publicBaseUrl", async () => {
     const { bucket } = fakeBinding();
+
     const adapter = r2({
       binding: bucket as never,
       publicBaseUrl: "https://pub.r2.dev",
     });
+
     await expect(
       new Files({ adapter }).url("a.pdf", {
         responseContentType: "application/pdf",
@@ -1215,6 +1326,7 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("hybrid: signedUploadUrl works with binding + HTTP creds", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -1224,11 +1336,14 @@ describe("r2 adapter — Workers binding path", () => {
         secretAccessKey: "S",
       }),
     });
+
     const out = await files.signedUploadUrl("a.txt", {
       contentType: "text/plain",
       expiresIn: 60,
     });
+
     expect(out.method).toBe("PUT");
+
     if (out.method === "PUT") {
       expect(out.url).toContain("X-Amz-Signature=");
     }
@@ -1236,6 +1351,7 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("hybrid: signedUploadUrl with maxSize throws — R2 has no POST policy", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -1245,6 +1361,7 @@ describe("r2 adapter — Workers binding path", () => {
         secretAccessKey: "S",
       }),
     });
+
     await expect(
       files.signedUploadUrl("a.txt", { expiresIn: 60, maxSize: 5_000_000 })
     ).rejects.toThrow(/maxSize.*not supported/u);
@@ -1255,6 +1372,7 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("hybrid: url() falls back to HTTP signing when no publicBaseUrl is set", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -1264,6 +1382,7 @@ describe("r2 adapter — Workers binding path", () => {
         secretAccessKey: "S",
       }),
     });
+
     const url = await files.url("a.txt");
     expect(url).toContain("X-Amz-Signature=");
     expect(url).toContain("X-Amz-Expires=3600");
@@ -1271,6 +1390,7 @@ describe("r2 adapter — Workers binding path", () => {
 
   test("hybrid: publicBaseUrl wins over HTTP signing fallback", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -1281,12 +1401,14 @@ describe("r2 adapter — Workers binding path", () => {
         secretAccessKey: "S",
       }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     expect(await files.url("a.txt")).toBe("https://pub.r2.dev/a.txt");
   });
 
   test("hybrid: an explicit expiresIn forces signing through publicBaseUrl", async () => {
     const { bucket } = fakeBinding();
+
     const files = new Files({
       adapter: r2({
         accessKeyId: "K",
@@ -1297,6 +1419,7 @@ describe("r2 adapter — Workers binding path", () => {
         secretAccessKey: "S",
       }),
     });
+
     const signed = await files.url("a.txt", { expiresIn: 90 });
     expect(signed).toStartWith("https://acct.r2.cloudflarestorage.com/");
     expect(signed).toContain("X-Amz-Signature=");
@@ -1376,6 +1499,7 @@ describe("r2 adapter — Workers binding path", () => {
   test("binding copy throws NotFound when source is missing", async () => {
     const { bucket } = fakeBinding();
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
+
     try {
       await files.copy("missing.txt", "dest.txt");
       throw new Error("should have thrown");
@@ -1391,16 +1515,20 @@ describe("r2 adapter — Workers binding path", () => {
     const got = await files.download("a.txt", { as: "stream" });
     const reader = got.stream().getReader();
     const chunks: Uint8Array[] = [];
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- stream reader pulls are inherently sequential
       const { value, done } = await reader.read();
+
       if (done) {
         break;
       }
+
       if (value) {
         chunks.push(value);
       }
     }
+
     const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
     expect(total).toBe("stream-me".length);
   });
@@ -1409,6 +1537,7 @@ describe("r2 adapter — Workers binding path", () => {
     const { bucket } = fakeBinding();
     bucket.put = (() => Promise.reject(new Error("put failed"))) as never;
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -1430,8 +1559,10 @@ describe("r2 adapter — Workers binding path", () => {
     const originalGet = bucket.get;
     bucket.get = ((...args: Parameters<typeof originalGet>) => {
       gets += 1;
+
       return originalGet(...args);
     }) as never;
+
     const expected = {
       contentType: "text/plain",
       etag: expect.any(String),
@@ -1440,6 +1571,7 @@ describe("r2 adapter — Workers binding path", () => {
       metadata: { a: "b" },
       size: 5,
     };
+
     expect(await files.head("x/1.txt")).toEqual(expected);
     const out = await files.list({ prefix: "x/" });
     expect(out.items).toEqual([expected]);
@@ -1452,6 +1584,7 @@ describe("r2 adapter — Workers binding path", () => {
     await files.upload("from.txt", "x");
     const originalPut = bucket.put;
     bucket.put = (() => Promise.reject(new Error("put failed"))) as never;
+
     try {
       await files.copy("from.txt", "to.txt");
       throw new Error("should have thrown");
@@ -1469,6 +1602,7 @@ describe("r2 adapter — Workers binding path", () => {
     const original = new FilesError("Conflict", "already exists");
     bucket.put = (() => Promise.reject(original)) as never;
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -1480,6 +1614,7 @@ describe("r2 adapter — Workers binding path", () => {
   test("binding download throws NotFound when key is missing", async () => {
     const { bucket } = fakeBinding();
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
+
     try {
       await files.download("missing.txt");
       throw new Error("should have thrown");
@@ -1511,6 +1646,7 @@ describe("r2 adapter — Workers binding path", () => {
         Promise.reject(
           Object.assign(new Error(`code ${code}`), { code, name: "R2Error" })
         )) as never;
+
       try {
         await files.delete("a.txt");
         throw new Error("should have thrown");
@@ -1547,14 +1683,17 @@ describe("r2 adapter — Workers binding path", () => {
     let gets = 0;
     bucket.get = (() => {
       gets += 1;
+
       return Promise.reject(
         new Error("get: The requested range is not satisfiable (10039)")
       );
     }) as never;
+
     const files = new Files({
       adapter: r2({ binding: bucket as never }),
       retries: 3,
     });
+
     await expect(
       files.download("small.txt", { range: { start: 20 } })
     ).rejects.toMatchObject({ code: "Provider", permanent: true });
@@ -1566,6 +1705,7 @@ describe("r2 adapter — Workers binding path", () => {
     let gets = 0;
     bucket.get = (() => {
       gets += 1;
+
       return Promise.reject(
         Object.assign(
           new Error("get: The requested range is not satisfiable (10039)"),
@@ -1576,10 +1716,12 @@ describe("r2 adapter — Workers binding path", () => {
         )
       );
     }) as never;
+
     const files = new Files({
       adapter: r2({ binding: bucket as never }),
       retries: 3,
     });
+
     await expect(
       files.download("small.txt", { range: { start: 20 } })
     ).rejects.toMatchObject({ code: "Provider", permanent: true });
@@ -1640,6 +1782,7 @@ describe("r2 adapter — Workers binding path", () => {
           name: "R2Error",
         })
       )) as never;
+
     try {
       await files.upload("a.txt", "x");
       throw new Error("should have thrown");
@@ -1655,6 +1798,7 @@ describe("r2 adapter — Workers binding path", () => {
       Promise.reject(
         Object.assign(new Error("missing"), { name: "R2NotFoundError" })
       )) as never;
+
     try {
       await files.list();
       throw new Error("should have thrown");
@@ -1670,6 +1814,7 @@ describe("r2 adapter — Workers binding path", () => {
       Promise.reject(
         Object.assign(new Error("internal"), { code: 10_000, name: "R2Error" })
       )) as never;
+
     try {
       await files.download("a.txt");
       throw new Error("should have thrown");
@@ -1689,6 +1834,7 @@ describe("r2 adapter — Workers binding path", () => {
           name: "Forbidden",
         })
       )) as never;
+
     try {
       await files.copy("a.txt", "b.txt");
       throw new Error("should have thrown");
@@ -1735,6 +1881,7 @@ describe("r2 resumable uploads (HTTP path delegates to the lazy s3 driver)", () 
     s3Mock.on(HeadObjectCommand).resolves({ ContentLength: FIVE_MIB + 10 });
     const files = new Files({ adapter: makeAdapter() });
     const control = new UploadControl();
+
     const result = await files.upload(
       "big.bin",
       new Uint8Array(FIVE_MIB + 10),
@@ -1743,6 +1890,7 @@ describe("r2 resumable uploads (HTTP path delegates to the lazy s3 driver)", () 
         multipart: { partSize: FIVE_MIB },
       }
     );
+
     expect(result.size).toBe(FIVE_MIB + 10);
     expect(control.status).toBe("completed");
     expect(s3Mock.commandCalls(UploadPartCommand)).toHaveLength(2);
@@ -1757,6 +1905,7 @@ describe("r2 resumable uploads (HTTP path delegates to the lazy s3 driver)", () 
     s3Mock.on(UploadPartCommand).resolves({ ETag: '"p2"' });
     s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
     s3Mock.on(HeadObjectCommand).resolves({ ContentLength: FIVE_MIB + 10 });
+
     const token: ResumableUploadSession = {
       bucket: "uploads",
       key: "big.bin",
@@ -1764,12 +1913,15 @@ describe("r2 resumable uploads (HTTP path delegates to the lazy s3 driver)", () 
       provider: "s3",
       uploadId: "u1",
     };
+
     const files = new Files({ adapter: makeAdapter() });
+
     const result = await files.upload(
       "big.bin",
       new Uint8Array(FIVE_MIB + 10),
       { control: UploadControl.from(token), multipart: { partSize: FIVE_MIB } }
     );
+
     expect(result.size).toBe(FIVE_MIB + 10);
     expect(s3Mock.commandCalls(CreateMultipartUploadCommand)).toHaveLength(0);
     expect(s3Mock.commandCalls(UploadPartCommand)).toHaveLength(1);
@@ -1782,6 +1934,7 @@ describe("r2 resumable uploads (HTTP path delegates to the lazy s3 driver)", () 
     const files = new Files({ adapter: makeAdapter() });
     const control = new UploadControl();
     let aborting: Promise<void> | undefined;
+
     const promise = files.upload("big.bin", new Uint8Array(FIVE_MIB + 10), {
       control,
       multipart: { concurrency: 1, partSize: FIVE_MIB },
@@ -1791,6 +1944,7 @@ describe("r2 resumable uploads (HTTP path delegates to the lazy s3 driver)", () 
         }
       },
     });
+
     await expect(promise).rejects.toMatchObject({ aborted: true });
     await aborting;
     expect(s3Mock.commandCalls(AbortMultipartUploadCommand)).toHaveLength(1);
@@ -1804,6 +1958,7 @@ describe("r2 resumable uploads (HTTP path delegates to the lazy s3 driver)", () 
       list: () => Promise.resolve({ objects: [], truncated: false }),
       put: () => Promise.resolve({}),
     };
+
     const files = new Files({
       adapter: r2({
         binding: bucket as unknown as Parameters<typeof r2>[0] extends {
@@ -1814,6 +1969,7 @@ describe("r2 resumable uploads (HTTP path delegates to the lazy s3 driver)", () 
         bucket: "uploads",
       }),
     });
+
     await expect(
       files.upload("x.bin", "data", { control: new UploadControl() })
     ).rejects.toThrow(/not supported/iu);
@@ -1881,6 +2037,7 @@ describe('r2 adapter — HTTP path with client: "fetch"', () => {
 
   test("endpoint override routes fetch-client requests and url() to the custom host", async () => {
     const fake = makeFakeS3();
+
     const adapter = r2({
       accessKeyId: "K",
       accountId: "ACCT",
@@ -1890,6 +2047,7 @@ describe('r2 adapter — HTTP path with client: "fetch"', () => {
       fetch: fake.fetchImpl,
       secretAccessKey: "S",
     });
+
     const files = new Files({ adapter });
     await files.upload("hello.txt", "hi");
     const put = fake.requests[0] as Request;
@@ -1909,6 +2067,7 @@ describe('r2 adapter — HTTP path with client: "fetch"', () => {
         secretAccessKey: "S",
       }),
     });
+
     expect(files.capabilities.publicUrl).toBe(true);
     expect(await files.url("a.txt")).toBe("https://pub.r2.dev/a.txt");
     // An explicit expiresIn still presigns.
@@ -1920,15 +2079,19 @@ describe('r2 adapter — HTTP path with client: "fetch"', () => {
   test("signedUploadUrl works, and maxSize throws the R2-specific error", async () => {
     const { adapter } = makeFetchAdapter();
     const files = new Files({ adapter });
+
     const out = await files.signedUploadUrl("up.bin", {
       contentType: "image/png",
       expiresIn: 60,
     });
+
     expect(out.method).toBe("PUT");
+
     if (out.method === "PUT") {
       expect(out.url).toContain("X-Amz-Signature=");
       expect(out.headers).toEqual({ "Content-Type": "image/png" });
     }
+
     await expect(
       files.signedUploadUrl("up.bin", { expiresIn: 60, maxSize: 1024 })
     ).rejects.toThrow(/maxSize.*not supported.*R2/su);
@@ -1963,9 +2126,11 @@ describe('r2 adapter — HTTP path with client: "fetch"', () => {
       accountId: process.env.R2_ACCOUNT_ID,
       secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
     };
+
     process.env.R2_ACCOUNT_ID = "envacct";
     process.env.R2_ACCESS_KEY_ID = "ENVKEY";
     process.env.R2_SECRET_ACCESS_KEY = "ENVSECRET";
+
     try {
       const adapter = r2({ bucket: "uploads", client: "fetch" });
       const url = await adapter.url("a.txt");
@@ -1975,12 +2140,15 @@ describe('r2 adapter — HTTP path with client: "fetch"', () => {
       process.env.R2_ACCOUNT_ID = old.accountId ?? "";
       process.env.R2_ACCESS_KEY_ID = old.accessKeyId ?? "";
       process.env.R2_SECRET_ACCESS_KEY = old.secretAccessKey ?? "";
+
       if (!old.accountId) {
         delete process.env.R2_ACCOUNT_ID;
       }
+
       if (!old.accessKeyId) {
         delete process.env.R2_ACCESS_KEY_ID;
       }
+
       if (!old.secretAccessKey) {
         delete process.env.R2_SECRET_ACCESS_KEY;
       }
@@ -1993,12 +2161,14 @@ describe('r2 adapter — HTTP path with client: "fetch"', () => {
 const stubGlobal = (name: string, value?: unknown) => {
   const target = globalThis as Record<string, unknown>;
   const original = Object.getOwnPropertyDescriptor(globalThis, name);
+
   if (value === undefined) {
     // oxlint-disable-next-line no-dynamic-delete
     delete target[name];
   } else {
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
+
   return () => {
     if (original) {
       Object.defineProperty(globalThis, name, original);
@@ -2018,6 +2188,7 @@ describe("r2 adapter — HTTP client default on Cloudflare Workers", () => {
     const restore = stubGlobal("navigator", {
       userAgent: "Cloudflare-Workers",
     });
+
     try {
       const adapter = makeAdapter();
       expect(adapter.name).toBe("r2-http-fetch");
@@ -2029,6 +2200,7 @@ describe("r2 adapter — HTTP client default on Cloudflare Workers", () => {
   test("falls back to WebSocketPair only when navigator is absent (no_global_navigator / pre-2022-03-21 compat)", () => {
     const restoreNavigator = stubGlobal("navigator");
     const restorePair = stubGlobal("WebSocketPair", fakeGlobalFn);
+
     try {
       const adapter = makeAdapter();
       expect(adapter.name).toBe("r2-http-fetch");
@@ -2042,7 +2214,9 @@ describe("r2 adapter — HTTP client default on Cloudflare Workers", () => {
     const restoreNavigator = stubGlobal("navigator", {
       userAgent: "Node.js/22",
     });
+
     const restorePair = stubGlobal("WebSocketPair", fakeGlobalFn);
+
     try {
       const adapter = makeAdapter();
       expect(adapter.name).toBe("r2-http");
@@ -2056,7 +2230,9 @@ describe("r2 adapter — HTTP client default on Cloudflare Workers", () => {
     const restoreNavigator = stubGlobal("navigator", {
       userAgent: "Cloudflare-Workers",
     });
+
     const restoreParser = stubGlobal("DOMParser", fakeGlobalFn);
+
     try {
       const adapter = makeAdapter();
       expect(adapter.name).toBe("r2-http");
@@ -2070,6 +2246,7 @@ describe("r2 adapter — HTTP client default on Cloudflare Workers", () => {
     const restore = stubGlobal("navigator", {
       userAgent: "Cloudflare-Workers",
     });
+
     try {
       const adapter = r2({
         accessKeyId: "K",
@@ -2078,6 +2255,7 @@ describe("r2 adapter — HTTP client default on Cloudflare Workers", () => {
         client: "aws-sdk",
         secretAccessKey: "S",
       });
+
       expect(adapter.name).toBe("r2-http");
     } finally {
       restore();

@@ -38,6 +38,7 @@ const useClient = (config?: QueryConfig): FilesClient => {
   const ref = useRef(config);
   ref.current = config;
   const endpoint = config?.endpoint;
+
   // Only the endpoint rebinds the client — the query effect keys on the client
   // so an endpoint switch (`?bucket=`) refetches. `fetchImpl` is read live
   // through the ref like `headers`: an inline function would otherwise rebuild
@@ -49,11 +50,13 @@ const useClient = (config?: QueryConfig): FilesClient => {
     // client code path reads.
     const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) =>
       (ref.current?.fetchImpl ?? fetch)(input, init)) as typeof fetch;
+
     return createFilesClient({
       endpoint,
       fetchImpl,
       headers: async () => {
         const headers = ref.current?.headers;
+
         return isFunction(headers) ? await headers() : (headers ?? {});
       },
     });
@@ -92,8 +95,10 @@ const useQuery = <T>(
       setState((prev) =>
         prev.id === undefined ? prev : { isFetching: false }
       );
+
       return;
     }
+
     const controller = new AbortController();
     // The hook-level `signal` cancels this request too; unlike the cleanup's
     // abort, that settles the query (with an `aborted` error).
@@ -106,17 +111,21 @@ const useQuery = <T>(
         ? { data: prev.data, id, isFetching: true }
         : { id, isFetching: true }
     );
+
     const load = async () => {
       try {
         const data = await runRef.current(controller.signal);
+
         if (live) {
           setState({ data, id, isFetching: false });
         }
       } catch (error) {
         if (live) {
+          const failure = FilesError.wrap(error);
+
           setState((prev) => ({
             data: prev.data,
-            error: FilesError.wrap(error),
+            error: failure,
             id,
             isFetching: false,
           }));
@@ -125,7 +134,9 @@ const useQuery = <T>(
         detach();
       }
     };
+
     void load();
+
     return () => {
       live = false;
       detach();
@@ -140,6 +151,7 @@ const useQuery = <T>(
   const current = enabled && state.id === id;
   const data = current ? state.data : undefined;
   const isFetching = enabled && (!current || state.isFetching);
+
   return {
     data,
     error: current ? state.error : undefined,
@@ -158,6 +170,7 @@ export const useList = (
   const enabled = config?.enabled ?? true;
   // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined strips the non-serializable signal from the cache key
   const key = JSON.stringify({ kind: "list", ...opts, signal: undefined });
+
   return useQuery(
     key,
     (signal) => client.list({ ...opts, signal }),
@@ -173,6 +186,7 @@ export const useFile = (
 ): QueryResult<FileInfo> => {
   const client = useClient(config);
   const enabled = (config?.enabled ?? true) && key !== undefined;
+
   // SAFETY: `enabled` is false whenever `key` is undefined, and `useQuery`
   // never invokes `run` while disabled.
   return useQuery(
@@ -191,6 +205,7 @@ export const useSearch = (
 ): QueryResult<FileInfo[]> => {
   const client = useClient(config);
   const enabled = (config?.enabled ?? true) && pattern !== undefined;
+
   const key = JSON.stringify({
     kind: "search",
     pattern:
@@ -201,18 +216,21 @@ export const useSearch = (
     // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined strips the non-serializable signal from the cache key
     signal: undefined,
   });
+
   // SAFETY: `enabled` is false whenever `pattern` is undefined, and `useQuery`
   // never invokes `run` while disabled.
   return useQuery(
     key,
     async (signal) => {
       const out: FileInfo[] = [];
+
       for await (const file of client.search(pattern as string | RegExp, {
         ...opts,
         signal,
       })) {
         out.push(file);
       }
+
       return out;
     },
     enabled,

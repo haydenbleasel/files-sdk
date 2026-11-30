@@ -74,9 +74,11 @@ const emptyByKind = (): Record<(typeof KINDS)[number], number> => {
   // SAFETY: every member of `KINDS` is assigned in the loop below before the
   // record escapes, so the empty literal ends up fully populated.
   const out = {} as Record<(typeof KINDS)[number], number>;
+
   for (const kind of KINDS) {
     out[kind] = 0;
   }
+
   return out;
 };
 
@@ -98,14 +100,17 @@ const snapshot = (stats: UsageStats): UsageStats => ({
 /** Sum many per-group totals into one. */
 const aggregate = (all: Iterable<UsageStats>): UsageStats => {
   const total = emptyStats();
+
   for (const stats of all) {
     total.operations += stats.operations;
     total.bytesUp += stats.bytesUp;
     total.bytesDown += stats.bytesDown;
+
     for (const kind of KINDS) {
       total.operationsByKind[kind] += stats.operationsByKind[kind];
     }
   }
+
   return total;
 };
 
@@ -130,32 +135,39 @@ const meterRead = (
   // suppress the count of a later `text()` that did read the bytes.
   let claimedBy: "none" | "buffered" | number = "none";
   let nextStreamId = 0;
+
   const countBuffered = (bytes: number): void => {
     if (claimedBy === "none") {
       claimedBy = "buffered";
       add(bytes);
     }
   };
+
   // Forward the inner file's signal-aware reads, so a caller that can cancel a
   // buffered read (the Effect bridge) still can through the meter.
   const inner = bufferedReads(file);
+
   const reads: BufferedReads = {
     arrayBuffer: async (signal) => {
       const buffer = await inner.arrayBuffer(signal);
       countBuffered(buffer.byteLength);
+
       return buffer;
     },
     blob: async (signal) => {
       const blob = await inner.blob(signal);
       countBuffered(blob.size);
+
       return blob;
     },
     text: async (signal) => {
       const text = await inner.text(signal);
       countBuffered(file.size);
+
       return text;
     },
   };
+
   return withBufferedReads(
     {
       arrayBuffer: () => reads.arrayBuffer(),
@@ -170,15 +182,18 @@ const meterRead = (
       stream: () => {
         const id = nextStreamId;
         nextStreamId += 1;
+
         return file.stream().pipeThrough(
           new TransformStream<Uint8Array, Uint8Array>({
             transform(chunk, controller) {
               if (claimedBy === "none") {
                 claimedBy = id;
               }
+
               if (claimedBy === id) {
                 add(chunk.byteLength);
               }
+
               controller.enqueue(chunk);
             },
           })
@@ -235,12 +250,15 @@ const meterRead = (
 export const usage = (options: UsageOptions = {}): FilesPlugin<UsageApi> => {
   const groupOf = options.group ?? (() => DEFAULT_GROUP);
   const groups = new Map<string, UsageStats>();
+
   const bucketFor = (key: string): UsageStats => {
     let stats = groups.get(key);
+
     if (!stats) {
       stats = emptyStats();
       groups.set(key, stats);
     }
+
     return stats;
   };
 
@@ -259,22 +277,27 @@ export const usage = (options: UsageOptions = {}): FilesPlugin<UsageApi> => {
     const stats = bucketFor(key);
     stats.operations += 1;
     stats.operationsByKind[op.kind] += 1;
+
     if (op.kind === "upload") {
       // SAFETY: the engine pairs each op with its own verb's result — an
       // upload's `next` resolves to its `UploadResult`.
       const uploaded = result as UploadResult;
       stats.bytesUp += uploaded.size ?? 0;
+
       return result;
     }
+
     if (op.kind === "download") {
       // SAFETY: a download's `next` resolves to its `StoredFile`.
       const file = result as StoredFile;
+
       // Re-resolve the bucket at flow time so bytes land in the current window
       // even if `resetUsage()` ran between dispatch and the body being read.
       return meterRead(file, (bytes) => {
         bucketFor(key).bytesDown += bytes;
       });
     }
+
     return result;
   }) as NonNullable<FilesPlugin["wrap"]>;
 
@@ -284,9 +307,11 @@ export const usage = (options: UsageOptions = {}): FilesPlugin<UsageApi> => {
       usage: () => aggregate(groups.values()),
       usageByGroup: () => {
         const out: Record<string, UsageStats> = {};
+
         for (const [key, stats] of groups) {
           out[key] = snapshot(stats);
         }
+
         return out;
       },
     }),

@@ -37,21 +37,25 @@ const invoke = async (
 ): Promise<unknown> => {
   const tool = asTool(t);
   const ctx = new RunContext();
+
   return await tool.invoke(ctx, JSON.stringify(input));
 };
 
 const approval = async (t: unknown): Promise<boolean> => {
   const tool = asTool(t);
   const ctx = new RunContext();
+
   return await tool.needsApproval(ctx, {}, "test-call");
 };
 
 // A model that calls one tool with `args`, then answers.
 const modelCalling = (name: string, args: Record<string, unknown>) => {
   let turn = 0;
+
   return {
     getResponse: () => {
       turn += 1;
+
       return Promise.resolve(
         turn === 1
           ? {
@@ -90,23 +94,29 @@ const strictViolations = (node: unknown, at = "$"): string[] => {
   if (Array.isArray(node)) {
     return node.flatMap((item, i) => strictViolations(item, `${at}[${i}]`));
   }
+
   if (node === null || typeof node !== "object") {
     return [];
   }
+
   const schema = node as Record<string, unknown>;
   const out: string[] = [];
   const properties = (schema.properties ?? {}) as Record<string, unknown>;
+
   if (schema.type === "object") {
     if (schema.additionalProperties !== false) {
       out.push(`${at}: additionalProperties must be false`);
     }
+
     const required = Array.isArray(schema.required) ? schema.required : [];
+
     for (const name of Object.keys(properties)) {
       if (!required.includes(name)) {
         out.push(`${at}.properties.${name}: must be required`);
       }
     }
   }
+
   for (const [key, value] of Object.entries(schema)) {
     if (key === "properties") {
       for (const [name, prop] of Object.entries(properties)) {
@@ -116,12 +126,14 @@ const strictViolations = (node: unknown, at = "$"): string[] => {
       out.push(...strictViolations(value, `${at}.${key}`));
     }
   }
+
   return out;
 };
 
 describe("createAgentsFileTools", () => {
   test("every emitted parameters schema is OpenAI strict-mode valid", () => {
     const tools = createAgentsFileTools({ files: newFiles() });
+
     for (const [name, tool] of Object.entries(tools)) {
       const t = asTool(tool);
       expect(t.strict).toBe(true);
@@ -135,10 +147,13 @@ describe("createAgentsFileTools", () => {
   test("uploadFile drops the free-form metadata map strict mode can't express", async () => {
     const files = newFiles();
     const tools = createAgentsFileTools({ files });
+
     const params = asTool(tools.uploadFile).parameters as {
       properties: Record<string, unknown>;
     };
+
     expect(Object.keys(params.properties)).not.toContain("metadata");
+
     // A strict-mode model passes `null` for every optional argument.
     const uploaded = (await invoke(tools.uploadFile, {
       cacheControl: null,
@@ -147,6 +162,7 @@ describe("createAgentsFileTools", () => {
       encoding: null,
       key: "strict.txt",
     })) as { key: string; size: number };
+
     expect(uploaded).toMatchObject({ key: "strict.txt", size: 2 });
     const stored = await files.download("strict.txt");
     expect(await stored.text()).toBe("hi");
@@ -177,6 +193,7 @@ describe("createAgentsFileTools", () => {
     const record: Record<string, Tool> = createAgentsFileTools({
       files: newFiles(),
     });
+
     const agent = new Agent({ name: "files", tools: Object.values(record) });
     expect(agent.tools).toHaveLength(8);
   });
@@ -202,6 +219,7 @@ describe("createAgentsFileTools", () => {
       files: newFiles(),
       readOnly: true,
     });
+
     expect(Object.keys(tools).toSorted()).toEqual(
       ["downloadFile", "getFileMetadata", "getFileUrl", "listFiles"].toSorted()
     );
@@ -210,6 +228,7 @@ describe("createAgentsFileTools", () => {
 
   test("each tool has the @openai/agents shape", () => {
     const tools = createAgentsFileTools({ files: newFiles() });
+
     for (const [name, tool] of Object.entries(tools)) {
       const t = asTool(tool);
       expect(t.type).toBe("function");
@@ -236,6 +255,7 @@ describe("createAgentsFileTools", () => {
       files: newFiles(),
       requireApproval: false,
     });
+
     expect(await approval(tools.uploadFile)).toBe(false);
     expect(await approval(tools.deleteFile)).toBe(false);
     expect(await approval(tools.copyFile)).toBe(false);
@@ -247,6 +267,7 @@ describe("createAgentsFileTools", () => {
       files: newFiles(),
       requireApproval: { deleteFile: true, uploadFile: false },
     });
+
     expect(await approval(tools.uploadFile)).toBe(false);
     expect(await approval(tools.deleteFile)).toBe(true);
     expect(await approval(tools.copyFile)).toBe(true);
@@ -262,17 +283,20 @@ describe("createAgentsFileTools", () => {
       contentType: "text/plain",
       key: "report.txt",
     })) as { key: string; size: number };
+
     expect(uploaded.key).toBe("report.txt");
     expect(uploaded.size).toBe("hello world".length);
 
     const listed = (await invoke(tools.listFiles, {})) as {
       items: { key: string }[];
     };
+
     expect(listed.items.map((i) => i.key)).toEqual(["report.txt"]);
 
     const downloaded = (await invoke(tools.downloadFile, {
       key: "report.txt",
     })) as { content: string };
+
     expect(downloaded.content).toBe("hello world");
   });
 
@@ -289,6 +313,7 @@ describe("createAgentsFileTools", () => {
       key: "big.txt",
       maxBytes: 4,
     })) as string;
+
     expect(typeof result).toBe("string");
     expect(result).toMatch(/maxBytes/u);
     expect(result).toMatch(/FilesError/u);
@@ -304,6 +329,7 @@ describe("createAgentsFileTools", () => {
         listFiles: { description: "Custom list", needsApproval: true },
       },
     });
+
     expect(asTool(tools.listFiles).description).toBe("Custom list");
     expect(asTool(tools.listFiles).invoke).toBeInstanceOf(Function);
     // The tool is rebuilt with the override, so `needsApproval` stays the
@@ -313,11 +339,13 @@ describe("createAgentsFileTools", () => {
     expect(await approval(tools.listFiles)).toBe(true);
     // Untouched tools keep their defaults; an override beats requireApproval.
     expect(await approval(tools.uploadFile)).toBe(true);
+
     const gated = createAgentsFileTools({
       files: newFiles(),
       overrides: { copyFile: { needsApproval: true } },
       requireApproval: false,
     });
+
     expect(await approval(gated.copyFile)).toBe(true);
     expect(await approval(gated.deleteFile)).toBe(false);
   });
@@ -325,16 +353,19 @@ describe("createAgentsFileTools", () => {
   test("an approval override runs through the Agents runner", async () => {
     const files = newFiles();
     await files.upload("a.txt", "hi");
+
     const tools = createAgentsFileTools({
       files,
       overrides: { deleteFile: { needsApproval: false } },
     });
+
     const agent = new Agent({
       instructions: "x",
       model: modelCalling("deleteFile", { key: "a.txt" }) as never,
       name: "files",
       tools: Object.values(tools),
     });
+
     await new Runner({ tracingDisabled: true }).run(agent, "go");
     expect(await files.exists("a.txt")).toBe(false);
 
@@ -343,6 +374,7 @@ describe("createAgentsFileTools", () => {
       files,
       overrides: { listFiles: { needsApproval: true } },
     });
+
     const paused = await new Runner({ tracingDisabled: true }).run(
       new Agent({
         instructions: "x",
@@ -356,6 +388,7 @@ describe("createAgentsFileTools", () => {
       }),
       "go"
     );
+
     expect(paused.interruptions).toHaveLength(1);
   });
 
@@ -367,6 +400,7 @@ describe("createAgentsFileTools", () => {
         notATool: { description: "noop" },
       },
     });
+
     expect("notATool" in tools).toBe(false);
   });
 
@@ -385,6 +419,7 @@ describe("createAgentsFileTools", () => {
       size: number;
       metadata?: Record<string, string>;
     };
+
     expect(meta.key).toBe("src.txt");
     expect(meta.metadata).toEqual({ tenant: "acme" });
 
@@ -392,12 +427,14 @@ describe("createAgentsFileTools", () => {
       expiresIn: 90,
       key: "src.txt",
     })) as { key: string; url: string };
+
     expect(urlResult.url).toContain("expires=90");
 
     const copyResult = (await invoke(tools.copyFile, {
       from: "src.txt",
       to: "dst.txt",
     })) as { copied: boolean; from: string; to: string };
+
     expect(copyResult).toEqual({
       copied: true,
       from: "src.txt",
@@ -408,6 +445,7 @@ describe("createAgentsFileTools", () => {
       expiresIn: 120,
       key: "upload.bin",
     })) as { method: string; url: string };
+
     expect(signResult.method).toBe("PUT");
     expect(signResult.url).toMatch(/^https:\/\/fake\.local/u);
 
@@ -415,6 +453,7 @@ describe("createAgentsFileTools", () => {
       deleted: boolean;
       key: string;
     };
+
     expect(delResult).toEqual({ deleted: true, key: "src.txt" });
   });
 
@@ -429,11 +468,14 @@ describe("createAgentsFileTools", () => {
       binary: true,
       key: "blob.bin",
     })) as { content: string; encoding: "text" | "base64" };
+
     expect(result.encoding).toBe("base64");
+
     const decoded = Uint8Array.from(
       atob(result.content),
       (c) => c.codePointAt(0) ?? 0
     );
+
     expect([...decoded]).toEqual([...raw]);
   });
 
@@ -443,9 +485,11 @@ describe("createAgentsFileTools", () => {
 
     const raw = new Uint8Array([10, 20, 30, 40, 50]);
     let binary = "";
+
     for (const b of raw) {
       binary += String.fromCodePoint(b);
     }
+
     const base64 = btoa(binary);
 
     await invoke(tools.uploadFile, {
@@ -472,6 +516,7 @@ describe("createAgentsFileTools", () => {
     const result = (await invoke(tools.listFiles, { prefix: "a/" })) as {
       items: { key: string }[];
     };
+
     expect(result.items.map((i) => i.key)).toEqual(["a/1.txt", "a/2.txt"]);
   });
 
@@ -479,19 +524,23 @@ describe("createAgentsFileTools", () => {
     // NotFound error path — head() inside downloadFile fails with FilesError.
     // The Agents SDK wraps it via the default errorFunction.
     const tools = createAgentsFileTools({ files: newFiles() });
+
     const result = (await invoke(tools.downloadFile, {
       key: "missing.txt",
     })) as string;
+
     expect(typeof result).toBe("string");
     expect(result).toMatch(/missing\.txt|not found|FilesError/u);
   });
 
   test("cherry-picked factories take a description, and needsApproval on reads too", async () => {
     const files = newFiles();
+
     const list = agentsListFiles(files, {
       description: "Mine",
       needsApproval: true,
     });
+
     expect(asTool(list).description).toBe("Mine");
     expect(await approval(list)).toBe(true);
     const del = agentsDeleteFile(files, { description: "Remove" });

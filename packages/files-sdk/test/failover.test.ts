@@ -41,6 +41,7 @@ const conditionalAdapter = (): Adapter => ({
 const downAdapter = (message = "backend down"): Adapter => {
   const fail = (): Promise<never> =>
     Promise.reject(new FilesError("Provider", message));
+
   return {
     ...fakeAdapter(),
     copy: fail,
@@ -64,6 +65,7 @@ const seeded = async (
   await Promise.all(
     Object.entries(entries).map(([key, value]) => adapter.upload(key, value))
   );
+
   return adapter;
 };
 
@@ -169,12 +171,14 @@ describe("failover — the primary is the source of truth", () => {
     const primary = await seeded({ "a.txt": "primary" });
     const secondary = await seeded({ "a.txt": "secondary" });
     const events: FailoverEvent[] = [];
+
     const files = new Files({
       adapter: primary,
       plugins: [
         failover({ onFailover: (e) => events.push(e), secondaries: secondary }),
       ],
     });
+
     expect(await files.download("a.txt").then((f) => f.text())).toBe("primary");
     expect(events).toHaveLength(0);
   });
@@ -182,10 +186,12 @@ describe("failover — the primary is the source of truth", () => {
   test("writes are not fanned out to the secondary (failover, not replication)", async () => {
     const primary = fakeAdapter();
     const secondary = fakeAdapter();
+
     const files = new Files({
       adapter: primary,
       plugins: [failover({ secondaries: secondary })],
     });
+
     await files.upload("a.txt", "x");
     expect(primary.has("a.txt")).toBe(true);
     expect(secondary.has("a.txt")).toBe(false);
@@ -194,10 +200,12 @@ describe("failover — the primary is the source of truth", () => {
   test("a definitive NotFound from a healthy primary is not masked by a replica", async () => {
     const primary = fakeAdapter();
     const secondary = await seeded({ "ghost.txt": "on the backup" });
+
     const files = new Files({
       adapter: primary,
       plugins: [failover({ secondaries: secondary })],
     });
+
     // The primary answers NotFound (it's up), so the read isn't failed over even
     // though the secondary holds the key.
     await expect(files.download("ghost.txt")).rejects.toThrow(/not found/u);
@@ -213,11 +221,14 @@ describe("failover — the primary is the source of truth", () => {
           })
         ),
     };
+
     const secondary = await seeded({ "a.txt": "backup" });
+
     const files = new Files({
       adapter: aborting,
       plugins: [failover({ secondaries: secondary })],
     });
+
     await expect(files.download("a.txt")).rejects.toThrow(/aborted/u);
   });
 
@@ -228,8 +239,10 @@ describe("failover — the primary is the source of truth", () => {
     const primary: Adapter = withCapabilities(fakeAdapter(), {
       metadata: false,
     });
+
     const secondary = fakeAdapter();
     const events: FailoverEvent[] = [];
+
     const files = new Files({
       adapter: primary,
       plugins: [
@@ -239,6 +252,7 @@ describe("failover — the primary is the source of truth", () => {
         }),
       ],
     });
+
     await expect(
       files.upload("a.txt", "x", { metadata: { user: "1" } })
     ).rejects.toMatchObject({
@@ -252,10 +266,12 @@ describe("failover — the primary is the source of truth", () => {
 
   test("an invalid-key or unsupported-range rejection is not failed over", async () => {
     const secondary = await seeded({ "a.txt": "backup" });
+
     const files = new Files({
       adapter: fakeAdapter(),
       plugins: [failover({ secondaries: secondary })],
     });
+
     await expect(
       files.download("a.txt", { range: { start: 0 } })
     ).rejects.toMatchObject({ permanent: true });
@@ -274,11 +290,14 @@ describe("failover — the primary is the source of truth", () => {
           })
         ),
     };
+
     const secondary = await seeded({ "a.txt": "backup" });
+
     const files = new Files({
       adapter: refusing,
       plugins: [failover({ secondaries: secondary })],
     });
+
     await expect(files.download("a.txt")).rejects.toThrow(/ignored Range/u);
   });
 });
@@ -286,12 +305,14 @@ describe("failover — the primary is the source of truth", () => {
 describe("failover — the chain", () => {
   test("tries multiple secondaries in order", async () => {
     const healthy = await seeded({ "a.txt": "third" });
+
     const files = new Files({
       adapter: downAdapter("primary down"),
       plugins: [
         failover({ secondaries: [downAdapter("first down"), healthy] }),
       ],
     });
+
     expect(await files.download("a.txt").then((f) => f.text())).toBe("third");
   });
 
@@ -300,6 +321,7 @@ describe("failover — the chain", () => {
       adapter: downAdapter("primary down"),
       plugins: [failover({ secondaries: downAdapter("secondary down") })],
     });
+
     await expect(files.download("a.txt")).rejects.toThrow(/secondary down/u);
   });
 });
@@ -308,10 +330,12 @@ describe("failover — streaming uploads", () => {
   test("a stream upload goes to the primary alone (it can't be replayed)", async () => {
     const primary = fakeAdapter();
     const secondary = fakeAdapter();
+
     const files = new Files({
       adapter: primary,
       plugins: [failover({ secondaries: secondary })],
     });
+
     await files.upload(
       "s.bin",
       new Blob(["streamy"]).stream() as ReadableStream<Uint8Array>
@@ -336,12 +360,14 @@ describe("failover — streaming uploads", () => {
 /** A memory adapter whose resumable sessions fail to begin. */
 const resumableDown = (): Adapter => {
   const base = memory();
+
   return {
     ...base,
     resumableUpload: (key, opts) => {
       const driver = (
         base.resumableUpload as NonNullable<Adapter["resumableUpload"]>
       )(key, opts);
+
       return {
         ...driver,
         begin: () => Promise.reject(new FilesError("Provider", "primary down")),
@@ -354,6 +380,7 @@ describe("failover — resumable uploads", () => {
   test("an upload with a control isn't replayed on a secondary", async () => {
     const secondary = memory();
     let failedOver = false;
+
     const files = new Files({
       adapter: resumableDown(),
       plugins: [
@@ -365,6 +392,7 @@ describe("failover — resumable uploads", () => {
         }),
       ],
     });
+
     // The primary's own outage surfaces, not "already driven an upload".
     await expect(
       files.upload("k", new Uint8Array(10), { control: new UploadControl() })
@@ -375,10 +403,12 @@ describe("failover — resumable uploads", () => {
 
   test("the same body without a control still fails over", async () => {
     const secondary = memory();
+
     const files = new Files({
       adapter: downAdapter(),
       plugins: [failover({ secondaries: secondary })],
     });
+
     await files.upload("k", new Uint8Array(10));
     expect(await secondary.exists("k")).toBe(true);
   });
@@ -388,6 +418,7 @@ describe("failover — shouldFailover", () => {
   test("a custom predicate can read through to a replica on NotFound", async () => {
     const primary = fakeAdapter();
     const secondary = await seeded({ "a.txt": "read-through" });
+
     const files = new Files({
       adapter: primary,
       plugins: [
@@ -398,6 +429,7 @@ describe("failover — shouldFailover", () => {
         }),
       ],
     });
+
     expect(await files.download("a.txt").then((f) => f.text())).toBe(
       "read-through"
     );
@@ -419,20 +451,24 @@ const hangingAdapter = (): Adapter => ({
 describe("failover — timeouts vs caller aborts", () => {
   test("a primary timeout fails over to the secondary", async () => {
     const secondary = await seeded({ "a.txt": "from-replica" });
+
     const files = new Files({
       adapter: hangingAdapter(),
       plugins: [failover({ secondaries: secondary })],
     });
+
     // The canonical "backend hung" case: the per-op timeout cuts the primary
     // off and the chain serves the replica instead of surfacing the timeout.
     const body = await files
       .download("a.txt", { timeout: 20 })
       .then((f) => f.text());
+
     expect(body).toBe("from-replica");
   });
 
   test("the instance timeout governs the secondaries too", async () => {
     const events: FailoverEvent[] = [];
+
     const files = new Files({
       adapter: hangingAdapter(),
       plugins: [
@@ -443,6 +479,7 @@ describe("failover — timeouts vs caller aborts", () => {
       ],
       timeout: 20,
     });
+
     // The constructor timeout cuts the primary off and the chain fails over —
     // then the secondary's internal Files must inherit that same timeout, or a
     // hung replica stalls the operation forever after the failover.
@@ -457,27 +494,33 @@ describe("failover — timeouts vs caller aborts", () => {
       adapter: hangingAdapter(),
       plugins: [failover({ secondaries: hangingAdapter() })],
     });
+
     const err = await files
       .download("a.txt", { timeout: 20 })
       .catch((error: unknown) => error);
+
     expect(err).toBeInstanceOf(FilesError);
     expect((err as FilesError).timedOut).toBe(true);
   });
 
   test("the instance retries default applies to the secondaries", async () => {
     let attempts = 0;
+
     const flakySecondary: Adapter = {
       ...fakeAdapter(),
       download: () => {
         attempts += 1;
+
         return Promise.reject(new FilesError("Provider", "flaky"));
       },
     };
+
     const files = new Files({
       adapter: downAdapter(),
       plugins: [failover({ secondaries: flakySecondary })],
       retries: { backoff: () => 0, max: 2 },
     });
+
     await expect(files.download("a.txt")).rejects.toThrow(/flaky/u);
     // One initial attempt plus the two retries the instance default asks for.
     expect(attempts).toBe(3);
@@ -485,10 +528,12 @@ describe("failover — timeouts vs caller aborts", () => {
 
   test("a caller abort is surfaced, not failed over", async () => {
     const secondary = await seeded({ "a.txt": "from-replica" });
+
     const files = new Files({
       adapter: hangingAdapter(),
       plugins: [failover({ secondaries: secondary })],
     });
+
     const controller = new AbortController();
     const promise = files.download("a.txt", { signal: controller.signal });
     controller.abort();
@@ -516,11 +561,13 @@ describe("failover — onFailover", () => {
 
   test("a throw from the handler is swallowed", async () => {
     const secondary = await seeded({ "a.txt": "backup" });
+
     const files = downPrimary(secondary, {
       onFailover: () => {
         throw new Error("boom");
       },
     });
+
     expect(await files.download("a.txt").then((f) => f.text())).toBe("backup");
   });
 });
@@ -528,10 +575,12 @@ describe("failover — onFailover", () => {
 describe("failover — a single secondary passed directly", () => {
   test("normalizes a lone adapter into a one-element chain", async () => {
     const secondary = await seeded({ "a.txt": "solo" });
+
     const files = new Files({
       adapter: downAdapter(),
       plugins: [failover({ secondaries: secondary })],
     });
+
     expect(await files.download("a.txt").then((f) => f.text())).toBe("solo");
   });
 });
@@ -540,10 +589,12 @@ describe("failover — capabilities", () => {
   test("stops advertising the conditional primitives it vetoes", () => {
     const adapter = conditionalAdapter();
     expect(new Files({ adapter }).capabilities.conditional.create).toBe(true);
+
     const files = new Files({
       adapter,
       plugins: [failover({ secondaries: fakeAdapter() })],
     });
+
     expect(files.capabilities.conditional).toEqual({
       copy: {
         atomicSourceDestination: false,
@@ -577,6 +628,7 @@ describe("failover — capabilities across backends", () => {
         }),
       ],
     });
+
     expect(new Files({ adapter: capable() }).capabilities.rangeRead).toBe(true);
     const caps = files.capabilities;
     expect(caps.rangeRead).toBe(false);
@@ -595,6 +647,7 @@ describe("failover — capabilities across backends", () => {
     const primary = fakeAdapter({ supportsRange: true });
     await primary.upload("a.txt", "hello");
     const events: FailoverEvent[] = [];
+
     const files = new Files({
       adapter: primary,
       plugins: [
@@ -604,6 +657,7 @@ describe("failover — capabilities across backends", () => {
         }),
       ],
     });
+
     await expect(
       files.download("a.txt", { range: { end: 1, start: 0 } })
     ).rejects.toMatchObject({
@@ -624,6 +678,7 @@ describe("failover — capabilities across backends", () => {
       adapter: memory(),
       plugins: [failover({ secondaries: fakeAdapter() })],
     });
+
     expect(files.capabilities.events).toEqual({ format: "memory" });
   });
 });
@@ -637,6 +692,10 @@ const noCaps = (
   ...overrides,
 });
 
+const intersectDelimiter = (a: AdapterCapabilities["delimiter"], b: typeof a) =>
+  intersectCapabilities(noCaps({ delimiter: a }), noCaps({ delimiter: b }))
+    .delimiter;
+
 describe("intersectCapabilities", () => {
   test("ANDs the boolean flags", () => {
     const on = noCaps({
@@ -648,24 +707,23 @@ describe("intersectCapabilities", () => {
       serverSideCopy: true,
       uploadProgress: true,
     });
+
     expect(intersectCapabilities(on, on)).toEqual(on);
     expect(intersectCapabilities(on, noCaps())).toEqual(noCaps());
   });
 
   test("keeps the weaker delimiter support", () => {
-    const delimiter = (a: AdapterCapabilities["delimiter"], b: typeof a) =>
-      intersectCapabilities(noCaps({ delimiter: a }), noCaps({ delimiter: b }))
-        .delimiter;
-    expect(delimiter("any", "any")).toBe("any");
-    expect(delimiter("any", "slash")).toBe("slash");
-    expect(delimiter("slash", "any")).toBe("slash");
-    expect(delimiter("any", false)).toBe(false);
-    expect(delimiter(false, "slash")).toBe(false);
+    expect(intersectDelimiter("any", "any")).toBe("any");
+    expect(intersectDelimiter("any", "slash")).toBe("slash");
+    expect(intersectDelimiter("slash", "any")).toBe("slash");
+    expect(intersectDelimiter("any", false)).toBe(false);
+    expect(intersectDelimiter(false, "slash")).toBe(false);
   });
 
   test("signs only when both sign, with the weaker expiry and tighter cap", () => {
     const signed = (signedUrl: AdapterCapabilities["signedUrl"]) =>
       noCaps({ signedUrl });
+
     const exact = signed({
       contentType: true,
       disposition: true,
@@ -673,6 +731,7 @@ describe("intersectCapabilities", () => {
       maxExpiresIn: 604_800,
       supported: true,
     });
+
     const provider = signed({
       contentType: false,
       disposition: false,
@@ -680,12 +739,14 @@ describe("intersectCapabilities", () => {
       maxExpiresIn: 3600,
       supported: true,
     });
+
     const uncapped = signed({
       contentType: true,
       disposition: true,
       expiry: "exact",
       supported: true,
     });
+
     expect(intersectCapabilities(exact, provider).signedUrl).toEqual({
       contentType: false,
       disposition: false,
@@ -713,17 +774,20 @@ describe("intersectCapabilities", () => {
   test("hands out direct uploads only when both can", () => {
     const upload = (signedUpload: AdapterCapabilities["signedUpload"]) =>
       noCaps({ signedUpload });
+
     const full = upload({
       contentType: true,
       maxExpiresIn: 100,
       maxSize: true,
       supported: true,
     });
+
     const partial = upload({
       contentType: true,
       maxSize: false,
       supported: true,
     });
+
     expect(intersectCapabilities(full, partial).signedUpload).toEqual({
       contentType: true,
       maxExpiresIn: 100,
@@ -759,14 +823,19 @@ describe("failover — conditional policy", () => {
   test("rejects every conditional primitive before touching any backend", async () => {
     const plugin = failover({ secondaries: fakeAdapter() });
     const { wrap } = plugin;
+
     if (!wrap) {
       throw new Error("failover wrap missing");
     }
+
     let nextCalls = 0;
+
     const next = (() => {
       nextCalls += 1;
+
       return Promise.resolve();
     }) as PluginNext;
+
     const operations: ConditionalFilesOperation[] = [
       { body: "x", key: "a.txt", kind: "upload", mode: "create" },
       {
@@ -798,10 +867,12 @@ describe("failover — conditional policy", () => {
       const failure = await Promise.resolve()
         .then(() => wrap(operation, next))
         .catch((error: unknown) => error);
+
       expect(failure).toBeInstanceOf(FilesError);
       expect((failure as FilesError).permanent).toBe(true);
       expect((failure as Error).message).toMatch(/native compare-and-set/u);
     }
+
     expect(nextCalls).toBe(0);
   });
 });

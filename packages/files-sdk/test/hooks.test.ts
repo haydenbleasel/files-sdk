@@ -49,6 +49,7 @@ const createHookRecorder = (): HookRecorder => {
 
 const streamOf = (value: string): ReadableStream<Uint8Array> => {
   const bytes = new TextEncoder().encode(value);
+
   return new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(bytes);
@@ -60,6 +61,7 @@ const streamOf = (value: string): ReadableStream<Uint8Array> => {
 describe("Files hooks", () => {
   test("a successful single action reports only the caller-facing fields", async () => {
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: recorder.hooks,
@@ -101,16 +103,19 @@ describe("Files hooks", () => {
 
     // Only onAction set — the missing onError / onRetry must not throw.
     const seen: string[] = [];
+
     const partial = new Files({
       adapter: fakeAdapter(),
       hooks: { onAction: (event) => seen.push(event.type) },
     });
+
     await partial.upload("b.txt", "ok");
     expect(seen).toEqual(["upload"]);
   });
 
   test("bulk upload emits one aggregated action and no onError for partial failures", async () => {
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: recorder.hooks,
@@ -147,6 +152,7 @@ describe("Files hooks", () => {
 
   test("a validation failure emits onError before the final error action", async () => {
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: recorder.hooks,
@@ -179,14 +185,17 @@ describe("Files hooks", () => {
     const base = fakeAdapter();
     let attempts = 0;
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: {
         ...base,
         exists(key: string, opts?: OperationOptions) {
           attempts += 1;
+
           if (attempts === 1) {
             throw new Error("temporary");
           }
+
           return base.exists(key, opts);
         },
       },
@@ -217,6 +226,7 @@ describe("Files hooks", () => {
   test("a non-retryable failure never emits onRetry", async () => {
     const base = fakeAdapter();
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: {
         ...base,
@@ -244,12 +254,14 @@ describe("Files hooks", () => {
   test("stream uploads are never retried even when retries are configured", async () => {
     const base = fakeAdapter();
     const recorder = createHookRecorder();
+
     const adapter: Adapter = {
       ...base,
       upload(_key, _body, _opts) {
         return Promise.reject(new Error("stream upload failed"));
       },
     };
+
     const files = new Files({
       adapter,
       hooks: recorder.hooks,
@@ -275,6 +287,7 @@ describe("Files hooks", () => {
 
   test("copy, list, url, and signedUploadUrl carry their identifying fields", async () => {
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: recorder.hooks,
@@ -286,6 +299,7 @@ describe("Files hooks", () => {
     await files.move("docs/b.txt", "docs/d.txt");
     await files.list({ limit: 10, prefix: "docs/" });
     const url = await files.url("docs/a.txt", { expiresIn: 30 });
+
     const signed = await files.signedUploadUrl("docs/c.txt", {
       contentType: "text/plain",
       expiresIn: 60,
@@ -325,6 +339,7 @@ describe("Files hooks", () => {
 
   test("bulk download, head, exists, and delete each emit a single action", async () => {
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: recorder.hooks,
@@ -343,21 +358,25 @@ describe("Files hooks", () => {
     const bulkActions = recorder.actions.filter(
       (event) => event.keys !== undefined
     );
+
     expect(bulkActions.map((event) => event.type)).toEqual([
       "download",
       "head",
       "exists",
       "delete",
     ]);
+
     for (const event of bulkActions) {
       expect(event.status).toBe("success");
       expect(event.keys).toEqual(["a.txt", "missing.txt"]);
     }
+
     expect(recorder.errors).toHaveLength(0);
   });
 
   test("a throwing hook is swallowed and does not fail the operation", async () => {
     const errorEvents: FilesErrorEvent[] = [];
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: {
@@ -382,6 +401,7 @@ describe("Files hooks", () => {
 
   test("file handles emit the same hook events as direct Files calls", async () => {
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: fakeAdapter(),
       hooks: recorder.hooks,
@@ -406,14 +426,17 @@ describe("Files hooks", () => {
     const base = fakeAdapter();
     let attempts = 0;
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: {
         ...base,
         exists(key: string, opts?: OperationOptions) {
           attempts += 1;
+
           if (attempts <= 2) {
             throw new Error(`fail ${attempts}`);
           }
+
           return base.exists(key, opts);
         },
       },
@@ -437,14 +460,17 @@ describe("Files hooks", () => {
     const base = fakeAdapter();
     let attempts = 0;
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: {
         ...base,
         copy(from: string, to: string) {
           attempts += 1;
+
           if (attempts === 1) {
             throw new Error("transient");
           }
+
           return base.copy(from, to);
         },
       },
@@ -466,6 +492,7 @@ describe("Files hooks", () => {
   test("a bulk operation that hard-throws emits onError and an error action", async () => {
     const base = fakeAdapter();
     const recorder = createHookRecorder();
+
     const files = new Files({
       adapter: {
         ...base,
@@ -499,14 +526,17 @@ describe("Files hooks", () => {
   test("throwing onError and onRetry hooks are swallowed without changing the outcome", async () => {
     const base = fakeAdapter();
     let attempts = 0;
+
     const files = new Files({
       adapter: {
         ...base,
         exists(key: string, opts?: OperationOptions) {
           attempts += 1;
+
           if (attempts === 1) {
             throw new Error("temporary");
           }
+
           return base.exists(key, opts);
         },
         head(_key: string, _opts?: OperationOptions): Promise<never> {

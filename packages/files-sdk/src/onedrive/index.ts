@@ -131,6 +131,7 @@ export interface OneDriveAdapterOptions {
 }
 
 export type OneDriveClient = Client;
+
 export type OneDriveAdapter = Omit<
   Adapter<OneDriveClient>,
   "resumableUpload"
@@ -146,30 +147,38 @@ export type OneDriveAdapter = Omit<
 
 const GRAPH_DEFAULT_SCOPE = "https://graph.microsoft.com/.default";
 const OCTET_STREAM = "application/octet-stream";
+
 const MISSING_UPLOAD_URL_MESSAGE =
   "onedrive: createUploadSession response missing uploadUrl";
+
 const SIMPLE_UPLOAD_LIMIT_BYTES = 250 * 1024 * 1024;
 const DEFAULT_COPY_TIMEOUT_MS = 60_000;
 const COPY_POLL_INTERVAL_MS = 500;
+
 // Graph requires every upload-session fragment except the last to be a multiple
 // of 320 KiB and no larger than 60 MiB. Default to ~10 MiB (already a clean
 // multiple) and clamp any caller-supplied `partSize` down to a valid multiple
 // (never below one unit, never above the largest multiple that fits the cap).
 const GRAPH_FRAGMENT_MULTIPLE = 320 * 1024;
+
 const GRAPH_FRAGMENT_MAX_BYTES =
   Math.floor((60 * 1024 * 1024) / GRAPH_FRAGMENT_MULTIPLE) *
   GRAPH_FRAGMENT_MULTIPLE;
+
 const DEFAULT_UPLOAD_SESSION_RANGE_BYTES = 10 * 1024 * 1024;
 
 const resolveRangeSize = (
   multipart: boolean | MultipartOptions | undefined
 ): number => {
   const requested = isObject(multipart) ? multipart.partSize : undefined;
+
   if (requested === undefined) {
     return DEFAULT_UPLOAD_SESSION_RANGE_BYTES;
   }
+
   const rounded =
     Math.floor(requested / GRAPH_FRAGMENT_MULTIPLE) * GRAPH_FRAGMENT_MULTIPLE;
+
   return Math.min(
     Math.max(rounded, GRAPH_FRAGMENT_MULTIPLE),
     GRAPH_FRAGMENT_MAX_BYTES
@@ -177,12 +186,14 @@ const resolveRangeSize = (
 };
 
 const NOT_FOUND_CODES = new Set(["itemNotFound"]);
+
 // The Graph client flattens whatever an auth provider throws into a
 // status-less GraphError (statusCode -1) that keeps only the error's `name`,
 // as `code`, and its message. @azure/identity credentials reject with these
 // names, and so does `RefreshTokenCredential` below, so they're all that marks
 // a credential failure (a bad client secret, a revoked refresh token).
 const AUTHENTICATION_ERROR_NAME = "AuthenticationError";
+
 const UNAUTH_CODES = new Set([
   "unauthenticated",
   "InvalidAuthenticationToken",
@@ -192,6 +203,7 @@ const UNAUTH_CODES = new Set([
   "CredentialUnavailableError",
   "AggregateAuthenticationError",
 ]);
+
 const CONFLICT_CODES = new Set(["nameAlreadyExists", "resourceModified"]);
 
 const DEFAULT_MESSAGES: Record<ProviderFilesErrorCode, string> = {
@@ -208,12 +220,15 @@ const classifyGraphError = (
   if (status === 404 || (code && NOT_FOUND_CODES.has(code))) {
     return "NotFound";
   }
+
   if (status === 401 || status === 403 || (code && UNAUTH_CODES.has(code))) {
     return "Unauthorized";
   }
+
   if (status === 409 || status === 412 || (code && CONFLICT_CODES.has(code))) {
     return "Conflict";
   }
+
   return "Provider";
 };
 
@@ -223,8 +238,10 @@ const graphBodyMessage = (body: JsonValue | undefined): string | undefined => {
   if (!isJsonObject(body)) {
     return undefined;
   }
+
   const nested = isJsonObject(body.error) ? body.error.message : undefined;
   const message = nested ?? body.message;
+
   return isString(message) ? message : undefined;
 };
 
@@ -232,32 +249,42 @@ export const mapGraphError = (cause: unknown): FilesError => {
   if (cause instanceof FilesError) {
     return cause;
   }
+
   if (cause instanceof GraphError) {
     const code = classifyGraphError(cause.statusCode, cause.code);
     const innerMessage = graphBodyMessage(cause.body) ?? cause.message;
+
     return new FilesError(code, innerMessage || DEFAULT_MESSAGES[code], cause);
   }
+
   const status = ((): number | undefined => {
     if (!isObject(cause)) {
       return undefined;
     }
+
     if ("statusCode" in cause && isNumber(cause.statusCode)) {
       return cause.statusCode;
     }
+
     if ("status" in cause && isNumber(cause.status)) {
       return cause.status;
     }
+
     return undefined;
   })();
+
   const codeStr =
     isObject(cause) && "code" in cause && isString(cause.code)
       ? cause.code
       : undefined;
+
   const message =
     isObject(cause) && "message" in cause && isString(cause.message)
       ? cause.message
       : undefined;
+
   const errorCode = classifyGraphError(status, codeStr);
+
   return new FilesError(
     errorCode,
     message ?? DEFAULT_MESSAGES[errorCode],
@@ -290,6 +317,7 @@ const readGraphErrorBody = async (
 // definitive answer rather than a `Provider` error retried with backoff.
 const sessionError = (status: number, message: string): FilesError => {
   const { code, permanent } = statusError(status, message);
+
   return new FilesError(code, message, undefined, { permanent });
 };
 
@@ -300,12 +328,15 @@ const basename = (key: string): string => key.slice(key.lastIndexOf("/") + 1);
 const trimSlashes = (s: string): string => {
   let start = 0;
   let end = s.length;
+
   while (start < end && s[start] === "/") {
     start += 1;
   }
+
   while (end > start && s[end - 1] === "/") {
     end -= 1;
   }
+
   return start === 0 && end === s.length ? s : s.slice(start, end);
 };
 
@@ -326,6 +357,7 @@ const assertNoRelativeSegments = (path: string, label: string): void => {
 const normalizeRootFolderPath = (path: string | undefined): string => {
   const normalized = trimSlashes(path ?? "");
   assertNoRelativeSegments(normalized, "rootFolderPath");
+
   return normalized;
 };
 
@@ -342,6 +374,7 @@ const encodePathSegments = (path: string): string =>
 // full keys (`photos/` → list `photos`, keys `photos/<name>`).
 const splitListPrefix = (prefix: string) => {
   const slash = prefix.lastIndexOf("/");
+
   return {
     folderKey: prefix.slice(0, Math.max(slash, 0)),
     keyBase: prefix.slice(0, slash + 1),
@@ -369,15 +402,18 @@ const decodePathOrUndefined = (path: string): string | undefined => {
 
 const normalizeListCursor = (cursor: string, expectedPath: string): string => {
   let apiPath = cursor;
+
   if (/^[a-z][a-z\d+.-]*:/iu.test(cursor)) {
     try {
       const url = new URL(cursor);
+
       if (
         url.protocol !== "https:" ||
         !url.pathname.startsWith(`${GRAPH_API_VERSION_PREFIX}/`)
       ) {
         throwListCursorRootMismatch();
       }
+
       apiPath = `${url.pathname.slice(GRAPH_API_VERSION_PREFIX.length)}${
         url.search
       }`;
@@ -389,18 +425,21 @@ const normalizeListCursor = (cursor: string, expectedPath: string): string => {
   if (!apiPath.startsWith("/")) {
     throwListCursorRootMismatch();
   }
+
   const queryStart = apiPath.indexOf("?");
   const pathOnly = queryStart === -1 ? apiPath : apiPath.slice(0, queryStart);
   // Graph's `@odata.nextLink` doesn't percent-encode the path the way
   // `encodeURIComponent` does (a site id's commas, or `@ , ; = + $ &` in a
   // folder name, come back literal), so compare the decoded paths.
   const decoded = decodePathOrUndefined(pathOnly);
+
   if (
     decoded === undefined ||
     decoded !== decodePathOrUndefined(expectedPath)
   ) {
     throwListCursorRootMismatch();
   }
+
   return apiPath;
 };
 
@@ -415,23 +454,29 @@ const collectStream = async (
   const chunks: Uint8Array[] = [];
   let total = 0;
   const reader = stream.getReader();
+
   while (true) {
     // eslint-disable-next-line no-await-in-loop -- stream reader: each read() pulls the next chunk sequentially
     const { value, done } = await reader.read();
+
     if (done) {
       break;
     }
+
     if (value) {
       chunks.push(value);
       total += value.byteLength;
     }
   }
+
   const out = Buffer.allocUnsafe(total);
   let offset = 0;
+
   for (const chunk of chunks) {
     out.set(chunk, offset);
     offset += chunk.byteLength;
   }
+
   return out;
 };
 
@@ -445,30 +490,35 @@ const normalizeBody = async (
       data: Buffer.from(body, "utf-8"),
     };
   }
+
   if (body instanceof Uint8Array) {
     return {
       contentType: contentTypeHint ?? OCTET_STREAM,
       data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
     };
   }
+
   if (body instanceof ArrayBuffer) {
     return {
       contentType: contentTypeHint ?? OCTET_STREAM,
       data: Buffer.from(body),
     };
   }
+
   if (ArrayBuffer.isView(body)) {
     return {
       contentType: contentTypeHint ?? OCTET_STREAM,
       data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
     };
   }
+
   if (body instanceof Blob) {
     return {
       contentType: contentTypeHint ?? (body.type || OCTET_STREAM),
       data: Buffer.from(await body.arrayBuffer()),
     };
   }
+
   return {
     contentType: contentTypeHint ?? OCTET_STREAM,
     data: await collectStream(body),
@@ -485,16 +535,20 @@ const toUint8 = (data: GraphContentPayload): Uint8Array => {
   if (data instanceof Uint8Array) {
     return data;
   }
+
   if (data instanceof ArrayBuffer) {
     return new Uint8Array(data);
   }
+
   // Any other view, a Node Buffer included.
   if (ArrayBuffer.isView(data)) {
     return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   }
+
   if (isString(data)) {
     return new TextEncoder().encode(data);
   }
+
   throw new FilesError(
     "Provider",
     "onedrive: unexpected response payload shape"
@@ -574,6 +628,7 @@ const itemToMeta = (item: DriveItem): ItemMeta => ({
 const credentialRejected = (message: string): FilesError => {
   const error = new FilesError("Unauthorized", message);
   error.name = AUTHENTICATION_ERROR_NAME;
+
   return error;
 };
 
@@ -615,6 +670,7 @@ class RefreshTokenCredential implements TokenCredential {
         token: this.#cached.token,
       };
     }
+
     if (!this.#inflight) {
       // Cleared once settled, so a failed exchange is retried by the next
       // call rather than replayed to every later caller.
@@ -626,12 +682,14 @@ class RefreshTokenCredential implements TokenCredential {
         }
       })();
     }
+
     return await this.#inflight;
   }
 
   async #exchange(scopes: string | string[]): Promise<AccessToken> {
     const now = Date.now();
     const scopeStr = Array.isArray(scopes) ? scopes.join(" ") : scopes;
+
     const body = new URLSearchParams({
       client_id: this.#clientId,
       client_secret: this.#clientSecret,
@@ -639,36 +697,45 @@ class RefreshTokenCredential implements TokenCredential {
       refresh_token: this.#refreshToken,
       scope: scopeStr,
     });
+
     const url = `https://login.microsoftonline.com/${encodeURIComponent(
       this.#tenantId
     )}/oauth2/v2.0/token`;
+
     const res = await fetch(url, {
       body,
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",
     });
+
     if (!res.ok) {
       // oxlint-disable-next-line github/no-then -- best-effort read: swallow the body-read error and use "" when building the failure message
       const text = await res.text().catch(() => "");
       const message = `onedrive: refresh-token exchange failed (${res.status}): ${text || res.statusText}`;
+
       // A throttled or failing token endpoint is transient, so it stays a
       // retryable `Provider` error; any other refusal rejects the grant.
       if (res.status === 429 || res.status >= 500) {
         throw new FilesError("Provider", message);
       }
+
       throw credentialRejected(message);
     }
+
     // SAFETY: `Response#json()` is untyped; a 2xx from the v2.0 token
     // endpoint is an OAuth 2.0 token response (`access_token`, `expires_in`),
     // and `access_token` is checked below before use.
     const json = (await res.json()) as OAuthTokenResponse;
+
     if (!json.access_token) {
       throw credentialRejected(
         "onedrive: refresh-token response missing access_token"
       );
     }
+
     const expiresOnMs = now + (json.expires_in ?? 3600) * 1000;
     this.#cached = { expiresOnMs, token: json.access_token };
+
     return { expiresOnTimestamp: expiresOnMs, token: json.access_token };
   }
 }
@@ -683,12 +750,15 @@ class RefreshTokenCredential implements TokenCredential {
 const isTransientTokenFailure = (cause: unknown): boolean => {
   const msalError =
     isObject(cause) && "cause" in cause ? cause.cause : undefined;
+
   if (!isObject(msalError)) {
     return false;
   }
+
   if ("errorCode" in msalError && msalError.errorCode === "network_error") {
     return true;
   }
+
   return (
     "status" in msalError &&
     isNumber(msalError.status) &&
@@ -709,6 +779,7 @@ const clientSecretCredential = (creds: {
     creds.clientId,
     creds.clientSecret
   );
+
   return {
     async getToken(scopes, options) {
       try {
@@ -721,6 +792,7 @@ const clientSecretCredential = (creds: {
             error
           );
         }
+
         throw error;
       }
     },
@@ -734,6 +806,7 @@ const createStaticAccessTokenAuthProvider = (
     if (isString(source)) {
       return source;
     }
+
     return await source();
   },
 });
@@ -748,9 +821,11 @@ const envClientCredentials = ():
   const tenantId = readEnv("ONEDRIVE_TENANT_ID");
   const clientId = readEnv("ONEDRIVE_CLIENT_ID");
   const clientSecret = readEnv("ONEDRIVE_CLIENT_SECRET");
+
   if (tenantId && clientId && clientSecret) {
     return { clientId, clientSecret, tenantId };
   }
+
   return undefined;
 };
 
@@ -761,12 +836,15 @@ const usesClientCredentialsAuth = (opts: OneDriveAdapterOptions): boolean => {
   if (opts.client || opts.accessToken !== undefined || opts.oauth) {
     return false;
   }
+
   if (opts.clientCredentials) {
     return true;
   }
+
   if (readEnv("ONEDRIVE_ACCESS_TOKEN")) {
     return false;
   }
+
   return Boolean(envClientCredentials());
 };
 
@@ -776,15 +854,19 @@ export const buildAuthProvider = (
   if (opts.client) {
     return undefined;
   }
+
   if (opts.accessToken !== undefined) {
     return createStaticAccessTokenAuthProvider(opts.accessToken);
   }
+
   if (opts.clientCredentials) {
     const credential = clientSecretCredential(opts.clientCredentials);
+
     return new TokenCredentialAuthenticationProvider(credential, {
       scopes: [GRAPH_DEFAULT_SCOPE],
     });
   }
+
   if (opts.oauth) {
     const credential = new RefreshTokenCredential({
       clientId: opts.oauth.clientId,
@@ -792,21 +874,28 @@ export const buildAuthProvider = (
       refreshToken: opts.oauth.refreshToken,
       tenantId: opts.oauth.tenantId ?? "common",
     });
+
     return new TokenCredentialAuthenticationProvider(credential, {
       scopes: [GRAPH_DEFAULT_SCOPE],
     });
   }
+
   const envAccessToken = readEnv("ONEDRIVE_ACCESS_TOKEN");
+
   if (envAccessToken) {
     return createStaticAccessTokenAuthProvider(envAccessToken);
   }
+
   const envCreds = envClientCredentials();
+
   if (envCreds) {
     const credential = clientSecretCredential(envCreds);
+
     return new TokenCredentialAuthenticationProvider(credential, {
       scopes: [GRAPH_DEFAULT_SCOPE],
     });
   }
+
   return undefined;
 };
 
@@ -817,6 +906,7 @@ const resolveBasePath = (opts: OneDriveAdapterOptions): string => {
   const hasExplicitTarget = [opts.driveId, opts.siteId, opts.userId].some(
     (t) => isString(t) && t.length > 0
   );
+
   const source = hasExplicitTarget
     ? opts
     : {
@@ -824,31 +914,39 @@ const resolveBasePath = (opts: OneDriveAdapterOptions): string => {
         siteId: readEnv("ONEDRIVE_SITE_ID"),
         userId: readEnv("ONEDRIVE_USER_ID"),
       };
+
   const { driveId, siteId, userId } = source;
+
   const targets = [driveId, siteId, userId].filter(
     (t): t is string => isString(t) && t.length > 0
   );
+
   if (targets.length > 1) {
     throw new FilesError(
       "Invalid",
       "onedrive: pass at most one of `driveId`, `siteId`, `userId`."
     );
   }
+
   if (driveId) {
     return `/drives/${encodeURIComponent(driveId)}`;
   }
+
   if (siteId) {
     return `/sites/${encodeURIComponent(siteId)}/drive`;
   }
+
   if (userId) {
     return `/users/${encodeURIComponent(userId)}/drive`;
   }
+
   if (usesClientCredentialsAuth(opts)) {
     throw new FilesError(
       "Invalid",
       "onedrive: clientCredentials auth requires `driveId`, `siteId`, or `userId` — `/me/drive` is not available without an interactive user."
     );
   }
+
   return "/me/drive";
 };
 
@@ -861,12 +959,14 @@ export const onedrive = (
     opts.accessToken,
     opts.client,
   ].filter((v) => v !== undefined && v !== null);
+
   if (explicitAuthOptions.length === 0 && !hasEnvAuth()) {
     throw new FilesError(
       "Invalid",
       "onedrive adapter: missing auth. Pass `clientCredentials`, `oauth`, `accessToken`, or `client`. Env fallbacks: ONEDRIVE_ACCESS_TOKEN, or ONEDRIVE_TENANT_ID + ONEDRIVE_CLIENT_ID + ONEDRIVE_CLIENT_SECRET."
     );
   }
+
   if (explicitAuthOptions.length > 1) {
     throw new FilesError(
       "Invalid",
@@ -880,14 +980,17 @@ export const onedrive = (
   const copyTimeoutMs = opts.copyTimeoutMs ?? DEFAULT_COPY_TIMEOUT_MS;
 
   let client: Client;
+
   if (opts.client) {
     ({ client } = opts);
   } else {
     const authProvider = buildAuthProvider(opts);
+
     if (!authProvider) {
       // Unreachable — explicit auth shape count guarantees one branch matched.
       throw new FilesError("Invalid", "onedrive: failed to build auth");
     }
+
     const clientOpts: ClientOptions = { authProvider };
     client = Client.initWithMiddleware(clientOpts);
   }
@@ -902,11 +1005,15 @@ export const onedrive = (
         `onedrive: key must name a file, not the root or a folder: ${JSON.stringify(key)}`
       );
     }
+
     assertNoRelativeSegments(key, "key");
+
     const fullPath = rootFolderPath
       ? `${rootFolderPath}/${trimSlashes(key)}`
       : trimSlashes(key);
+
     const encoded = encodePathSegments(fullPath);
+
     return `${basePath}/root:/${encoded}:`;
   };
 
@@ -914,7 +1021,9 @@ export const onedrive = (
     if (!rootFolderPath) {
       return `${basePath}/root`;
     }
+
     const encoded = encodePathSegments(rootFolderPath);
+
     return `${basePath}/root:/${encoded}:`;
   };
 
@@ -922,11 +1031,14 @@ export const onedrive = (
   // (a key prefix up to its last "/") beneath it.
   const folderApiPath = (folderKey: string): string => {
     const trimmed = trimSlashes(folderKey);
+
     if (!trimmed) {
       return containerApiPath();
     }
+
     assertNoRelativeSegments(trimmed, "prefix");
     const fullPath = rootFolderPath ? `${rootFolderPath}/${trimmed}` : trimmed;
+
     return `${basePath}/root:/${encodePathSegments(fullPath)}:`;
   };
 
@@ -941,6 +1053,7 @@ export const onedrive = (
       if (mapGraphError(error).code === "NotFound") {
         return undefined;
       }
+
       throw error;
     }
   };
@@ -960,8 +1073,10 @@ export const onedrive = (
   // `parentReference.path` must already exist.
   const ensureFolderChain = async (path: string): Promise<void> => {
     const segments = trimSlashes(path).split("/").filter(Boolean);
+
     for (const [depth, name] of segments.entries()) {
       const parent = segments.slice(0, depth).join("/");
+
       try {
         // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- each folder is created inside the one before it
         await client.api(`${drivePathApi(parent)}/children`).post({
@@ -988,9 +1103,11 @@ export const onedrive = (
 
   const pollCopyMonitor = async (monitorUrl: string): Promise<void> => {
     const start = Date.now();
+
     while (true) {
       // eslint-disable-next-line no-await-in-loop -- copy-status polling: each poll must observe the prior response before deciding to poll again
       const res = await fetch(monitorUrl);
+
       if (!res.ok && res.status !== 202) {
         // oxlint-disable-next-line eslint/no-await-in-loop, github/no-then -- reading the error body of the current poll response; catch yields "" so the error is intentionally swallowed
         const text = await res.text().catch(() => "");
@@ -999,14 +1116,17 @@ export const onedrive = (
           `onedrive: copy monitor failed (${res.status}): ${text || res.statusText}`
         );
       }
+
       // SAFETY: `Response#json()` is untyped; the copy monitor URL returns a
       // Graph `asyncJobStatus` resource (`status`, `percentageComplete`,
       // `error`), and the `{}` parse fallback fits the same all-optional shape.
       // oxlint-disable-next-line eslint/no-await-in-loop, github/no-then -- parsing the current poll response body; catch yields {} so the parse error is intentionally swallowed
       const json = (await res.json().catch(() => ({}))) as CopyMonitorStatus;
+
       if (json.status === "completed") {
         return;
       }
+
       if (json.status === "failed") {
         // Classify the job's own error code like a synchronous Graph error
         // (`nameAlreadyExists` → Conflict, `itemNotFound` → NotFound, …).
@@ -1015,6 +1135,7 @@ export const onedrive = (
           json.error?.message ?? "onedrive: copy operation failed"
         );
       }
+
       if (Date.now() - start > copyTimeoutMs) {
         // Permanent: Graph accepted the copy and may still finish it, so a
         // retry would start a second copy job rather than resume this one.
@@ -1025,6 +1146,7 @@ export const onedrive = (
           { permanent: true }
         );
       }
+
       // eslint-disable-next-line no-await-in-loop -- backoff between sequential status polls
       await delay(COPY_POLL_INTERVAL_MS);
     }
@@ -1051,16 +1173,21 @@ export const onedrive = (
           name: basename(key),
         },
       })) as UploadSessionResponse;
+
     const { uploadUrl } = session;
+
     if (!uploadUrl) {
       throw new FilesError("Provider", MISSING_UPLOAD_URL_MESSAGE);
     }
+
     const total = data.byteLength;
     let offset = 0;
     let item: DriveItem | undefined;
+
     while (offset < total) {
       const end = Math.min(offset + rangeSize, total);
       const chunk = data.subarray(offset, end);
+
       // SAFETY: a Node Buffer is a valid fetch body at runtime (undici); only
       // its generic `ArrayBufferLike` backing keeps it out of the DOM
       // `BodyInit` union.
@@ -1071,6 +1198,7 @@ export const onedrive = (
         method: "PUT",
         ...(signal && { signal }),
       });
+
       if (!res.ok) {
         // oxlint-disable-next-line eslint/no-await-in-loop, github/no-then -- reading the error body of the current chunk PUT; catch yields "" so the error is intentionally swallowed
         const text = await res.text().catch(() => "");
@@ -1079,6 +1207,7 @@ export const onedrive = (
           `onedrive: upload session chunk failed (${res.status}): ${text || res.statusText}`
         );
       }
+
       // 202 = accepted, more chunks expected; 200/201 = final chunk, body is
       // the DriveItem. Read it on completion and ignore the interim ranges.
       if (res.status === 200 || res.status === 201) {
@@ -1087,14 +1216,17 @@ export const onedrive = (
         // eslint-disable-next-line no-await-in-loop -- reading the DriveItem from the final chunk's response
         item = (await res.json()) as DriveItem;
       }
+
       offset = end;
     }
+
     if (!item) {
       throw new FilesError(
         "Provider",
         "onedrive: upload session completed without returning a drive item"
       );
     }
+
     return item;
   };
 
@@ -1110,6 +1242,7 @@ export const onedrive = (
     let uploadUrl: string | undefined;
     let contentType: string | undefined;
     let finalItem: DriveItem | undefined;
+
     // Calling the driver out of order is a caller bug, not a provider
     // failure — it fails the same way on every attempt.
     const requireUrl = (): string => {
@@ -1119,8 +1252,10 @@ export const onedrive = (
           "onedrive: upload session not started."
         );
       }
+
       return uploadUrl;
     };
+
     const result = (item: DriveItem): UploadResult => ({
       contentType: item.file?.mimeType ?? OCTET_STREAM,
       ...(item.eTag && { etag: item.eTag.replaceAll('"', "") }),
@@ -1130,23 +1265,28 @@ export const onedrive = (
       }),
       size: Number(item.size ?? 0),
     });
+
     // Where the session says the next byte goes (the start of its first
     // `nextExpectedRanges` entry).
     const sessionOffset = async (): Promise<number> => {
       const res = await fetch(requireUrl(), { method: "GET" });
+
       if (!res.ok) {
         throw sessionError(
           res.status,
           `onedrive: resume status check failed (${res.status})`
         );
       }
+
       // SAFETY: `Response#json()` is untyped; a GET on the upload session
       // URL returns an `uploadSession` resource whose `nextExpectedRanges`
       // is a list of "start-end" strings (read optional-guarded).
       const body = (await res.json()) as UploadSessionStatus;
       const first = body.nextExpectedRanges?.[0];
+
       return first ? Number(first.split("-")[0]) : 0;
     };
+
     return {
       adopt(session: ResumableUploadSession) {
         if (session.provider !== "onedrive") {
@@ -1155,12 +1295,14 @@ export const onedrive = (
             `Cannot resume a ${session.provider} session on a OneDrive adapter.`
           );
         }
+
         if (session.itemPath !== key) {
           throw new FilesError(
             "Invalid",
             "Resume token does not match this upload's item path."
           );
         }
+
         uploadUrl = trustedHttpsSessionUrl(
           session.uploadUrl,
           "onedrive upload session URL",
@@ -1171,6 +1313,7 @@ export const onedrive = (
         // `metadata` / `cacheControl` are rejected centrally by the Files
         // wrapper before a resumable upload ever reaches here.
         ({ contentType } = meta);
+
         try {
           // SAFETY: the Graph client types every parsed response as `any`;
           // `createUploadSession` returns an `uploadSession` resource whose
@@ -1183,14 +1326,17 @@ export const onedrive = (
                 name: basename(key),
               },
             })) as UploadSessionResponse;
+
           if (!created) {
             throw new FilesError("Provider", MISSING_UPLOAD_URL_MESSAGE);
           }
+
           uploadUrl = trustedHttpsSessionUrl(
             created,
             "onedrive upload session URL",
             ["up.1drv.com", "up.1drv.ms", "sharepoint.com"]
           );
+
           return { itemPath: key, provider: "onedrive", uploadUrl };
         } catch (error) {
           throw mapGraphError(error);
@@ -1203,12 +1349,14 @@ export const onedrive = (
             "onedrive: upload session completed without returning a drive item"
           );
         }
+
         return Promise.resolve(result(finalItem));
       },
       async discard() {
         if (!uploadUrl) {
           return;
         }
+
         try {
           // A refused cancel (401/403, 5xx) leaves the session live, so it
           // throws; 2xx or an already-gone 404/410 is success.
@@ -1239,13 +1387,16 @@ export const onedrive = (
             // the same path `upload()` uses for 0-byte bodies — and the
             // unused session is dropped.
             const req = client.api(`${itemApiPath(key)}/content`);
+
             const typed = contentType
               ? req.header("Content-Type", contentType)
               : req;
+
             // SAFETY: the Graph client types every parsed response as
             // `any`; a PUT to `/content` returns the created or updated
             // `driveItem`.
             finalItem = (await typed.put(Buffer.alloc(0))) as DriveItem;
+
             if (uploadUrl) {
               try {
                 await fetch(uploadUrl, { method: "DELETE" });
@@ -1253,9 +1404,12 @@ export const onedrive = (
                 // Best effort: an unused session expires on its own.
               }
             }
+
             return { nextOffset: 0 };
           }
+
           const end = offset + data.byteLength;
+
           // SAFETY: a `Uint8Array` is a valid fetch body at runtime; only its
           // generic `ArrayBufferLike` backing keeps it out of the DOM `BodyInit`
           // union.
@@ -1265,16 +1419,19 @@ export const onedrive = (
             method: "PUT",
             ...(signal && { signal }),
           });
+
           if (res.status === 416) {
             // Graph refuses a fragment it already holds — a chunk that landed
             // but whose reply was lost, re-sent by the retry — with 416. Ask
             // the session where it really is and move on from there (the
             // orchestrator re-slices); otherwise the chunk fails below.
             const next = await sessionOffset();
+
             if (next > offset) {
               return { nextOffset: next };
             }
           }
+
           if (!res.ok) {
             // oxlint-disable-next-line github/no-then -- best-effort read: swallow the body-read error and use "" when building the failure message
             const text = await res.text().catch(() => "");
@@ -1283,11 +1440,13 @@ export const onedrive = (
               `onedrive: upload session chunk failed (${res.status}): ${text || res.statusText}`
             );
           }
+
           if (res.status === 200 || res.status === 201) {
             // SAFETY: `Response#json()` is untyped; Graph documents the final
             // fragment's 200/201 body as the created `driveItem`.
             finalItem = (await res.json()) as DriveItem;
           }
+
           return { nextOffset: end };
         } catch (error) {
           throw mapGraphError(error);
@@ -1303,13 +1462,16 @@ export const onedrive = (
     const res = (await client
       .api(`${itemApiPath(key)}/createLink`)
       .post({ scope: "anonymous", type: "view" })) as CreateLinkResponse;
+
     const url = res.link?.webUrl;
+
     if (!url) {
       throw new FilesError(
         "Provider",
         "onedrive: createLink response missing link.webUrl"
       );
     }
+
     return url;
   };
 
@@ -1334,27 +1496,34 @@ export const onedrive = (
       try {
         // Validates `to` before its folder is looked up.
         const destinationPath = itemApiPath(to);
+
         // Resolve destination parent folder. For nested keys we copy to the
         // root and let `requestBody.parentReference.path` handle the rest.
         const destDir = (() => {
           const trimmedTo = trimSlashes(to);
           const idx = trimmedTo.lastIndexOf("/");
+
           return idx === -1 ? "" : trimmedTo.slice(0, idx);
         })();
+
         const fullDestDir = ((): string => {
           if (!rootFolderPath) {
             return destDir;
           }
+
           if (!destDir) {
             return rootFolderPath;
           }
+
           return `${rootFolderPath}/${destDir}`;
         })();
+
         const [source, destination, destParent] = await Promise.all([
           findItem(from),
           findAt(destinationPath),
           fullDestDir ? findAt(drivePathApi(fullDestDir)) : undefined,
         ]);
+
         // Graph copies a folder's whole tree; a folder is not an object here
         // (`head` reports it as NotFound), so neither is its copy.
         if (!source || source.folder) {
@@ -1363,6 +1532,7 @@ export const onedrive = (
             `onedrive: no file at ${JSON.stringify(from)}`
           );
         }
+
         // `replace` onto a folder would swap the whole folder for one file.
         if (destination?.folder) {
           throw new FilesError(
@@ -1370,6 +1540,7 @@ export const onedrive = (
             `onedrive: ${JSON.stringify(to)} is a folder; refusing to replace it with a file`
           );
         }
+
         // Graph paths are case-insensitive: replacing "the destination" here
         // would replace the source itself.
         if (destination?.id !== undefined && destination.id === source.id) {
@@ -1378,15 +1549,18 @@ export const onedrive = (
             `onedrive: ${JSON.stringify(from)} and ${JSON.stringify(to)} are the same item`
           );
         }
+
         // Graph's copy needs the destination folder to exist (upload creates
         // it on the way), so create the missing chain first — like the other
         // adapters' copy into a new folder.
         if (fullDestDir && !destParent) {
           await ensureFolderChain(fullDestDir);
         }
+
         const parentRef = fullDestDir
           ? { path: `/drive/root:/${encodePathSegments(fullDestDir)}` }
           : { path: "/drive/root:" };
+
         const runCopy = async (): Promise<void> => {
           // SAFETY: with `ResponseType.RAW` the Graph client resolves with the
           // underlying fetch `Response` itself instead of a parsed body.
@@ -1400,6 +1574,7 @@ export const onedrive = (
               name: basename(to),
               parentReference: parentRef,
             })) as Response;
+
           // `ResponseType.RAW` hands back the fetch Response as-is — the Graph
           // client only turns non-2xx responses into GraphErrors for the
           // parsed response types — so classify the failure here (404 →
@@ -1413,16 +1588,20 @@ export const onedrive = (
                 `onedrive: copy returned ${res.status}`
             );
           }
+
           // Graph returns 202 + Location header pointing to a monitor URL.
           // Some configurations return 200 with the new item directly — treat
           // a 2xx without one as success.
           const monitorUrl =
             res.headers.get("location") ?? res.headers.get("Location");
+
           if (!monitorUrl) {
             return;
           }
+
           await pollCopyMonitor(monitorUrl);
         };
+
         try {
           await runCopy();
         } catch (error) {
@@ -1437,6 +1616,7 @@ export const onedrive = (
           ) {
             throw error;
           }
+
           await client.api(itemByIdPath(to, destination)).delete();
           await runCopy();
         }
@@ -1447,30 +1627,37 @@ export const onedrive = (
     async delete(key) {
       try {
         const item = await findItem(key);
+
         // Graph DELETE on a folder removes everything under it. A folder is
         // not an object (`head` reports it as NotFound), so deleting its key
         // is the same no-op as deleting a missing one.
         if (!item || item.folder) {
           return;
         }
+
         await client.api(itemByIdPath(key, item)).delete();
       } catch (error) {
         const mapped = mapGraphError(error);
+
         // Idempotent: missing item is not an error.
         if (mapped.code === "NotFound") {
           return;
         }
+
         throw mapped;
       }
     },
     async download(key, downloadOpts) {
       try {
         const range = downloadOpts?.range;
+
         // Graph's /content endpoint honors a Range header; add it when asked.
         const contentReq = () => {
           const req = client.api(`${itemApiPath(key)}/content`);
+
           return range ? req.header("Range", httpRangeHeader(range)) : req;
         };
+
         if (downloadOpts?.as === "stream") {
           // SAFETY: the Graph client types every response as `any`. A GET on
           // the item path returns a `driveItem`; `ResponseType.STREAM` yields
@@ -1482,7 +1669,9 @@ export const onedrive = (
               Readable | ReadableStream<Uint8Array>
             >,
           ]);
+
           const m = itemToMeta(meta);
+
           return createStoredFile(
             { key, ...m, ...(range && { size: rangedSize(m.size, range) }) },
             {
@@ -1492,12 +1681,14 @@ export const onedrive = (
                 if (stream instanceof Readable) {
                   return toWebStream(stream);
                 }
+
                 return stream;
               },
               kind: "stream",
             }
           );
         }
+
         // SAFETY: the Graph client types every response as `any`. A GET on the
         // item path returns a `driveItem`; `ResponseType.ARRAYBUFFER` yields a
         // binary payload that `toUint8` checks at runtime.
@@ -1507,8 +1698,10 @@ export const onedrive = (
             .responseType(ResponseType.ARRAYBUFFER)
             .get() as Promise<GraphContentPayload>,
         ]);
+
         const m = itemToMeta(meta);
         const u8 = toUint8(bytes);
+
         return createStoredFile(
           { key, ...m, size: u8.byteLength },
           { data: u8, kind: "buffer" }
@@ -1531,6 +1724,7 @@ export const onedrive = (
         // GET on the item path returns a `driveItem`.
         const meta = (await client.api(itemApiPath(key)).get()) as DriveItem;
         assertNotFolder(key, meta);
+
         return { key, ...itemToMeta(meta) };
       } catch (error) {
         throw mapGraphError(error);
@@ -1538,50 +1732,66 @@ export const onedrive = (
     },
     async list(options): Promise<ListResult> {
       const folded = options?.delimiter !== undefined;
+
       if (options?.delimiter) {
         assertSlashDelimiter("onedrive", options.delimiter);
       }
+
       // List the folder the key prefix points into and match the rest
       // against the children's names, so `photos/` lists the `photos`
       // folder and child keys come back in full (`photos/cover.jpg`).
       const { folderKey, keyBase, namePrefix } = splitListPrefix(
         options?.prefix ?? ""
       );
+
       try {
         const listPath = `${folderApiPath(folderKey)}/children`;
+
         const initial = options?.cursor
           ? normalizeListCursor(options.cursor, listPath)
           : listPath;
+
         let req = client.api(initial);
+
         if (!options?.cursor && options?.limit !== undefined) {
           req = req.top(options.limit);
         }
+
         // SAFETY: the Graph client types every parsed response as `any`;
         // `/children` (and its `@odata.nextLink` continuation) returns a
         // `driveItem` collection page.
         const res = (await req.get()) as DriveItemCollection;
         const items: FileInfo[] = [];
         const prefixes: string[] = [];
+
         // Classify one child into items (files) or prefixes (folders, folded
         // mode only); nested so the loop's branching stays out of `list`.
         const collect = (item: DriveItem) => {
           const name = item.name ?? "";
+
           if (!name.startsWith(namePrefix)) {
             return;
           }
+
           const key = `${keyBase}${name}`;
+
           if (item.folder) {
             if (folded && name) {
               prefixes.push(`${key}/`);
             }
+
             return;
           }
+
           items.push({ key, ...itemToMeta(item) });
         };
+
         for (const item of res.value ?? []) {
           collect(item);
         }
+
         const cursor = res["@odata.nextLink"];
+
         return {
           items,
           ...(cursor && { cursor }),
@@ -1589,10 +1799,12 @@ export const onedrive = (
         };
       } catch (error) {
         const mapped = mapGraphError(error);
+
         // A prefix into a folder that doesn't exist lists nothing.
         if (trimSlashes(folderKey) && mapped.code === "NotFound") {
           return { items: [] };
         }
+
         throw mapped;
       }
     },
@@ -1607,12 +1819,14 @@ export const onedrive = (
           "onedrive: `maxSize` and `minSize` are not supported for signed upload URLs. Graph upload sessions do not enforce a server-side content-length-range policy; enforce size limits at your application gateway / proxy before issuing the session URL."
         );
       }
+
       if (signOpts.contentType !== undefined) {
         throw new FilesError(
           "Unsupported",
           "onedrive: `contentType` is not supported for signed upload URLs. A Graph upload session doesn't bind a Content-Type (Graph infers the file's type from its name), so a Content-Type header would only be advisory; omit `contentType`, or validate it at your application gateway / proxy before issuing the session URL."
         );
       }
+
       try {
         // SAFETY: the Graph client types every parsed response as `any`;
         // `createUploadSession` returns an `uploadSession` resource whose
@@ -1625,10 +1839,13 @@ export const onedrive = (
               name: basename(key),
             },
           })) as UploadSessionResponse;
+
         const { uploadUrl } = res;
+
         if (!uploadUrl) {
           throw new FilesError("Provider", MISSING_UPLOAD_URL_MESSAGE);
         }
+
         // The session URL is a Graph upload session, not a plain presigned
         // PUT: every PUT must carry `Content-Range: bytes 0-{n-1}/{n}` (the
         // client knows `n`; we don't, so no header is minted here), and one
@@ -1646,13 +1863,16 @@ export const onedrive = (
       try {
         const normalized = await normalizeBody(body, options?.contentType);
         const total = normalized.data.byteLength;
+
         const wantsMultipart =
           options?.multipart !== undefined && options.multipart !== false;
+
         // Use a chunked upload session above Graph's simple-upload limit, or
         // whenever the caller forces multipart on a non-empty body. A 0-byte
         // body always takes the simple PUT (sessions need at least one chunk).
         const useSession =
           total > SIMPLE_UPLOAD_LIMIT_BYTES || (wantsMultipart && total > 0);
+
         // SAFETY: the Graph client types every parsed response as `any`; a
         // PUT to `/content` returns the created or updated `driveItem`.
         const item: DriveItem = useSession
@@ -1666,11 +1886,13 @@ export const onedrive = (
               .api(`${itemApiPath(key)}/content`)
               .header("Content-Type", normalized.contentType)
               .put(normalized.data)) as DriveItem);
+
         if (publicByDefault) {
           // createLink is idempotent for the same scope+type — repeat calls
           // return the existing link rather than creating duplicates.
           await createAnonymousLink(key);
         }
+
         return {
           contentType: normalized.contentType,
           ...(item.eTag && { etag: item.eTag.replaceAll('"', "") }),
@@ -1690,12 +1912,14 @@ export const onedrive = (
           "onedrive: `responseContentDisposition` is not supported. Graph has no Content-Disposition override for share links or downloadUrl."
         );
       }
+
       if (!publicByDefault) {
         throw new FilesError(
           "Unsupported",
           "onedrive: url() requires the adapter to be constructed with `publicByDefault: true`. Graph has no signed URL primitive — use download() for private files."
         );
       }
+
       try {
         return await createAnonymousLink(key);
       } catch (error) {

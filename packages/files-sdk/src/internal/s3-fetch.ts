@@ -97,6 +97,7 @@ export type S3FetchAdapter = Adapter<AwsClient> & { readonly bucket: string };
 
 const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 const METADATA_HEADER_PREFIX = "x-amz-meta-";
+
 // The object headers CopyObject carries to the copy, besides user metadata,
 // which a multipart copy has to set on CreateMultipartUpload itself.
 const COPIED_OBJECT_HEADERS: ReadonlySet<string> = new Set([
@@ -112,6 +113,7 @@ const S3_NOT_FOUND_CODES: ReadonlySet<string> = new Set([
   "NoSuchKey",
   "NotFound",
 ]);
+
 // An expired or malformed session token is a 400, not a 403, so it needs
 // its code here to be `Unauthorized` rather than a retried Provider error.
 const S3_UNAUTH_CODES: ReadonlySet<string> = new Set([
@@ -121,7 +123,9 @@ const S3_UNAUTH_CODES: ReadonlySet<string> = new Set([
   "InvalidToken",
   "SignatureDoesNotMatch",
 ]);
+
 const S3_CONFLICT_CODES: ReadonlySet<string> = new Set(["PreconditionFailed"]);
+
 // S3's GetObject `NoSuchKey` text, reused for a bodyless 404.
 const S3_KEY_NOT_FOUND_MESSAGE = "The specified key does not exist.";
 
@@ -129,6 +133,7 @@ const stripEtag = (etag: string | undefined): string | undefined => {
   if (!etag) {
     return;
   }
+
   return etag.replaceAll(/^"+|"+$/gu, "");
 };
 
@@ -137,17 +142,22 @@ const stripEtag = (etag: string | undefined): string | undefined => {
 const XML_CODE_RE = /<Code>(?<value>[^<]*)<\/Code>/u;
 const XML_MESSAGE_RE = /<Message>(?<value>[^<]*)<\/Message>/u;
 const XML_CONTENTS_RE = /<Contents>(?<block>[\s\S]*?)<\/Contents>/gu;
+
 const XML_COMMON_PREFIX_RE =
   /<CommonPrefixes>\s*<Prefix>(?<value>[^<]*)<\/Prefix>\s*<\/CommonPrefixes>/gu;
+
 const XML_KEY_RE = /<Key>(?<value>[^<]*)<\/Key>/u;
 const XML_SIZE_RE = /<Size>(?<value>[^<]*)<\/Size>/u;
 const XML_ETAG_RE = /<ETag>(?<value>[^<]*)<\/ETag>/u;
 const XML_LAST_MODIFIED_RE = /<LastModified>(?<value>[^<]*)<\/LastModified>/u;
 const XML_IS_TRUNCATED_RE = /<IsTruncated>true<\/IsTruncated>/u;
+
 const XML_NEXT_TOKEN_RE =
   /<NextContinuationToken>(?<value>[^<]*)<\/NextContinuationToken>/u;
+
 const XML_ERROR_RE = /<Error>/u;
 const XML_UPLOAD_ID_RE = /<UploadId>(?<value>[^<]*)<\/UploadId>/u;
+
 const XML_ENTITY_RE =
   /&(?:amp|lt|gt|quot|apos|#(?<decimal>\d+)|#x(?<hex>[\dA-Fa-f]+));/gu;
 
@@ -161,13 +171,15 @@ const XML_NAMED_ENTITIES = new Map([
 
 /** Decode the XML character entities S3 escapes into list-response text. */
 const decodeXmlText = (text: string): string =>
-  text.replace(XML_ENTITY_RE, (entity, decimal, hex) => {
+  text.replaceAll(XML_ENTITY_RE, (entity, decimal, hex) => {
     if (decimal) {
       return String.fromCodePoint(Number(decimal));
     }
+
     if (hex) {
       return String.fromCodePoint(Number.parseInt(hex, 16));
     }
+
     return XML_NAMED_ENTITIES.get(entity) ?? entity;
   });
 
@@ -175,7 +187,9 @@ const parseTimestamp = (value: string | null): number | undefined => {
   if (!value) {
     return;
   }
+
   const parsed = Date.parse(value);
+
   return Number.isNaN(parsed) ? undefined : parsed;
 };
 
@@ -207,6 +221,7 @@ const encodeKey = (key: string): string =>
           `key contains a "${segment}" path segment, which the fetch client cannot address — URL normalization would silently target a different key. Rename the key, or use the aws-sdk client on a runtime where it runs (it needs a DOMParser, which Cloudflare Workers lack).`
         );
       }
+
       return encodeURIComponent(segment);
     })
     .join("/");
@@ -221,15 +236,19 @@ interface ListEntry {
 /** Pull one object's fields out of a ListObjectsV2 `<Contents>` block. */
 const parseListEntry = (block: string): ListEntry | null => {
   const rawKey = XML_KEY_RE.exec(block)?.groups?.value;
+
   if (rawKey === undefined) {
     return null;
   }
+
   const etag = stripEtag(
     decodeXmlText(XML_ETAG_RE.exec(block)?.groups?.value ?? "")
   );
+
   const lastModified = parseTimestamp(
     XML_LAST_MODIFIED_RE.exec(block)?.groups?.value ?? null
   );
+
   return {
     key: decodeXmlText(rawKey),
     size: Number(XML_SIZE_RE.exec(block)?.groups?.value ?? 0),
@@ -244,28 +263,59 @@ const listQueryUrl = (baseUrl: string, listOpts?: ListOptions): string => {
   // canonical ListObjectsV2 request paths for their addressing style.
   const url = new URL(baseUrl);
   url.searchParams.set("list-type", "2");
+
   if (listOpts?.prefix) {
     url.searchParams.set("prefix", listOpts.prefix);
   }
+
   if (listOpts?.limit !== undefined) {
     url.searchParams.set("max-keys", String(listOpts.limit));
   }
+
   if (listOpts?.cursor) {
     url.searchParams.set("continuation-token", listOpts.cursor);
   }
+
   if (listOpts?.delimiter) {
     url.searchParams.set("delimiter", listOpts.delimiter);
   }
+
   return url.toString();
+};
+
+const responseMeta = (key: string, headers: Headers): FileInfo => {
+  let metadata: Record<string, string> | undefined;
+
+  for (const [name, value] of headers) {
+    if (name.startsWith(METADATA_HEADER_PREFIX)) {
+      metadata ??= {};
+      metadata[name.slice(METADATA_HEADER_PREFIX.length)] = value;
+    }
+  }
+
+  const etag = stripEtag(headers.get("etag") ?? undefined);
+  const lastModified = parseTimestamp(headers.get("last-modified"));
+
+  return {
+    contentType: headers.get("content-type") ?? DEFAULT_CONTENT_TYPE,
+    key,
+    size: Number(headers.get("content-length") ?? 0),
+    ...(etag && { etag }),
+    ...(lastModified !== undefined && { lastModified }),
+    ...(metadata && { metadata }),
+  };
 };
 
 // oxlint-disable-next-line sonarjs/cognitive-complexity -- a linear sequence of small per-op closures over one shared signer; splitting them apart would separate each op from the config it closes over
 export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
   const { bucket } = opts;
   const providerLabel = opts.providerLabel ?? "S3 error";
+
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
+
   const { publicBaseUrl } = opts;
+
   const fetchImpl =
     opts.fetch ?? ((request: Request) => globalThis.fetch(request));
 
@@ -281,6 +331,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
   });
 
   const endpointUrl = new URL(opts.endpoint);
+
   const baseUrl = opts.forcePathStyle
     ? `${endpointUrl.origin}/${encodeURIComponent(bucket)}`
     : `${endpointUrl.protocol}//${bucket}.${endpointUrl.host}`;
@@ -309,6 +360,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
   // bare message sends people hunting the wrong thing (#155).
   const ADDRESSING_HINT =
     " Requests use virtual-hosted addressing (`https://<bucket>.<host>/<key>`); if the service has no per-bucket DNS (MinIO, LocalStack, most self-hosted gateways), pass `forcePathStyle: true`.";
+
   const withAddressingHint = (code: string, message: string): string =>
     code === "NoSuchBucket" && !opts.forcePathStyle
       ? `${message}${ADDRESSING_HINT}`
@@ -322,6 +374,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
     if (message) {
       return code ? withAddressingHint(code, message) : message;
     }
+
     // A bodyless 404 — every HEAD (`head()`, `exists()`) — reads like the
     // `NoSuchKey` body S3 sends a GetObject, so a missing key gets the same
     // message whichever call found it (the aws-sdk engine matches).
@@ -334,16 +387,19 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
     const rawCode = XML_CODE_RE.exec(xml)?.groups?.value;
     const rawMessage = XML_MESSAGE_RE.exec(xml)?.groups?.value;
     const code = rawCode && decodeXmlText(rawCode);
+
     const message = errorMessage(
       code || undefined,
       rawMessage && decodeXmlText(rawMessage),
       status
     );
+
     const extracted = {
       ...(code && { code }),
       ...(message && { message }),
       status,
     };
+
     // 416: the range starts past the end of the object. A provider answer,
     // so still `Provider`, but reissuing it can only fail the same way.
     if (isUnsatisfiableRange(code || undefined, status)) {
@@ -351,6 +407,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         permanent: true,
       });
     }
+
     return mapError(extracted);
   };
 
@@ -389,6 +446,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         ...(init.headers && { headers: init.headers }),
         ...(init.signal && { signal: init.signal }),
       });
+
       return await fetchImpl(request);
     } catch (error) {
       throw mapError(error);
@@ -402,32 +460,14 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
     const res = await send("HEAD", objectUrl(key), {
       ...(operationOpts?.signal && { signal: operationOpts.signal }),
     });
+
     if (!res.ok) {
       // A HEAD response has no body to read an error code from — the HTTP
       // status alone drives classification (404 → NotFound, 403 → Unauthorized).
       throw errorFromXml("", res.status);
     }
-    return res;
-  };
 
-  const responseMeta = (key: string, headers: Headers): FileInfo => {
-    let metadata: Record<string, string> | undefined;
-    for (const [name, value] of headers) {
-      if (name.startsWith(METADATA_HEADER_PREFIX)) {
-        metadata ??= {};
-        metadata[name.slice(METADATA_HEADER_PREFIX.length)] = value;
-      }
-    }
-    const etag = stripEtag(headers.get("etag") ?? undefined);
-    const lastModified = parseTimestamp(headers.get("last-modified"));
-    return {
-      contentType: headers.get("content-type") ?? DEFAULT_CONTENT_TYPE,
-      key,
-      size: Number(headers.get("content-length") ?? 0),
-      ...(etag && { etag }),
-      ...(lastModified !== undefined && { lastModified }),
-      ...(metadata && { metadata }),
-    };
+    return res;
   };
 
   const presign = async (
@@ -443,9 +483,11 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
     assertSigV4ExpiresIn(providerLabel, expiresIn);
     const url = new URL(objectUrl(key));
     url.searchParams.set("X-Amz-Expires", String(expiresIn));
+
     for (const [name, value] of Object.entries(extras.query ?? {})) {
       url.searchParams.set(name, value);
     }
+
     const request = await mapped(() =>
       client.sign(url.toString(), {
         method,
@@ -456,6 +498,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         aws: { allHeaders: true, signQuery: true },
       })
     );
+
     return request.url;
   };
 
@@ -474,9 +517,11 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
    */
   const readWriteResult = async (res: Response): Promise<string> => {
     const xml = await drainText(res);
+
     if (!res.ok || XML_ERROR_RE.test(xml)) {
       throw errorFromXml(xml, res.status);
     }
+
     return xml;
   };
 
@@ -494,12 +539,15 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
     if (!mayBeCopySizeRefusal(failure.code, failure.status)) {
       return;
     }
+
     let headers: Headers;
+
     try {
       ({ headers } = await headResponse(from, operationOpts));
     } catch {
       return;
     }
+
     return Number(headers.get("content-length") ?? 0) > S3_MAX_COPY_OBJECT_SIZE
       ? headers
       : undefined;
@@ -522,7 +570,9 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
     const signalInit = operationOpts?.signal
       ? { signal: operationOpts.signal }
       : {};
+
     const carried: Record<string, string> = {};
+
     for (const [name, value] of source) {
       if (
         COPIED_OBJECT_HEADERS.has(name) ||
@@ -531,27 +581,34 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         carried[name] = value;
       }
     }
+
     const created = await readWriteResult(
       await send("POST", `${objectUrl(to)}?uploads`, {
         headers: carried,
         ...signalInit,
       })
     );
+
     const rawUploadId = XML_UPLOAD_ID_RE.exec(created)?.groups?.value;
+
     if (!rawUploadId) {
       throw new FilesError(
         "Provider",
         `${providerLabel}: CreateMultipartUpload returned no UploadId for the multipart copy`
       );
     }
+
     const uploadQuery = `uploadId=${encodeURIComponent(decodeXmlText(rawUploadId))}`;
     const sourceEtag = source.get("etag");
+
     const pin =
       awsHost && sourceEtag
         ? { "x-amz-copy-source-if-match": sourceEtag }
         : undefined;
+
     try {
       const parts: string[] = [];
+
       for (const part of copyParts(Number(source.get("content-length")))) {
         // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- sequential part copies, so a failure stops the copy and the abort below leaves no part in flight
         const result = await send(
@@ -566,20 +623,24 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
             ...signalInit,
           }
         );
+
         // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- part of the sequential part copy above
         const xml = await readWriteResult(result);
         // Still XML-escaped, which is exactly how it goes back below.
         const etag = XML_ETAG_RE.exec(xml)?.groups?.value;
+
         if (!etag) {
           throw new FilesError(
             "Provider",
             `${providerLabel}: UploadPartCopy returned no ETag for part ${part.partNumber}`
           );
         }
+
         parts.push(
           `<Part><PartNumber>${part.partNumber}</PartNumber><ETag>${etag}</ETag></Part>`
         );
       }
+
       await readWriteResult(
         await send("POST", `${objectUrl(to)}?${uploadQuery}`, {
           body: new TextEncoder().encode(
@@ -598,6 +659,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         // Best-effort: the copy's own failure is the one to report, and an
         // unaborted upload is reclaimed by the bucket's lifecycle rules.
       }
+
       throw error;
     }
   };
@@ -644,22 +706,28 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         headers: { "x-amz-copy-source": copySource(from) },
         ...(operationOpts?.signal && { signal: operationOpts.signal }),
       });
+
       if (!res.ok) {
         // CopyObject copies at most 5 GiB; past that, S3 needs the multipart
         // copy API, which keeps the copy server-side.
         const xml = await drainText(res);
         const rawCode = XML_CODE_RE.exec(xml)?.groups?.value;
+
         const source = await oversizedCopySource(
           from,
           { code: rawCode && decodeXmlText(rawCode), status: res.status },
           operationOpts
         );
+
         if (!source) {
           throw errorFromXml(xml, res.status);
         }
+
         await multipartCopy(from, to, source, operationOpts);
+
         return;
       }
+
       // CopyObject can fail *after* returning 200 — S3 streams whitespace
       // while copying and reports late failures as an <Error> body. Always
       // read the body and check.
@@ -669,10 +737,12 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
       const res = await send("DELETE", objectUrl(key), {
         ...(operationOpts?.signal && { signal: operationOpts.signal }),
       });
+
       // S3 DeleteObject is idempotent: a missing key still returns 204.
       if (!res.ok) {
         throw await errorFromResponse(res);
       }
+
       await drainText(res);
     },
     async download(key, downloadOpts?: DownloadOptions) {
@@ -682,12 +752,16 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         }),
         ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
       });
+
       if (!res.ok) {
         throw await errorFromResponse(res);
       }
+
       const meta = responseMeta(key, res.headers);
+
       if (downloadOpts?.as === "stream") {
         const stream = res.body;
+
         // A 200/206 always carries a body; the null branch is type-narrowing
         // for runtimes that model bodyless responses.
         return createStoredFile(
@@ -697,7 +771,9 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
             : { data: new Uint8Array(), kind: "buffer" }
         );
       }
+
       const bytes = new Uint8Array(await mapped(() => res.arrayBuffer()));
+
       // Prefer the real byte length over Content-Length so the size surfaced
       // always matches the bytes the caller can read.
       return createStoredFile(
@@ -710,31 +786,40 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
     },
     async head(key, operationOpts) {
       const res = await headResponse(key, operationOpts);
+
       return responseMeta(key, res.headers);
     },
     async list(listOpts?: ListOptions): Promise<ListResult> {
       const res = await send("GET", listQueryUrl(baseUrl, listOpts), {
         ...(listOpts?.signal && { signal: listOpts.signal }),
       });
+
       if (!res.ok) {
         throw await errorFromResponse(res);
       }
+
       const xml = await mapped(() => res.text());
       const items: FileInfo[] = [];
+
       for (const match of xml.matchAll(XML_CONTENTS_RE)) {
         const entry = parseListEntry(match.groups?.block ?? "");
+
         if (!entry) {
           continue;
         }
+
         // A list response carries no `Content-Type`, so approximate it from
         // the key rather than labelling every object as a binary blob.
         // Unknown extensions still fall back to `DEFAULT_CONTENT_TYPE`.
         items.push({ ...entry, contentType: inferTypeFromName(entry.key) });
       }
+
       const prefixes = [...xml.matchAll(XML_COMMON_PREFIX_RE)].map((match) =>
         decodeXmlText(match.groups?.value ?? "")
       );
+
       const nextToken = XML_NEXT_TOKEN_RE.exec(xml)?.groups?.value;
+
       return {
         cursor:
           XML_IS_TRUNCATED_RE.test(xml) && nextToken
@@ -756,6 +841,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
           `${providerLabel}: \`maxSize\` requires a presigned POST policy, which the fetch client does not implement. Enforce the limit at your application gateway before issuing the URL, or use the aws-sdk client on a runtime where it runs (it needs a DOMParser, which Cloudflare Workers lack).`
         );
       }
+
       // A size floor needs the same POST policy (`content-length-range`); a
       // presigned PUT has no size condition. `0` asks for nothing.
       if (signOpts.minSize !== undefined && signOpts.minSize > 0) {
@@ -764,16 +850,19 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
           `${providerLabel}: \`minSize\` requires a presigned POST policy, which the fetch client does not implement, so a presigned PUT would accept an upload of any size. Reject small uploads at your application gateway, or omit \`minSize\`.`
         );
       }
+
       // The URL signs `content-type` as a header, which the uploader must
       // then send byte-for-byte.
       assertHeaderSafeUploadOptions(providerLabel, {
         contentType: signOpts.contentType,
       });
+
       const url = await presign("PUT", key, signOpts.expiresIn, {
         ...(signOpts.contentType && {
           headers: { "content-type": signOpts.contentType },
         }),
       });
+
       return {
         headers: signOpts.contentType
           ? { "Content-Type": signOpts.contentType }
@@ -792,22 +881,27 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
           `${providerLabel}: multipart uploads are not supported by the fetch client (bodies go up as a single PUT). Use the aws-sdk client on a runtime where it runs (it needs a DOMParser, which Cloudflare Workers lack), or upload in a single request under the 5 GB PUT cap.`
         );
       }
+
       assertHeaderSafeUploadOptions(providerLabel, uploadOpts);
+
       const { data, contentType } = await normalizeBody(
         body,
         uploadOpts?.contentType
       );
+
       // Streams are buffered: a single SigV4 PUT needs a Content-Length up
       // front, and the multipart API this would otherwise chunk through is
       // aws-sdk-client territory.
       const bytes =
         data instanceof ReadableStream ? await collectStream(data) : data;
+
       const metadataHeaders = Object.fromEntries(
         Object.entries(uploadOpts?.metadata ?? {}).map(([name, value]) => [
           `${METADATA_HEADER_PREFIX}${name}`,
           value,
         ])
       );
+
       const res = await send("PUT", objectUrl(key), {
         body: bytes,
         headers: {
@@ -819,11 +913,14 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         },
         ...(uploadOpts?.signal && { signal: uploadOpts.signal }),
       });
+
       if (!res.ok) {
         throw await errorFromResponse(res);
       }
+
       await drainText(res);
       const etag = stripEtag(res.headers.get("etag") ?? undefined);
+
       return {
         contentType,
         key,
@@ -840,9 +937,11 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         }),
         responseContentType: urlOpts?.responseContentType,
       });
+
       if (strategy === "public" && publicBaseUrl) {
         return Promise.resolve(joinPublicUrl(publicBaseUrl, key));
       }
+
       const query = {
         ...(urlOpts?.responseContentDisposition && {
           "response-content-disposition": urlOpts.responseContentDisposition,
@@ -851,6 +950,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
           "response-content-type": urlOpts.responseContentType,
         }),
       };
+
       return presign("GET", key, urlOpts?.expiresIn ?? defaultUrlExpiresIn, {
         query,
       });

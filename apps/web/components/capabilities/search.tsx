@@ -22,6 +22,7 @@ const RESULTS: Result[] = [
 ];
 
 const TYPE_END = 30;
+
 // A short beat after the query is typed, results stream in top-to-bottom.
 const RESULTS_START = 42;
 const ROW_STEP = 10;
@@ -81,12 +82,14 @@ export const Search = () => {
   const typed = Math.round(
     interpolate(frame, [0, TYPE_END], [0, PATTERN.length])
   );
+
   const typing = frame < TYPE_END;
 
   // Tick the count up as each match lands; fade the badge in with the results.
   const found = RESULTS.filter(
     (_, i) => frame >= appearAt(i) + APPEAR / 2
   ).length;
+
   const badge = interpolate(frame, [RESULTS_START, RESULTS_START + 8], [0, 1]);
 
   return (

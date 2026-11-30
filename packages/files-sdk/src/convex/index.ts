@@ -127,10 +127,13 @@ const mapConvexError = (cause: unknown): FilesError => {
   if (cause instanceof FilesError) {
     return cause;
   }
+
   const message = cause instanceof Error ? cause.message : String(cause);
+
   if (/not found|could not find|does not exist|nonexistent/iu.test(message)) {
     return new FilesError("NotFound", message, cause);
   }
+
   return new FilesError("Provider", message, cause);
 };
 
@@ -139,6 +142,7 @@ const NEEDS_BLOB_ACCESS =
 
 export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
   const ctx = opts?.ctx;
+
   // `ctx` is typed, but the adapter is built from a caller-supplied Convex
   // context, so feature-detect the one member every context must carry.
   if (!ctx || !isFunction(ctx.storage?.getUrl)) {
@@ -167,6 +171,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
   > => {
     if (ctx.db) {
       const doc = await ctx.db.system.get("_storage", key);
+
       return doc
         ? {
             contentType: doc.contentType ?? OCTET_STREAM,
@@ -176,8 +181,10 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
           }
         : undefined;
     }
+
     if (isFunction(storage.getMetadata)) {
       const meta = await storage.getMetadata(key);
+
       return meta
         ? {
             contentType: meta.contentType ?? OCTET_STREAM,
@@ -186,6 +193,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
           }
         : undefined;
     }
+
     return undefined;
   };
 
@@ -216,14 +224,17 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
           "convex: delete() requires a mutation or action context (ctx.storage.delete); it is unavailable in queries."
         );
       }
+
       try {
         await storage.delete(key);
       } catch (error) {
         const mapped = mapConvexError(error);
+
         // Idempotent: deleting a missing key is a no-op, matching the contract.
         if (mapped.code === "NotFound") {
           return;
         }
+
         throw mapped;
       }
     },
@@ -235,17 +246,22 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
           `convex: download() ${NEEDS_BLOB_ACCESS}`
         );
       }
+
       let blob: Blob | null;
+
       try {
         blob = await storage.get(key);
       } catch (error) {
         throw mapConvexError(error);
       }
+
       if (!blob) {
         throw new FilesError("NotFound", `convex: not found: ${key}`);
       }
+
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const meta = await readMeta(key);
+
       return createStoredFile(
         {
           contentType: meta?.contentType ?? (blob.type || OCTET_STREAM),
@@ -263,37 +279,46 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
     async exists(key) {
       try {
         const url = await storage.getUrl(key);
+
         return url !== null;
       } catch (error) {
         const mapped = mapConvexError(error);
+
         if (mapped.code === "NotFound") {
           return false;
         }
+
         throw mapped;
       }
     },
 
     async head(key): Promise<FileInfo> {
       let meta: Awaited<ReturnType<typeof readMeta>>;
+
       try {
         meta = await readMeta(key);
       } catch (error) {
         throw mapConvexError(error);
       }
+
       if (!meta) {
         // No metadata row — confirm existence via getUrl so a present-but-
         // metadata-less file still heads with minimal info rather than 404ing.
         let url: string | null;
+
         try {
           url = await storage.getUrl(key);
         } catch (error) {
           throw mapConvexError(error);
         }
+
         if (url === null) {
           throw new FilesError("NotFound", `convex: not found: ${key}`);
         }
+
         meta = { contentType: OCTET_STREAM, sha256: "", size: 0 };
       }
+
       return {
         contentType: meta.contentType,
         ...(meta.sha256 && { etag: meta.sha256 }),
@@ -312,7 +337,9 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
           "convex: list() requires a query or mutation context (ctx.db.system); it is unavailable in actions. Call files.list() from a Convex query or mutation."
         );
       }
+
       let result: ConvexPaginationResult;
+
       try {
         result = await ctx.db.system.query("_storage").paginate({
           cursor: options?.cursor ?? null,
@@ -321,9 +348,11 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
       } catch (error) {
         throw mapConvexError(error);
       }
+
       // Storage ids are opaque (not hierarchical), so `prefix` is rarely
       // meaningful here; applied as a literal id prefix for consistency.
       const prefix = options?.prefix;
+
       const items: FileInfo[] = result.page.flatMap((doc) =>
         prefix && !doc._id.startsWith(prefix)
           ? []
@@ -337,6 +366,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
               },
             ]
       );
+
       return {
         items,
         ...(!result.isDone && { cursor: result.continueCursor }),
@@ -355,6 +385,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
           )
         );
       }
+
       return Promise.reject(
         new FilesError(
           "Unsupported",
@@ -372,13 +403,16 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
           `convex: upload() ${NEEDS_BLOB_ACCESS}`
         );
       }
+
       // The caller-supplied `key` is ignored: Convex assigns the id. It is
       // returned as `UploadResult.key`.
       const normalized = await normalizeBody(body, options?.contentType);
+
       const bytes =
         normalized.data instanceof ReadableStream
           ? await collectStream(normalized.data)
           : normalized.data;
+
       // SAFETY: `BlobPart` pins the view to `ArrayBuffer` backing (TS 5.7
       // widened typed arrays to `ArrayBufferLike`). `bytes` is freshly
       // allocated by `normalizeBody`/`collectStream` or is the caller's own
@@ -386,21 +420,26 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
       const blob = new Blob([bytes as BlobPart], {
         type: normalized.contentType,
       });
+
       let id: ConvexStorageId;
+
       try {
         id = await storage.store(blob);
       } catch (error) {
         throw mapConvexError(error);
       }
+
       // The file is stored and Convex assigned its id: a failed metadata read
       // must not fail the upload, or the caller never learns the id and the
       // file is orphaned. Fall back to what was uploaded.
       let meta: Awaited<ReturnType<typeof readMeta>>;
+
       try {
         meta = await readMeta(id);
       } catch {
         meta = undefined;
       }
+
       return {
         contentType: meta?.contentType ?? normalized.contentType,
         ...(meta?.sha256 && { etag: meta.sha256 }),
@@ -418,18 +457,22 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
           "convex: `responseContentDisposition` is not supported. Convex serving URLs have no signature in which to bind a Content-Disposition override; serve untrusted content through your own HTTP action instead."
         );
       }
+
       let url: string | null;
+
       try {
         url = await storage.getUrl(key);
       } catch (error) {
         throw mapConvexError(error);
       }
+
       // Convex URLs do not expire while the file exists. `Files` refuses an
       // explicit `expiresIn` before reaching here; called directly, it's
       // ignored.
       if (url === null) {
         throw new FilesError("NotFound", `convex: not found: ${key}`);
       }
+
       return url;
     },
   };

@@ -45,6 +45,7 @@ const invoke = (
 
 const parseOutput = (result: CallResult): unknown => {
   const text = result.content[0]?.text ?? "";
+
   try {
     return JSON.parse(text);
   } catch {
@@ -62,11 +63,13 @@ const callCanUseTool = async (
     signal: new AbortController().signal,
     toolUseID: "test-call",
   });
+
   // `CanUseTool` may resolve to `null` (the SDK skips its own transport write),
   // but our bundled `canUseTool` always returns a concrete decision.
   if (result === null) {
     throw new Error("canUseTool unexpectedly returned null");
   }
+
   return result;
 };
 
@@ -102,6 +105,7 @@ describe("createClaudeFileTools", () => {
       files: newFiles(),
       requireApproval: false,
     });
+
     expect(tools.allowedTools.toSorted()).toEqual(
       [
         "mcp__files__copyFile",
@@ -121,6 +125,7 @@ describe("createClaudeFileTools", () => {
       files: newFiles(),
       requireApproval: { copyFile: false, deleteFile: true },
     });
+
     expect(tools.allowedTools).toContain("mcp__files__copyFile");
     expect(tools.allowedTools).not.toContain("mcp__files__deleteFile");
     expect(tools.allowedTools).not.toContain("mcp__files__uploadFile");
@@ -132,6 +137,7 @@ describe("createClaudeFileTools", () => {
       files: newFiles(),
       readOnly: true,
     });
+
     expect(tools.allowedTools.toSorted()).toEqual(
       [
         "mcp__files__downloadFile",
@@ -147,22 +153,28 @@ describe("createClaudeFileTools", () => {
       files: newFiles(),
       serverName: "storage",
     });
+
     expect(tools.serverName).toBe("storage");
     expect(tools.mcpServers.storage).toBeDefined();
     expect(tools.mcpServers.files).toBeUndefined();
     expect(tools.allowedTools.length).toBeGreaterThan(0);
+
     for (const name of tools.allowedTools) {
       expect(name.startsWith("mcp__storage__")).toBe(true);
     }
+
     const own = await callCanUseTool(
       tools.canUseTool,
       "mcp__storage__listFiles"
     );
+
     expect(own.behavior).toBe("allow");
+
     const other = await callCanUseTool(
       tools.canUseTool,
       "mcp__files__listFiles"
     );
+
     expect(other.behavior).toBe("deny");
   });
 
@@ -189,6 +201,7 @@ describe("createClaudeFileTools", () => {
       files: newFiles(),
       requireApproval: false,
     });
+
     expect(tools.needsApproval("uploadFile")).toBe(false);
     expect(tools.needsApproval("deleteFile")).toBe(false);
     expect(tools.needsApproval("copyFile")).toBe(false);
@@ -200,6 +213,7 @@ describe("createClaudeFileTools", () => {
       files: newFiles(),
       requireApproval: { deleteFile: true, uploadFile: false },
     });
+
     expect(tools.needsApproval("uploadFile")).toBe(false);
     expect(tools.needsApproval("deleteFile")).toBe(true);
     expect(tools.needsApproval("copyFile")).toBe(true);
@@ -221,7 +235,9 @@ describe("createClaudeFileTools", () => {
       "mcp__files__uploadFile",
       { content: "x", key: "a.txt" }
     );
+
     expect(upload.behavior).toBe("deny");
+
     if (upload.behavior === "deny") {
       expect(upload.message).toMatch(/approval/u);
     }
@@ -231,7 +247,9 @@ describe("createClaudeFileTools", () => {
       "mcp__files__listFiles",
       { prefix: "a/" }
     );
+
     expect(list.behavior).toBe("allow");
+
     if (list.behavior === "allow") {
       expect(list.updatedInput).toEqual({ prefix: "a/" });
     }
@@ -242,6 +260,7 @@ describe("createClaudeFileTools", () => {
       files: newFiles(),
       requireApproval: false,
     });
+
     for (const name of [
       "mcp__files__uploadFile",
       "mcp__files__deleteFile",
@@ -262,6 +281,7 @@ describe("createClaudeFileTools", () => {
       files: newFiles(),
       requireApproval: false,
     });
+
     for (const name of [
       "Bash",
       "Write",
@@ -274,6 +294,7 @@ describe("createClaudeFileTools", () => {
       // eslint-disable-next-line no-await-in-loop -- checks each tool name against the shared tool set
       const r = await callCanUseTool(tools.canUseTool, name, { command: "x" });
       expect(r.behavior).toBe("deny");
+
       if (r.behavior === "deny") {
         expect(r.message).toContain("not a files-sdk tool");
         expect(r.message).toContain('"files" MCP server');
@@ -287,9 +308,11 @@ describe("createClaudeFileTools", () => {
       readOnly: true,
       requireApproval: false,
     });
+
     const r = await callCanUseTool(tools.canUseTool, "mcp__files__deleteFile", {
       key: "a.txt",
     });
+
     expect(r.behavior).toBe("deny");
   });
 
@@ -308,17 +331,20 @@ describe("createClaudeFileTools", () => {
         key: "report.txt",
       })
     ) as { key: string; size: number };
+
     expect(uploaded.key).toBe("report.txt");
     expect(uploaded.size).toBe("hello world".length);
 
     const listed = parseOutput(await invoke(list, {})) as {
       items: { key: string }[];
     };
+
     expect(listed.items.map((i) => i.key)).toEqual(["report.txt"]);
 
     const downloaded = parseOutput(
       await invoke(download, { key: "report.txt" })
     ) as { content: string };
+
     expect(downloaded.content).toBe("hello world");
   });
 
@@ -333,11 +359,14 @@ describe("createClaudeFileTools", () => {
         key: "blob.bin",
       })
     ) as { content: string; encoding: "text" | "base64" };
+
     expect(result.encoding).toBe("base64");
+
     const decoded = Uint8Array.from(
       atob(result.content),
       (c) => c.codePointAt(0) ?? 0
     );
+
     expect([...decoded]).toEqual([...raw]);
   });
 
@@ -349,6 +378,7 @@ describe("createClaudeFileTools", () => {
       key: "big.txt",
       maxBytes: 4,
     });
+
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toMatch(/maxBytes/u);
     // FilesError class is still exported from the package
@@ -359,6 +389,7 @@ describe("createClaudeFileTools", () => {
     const result = await invoke(claudeDownloadFile(newFiles()), {
       key: "missing.txt",
     });
+
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toMatch(/missing\.txt|not found/u);
   });
@@ -371,6 +402,7 @@ describe("createClaudeFileTools", () => {
         listFiles: { description: "Custom list" },
       },
     });
+
     const list = tools.server.instance;
     expect(list).toBeDefined();
     // Verify the overrides are reflected by re-creating with the same options
@@ -391,6 +423,7 @@ describe("createClaudeFileTools", () => {
         listFiles: { annotations: undefined, description: undefined },
       },
     });
+
     const registered = (
       tools.server.instance as unknown as {
         _registeredTools: Record<
@@ -399,6 +432,7 @@ describe("createClaudeFileTools", () => {
         >;
       }
     )._registeredTools.listFiles;
+
     expect(registered?.description).toMatch(/^List files/u);
     expect(registered?.annotations).toEqual({ readOnlyHint: true });
   });
@@ -411,6 +445,7 @@ describe("createClaudeFileTools", () => {
         notATool: { description: "noop" },
       },
     });
+
     expect(tools.allowedTools).not.toContain("mcp__files__notATool");
   });
 
@@ -427,6 +462,7 @@ describe("createClaudeFileTools", () => {
     const meta = parseOutput(
       await invoke(claudeGetFileMetadata(files), { key: "src.txt" })
     ) as { key: string; size: number; metadata?: Record<string, string> };
+
     expect(meta.key).toBe("src.txt");
     expect(meta.metadata).toEqual({ tenant: "acme" });
 
@@ -436,6 +472,7 @@ describe("createClaudeFileTools", () => {
         key: "src.txt",
       })
     ) as { key: string; url: string };
+
     expect(urlResult.url).toContain("expires=90");
 
     const copyResult = parseOutput(
@@ -444,6 +481,7 @@ describe("createClaudeFileTools", () => {
         to: "dst.txt",
       })
     ) as { copied: boolean; from: string; to: string };
+
     expect(copyResult).toEqual({
       copied: true,
       from: "src.txt",
@@ -456,12 +494,14 @@ describe("createClaudeFileTools", () => {
         key: "upload.bin",
       })
     ) as { method: string; url: string };
+
     expect(signResult.method).toBe("PUT");
     expect(signResult.url).toMatch(/^https:\/\/fake\.local/u);
 
     const delResult = parseOutput(
       await invoke(claudeDeleteFile(files), { key: "src.txt" })
     ) as { deleted: boolean; key: string };
+
     expect(delResult).toEqual({ deleted: true, key: "src.txt" });
   });
 
@@ -469,9 +509,11 @@ describe("createClaudeFileTools", () => {
     const files = newFiles();
     const raw = new Uint8Array([10, 20, 30, 40, 50]);
     let binary = "";
+
     for (const b of raw) {
       binary += String.fromCodePoint(b);
     }
+
     const base64 = btoa(binary);
 
     await invoke(claudeUploadFile(files), {
@@ -494,9 +536,11 @@ describe("createClaudeFileTools", () => {
         invoke(upload, { content: "x", key: k })
       )
     );
+
     const result = parseOutput(
       await invoke(claudeListFiles(files), { prefix: "a/" })
     ) as { items: { key: string }[] };
+
     expect(result.items.map((i) => i.key)).toEqual(["a/1.txt", "a/2.txt"]);
   });
 
@@ -537,9 +581,11 @@ describe("createClaudeFileTools", () => {
 
     // Round-trip through the cherry-picked instances
     await invoke(upload, { content: "hello", key: "a.txt" });
+
     const listed = parseOutput(await invoke(list, {})) as {
       items: { key: string }[];
     };
+
     expect(listed.items.map((i) => i.key)).toEqual(["a.txt"]);
   });
 
@@ -547,6 +593,7 @@ describe("createClaudeFileTools", () => {
     const upload = claudeUploadFile(newFiles(), {
       annotations: { title: "Upload to S3" },
     });
+
     expect(upload.annotations?.title).toBe("Upload to S3");
   });
 });

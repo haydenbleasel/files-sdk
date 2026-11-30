@@ -11,16 +11,20 @@ import ProviderMark from "../provider-mark.astro";
 const adapters = ADAPTERS.toSorted((a, b) =>
   a.name.localeCompare(b.name, "en", { sensitivity: "base" })
 );
+
 const recommended = adapters.filter((adapter) =>
   RECOMMENDED_PROVIDERS.has(adapter.slug)
 );
+
 const others = adapters.filter(
   (adapter) => !RECOMMENDED_PROVIDERS.has(adapter.slug)
 );
 
 const ROW =
   "group -mx-2 flex items-center justify-between gap-4 px-2 hover:bg-highlighter hover:text-neutral-950 focus-visible:outline-2 focus-visible:outline-neutral-950 dark:focus-visible:outline-white";
+
 const INK = "text-neutral-950 dark:text-white";
+
 const SLUG =
   "shrink-0 font-mono text-[0.8125rem]/6 text-neutral-500 group-hover:text-neutral-700";
 ---
