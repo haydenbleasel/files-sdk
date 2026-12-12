@@ -147,6 +147,8 @@ On top of the React hook there's a [shadcn](https://ui.shadcn.com) registry of S
 
 They target shadcn/ui on Tailwind CSS v4 and import `cn` from the [`cn`](https://github.com/shadcn-ui/cn) package, as shadcn's own v4 components do, so `shadcn add` installs it alongside `files-sdk` and `lucide-react`.
 
+They work on shadcn's Base UI, Radix, and [UI SDK](https://ui-sdk.dev) bases. `shadcn add` resolves the primitives each component uses (`button`, `dialog`, `dropdown-menu`, `input`, `progress`, `badge`) to the base your project was initialized with, so the install command is the same on all three. The React Aria base isn't supported: its primitives have a different API, and the components don't compile against them.
+
 Each page has its own install command, or grab all of them at once with the `all` bundle:
 
 <ComponentInstall name="all" />

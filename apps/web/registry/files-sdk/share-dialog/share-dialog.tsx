@@ -323,9 +323,9 @@ export const ShareDialog = ({
       open={open}
     >
       {/* Styled via buttonVariants instead of asChild-wrapping a Button: the
-          trigger must work with both the Radix and Base UI shadcn flavors, and
-          Base UI has no asChild (nesting a Button renders <button> inside
-          <button>). */}
+          trigger must work on shadcn's Radix, Base UI and UI SDK bases, and
+          only Radix has asChild (on the other two, nesting a Button renders
+          <button> inside <button>). */}
       <DialogTrigger
         className={cn(
           !children && buttonVariants({ size: "sm", variant: "outline" }),

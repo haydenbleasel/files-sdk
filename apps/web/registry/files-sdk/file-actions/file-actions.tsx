@@ -152,9 +152,9 @@ export const FileActions = ({
     <>
       <DropdownMenu>
         {/* Styled via buttonVariants instead of asChild-wrapping a Button: the
-            trigger must work with both the Radix and Base UI shadcn flavors,
-            and Base UI has no asChild (nesting a Button renders <button> inside
-            <button>). */}
+            trigger must work on shadcn's Radix, Base UI and UI SDK bases, and
+            only Radix has asChild (on the other two, nesting a Button renders
+            <button> inside <button>). */}
         <DropdownMenuTrigger
           className={cn(
             !children && buttonVariants({ size: "icon-sm", variant: "ghost" }),
@@ -171,9 +171,10 @@ export const FileActions = ({
           )}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {/* onClick rather than Radix's onSelect: Base UI menu items have no
-              onSelect prop, and Radix items fire a real click on both pointer
-              and keyboard selection, so onClick works with both flavors. */}
+          {/* onClick rather than onSelect: Base UI menu items have no onSelect
+              prop, while Radix, Base UI and UI SDK items all fire a real click
+              on both pointer and keyboard selection, so onClick works on every
+              supported base. */}
           <DropdownMenuItem
             onClick={() => {
               void download();
