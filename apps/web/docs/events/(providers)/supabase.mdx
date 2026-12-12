@@ -1,6 +1,8 @@
 ---
 title: Supabase
-description: Use a Database Webhook on storage.objects to deliver Supabase Storage changes to files.events.webhook().
+description: Use a Database Webhook on storage.objects to deliver Supabase Storage changes to files.events.webhook(), authenticated with a bearer token.
+seo:
+  title: Supabase Storage webhooks
 ---
 
 Supabase Storage keeps every object as a row in `storage.objects`, so a [Database Webhook](https://supabase.com/docs/guides/database/webhooks) on that table is its notification. The `supabase` adapter reads the `supabase` format.

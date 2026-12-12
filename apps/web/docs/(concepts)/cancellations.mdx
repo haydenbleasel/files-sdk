@@ -1,6 +1,8 @@
 ---
 title: Cancellation
 description: An AbortSignal always fails the call fast at the Files layer; whether the underlying provider request is also cancelled depends on the adapter.
+seo:
+  title: Cancellation with AbortSignal
 ---
 
 Pass a `signal` to bind a call to an `AbortController`. The moment it aborts, the in-flight call rejects with a `FilesError` carrying `aborted: true` — for **every** adapter, whether or not the provider's SDK supports cancellation.

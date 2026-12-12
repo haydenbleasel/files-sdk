@@ -1,6 +1,8 @@
 ---
 title: tracing
 description: Open an OpenTelemetry span named files.<verb> around every operation, with key, size, and outcome attributes - optional @opentelemetry/api peer dependency.
+seo:
+  title: "tracing() plugin: OpenTelemetry spans"
 ---
 
 The built-in `tracing()` plugin opens an [OpenTelemetry](https://opentelemetry.io) span around every operation on a `Files` instance. Each call becomes one span named `files.<verb>` carrying the caller-facing key, a cheap result attribute, and — on failure — the recorded exception and an `ERROR` status.

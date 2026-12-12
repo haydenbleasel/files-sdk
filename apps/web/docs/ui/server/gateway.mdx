@@ -1,6 +1,8 @@
 ---
 title: Gateway
 description: createFilesRouter exposes the whole Files API over one HTTP endpoint. Mount it in Next (or any Web-Request runtime) and the browser bindings talk to it.
+seo:
+  title: "Gateway: the Files API over one HTTP endpoint"
 ---
 
 `createFilesRouter` turns a `Files` instance into an HTTP handler that the browser bindings ([React](/docs/ui/client/react), [Vue](/docs/ui/client/vue), [Svelte](/docs/ui/client/svelte)) call. It is framework-agnostic — `handle(req: Request): Promise<Response>` — and surfaced by thin adapters like [`files-sdk/next`](/docs/ui/server/next).

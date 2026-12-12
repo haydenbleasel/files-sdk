@@ -1,9 +1,11 @@
 ---
 title: Multiple buckets
 description: Serve more than one bucket — a public images bucket and a private files bucket, say — through the gateway and the UI components.
+seo:
+  title: Serve multiple buckets through one gateway
 ---
 
-An app often has more than one storage domain: public profile images in one bucket, private personal files in another, each with its own access policy. Every layer of the stack — [`createFilesRouter`](/docs/ui/server/gateway), `createFilesClient`, `useFiles`, and the [UI components](/docs/ui/components) — is parameterized, so multi-bucket needs no special API. There are two patterns.
+An app often has more than one storage domain: public profile images in one bucket, private personal files in another, each with its own access policy. Every layer of the stack — [`createFilesRouter`](/docs/ui/server/gateway), `createFilesClient`, `useFiles`, and the [UI components](/docs/ui/components/dropzone) — is parameterized, so multi-bucket needs no special API. There are two patterns.
 
 ## One route per bucket (recommended)
 

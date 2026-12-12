@@ -1,6 +1,8 @@
 ---
 title: UI overview
 description: The whole Files API in the browser, over one endpoint — a React hook, a Vue composable, or Svelte stores, backed by a server gateway you mount in minutes.
+seo:
+  title: File upload UI for React, Vue and Svelte
 ---
 
 `files-sdk` gives the browser the same API the SDK gives the server. One binding — a [React hook](/docs/ui/client/react), a [Vue composable](/docs/ui/client/vue), or [Svelte stores](/docs/ui/client/svelte) — mirrors every `Files` verb over a single HTTP endpoint:
@@ -122,7 +124,7 @@ export const { GET, POST, PUT } = createRouteHandler(router);
 
 **2. Use your binding.** Drop the component above into your app — that's the whole loop: uploads stream directly to storage (or proxy through your endpoint for adapters that can't presign), and reads run against your gateway. Keys the client sends are relative to the authorized prefix, so the browser can never address another user's files. For a file browser, the reactive reads (`useList` / `useFile` / `useSearch`) wrap the read verbs with `data` / `isLoading` / `refetch`.
 
-Next: pick your binding — [React](/docs/ui/client/react), [Vue](/docs/ui/client/vue), or [Svelte](/docs/ui/client/svelte) — then set up the [gateway](/docs/ui/server/gateway) and its [authorization](/docs/ui/server/authorization).
+Next: pick your binding — [React](/docs/ui/client/react) (or [React Native](/docs/ui/client/react-native)), [Vue](/docs/ui/client/vue), or [Svelte](/docs/ui/client/svelte) — then set up the [gateway](/docs/ui/server/gateway) and its [authorization](/docs/ui/server/authorization).
 
 ## Server adapters
 

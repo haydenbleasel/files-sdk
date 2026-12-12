@@ -1,6 +1,8 @@
 ---
 title: File Preview
 description: A lazy preview of a single stored file — image, PDF or text — with metadata, resolving bytes only when it mounts.
+seo:
+  title: File Preview component for shadcn/ui
 ---
 
 Previews one stored file by key (or its resolved [`FileInfo`](/docs/api/stored-file)). Images prefer a direct [`url()`](/docs/ui/client/react#downloading-vs-linking), falling back to the gateway download proxy when the adapter can't sign; PDFs are downloaded and rendered from a `blob:` URL (or [loaded by URL](#naming-the-viewers-download), when your gateway serves them inline); text is fetched and shown inline. Bytes load only when the component mounts.

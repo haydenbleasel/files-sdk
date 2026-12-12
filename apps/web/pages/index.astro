@@ -11,6 +11,7 @@ import Principles from "@/components/home/principles.astro";
 import Sponsors from "@/components/home/sponsors.astro";
 import WaysIn from "@/components/home/ways-in.astro";
 import { ADAPTERS } from "@/lib/adapters";
+import { newestDate } from "@/lib/dates";
 import { PLUGINS } from "@/lib/plugins";
 import { getLatestVersion } from "@/lib/version";
 
@@ -18,6 +19,15 @@ const { config } = data;
 const latestVersion = getLatestVersion();
 const adapterCount = ADAPTERS.length;
 const pluginCount = PLUGINS.length;
+
+// The page prints the released version and the adapter and plugin counts, and
+// the site only deploys when a release is published, so the newest release
+// dates it: the JSON-LD `dateModified` and the sitemap's `<lastmod>`.
+const lastModified = newestDate(
+  data.routes.flatMap((entry) =>
+    entry.path.startsWith("/changelog/") ? [entry.lastModified] : []
+  )
+);
 ---
 
 <PageLayout
@@ -31,18 +41,21 @@ const pluginCount = PLUGINS.length;
   }}
   favicon={config.favicon}
   fontCssVars={data.fontCssVars}
+  lastModified={lastModified}
   logo={config.logo}
   navigation={data.navigation}
   ogEnabled={config.og.enabled}
   page={{
-    description: `Write once, store anywhere: one small, honest API for S3, R2, Vercel Blob, GCS, Azure, and ${adapterCount - 5} more object and blob stores, with web-standard I/O and a typed escape hatch.`,
-    title: "Files SDK — Write once. Store anywhere.",
+    description: `Write once, store anywhere: a TypeScript SDK with one small, honest API for S3, R2, Vercel Blob, GCS, Azure, and ${adapterCount - 5} more object and blob stores.`,
+    title: `Files SDK — TypeScript storage API for S3, R2 and ${adapterCount - 2} more`,
   }}
   searchEnabled={config.search.enabled}
   site={{ title: config.title, description: config.description }}
   siteUrl={config.site}
+  structuredDataEnabled={config.structuredData}
   themeMode={config.theme.mode}
   ui={data.ui}
+  x={config.x}
 >
   <div class="isolate" data-home>
     <Hero

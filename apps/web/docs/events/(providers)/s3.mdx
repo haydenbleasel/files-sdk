@@ -1,6 +1,8 @@
 ---
 title: Amazon S3
 description: Send S3 bucket notifications to SQS, Lambda, SNS or EventBridge, and hand them to files.events.dispatch() or a webhook.
+seo:
+  title: Amazon S3 event notifications
 ---
 
 S3 publishes notifications to SQS, SNS, Lambda or EventBridge. All of them are read by the `s3` format, which `s3()` and `s3Fetch()` declare when they talk to AWS (no `endpoint`, or one under `amazonaws.com`). With a non-AWS `endpoint`, and on `bun-s3` (whose endpoint can come from the environment), nothing is assumed: pass `events({ format: "s3" })` if that service sends S3 notifications.

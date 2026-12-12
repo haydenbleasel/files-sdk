@@ -1,6 +1,6 @@
 ---
 title: Migrating to v3
-description: What changed in files-sdk 3.0 - body-less head and list results, two new error codes, one bulk result shape, expiring URLs that never silently stay permanent, a capabilities object for adapters, and Node 22.
+description: What changed in files-sdk 3.0 - body-less head and list results, two new error codes, one bulk result shape, stricter expiring URLs, capabilities, Node 22.
 ---
 
 v3 tidies the API that grew from v0 to v2. Most of it surfaces as type errors when you upgrade. Three changes don't show up in the types, so read those first: [error codes](#error-codes), [`url({ expiresIn })`](#expiring-urls), and, if you wrote your own adapter, its [capabilities object](#custom-adapters).

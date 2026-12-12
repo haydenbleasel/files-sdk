@@ -1,6 +1,8 @@
 ---
 title: Streaming & dry-run
 description: Stream bodies through stdin/stdout with no temp files, and use --dry-run to preview an operation before it runs.
+seo:
+  title: CLI streaming with stdin, stdout and --dry-run
 ---
 
 `upload --stdin` reads the body from `stdin`; `download --stdout` writes it to `stdout`. No intermediate file, no extra copy. Metadata for stdout downloads is suppressed by default and only emitted to `stderr` when `--verbose` is set, so the byte stream stays clean.

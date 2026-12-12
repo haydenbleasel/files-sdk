@@ -1,19 +1,29 @@
 {
   "name": "files-sdk",
   "version": "3.2.1",
-  "description": "Unified storage SDK for object/blob backends.",
+  "description": "Unified TypeScript storage SDK for object and blob backends: one API for S3, R2, Vercel Blob, GCS, Azure and dozens more.",
   "keywords": [
+    "aws-s3",
     "azure",
+    "azure-blob-storage",
     "blob",
+    "blob-storage",
     "cloudflare-r2",
+    "file-upload",
     "files",
     "gcs",
+    "google-cloud-storage",
+    "minio",
     "object-storage",
+    "presigned-url",
     "r2",
     "s3",
     "sdk",
     "storage",
-    "upload"
+    "supabase-storage",
+    "typescript",
+    "upload",
+    "vercel-blob"
   ],
   "homepage": "https://files-sdk.dev",
   "bugs": {

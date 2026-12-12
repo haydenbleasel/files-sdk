@@ -1,6 +1,8 @@
 ---
 title: onError
 description: Runs only when a public call rejects - the constructor hook to wire to Sentry or Datadog when you want only true call failures.
+seo:
+  title: "onError hook: report failed storage calls"
 ---
 
 A constructor [`hook`](/docs/usage#hooks) that runs only when a public call **rejects** - validation failures, adapter failures, timeouts, and aborts - just before the matching [`onAction({ status: "error" })`](/docs/api/onaction). Partial failures collected inside a bulk result's `errors[]` are not rejections, so they don't fire it; this is the hook to wire to Sentry or Datadog when you want only true call failures.

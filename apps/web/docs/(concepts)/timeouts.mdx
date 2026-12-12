@@ -1,6 +1,8 @@
 ---
 title: Timeouts
 description: A per-attempt timeout that aborts the call when it fires — it ends the operation rather than triggering another attempt.
+seo:
+  title: "Timeouts: per-attempt request deadlines"
 ---
 
 `timeout` caps how long a single attempt may run, in milliseconds. When it fires, the in-flight call is aborted and rejects with a `Provider` [`FilesError`](/docs/api/errors) (`Operation timed out after Nms`, with `aborted: true`). A timeout is **not** retried — it ends the call rather than triggering another attempt. There is no timeout by default; set one on the constructor or per call, and pass `0` (or a negative value) to disable it.

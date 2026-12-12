@@ -6,7 +6,9 @@
 // title and description come from its route (the sidebar row carries the short
 // `sidebar.label`). The list is also emitted as schema.org ItemList structured
 // data, so search and answer engines read it as a collection of the guides it
-// links to.
+// links to. Blume writes the page's Markdown copy for agents from what it
+// renders, so each card's "Read the guide" label is web-only
+// (`data-blume-visibility`): the card's title already carries the link.
 import Icon from "blume/components/Icon.astro";
 import PageLayout from "blume/components/layout/PageLayout.astro";
 import { componentSlug } from "blume/components/slug.ts";
@@ -14,6 +16,7 @@ import data from "blume:data";
 
 import FinalCta from "@/components/home/final-cta.astro";
 import Footer from "@/components/home/footer.astro";
+import { newestDate } from "@/lib/dates";
 
 type NavNode = (typeof data.navigation.sidebar)[number];
 
@@ -62,6 +65,7 @@ const sections = (findGuides(data.navigation.sidebar)?.children ?? [])
             {
               description: entry.description ?? "",
               href: entry.path,
+              lastModified: entry.lastModified,
               title: entry.title,
             },
           ]
@@ -73,6 +77,10 @@ const sections = (findGuides(data.navigation.sidebar)?.children ?? [])
   .filter((section) => section.guides.length > 0);
 
 const guides = sections.flatMap((section) => section.guides);
+
+// The hub lists every guide, so it last changed when its newest guide did. This
+// is its JSON-LD `dateModified` and its `<lastmod>` in the sitemap.
+const lastModified = newestDate(guides.map((guide) => guide.lastModified));
 
 const itemList = JSON.stringify({
   "@context": "https://schema.org",
@@ -98,6 +106,7 @@ const itemList = JSON.stringify({
   }}
   favicon={config.favicon}
   fontCssVars={data.fontCssVars}
+  lastModified={lastModified}
   logo={config.logo}
   navigation={data.navigation}
   ogEnabled={config.og.enabled}
@@ -106,8 +115,10 @@ const itemList = JSON.stringify({
   site={{ title: config.title, description: config.description }}
   siteUrl={config.site}
   structuredDataEnabled={config.structuredData}
+  structuredDataType="CollectionPage"
   themeMode={config.theme.mode}
   ui={data.ui}
+  x={config.x}
 >
   <div class="isolate">
     <section class="overflow-x-clip">
@@ -178,7 +189,10 @@ const itemList = JSON.stringify({
                       <p class="mt-3 text-base/7 text-pretty text-neutral-600 sm:text-sm/6 dark:text-neutral-400">
                         {guide.description}
                       </p>
-                      <span class="mt-auto inline-flex items-center gap-1.5 pt-6 text-base font-semibold text-neutral-950 sm:text-sm dark:text-white">
+                      <span
+                        class="mt-auto inline-flex items-center gap-1.5 pt-6 text-base font-semibold text-neutral-950 sm:text-sm dark:text-white"
+                        data-blume-visibility="web"
+                      >
                         Read the guide
                         <Icon class="size-4 shrink-0" name="arrow-right" />
                       </span>
@@ -196,7 +210,12 @@ const itemList = JSON.stringify({
   </div>
   {
     config.structuredData && (
-      <script is:inline set:html={itemList} type="application/ld+json" />
+      <script
+        is:inline
+        set:html={itemList}
+        slot="head"
+        type="application/ld+json"
+      />
     )
   }
   <Footer slot="footer" />

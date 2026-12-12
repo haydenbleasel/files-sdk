@@ -1,6 +1,8 @@
 ---
 title: Events overview
-description: React when a file is created or deleted, however it got there. files-sdk/events turns each provider's bucket notifications into one event shape and routes them to your handlers.
+description: React when a file is created or deleted, however it got there. files-sdk/events turns each provider's bucket notifications into one event for your handlers.
+seo:
+  title: "Storage events: react to uploads and deletes"
 ---
 
 `files.upload()` tells you about uploads made through the SDK. Plenty of writes aren't: a file dropped in the console, another service writing to the bucket, a lifecycle rule expiring old objects, a browser that uploaded straight to storage and closed the tab before telling your server.

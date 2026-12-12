@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.134",
-    "blume": "^2.2.1",
+    "blume": "^2.3.0",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "cookie": "^2.0.2",

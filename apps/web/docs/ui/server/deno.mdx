@@ -1,6 +1,8 @@
 ---
 title: Deno
 description: Serve the Files gateway from Deno.serve. The gateway is a Web fetch handler, so it drops in with no adapter - import the SDK with the npm specifier.
+seo:
+  title: Deno file upload gateway
 ---
 
 `Deno.serve` calls your handler with a Web `Request` and returns your `Response` — the exact shape the gateway speaks (`handle(req: Request): Promise<Response>`). There is no `files-sdk/deno` adapter: pass [`router.handle`](/docs/ui/server/gateway) the request directly. Import the SDK over Deno's `npm:` specifier (or an import map).

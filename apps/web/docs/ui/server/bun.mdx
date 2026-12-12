@@ -1,6 +1,8 @@
 ---
 title: Bun
 description: Serve the Files gateway from Bun.serve. The gateway's handle(req) is already a Web fetch handler, so it drops straight into a route - no adapter needed.
+seo:
+  title: Bun file upload gateway
 ---
 
 `Bun.serve` hands your handler a Web `Request` and sends back whatever `Response` you return — which is exactly the shape the gateway speaks (`handle(req: Request): Promise<Response>`). So there is no `files-sdk/bun` adapter to import: drop [`router.handle`](/docs/ui/server/gateway) straight into a route.

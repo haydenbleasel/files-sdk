@@ -2,22 +2,55 @@
 #
 # Shipping this file from public/ replaces the _headers Blume would otherwise
 # emit, so its rules are reproduced below (copy them from a fresh dist/_headers
-# after temporarily moving this file aside, whenever Blume's set changes).
+# after temporarily moving this file aside, whenever Blume's set changes; last
+# synced with Blume 2.3.0).
 
 # shadcn registry: allow browser clients (v0, playgrounds) to fetch items.
 /r/*
   Access-Control-Allow-Origin: *
   Access-Control-Allow-Methods: GET, OPTIONS
 
-# --- Blume's rules: UTF-8 charsets for the raw Markdown / llms.txt endpoints,
-# the homepage agent-discovery Link header, and the API catalog media type.
+# --- Blume's rules: long-lived caching for hashed assets, UTF-8 charsets for
+# the raw Markdown / llms.txt endpoints, `noindex` on the Markdown copies so
+# they don't compete with their pages in search (the Worker strips it when a
+# page's own URL answers `Accept: text/markdown`), the homepage agent-discovery
+# Link header, media types and CORS for the well-known discovery documents, and
+# the sandbox policy for content-source SVGs.
+#
+# Each path appears once, with every header it sets. Blume writes one block per
+# header, which Cloudflare applies in full in production, but Wrangler's local
+# server (`blume preview`) keeps only the last block for a path: copied as
+# generated, /.well-known/api-catalog has no Content-Type there. One block per
+# path behaves the same in both, so merge repeated paths when re-syncing.
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
 /*.md
   Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
 /*.mdx
   Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
 /*.txt
   Content-Type: text/plain; charset=utf-8
+/*
+  X-Powered-By: Blume
 /
-  Link: </.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json", </openapi.json>; rel="service-desc"; type="application/json", </agent-readability.json>; rel="describedby"; type="application/json", </llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown"
+  Link: </.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json; profile=\"https://www.rfc-editor.org/info/rfc9727\"", </.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/ai-catalog+json", </openapi.json>; rel="service-desc"; type="application/json", </agent-readability.json>; rel="describedby"; type="application/json", </llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown"
 /.well-known/api-catalog
-  Content-Type: application/linkset+json
+  Content-Type: application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"
+  Access-Control-Allow-Origin: *
+/.well-known/ai-catalog.json
+  Access-Control-Allow-Origin: *
+/.well-known/ard.json
+  Access-Control-Allow-Origin: *
+/.well-known/mcp.json
+  Access-Control-Allow-Origin: *
+/.well-known/mcp/server-card.json
+  Access-Control-Allow-Origin: *
+/.well-known/agent-skills/*.md
+  Content-Type: text/markdown; charset=utf-8
+/.well-known/agent-skills/*.tar.gz
+  Content-Type: application/gzip
+/blume-assets/*.svg
+  Content-Security-Policy: sandbox
+  X-Content-Type-Options: nosniff

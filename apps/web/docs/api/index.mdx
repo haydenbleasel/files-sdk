@@ -1,6 +1,6 @@
 ---
 title: API reference
-description: The full Files SDK API - eleven unified methods plus abortUpload and a key-bound handle, the shared per-operation options, and the FileInfo and StoredFile result types.
+description: The full Files SDK API - eleven unified methods plus abortUpload and a key-bound handle, shared per-operation options, and the FileInfo and StoredFile types.
 ---
 
 The surface is small: a `Files` instance with eleven methods, plus `files.abortUpload()` to discard a persisted resumable upload and `files.file(key)` for a key-bound handle. Each method takes one key (or an array, where bulk applies), accepts the shared `signal` / `timeout` / `retries` options, and throws a normalized `FilesError`. Each method has its own page; this page covers the pieces that cut across all of them.

@@ -1,6 +1,8 @@
 ---
 title: Google Cloud Storage
 description: Publish GCS notifications to Pub/Sub, then pull them, or push them to files.events.webhook() with Google-signed OIDC tokens.
+seo:
+  title: Google Cloud Storage Pub/Sub notifications
 ---
 
 GCS publishes object changes to a Pub/Sub topic. The `gcs` and `firebase-storage` adapters read the `gcs` format, which accepts Pub/Sub messages (pulled, pushed, or as the client library hands them over) and Eventarc CloudEvents.

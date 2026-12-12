@@ -1,6 +1,8 @@
 ---
 title: Webhooks
-description: files.events.webhook() is an HTTP endpoint for providers that push. It answers their handshakes, authenticates every delivery, and tells the provider when to retry.
+description: files.events.webhook() is an HTTP endpoint for providers that push. It answers handshakes, authenticates every delivery, and tells the provider when to retry.
+seo:
+  title: Webhook endpoint for storage events
 ---
 
 MinIO and RustFS, Pub/Sub push subscriptions (GCS and Storj), Eventarc, Event Grid, SNS over HTTPS, and the B2, Tigris, Supabase, Cloudinary, Appwrite and Box webhooks deliver over HTTP. `files.events.webhook()` is the endpoint: it has the same `{ handle(req) }` shape as the [gateway](/docs/ui/server/gateway), so any gateway binding mounts it.

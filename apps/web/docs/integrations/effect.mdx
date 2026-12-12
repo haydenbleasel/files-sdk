@@ -1,6 +1,8 @@
 ---
 title: Effect
-description: Use Files SDK from Effect v4 - a Files service and Layer, typed FilesError reasons, fiber interruption that cancels the provider call, and Streams for listings, downloads, and storage events.
+description: Use Files SDK from Effect v4 - a Files service and Layer, typed FilesError reasons, interruption that cancels the provider call, and Streams for events.
+seo:
+  title: Effect v4 service and Layer for file storage
 ---
 
 The `files-sdk/effect` subpath bridges a `Files` instance into [Effect](https://effect.website) v4. You get a `Files` service you provide with a `Layer`, operations that return `Effect`s, failures typed as a `FilesError` whose `reason` is the SDK's [error code](/docs/api/errors), and cancellation that reaches the provider: interrupting a fiber aborts the request it's waiting on.

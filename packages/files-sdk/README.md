@@ -1,6 +1,8 @@
 # Files SDK
 
-A unified storage SDK for object and blob backends. One small, honest API. Web-standard I/O. An escape hatch when you need the native client.
+A unified TypeScript storage SDK for object and blob backends: Amazon S3, Cloudflare R2, Vercel Blob, Google Cloud Storage, Azure Blob Storage and dozens more. One small, honest API. Web-standard I/O. An escape hatch when you need the native client.
+
+Documentation, guides and the full adapter list are at [files-sdk.dev](https://files-sdk.dev).
 
 [![npm downloads](https://img.shields.io/npm/dm/files-sdk.svg)](https://www.npmjs.com/package/files-sdk) [![Socket Badge](https://badge.socket.dev/npm/package/files-sdk/latest)](https://socket.dev/npm/package/files-sdk/overview/latest) ![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/haydenbleasel/files-sdk?utm_source=oss&utm_medium=github&utm_campaign=haydenbleasel%2Ffiles-sdk&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
 

@@ -109,6 +109,9 @@ Notes:
 - **Source of truth is `apps/web/docs/`** (MDX + `meta.ts` per folder, `(group)` folders for sidebar sections). `packages/files-sdk/docs/` is a gitignored copy made at build time. Never edit the copy.
 - Callouts are `:::` fences. Inline SVG `<title>` becomes the page title in Blume; avoid it.
 - **Guides live in `apps/web/guides/`** (served at `/guides/*`, not copied into the package): long-form walkthroughs of one complete workflow each, in `(section)` folders whose `meta.ts` order drives both the sidebar and the `/guides` hub (`pages/guides/index.astro`, which reads the sidebar, so there's no list to maintain). A guide links to reference pages rather than restating them. When a behavior a guide describes changes, update the guide too: `grep -rl` the API name under `apps/web/guides`.
+- **Search titles.** A page whose `title` is a bare name (a provider, a method, a plugin slug, a framework) also gets a front matter `seo.title` that says what the page is: `Amazon S3 adapter for TypeScript`, `files.url(): signed and public file URLs`, `softDelete() plugin: a trash for deleted files`, `Hono file upload gateway`. Keep it to 48 characters, since Blume appends ` - Files SDK`, and unique across the site. It only changes the search and social title; the heading, the sidebar and `llms.txt` keep `title`. Descriptions run 110 to 160 characters. `bunx blume audit` in `apps/web` (after a build) reports a title or description that misses.
+- Blume writes a Markdown copy of every custom page (`pages/*.astro`) from its rendered `<main>` for `llms.txt`, `llms-full.txt` and `Accept: text/markdown`. Mark anything that means nothing as text, such as a call to action or a card's "Read the guide" label, with `data-blume-visibility="web"`.
+- `apps/web/public/_headers` replaces the `_headers` Blume would generate, so it has to carry Blume's rules as well as the site's. Re-sync it after a Blume upgrade (the comment at the top of the file says how), and keep every path in one block: Wrangler's local server, which `blume preview` runs, keeps only the last block for a path, so a repeated path previews with headers missing.
 - User-facing changes also update `skills/files-sdk/SKILL.md` (and the matching `references/*.md`) and `.github/CONTRIBUTING.md` where the adapter/plugin lists live.
 - `apps/web/lib/adapters.tsx` re-exports `files-sdk/providers` and only feeds the homepage adapter count; there is no separate list to maintain. Adapter docs are the hand-written MDX pages (`/docs/adapters` is a comparison overview built from `lib/adapter-capabilities.json`), so a new adapter still needs its page (checklist step 7).
 
@@ -137,7 +140,7 @@ Model it on the most recent one (`git show --stat` the "Add a … adapter" commi
 4. `src/cli/registry.ts` entry + a case in `test/cli-registry.test.ts`.
 5. `test/<slug>.test.ts` at parity with siblings: CRUD, URLs, error mapping, env fallback, capability gates. 100% coverage. Then regenerate the docs comparison table's data (`/docs/adapters`): `WRITE_ADAPTER_CAPABILITIES=1 bun test adapter-capabilities`. If the adapter needs more than S3-style placeholder options to construct, add them to `PROVIDER_OPTS` in `test/adapter-capabilities.test.ts`. The same test fails whenever a capability flag changes without a regenerate.
 6. `test/build-output.test.ts` if the adapter has an optional peer.
-7. Docs: `apps/web/docs/adapters/(vendor-adapters)/<slug>.mdx` (or `(system-adapters)`), the provider span in `docs/cli/index.mdx`, and any "N providers" counts in `docs/index.mdx` / `faq.mdx`.
+7. Docs: `apps/web/docs/adapters/(vendor-adapters)/<slug>.mdx` (or `(system-adapters)`) with a `seo.title` (`<Provider> adapter for TypeScript`), the provider span in `docs/cli/index.mdx`, and any "N providers" counts in `docs/index.mdx` / `faq.mdx`.
 8. `skills/files-sdk/SKILL.md` + `references/adapter-setup.md`, `.github/CONTRIBUTING.md` lists.
 9. `minor` changeset.
 
@@ -146,7 +149,7 @@ Model it on the most recent one (`git show --stat` the "Add a … adapter" commi
 1. `src/<slug>/index.ts` exporting a factory (`slug()`) returning `FilesPlugin`. Use `handlers()` for per-verb `wrap`; use `extend` only when adding namespaced methods (`files.versions()`), typed via `createFiles`. Plugin metadata keys get a prefix (`fsenc_`, `fscmp_`, `fsdedup_`). Fail closed on anything you can't enforce (e.g. `signedUploadUrl` for a body-transforming plugin).
 2. `package.json` export; add the subpath to `NON_PROVIDER_EXPORTS` in `test/providers.test.ts`.
 3. `test/<slug>.test.ts` against the memory adapter, including composition with neighbours where order matters (versioning outermost, `ignore` prefixes, etc.).
-4. `apps/web/docs/plugins/<slug>.mdx` + `skills/files-sdk` references.
+4. `apps/web/docs/plugins/<slug>.mdx` with a `seo.title` (`slug() plugin: what it does`) + `skills/files-sdk` references.
 5. `minor` changeset.
 
 ### Fixing a reported issue

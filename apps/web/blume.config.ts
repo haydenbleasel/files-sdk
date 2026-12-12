@@ -7,6 +7,8 @@ import { cloudflare } from "blume/deploy";
 import { cloudflare as cloudflareRateLimit } from "blume/ratelimit";
 import { filesystem, githubReleases } from "blume/sources";
 
+import { getLatestVersion } from "./lib/version";
+
 // Blume's <AutoTypeTable> lazily `import("typescript")`s the compiler API from
 // inside the prerender bundle. Vite externalizes that import as the bare
 // specifier, so at prerender time Node resolves it from dist/.prerender/ —
@@ -220,7 +222,14 @@ export default defineConfig({
       // Files SDK's GitHub releases become the changelog timeline at /changelog
       // (each release is a type:changelog entry). Set GITHUB_TOKEN in CI to
       // avoid rate limits; a failed fetch degrades to an empty changelog.
+      // A release whose notes run under 60 words (a one-line fix, "Initial
+      // release") keeps its page and its place on the timeline, but stays out
+      // of the sitemap, llms.txt, and search indexes.
       githubReleases({
+        // Every release, not Blume's default of the newest 100, which would
+        // drop the oldest release's page each time a new one is published.
+        limit: 1000,
+        noindex: { minWords: 60 },
         owner: "haydenbleasel",
         prefix: "changelog",
         repo: "files-sdk",
@@ -234,7 +243,7 @@ export default defineConfig({
   // install command.
   deployment: cloudflare({ site: "https://files-sdk.dev" }),
   description:
-    "A unified storage SDK for object and blob backends. One small, honest API. Web-standard I/O. An escape hatch when you need the native client.",
+    "A unified TypeScript storage SDK for object and blob backends. One small, honest API. Web-standard I/O. An escape hatch when you need the native client.",
 
   examples: {
     // Preview frames are iframes that get none of the docs sheet, so the
@@ -396,6 +405,9 @@ export default defineConfig({
   ],
 
   seo: {
+    // A page's JSON-LD `datePublished` is the commit that added its file, from
+    // the same full git history `lastModified` reads.
+    datePublished: "git",
     og: {
       // The dog-ear mark in place of the default initial tile on generated
       // social cards (public/icon.svg is also the favicon).
@@ -413,13 +425,19 @@ export default defineConfig({
       ],
     },
     software: {
+      downloadUrl: "https://www.npmjs.com/package/files-sdk",
+      installUrl: "https://files-sdk.dev/docs/installation",
       license: "https://opensource.org/license/mit",
-      operatingSystem: "Node.js 22+, Bun, Deno, Cloudflare Workers",
+      operatingSystem: "Linux, macOS, Windows",
       price: 0,
       sameAs: [
         "https://www.npmjs.com/package/files-sdk",
         "https://github.com/haydenbleasel/files-sdk",
       ],
+      // The runtimes it needs, which schema.org keeps apart from the operating
+      // system.
+      softwareRequirements: "Node.js 22+, Bun, Deno, or Cloudflare Workers",
+      softwareVersion: getLatestVersion(),
     },
     x: { creator: "@haydenbleasel", handle: "@haydenbleasel" },
   },

@@ -1,6 +1,8 @@
 ---
 title: Azure Blob Storage
-description: Subscribe files.events.webhook() to a storage account's Event Grid events, in either schema.
+description: Subscribe files.events.webhook() to an Azure storage account's Event Grid events, in either the Event Grid or the CloudEvents schema.
+seo:
+  title: Azure Blob Storage Event Grid events
 ---
 
 Azure Blob Storage publishes `BlobCreated` and `BlobDeleted` events through Event Grid. The `azure` adapter reads both the Event Grid and CloudEvents schemas, and `webhook()` answers Event Grid's validation handshake.

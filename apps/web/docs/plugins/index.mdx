@@ -1,6 +1,8 @@
 ---
 title: Plugins overview
 description: Wrap every operation on a Files instance in an ordered pipeline - transform, veto, or observe - and contribute new namespaced methods.
+seo:
+  title: "Plugins: an ordered pipeline around every call"
 ---
 
 A [`hook`](/docs/api/onaction) can only watch an operation go by. A **plugin** can change it. Plugins are an opt-in, ordered pipeline you pass to the constructor; each one wraps every operation on the instance and can transform the inputs, veto the call, observe the result - or add entirely new methods.

@@ -1,6 +1,8 @@
 ---
 title: Elysia
 description: Mount the Files gateway in an Elysia app. Web-native on Bun - forward the raw Request with parse:'none' so the gateway reads the body itself.
+seo:
+  title: Elysia file upload gateway
 ---
 
 [Elysia](https://elysiajs.com) is Web-native (it runs on Bun), so the handler context carries the raw `request` and the gateway consumes it directly — `({ request }) => router.handle(request)`. Register it with `all` so all three methods reach the gateway: it dispatches on the method internally (GET = download, POST = the JSON verbs, PUT = upload).

@@ -1,6 +1,8 @@
 ---
 title: React Native
 description: The same useFiles hook in React Native / Expo — absolute endpoint, picker-descriptor uploads with real progress, buffered downloads.
+seo:
+  title: React Native file uploads with useFiles
 ---
 
 `files-sdk/react` has no DOM dependency, so `useFiles` works in React Native and Expo as-is — same verbs, same progress and error state, talking to the same [gateway](/docs/ui/server/gateway) your web app uses. Two platform differences matter: the endpoint must be absolute, and uploads take the picker's `{ uri, name, type }` descriptor directly.
@@ -63,4 +65,4 @@ await FileSystem.downloadAsync(
 - `StoredFile.stream()` needs a `ReadableStream` polyfill (Hermes has none) — prefer `blob()` / `arrayBuffer()`.
 - `StoredFile.text()` relies on `TextDecoder`, present on recent Hermes; polyfill it on older runtimes.
 - Presigned **POST** upload targets (S3-family adapters, whenever the upload declares its `size` or the gateway sets `maxUploadSize`) require a `NativeFileRef` body — React Native's `FormData` cannot carry a Blob part, but it streams a descriptor natively. Presigned **PUT** targets and the through-the-gateway path accept any body form.
-- The [UI components](/docs/ui/components) are React DOM + Tailwind, so they are web-only; the hook state (`uploads`, `progress`, `error`) maps directly onto your native components instead.
+- The [UI components](/docs/ui/components/dropzone) are React DOM + Tailwind, so they are web-only; the hook state (`uploads`, `progress`, `error`) maps directly onto your native components instead.

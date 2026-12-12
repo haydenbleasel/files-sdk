@@ -2,9 +2,16 @@
 import Icon from "blume/components/Icon.astro";
 
 import InstallCommand from "./install-command.astro";
+
+// The section is web-only (`data-blume-visibility`): the same call to action
+// ends the homepage and the guides hub, so it stays out of the Markdown copies
+// agents read.
 ---
 
-<section class="border-t border-neutral-950/5 dark:border-white/10">
+<section
+  class="border-t border-neutral-950/5 dark:border-white/10"
+  data-blume-visibility="web"
+>
   <div
     class="mx-auto flex max-w-7xl flex-col items-center px-6 py-24 text-center sm:py-32 lg:px-8"
   >
