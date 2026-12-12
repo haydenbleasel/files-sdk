@@ -153,6 +153,43 @@ export const mapWebdavError = makeErrorMapper({
   providerLabel: "WebDAV error",
 });
 
+// `webdav` before 5.12 hands a `401` back instead of throwing it once Digest
+// auth is in play (`authType: "digest"`, or `"auto"` against a server that
+// answers with a Digest challenge). A refused PUT then read as a stored file,
+// a refused DELETE as a deleted one, and a refused GET as a file whose content
+// is the server's error page. Apache answers `401`, not `403`, to a signed-in
+// user who lacks the right, so a read-only account is enough to get there.
+// Every response the adapter gets to see is checked here, so each supported
+// version refuses one. The error carries `status` like the library's own, for
+// `mapWebdavError` to classify.
+const rejection = (res: { status: number; statusText: string }): Error =>
+  Object.assign(
+    new Error(`Invalid response: ${res.status} ${res.statusText}`.trimEnd()),
+    { status: res.status }
+  );
+
+const assertAccepted = (res: { status: number; statusText: string }): void => {
+  if (res.status >= 400) {
+    throw rejection(res);
+  }
+};
+
+// `assertAccepted` for the streamed GET, whose body is still unread: a refused
+// response's is cancelled rather than left holding the connection open.
+const acceptedBody = async (
+  res: CustomResponse
+): Promise<ResponseBody | null> => {
+  const body = readBody(res);
+
+  if (res.status >= 400) {
+    await (body && toWebStream(body).cancel());
+
+    throw rejection(res);
+  }
+
+  return body;
+};
+
 const LAST_MODIFIED_HEADER = "last-modified";
 
 const AUTH_TYPES: Readonly<Record<WebdavAuthType, AuthType>> = {
@@ -216,6 +253,7 @@ interface DetailedBinaryResponse {
   data: ArrayBuffer | ArrayBufferView;
   headers: Record<string, string>;
   status: number;
+  statusText: string;
 }
 
 const toUint8 = (data: ArrayBuffer | ArrayBufferView): Uint8Array => {
@@ -438,9 +476,14 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
           return;
         }
 
-        await client.deleteFile(remote, {
-          ...(opts2?.signal && { signal: opts2.signal }),
-        });
+        // The DELETE `deleteFile` would send, through `customRequest` for
+        // the response (see `rejection`).
+        assertAccepted(
+          await client.customRequest(remote, {
+            method: "DELETE",
+            ...(opts2?.signal && { signal: opts2.signal }),
+          })
+        );
       } catch (error) {
         const mapped = mapWebdavError(error);
 
@@ -470,7 +513,7 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
             ...(downloadOpts.signal && { signal: downloadOpts.signal }),
           });
 
-          const body = readBody(res);
+          const body = await acceptedBody(res);
 
           if (!body) {
             throw new FilesError(
@@ -536,6 +579,8 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
           ...(rangeHeaders && { headers: rangeHeaders }),
           ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
         })) as DetailedBinaryResponse;
+
+        assertAccepted(result);
 
         if (range) {
           assertRangeHonored(result.status, "webdav");
@@ -742,12 +787,21 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
           data instanceof ReadableStream ? await collectStream(data) : data;
 
         await ensureParentDir(remote, options?.signal);
-        await client.putFileContents(remote, toArrayBuffer(bytes), {
-          contentLength: bytes.byteLength,
-          headers: { "Content-Type": contentType },
-          overwrite: true,
-          ...(options?.signal && { signal: options.signal }),
-        });
+
+        // The PUT `putFileContents` would send, through `customRequest`: it
+        // returns the response, where `putFileContents` returns `true` for
+        // any it didn't throw (see `rejection`).
+        assertAccepted(
+          await client.customRequest(remote, {
+            data: toArrayBuffer(bytes),
+            headers: {
+              "Content-Length": String(bytes.byteLength),
+              "Content-Type": contentType,
+            },
+            method: "PUT",
+            ...(options?.signal && { signal: options.signal }),
+          })
+        );
 
         return {
           contentType,

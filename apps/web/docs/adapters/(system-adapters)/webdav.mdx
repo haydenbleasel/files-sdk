@@ -11,6 +11,10 @@ description: WebDAV (Nextcloud, ownCloud, Apache mod_dav, …) via the webdav cl
 files-sdk webdav
 ```
 
+:::note
+With Digest auth (`authType: "digest"`, or `"auto"` against a server that answers with a Digest challenge), install `webdav` 5.12 or later. Earlier versions resolve a request the server refused with a `401` instead of throwing it, and Apache sends a `401` to a signed-in account that lacks the right, such as a read-only user. The adapter checks the response itself for `upload`, `download`, and `delete`, so those reject as `Unauthorized` on every supported version. `copy` and `move` go through the library's own `COPY` and `MOVE`: before 5.12 a refused one resolves without having copied or moved anything, and wrong credentials reach `head`, `exists`, `list`, `delete`, `copy`, and `move` as a `Provider` error instead of `Unauthorized`.
+:::
+
 ## Usage
 
 WebDAV via the [`webdav`](https://www.npmjs.com/package/webdav) library. Virtual keys map to paths under a configurable `root` on the server, with a traversal guard that refuses `..` segments, backslashes, and a leading drive letter (`C:`), since servers on Windows hosts treat those as path syntax too. Because WebDAV is plain HTTP (`PROPFIND` / `GET` / `PUT` / `COPY` / `MOVE` / `DELETE`), the adapter is transport-agnostic and works against Nextcloud, ownCloud, Apache `mod_dav`, `sabre/dav`, and most NAS boxes.

@@ -43,6 +43,21 @@ import { throwIfAborted } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
 import { compareKeys, pageKeyList } from "../internal/walk-paginate.js";
 
+// `ssh2-sftp-client` 12 takes its types from `@types/ssh2-sftp-client`, which
+// hangs them off the class as a namespace (`SftpClient.ConnectOptions`); 13
+// ships its own declarations and exports them by name (`SftpConnectConfig`).
+// Derived from the class's methods, they resolve on either, including in the
+// declarations this module publishes.
+
+/** What `connect()` accepts: every ssh2 connect option. */
+type SftpConnectOptions = Parameters<SftpClient["connect"]>[0];
+
+/** What `stat()` resolves to. */
+type SftpFileStats = Awaited<ReturnType<SftpClient["stat"]>>;
+
+/** One `list()` entry. */
+type SftpFileInfo = Awaited<ReturnType<SftpClient["list"]>>[number];
+
 export interface SftpAdapterOptions {
   /** SFTP host. Falls back to `SFTP_HOST`. */
   host?: string;
@@ -79,7 +94,7 @@ export interface SftpAdapterOptions {
    * Extra ssh2 connect options merged into the resolved config (e.g.
    * `hostVerifier`, `algorithms`, `agent`). Wins over the discrete fields.
    */
-  connectOptions?: SftpClient.ConnectOptions;
+  connectOptions?: SftpConnectOptions;
   /**
    * Pre-connected `ssh2-sftp-client` instance. When passed, the adapter reuses
    * it for every call and never opens or closes a connection — the caller owns
@@ -205,7 +220,7 @@ const renameOver = async (
 // would surface as a retryable Provider error — or, streamed, as a file that
 // errors mid-read — so `download` and `copy` refuse it from the stat, before
 // any read.
-const assertNotDirectory = (stat: SftpClient.FileStats, key: string): void => {
+const assertNotDirectory = (stat: SftpFileStats, key: string): void => {
   if (stat.isDirectory) {
     throw new FilesError("NotFound", `sftp: ${key} is a directory`);
   }
@@ -233,7 +248,7 @@ const removeIfPresent = async (
 
 type Resolved =
   | { injected: SftpClient }
-  | { connectConfig: SftpClient.ConnectOptions };
+  | { connectConfig: SftpConnectOptions };
 
 const resolveConnection = (opts: SftpAdapterOptions): Resolved => {
   if (opts.client) {
@@ -255,7 +270,7 @@ const resolveConnection = (opts: SftpAdapterOptions): Resolved => {
   const privateKey = opts.privateKey ?? readEnv("SFTP_PRIVATE_KEY");
   const passphrase = opts.passphrase ?? readEnv("SFTP_PASSPHRASE");
 
-  const connectConfig: SftpClient.ConnectOptions = {
+  const connectConfig: SftpConnectOptions = {
     host,
     port: opts.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
     username,
@@ -605,7 +620,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
         const meta = new Map<string, { size: number; modifyTime: number }>();
 
         const walk = async (dir: string, prefix: string): Promise<void> => {
-          let entries: SftpClient.FileInfo[];
+          let entries: SftpFileInfo[];
 
           try {
             entries = await client.list(dir);

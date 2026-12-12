@@ -13,6 +13,10 @@ related:
 files-sdk ssh2-sftp-client
 ```
 
+:::note
+The adapter accepts `ssh2-sftp-client` 12 and 13. Version 13 is ESM-only, needs Node 22.12 or later, and ships its own type declarations, so remove `@types/ssh2-sftp-client` when you move to it. It also reads its own `package.json` when it loads, so keep it external if you bundle your server: inlined into a bundle, it fails at startup with an `ENOENT` for `package.json`.
+:::
+
 ## Usage
 
 SFTP via the [`ssh2-sftp-client`](https://www.npmjs.com/package/ssh2-sftp-client) library (built on `ssh2`). Virtual keys map to paths under a configurable `root` on the remote server, with a traversal guard that refuses `..` segments, backslashes, and a leading drive letter (`C:`), since servers on Windows hosts treat those as path syntax too. **Node-only** — SFTP uses raw sockets, so this adapter does not run on edge/browser/Workers runtimes.

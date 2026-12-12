@@ -90,7 +90,36 @@ const makeFakeClient = () =>
 
       return Promise.resolve();
     },
-    customRequest(remote: string, opts: { headers?: Record<string, string> }) {
+    customRequest(
+      remote: string,
+      opts: { data?: unknown; headers?: Record<string, string>; method: string }
+    ) {
+      // The adapter's upload: a PUT whose response it reads the status from.
+      if (opts.method === "PUT") {
+        store.set(remote, {
+          bytes: toBytes(opts.data),
+          ...(opts.headers?.["Content-Type"] && {
+            type: opts.headers["Content-Type"],
+          }),
+        });
+
+        return Promise.resolve(new Response(null, { status: 201 }));
+      }
+
+      if (opts.method === "DELETE") {
+        if (remote.endsWith("boom.txt")) {
+          return Promise.reject(webdavError(500, "Internal Server Error"));
+        }
+
+        if (!store.has(remote)) {
+          return Promise.reject(webdavError(404, "Not Found"));
+        }
+
+        store.delete(remote);
+
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+
       const entry = store.get(remote);
 
       if (!entry) {
@@ -145,19 +174,6 @@ const makeFakeClient = () =>
           status: range ? 206 : 200,
         })
       );
-    },
-    deleteFile(remote: string) {
-      if (remote.endsWith("boom.txt")) {
-        return Promise.reject(webdavError(500, "Internal Server Error"));
-      }
-
-      if (!store.has(remote)) {
-        return Promise.reject(webdavError(404, "Not Found"));
-      }
-
-      store.delete(remote);
-
-      return Promise.resolve();
     },
     getDirectoryContents(dir: string) {
       const prefix = dirPrefix(dir);
@@ -239,20 +255,6 @@ const makeFakeClient = () =>
       }
 
       return Promise.resolve();
-    },
-    async putFileContents(
-      remote: string,
-      data: unknown,
-      opts?: { headers?: Record<string, string> }
-    ) {
-      store.set(remote, {
-        bytes: toBytes(data),
-        ...(opts?.headers?.["Content-Type"] && {
-          type: opts.headers["Content-Type"],
-        }),
-      });
-
-      return await Promise.resolve(true);
     },
     stat(remote: string) {
       const entry = store.get(remote);
@@ -701,12 +703,14 @@ describe("webdav adapter", () => {
 const trackedClient = () => {
   const client = makeFakeClient();
   const calls: string[] = [];
-  const { copyFile, deleteFile, moveFile } = client;
-  client.deleteFile = ((remote: string) => {
-    calls.push(`DELETE ${remote}`);
+  const { copyFile, customRequest, moveFile } = client;
+  client.customRequest = ((remote: string, opts: { method: string }) => {
+    if (opts.method === "DELETE") {
+      calls.push(`DELETE ${remote}`);
+    }
 
-    return deleteFile.call(client, remote);
-  }) as WebDAVClient["deleteFile"];
+    return customRequest.call(client, remote, opts);
+  }) as WebDAVClient["customRequest"];
   client.copyFile = ((from: string, to: string) => {
     calls.push(`COPY ${from} ${to}`);
 
@@ -729,6 +733,11 @@ describe("webdav collections are not objects", () => {
     await files.delete("photos/");
     expect(calls).toEqual([]);
     expect(await files.exists("photos/a.jpg")).toBe(true);
+
+    // The file itself is what a DELETE goes out for.
+    await files.delete("photos/a.jpg");
+    expect(calls).toEqual(["DELETE /photos/a.jpg"]);
+    expect(await files.exists("photos/a.jpg")).toBe(false);
   });
 
   test("delete of a missing key skips the DELETE", async () => {
@@ -739,7 +748,7 @@ describe("webdav collections are not objects", () => {
 
   test("delete of a file removed between the stat and the DELETE is a no-op", async () => {
     const client = {
-      deleteFile: () => Promise.reject(webdavError(404, "Not Found")),
+      customRequest: () => Promise.reject(webdavError(404, "Not Found")),
       stat: () => Promise.resolve({ type: "file" }),
     } as unknown as WebDAVClient;
 
@@ -767,13 +776,44 @@ describe("webdav collections are not objects", () => {
 
   test("upload maps a rejected PUT", async () => {
     const client = {
-      putFileContents: () => Promise.reject(webdavError(403, "Forbidden")),
+      customRequest: () => Promise.reject(webdavError(403, "Forbidden")),
     } as unknown as WebDAVClient;
 
     const files = new Files({ adapter: webdav({ client }) });
     await expect(files.upload("a.txt", "x")).rejects.toMatchObject({
       code: "Unauthorized",
     });
+  });
+
+  test("upload sends the PUT putFileContents would", async () => {
+    const requests: {
+      data?: unknown;
+      headers?: Record<string, string>;
+      method: string;
+      remote: string;
+    }[] = [];
+
+    const client = {
+      createDirectory: () => Promise.resolve(),
+      customRequest(remote: string, opts: (typeof requests)[number]) {
+        requests.push({ ...opts, remote });
+
+        return Promise.resolve(new Response(null, { status: 204 }));
+      },
+    } as unknown as WebDAVClient;
+
+    const files = new Files({ adapter: webdav({ client }) });
+    await files.upload("docs/a.txt", "héllo", { contentType: "text/plain" });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      headers: { "Content-Length": "6", "Content-Type": "text/plain" },
+      method: "PUT",
+      remote: "/docs/a.txt",
+    });
+    // An ArrayBuffer with no slack: the library JSON-encodes any other object.
+    expect(requests[0]?.data).toBeInstanceOf(ArrayBuffer);
+    expect(new TextDecoder().decode(toBytes(requests[0]?.data))).toBe("héllo");
   });
 
   test("delete surfaces a non-NotFound stat error", async () => {
@@ -825,6 +865,118 @@ describe("webdav collections are not objects", () => {
     await files.move("c.txt", "b.txt");
     const moved = await files.download("b.txt");
     expect(await moved.text()).toBe("newer");
+  });
+});
+
+// `webdav` before 5.12 resolves with a 401 instead of throwing it once Digest
+// auth is in play; these clients answer the way those versions do.
+describe("webdav refuses a 401 the client hands back (webdav < 5.12, Digest auth)", () => {
+  const UNAUTHORIZED_PAGE = "<html><body>401 Unauthorized</body></html>";
+
+  test("upload rejects instead of reporting a stored file", async () => {
+    const client = {
+      createDirectory: () => Promise.resolve(),
+      customRequest: () =>
+        Promise.resolve(
+          new Response(UNAUTHORIZED_PAGE, {
+            status: 401,
+            statusText: "Unauthorized",
+          })
+        ),
+    } as unknown as WebDAVClient;
+
+    const files = new Files({ adapter: webdav({ client }), retries: 0 });
+    await expect(files.upload("a.txt", "x")).rejects.toMatchObject({
+      code: "Unauthorized",
+      message: expect.stringContaining("401 Unauthorized"),
+    });
+  });
+
+  test("delete rejects instead of reporting the file gone", async () => {
+    const requests: string[] = [];
+
+    const client = {
+      customRequest(remote: string, opts: { method: string }) {
+        requests.push(`${opts.method} ${remote}`);
+
+        return Promise.resolve(
+          new Response(UNAUTHORIZED_PAGE, {
+            status: 401,
+            statusText: "Unauthorized",
+          })
+        );
+      },
+      stat: () => Promise.resolve({ type: "file" }),
+    } as unknown as WebDAVClient;
+
+    const files = new Files({ adapter: webdav({ client }), retries: 0 });
+    await expect(files.delete("a.txt")).rejects.toMatchObject({
+      code: "Unauthorized",
+    });
+    expect(requests).toEqual(["DELETE /a.txt"]);
+  });
+
+  test("download rejects instead of returning the error page as the file", async () => {
+    const client = {
+      getFileContents: () =>
+        Promise.resolve({
+          data: Buffer.from(UNAUTHORIZED_PAGE),
+          headers: { "content-type": "text/html" },
+          status: 401,
+          statusText: "Unauthorized",
+        }),
+    } as unknown as WebDAVClient;
+
+    const files = new Files({ adapter: webdav({ client }), retries: 0 });
+    await expect(files.download("a.txt")).rejects.toMatchObject({
+      code: "Unauthorized",
+      message: expect.stringContaining("401 Unauthorized"),
+    });
+  });
+
+  test("a streamed download rejects and releases the error page's body", async () => {
+    let cancelled = false;
+
+    const client = {
+      customRequest: () =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              cancel() {
+                cancelled = true;
+              },
+              pull(controller) {
+                controller.enqueue(new TextEncoder().encode(UNAUTHORIZED_PAGE));
+              },
+            }),
+            {
+              headers: { "content-length": String(UNAUTHORIZED_PAGE.length) },
+              status: 401,
+              statusText: "Unauthorized",
+            }
+          )
+        ),
+    } as unknown as WebDAVClient;
+
+    const files = new Files({ adapter: webdav({ client }), retries: 0 });
+    await expect(
+      files.download("a.txt", { as: "stream" })
+    ).rejects.toMatchObject({ code: "Unauthorized" });
+    expect(cancelled).toBe(true);
+  });
+
+  test("a streamed download rejects a bodiless 401 as Unauthorized too", async () => {
+    const client = {
+      customRequest: () =>
+        Promise.resolve(
+          new Response(null, { status: 401, statusText: "Unauthorized" })
+        ),
+    } as unknown as WebDAVClient;
+
+    const files = new Files({ adapter: webdav({ client }), retries: 0 });
+    await expect(
+      files.download("a.txt", { as: "stream" })
+    ).rejects.toMatchObject({ code: "Unauthorized" });
   });
 });
 
