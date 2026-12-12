@@ -10,11 +10,11 @@ import {
 import { context, SpanStatusCode, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import {
-  BasicTracerProvider,
   InMemorySpanExporter,
   SimpleSpanProcessor,
-} from "@opentelemetry/sdk-trace-base";
-import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
+  TracerProvider,
+} from "@opentelemetry/sdk-trace";
+import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 
 import { createFiles, Files, FilesError } from "../src/index.js";
 import type {
@@ -33,8 +33,8 @@ const bytes = (data: string): Uint8Array => new TextEncoder().encode(data);
 // span (presence in the list therefore also proves the span was ended).
 const exporter = new InMemorySpanExporter();
 
-const provider = new BasicTracerProvider({
-  spanProcessors: [new SimpleSpanProcessor(exporter)],
+const provider = new TracerProvider({
+  spanProcessors: [new SimpleSpanProcessor({ exporter })],
 });
 
 const tracer = provider.getTracer("test");

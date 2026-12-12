@@ -23,15 +23,15 @@
     "bump-deps": "npx npm-check-updates --deep -u && bun install"
   },
   "dependencies": {
-    "@shikijs/langs": "^4.4.3",
-    "@shikijs/themes": "^4.4.3"
+    "@shikijs/langs": "^4.6.1",
+    "@shikijs/themes": "^4.6.1"
   },
   "devDependencies": {
-    "@changesets/cli": "^3.0.2",
+    "@changesets/cli": "^3.2.0",
     "husky": "^9.1.7",
-    "oxfmt": "^0.80.0",
-    "oxlint": "^1.95.0",
-    "turbo": "^2.10.12",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "turbo": "^2.11.14",
     "typescript": "^7",
     "ultracite": "8.3.2"
   },
@@ -40,6 +40,6 @@
   },
   "packageManager": "bun@1.4.4",
   "patchedDependencies": {
-    "oxfmt@0.80.0": "patches/oxfmt@0.80.0.patch"
+    "oxfmt@0.82.0": "patches/oxfmt@0.82.0.patch"
   }
 }

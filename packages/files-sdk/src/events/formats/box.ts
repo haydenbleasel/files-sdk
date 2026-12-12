@@ -170,12 +170,10 @@ export const boxParser: EventParser = {
       );
     };
 
-    if (
-      !(
-        (await matches("box-signature-primary", secret)) ||
-        (await matches("box-signature-secondary", secondarySecret))
-      )
-    ) {
+    if (!(
+      (await matches("box-signature-primary", secret)) ||
+      (await matches("box-signature-secondary", secondarySecret))
+    )) {
       throw unauthorized("Box signature does not match");
     }
   },

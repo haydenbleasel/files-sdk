@@ -124,9 +124,11 @@ const ifRangeMatches = (
   const value = validator.trim();
   const date = Date.parse(value);
 
-  if (
-    !(value.startsWith('"') || value.startsWith("W/") || Number.isNaN(date))
-  ) {
+  if (!(
+    value.startsWith('"') ||
+    value.startsWith("W/") ||
+    Number.isNaN(date)
+  )) {
     return (
       lastModified !== undefined &&
       Math.floor(date / 1000) === Math.floor(lastModified / 1000)

@@ -40,9 +40,21 @@ plugin({
 // pipes upload bodies through one (it runs server-side for real), so keep Bun's.
 const { TransformStream: NativeTransformStream } = globalThis;
 
-beforeAll(() => {
+const svelteRoot = path.dirname(
+  Bun.resolveSync("svelte/package.json", import.meta.dir)
+);
+
+beforeAll(async () => {
   GlobalRegistrator.register();
   globalThis.TransformStream = NativeTransformStream;
+
+  // A compiled component imports `svelte/internal/init-operations` for its
+  // side effect: caching the DOM accessors the client runtime walks nodes
+  // with. Only the `browser` condition maps that specifier to the real
+  // module. Bun resolves the server no-op, and mounting then fails with
+  // `invalid_bundler_config`. Load the browser module by path here, where
+  // happy-dom's `window` and `document` exist for it to read.
+  await import(path.join(svelteRoot, "src/internal/init-operations.js"));
 });
 
 afterAll(() => GlobalRegistrator.unregister());
@@ -51,10 +63,7 @@ afterAll(() => GlobalRegistrator.unregister());
 // where `mount` throws. Reach the client entry by absolute path instead — its
 // deep internals (the scheduler, etc.) still resolve to the same files the
 // compiled component's `svelte/internal/client` imports, so reactivity is shared.
-const svelteClient = path.join(
-  path.dirname(Bun.resolveSync("svelte/package.json", import.meta.dir)),
-  "src/index-client.js"
-);
+const svelteClient = path.join(svelteRoot, "src/index-client.js");
 
 const { mount, unmount, flushSync } = await import(svelteClient);
 const { createFiles } = await import("../src/index.js");

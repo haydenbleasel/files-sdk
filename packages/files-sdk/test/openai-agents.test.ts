@@ -300,11 +300,12 @@ describe("createAgentsFileTools", () => {
     expect(downloaded.content).toBe("hello world");
   });
 
-  test("FilesError from executor surfaces via the agents SDK's default error handler", async () => {
-    // The Agents SDK wraps execute() errors via its default `errorFunction`,
-    // converting them into a model-visible string rather than rethrowing —
-    // this is the expected pattern for Agents (the model can self-correct on
-    // the next turn). We verify the FilesError message reaches the model.
+  test("FilesError from executor reaches the model through the pack's errorFunction", async () => {
+    // The Agents SDK turns an execute() error into a model-visible string
+    // rather than rethrowing, so the model can self-correct on the next turn.
+    // Since 0.19 its default `errorFunction` leaves the error out of that
+    // string, so every tool passes its own. We verify the FilesError message
+    // reaches the model.
     const files = newFiles();
     const tools = createAgentsFileTools({ files });
     await invoke(tools.uploadFile, { content: "abcdefghij", key: "big.txt" });
@@ -522,7 +523,7 @@ describe("createAgentsFileTools", () => {
 
   test("FilesError-passthrough surfaces as model-visible string for every executor", async () => {
     // NotFound error path — head() inside downloadFile fails with FilesError.
-    // The Agents SDK wraps it via the default errorFunction.
+    // The pack's errorFunction hands it to the model.
     const tools = createAgentsFileTools({ files: newFiles() });
 
     const result = (await invoke(tools.downloadFile, {
@@ -531,6 +532,25 @@ describe("createAgentsFileTools", () => {
 
     expect(typeof result).toBe("string");
     expect(result).toMatch(/missing\.txt|not found|FilesError/u);
+  });
+
+  test("every tool answers a failed call with the reason, not the SDK's fixed sentence", async () => {
+    // `{` is not JSON, so each tool fails before `execute` runs. The Agents
+    // SDK's own default would answer "An error occurred while running the
+    // tool." and nothing else.
+    const tools = createAgentsFileTools({ files: newFiles() });
+
+    const results = await Promise.all(
+      Object.values(tools).map((t) => asTool(t).invoke(new RunContext(), "{"))
+    );
+
+    expect(results).toHaveLength(8);
+
+    for (const result of results) {
+      expect(result).toMatch(
+        /^An error occurred while running the tool\. Error: \w+: /u
+      );
+    }
   });
 
   test("cherry-picked factories take a description, and needsApproval on reads too", async () => {

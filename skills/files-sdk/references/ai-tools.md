@@ -130,6 +130,8 @@ await run(agent, "List files under reports/.");
 
 The agents-shape returns a record keyed by tool name; spread or `Object.values()` to plug into the `tools` array. Its `uploadFile` takes **no `metadata`** argument — the Agents SDK runs tools in strict JSON-schema mode, which can't express a free-form map. Use the Responses surface (or call `files.upload` yourself) if the model must set metadata.
 
+A failed call does not throw: the model gets the reason back as a string (`An error occurred while running the tool. Error: FilesError: ...`) and can self-correct on the next turn. Each tool sets its own `errorFunction` for this, so it also holds on `@openai/agents` 0.19 and later, whose default leaves the error out.
+
 ## Anthropic Claude Agent SDK — `files-sdk/claude`
 
 Bridges to the Claude Agent SDK's in-process MCP server + `allowedTools` + `canUseTool` triad.
