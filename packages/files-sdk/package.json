@@ -1,6 +1,6 @@
 {
   "name": "files-sdk",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "description": "Unified TypeScript storage SDK for object and blob backends: one API for S3, R2, Vercel Blob, GCS, Azure and dozens more.",
   "keywords": [
     "aws-s3",
