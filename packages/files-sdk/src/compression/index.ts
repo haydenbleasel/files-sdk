@@ -28,6 +28,8 @@ export interface CompressionOptions {
    * objects written under the old format.
    */
   format?: CompressionFormat;
+  /** Limit on original upload bytes and inflated download bytes. Default 512 MiB. */
+  maxDecompressedSize?: number;
 }
 
 /** Prefix for every field this plugin stashes in object metadata. */
@@ -53,40 +55,25 @@ const RADIX = 10;
 
 type DownloadOp = Extract<FilesOperation, { kind: "download" }>;
 
-/**
- * Run `data` through a {@link CompressionStream}/{@link DecompressionStream}.
- * We feed the writable and drain the readable concurrently: the transform
- * applies backpressure, so writing the whole buffer and only then reading could
- * deadlock on a large body.
- */
-const through = async (
-  data: Uint8Array,
-  transform: CompressionStream | DecompressionStream
-): Promise<Uint8Array> => {
-  const collected = collectStream(transform.readable);
-  const writer = transform.writable.getWriter();
-
-  const pump = (async () => {
-    // SAFETY: the writable's BufferSource excludes SharedArrayBuffer-backed
-    // views; our bodies never share, so the ArrayBuffer backing holds (as in
-    // the encryption plugin).
-    await writer.write(data as Uint8Array<ArrayBuffer>);
-    await writer.close();
-  })();
-
-  // Await both via Promise.all so a failure on either side (corrupt input
-  // errors both the readable and the writable) is handled — never left to
-  // surface later as an unhandled rejection.
-  const [result] = await Promise.all([collected, pump]);
-
-  return result;
+const checkOriginalSize = (size: number, maxBytes: number): void => {
+  if (size > maxBytes) {
+    throw new FilesError(
+      "Invalid",
+      `compression: upload exceeds maxDecompressedSize (${maxBytes} bytes)`
+    );
+  }
 };
 
 const compress = (data: Uint8Array, format: CompressionFormat) =>
-  through(data, new CompressionStream(format));
-
-const decompress = (data: Uint8Array, format: CompressionFormat) =>
-  through(data, new DecompressionStream(format));
+  collectStream(
+    new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) {
+        // SAFETY: normalized upload bytes are backed by an ArrayBuffer.
+        controller.enqueue(data as Uint8Array<ArrayBuffer>);
+        controller.close();
+      },
+    }).pipeThrough(new CompressionStream(format))
+  );
 
 /** Drop this plugin's internal fields; return `undefined` when nothing remains. */
 const stripInternalMeta = (
@@ -130,7 +117,34 @@ const logical = (file: FileInfo): FileInfo => {
   };
 };
 
+// Classify input failures before the decompressor can mix them with data
+// errors. Cancelling the output must also stop the provider download.
+const compressedSource = (file: StoredFile) => {
+  const reader = file.stream().getReader();
+
+  return new ReadableStream<Uint8Array<ArrayBuffer>>({
+    cancel: () => reader.cancel(),
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+
+        if (done) {
+          controller.close();
+
+          return;
+        }
+
+        // SAFETY: storage byte streams return ArrayBuffer-backed chunks.
+        controller.enqueue(value as Uint8Array<ArrayBuffer>);
+      } catch (error) {
+        controller.error(FilesError.wrap(error));
+      }
+    },
+  });
+};
+
 const download = async (
+  maxBytes: number,
   op: DownloadOp,
   next: (op: DownloadOp) => Promise<StoredFile>
 ): Promise<StoredFile> => {
@@ -166,14 +180,23 @@ const download = async (
     );
   }
 
-  const compressed = new Uint8Array(await file.arrayBuffer());
   let original: Uint8Array;
+
+  const compressed = compressedSource(file);
 
   try {
     // SAFETY: `FORMATS` holds exactly the `CompressionFormat` names this
     // plugin writes, and the `has` check above rejected anything else.
-    original = await decompress(compressed, alg as CompressionFormat);
+    const stream = compressed.pipeThrough(
+      new DecompressionStream(alg as CompressionFormat)
+    );
+
+    original = await collectStream(stream, op.options?.signal, maxBytes);
   } catch (error) {
+    if (error instanceof FilesError) {
+      throw error;
+    }
+
     throw new FilesError(
       "Provider",
       `compression: failed to decompress "${op.key}" (corrupted data)`,
@@ -258,6 +281,14 @@ const download = async (
  */
 export const compression = (options: CompressionOptions = {}): FilesPlugin => {
   const format = options.format ?? "gzip";
+  const maxBytes = options.maxDecompressedSize ?? 512 * 1024 * 1024;
+
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw new FilesError(
+      "Invalid",
+      "compression: maxDecompressedSize must be a positive integer"
+    );
+  }
 
   return {
     // Advertise what the plugin refuses, so `files.capabilities` (and the
@@ -284,7 +315,7 @@ export const compression = (options: CompressionOptions = {}): FilesPlugin => {
     event: ({ size: _stored, ...event }) => event,
     name: "compression",
     wrap: handlers({
-      download,
+      download: (op, next) => download(maxBytes, op, next),
       head: async (op, next) => logical(await next(op)),
       list: async (op, next) => {
         const result = await next(op);
@@ -308,6 +339,11 @@ export const compression = (options: CompressionOptions = {}): FilesPlugin => {
           );
         }
 
+        // A File can be disk-backed. Check before normalizeBody reads it.
+        if (op.body instanceof Blob) {
+          checkOriginalSize(op.body.size, maxBytes);
+        }
+
         const normalized = await normalizeBody(
           op.body,
           op.options?.contentType
@@ -316,7 +352,13 @@ export const compression = (options: CompressionOptions = {}): FilesPlugin => {
         const original =
           normalized.data instanceof Uint8Array
             ? normalized.data
-            : await collectStream(normalized.data);
+            : await collectStream(
+                normalized.data,
+                uploadOptions?.signal,
+                maxBytes
+              );
+
+        checkOriginalSize(original.byteLength, maxBytes);
 
         const compressed = await compress(original, format);
         // Storing whichever is smaller means we never grow an object on disk;

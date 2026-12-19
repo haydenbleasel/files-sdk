@@ -18,6 +18,7 @@ import { r2 } from "files-sdk/r2";
 @Module({
   imports: [
     FilesModule.forRoot({
+      maxUploadSize: 10 * 1024 * 1024, // 10 MiB
       files: createFiles({ adapter: r2({ bucket: "uploads" }) }),
       path: "/api/files", // the default
       allowedOrigins: ["https://app.example.com"],

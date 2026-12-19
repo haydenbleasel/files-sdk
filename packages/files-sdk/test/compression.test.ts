@@ -20,6 +20,48 @@ const compressed = (
 const TEXT = "the quick brown fox ".repeat(500);
 
 describe("compression plugin — round-trips", () => {
+  test("limits actual inflated bytes including when stored metadata understates them", async () => {
+    const adapter = fakeAdapter();
+    const raw = new Files({ adapter });
+
+    const limited = new Files({
+      adapter,
+      plugins: [compression({ maxDecompressedSize: TEXT.length })],
+    });
+
+    await limited.upload("exact", TEXT);
+    const exact = await limited.download("exact");
+
+    expect(exact.size).toBe(TEXT.length);
+    await compressed(adapter).upload("larger", `${TEXT}!`);
+    const stored = await raw.download("larger");
+    await raw.upload("small-label", await stored.arrayBuffer(), {
+      metadata: { fscmp_alg: "gzip", fscmp_size: "1" },
+    });
+    await expect(limited.download("small-label")).rejects.toMatchObject({
+      code: "Invalid",
+    });
+    await expect(limited.upload("too-large", `${TEXT}!`)).rejects.toMatchObject(
+      { code: "Invalid" }
+    );
+    expect(await raw.exists("too-large")).toBe(false);
+    const file = new Blob([TEXT, "!"]);
+    let read = false;
+    file.arrayBuffer = () => {
+      read = true;
+
+      return Promise.resolve(new ArrayBuffer(0));
+    };
+
+    await expect(limited.upload("large-blob", file)).rejects.toMatchObject({
+      code: "Invalid",
+    });
+    expect(read).toBe(false);
+    expect(() => compression({ maxDecompressedSize: Infinity })).toThrow(
+      "maxDecompressedSize"
+    );
+  });
+
   test("upload + download round-trips a string", async () => {
     const files = compressed();
     const result = await files.upload("a.txt", TEXT);
@@ -438,6 +480,65 @@ describe("compression plugin — refusals are permanent", () => {
       expect((failure as FilesError).permanent).toBe(true);
       expect((failure as FilesError).message).toMatch(/compression/u);
     }
+  });
+
+  test("a provider read failure is distinct from invalid gzip data", async () => {
+    const adapter = fakeAdapter();
+    const failure = new Error("disconnected");
+    await compressed(adapter).upload("source", TEXT);
+
+    const files = compressed({
+      ...adapter,
+      download: async (key, options) => ({
+        ...(await adapter.download(key, options)),
+        stream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.error(failure);
+            },
+          }),
+      }),
+    });
+
+    await expect(files.download("source")).rejects.toMatchObject({
+      code: "Provider",
+      permanent: false,
+      cause: failure,
+    });
+  });
+
+  test("overflow cancels the compressed source", async () => {
+    const adapter = fakeAdapter();
+    await compressed(adapter).upload("source", TEXT);
+    let cancelled = false;
+    const source = await adapter.download("source");
+    const data = new Uint8Array(await source.arrayBuffer());
+
+    const files = new Files({
+      adapter: {
+        ...adapter,
+        download: () =>
+          Promise.resolve({
+            ...source,
+            stream: () =>
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(data);
+                },
+                cancel() {
+                  cancelled = true;
+                },
+              }),
+          }),
+      },
+      plugins: [compression({ maxDecompressedSize: 32 })],
+    });
+
+    await expect(files.download("source")).rejects.toMatchObject({
+      code: "Invalid",
+    });
+    await Bun.sleep(0);
+    expect(cancelled).toBe(true);
   });
 
   test("unreadable stored objects fail permanently", async () => {

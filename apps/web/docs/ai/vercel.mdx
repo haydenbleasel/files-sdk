@@ -67,6 +67,8 @@ A `"provider/model"` string routes through the [Vercel AI Gateway](https://ai-sd
 
 Every input is validated against a Zod schema before the tool runs. When a call fails (a missing key, a file over `maxBytes`, an option the adapter can't honor), the tool throws a [`FilesError`](/docs/api/errors), and the AI SDK returns it to the model as a `tool-error` part so the model can read the message and try something else.
 
+Provider failures keep their SDK error code and use a fixed message. The tool omits the provider cause and retains actionable SDK validation messages.
+
 ## Stream a chat response with streamText
 
 In a chat route, pass the tools to `streamText` and return a UI message stream for `useChat`:

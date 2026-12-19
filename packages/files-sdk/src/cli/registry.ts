@@ -563,7 +563,7 @@ export const PROVIDERS: ProviderRegistry = {
       return construct(sftp, { publicBaseUrl: opts.publicBaseUrl }, opts.extra);
     },
     notes:
-      "connection via --config-json (host, port, username, password, privateKey, root) or SFTP_* env vars",
+      "connection via --config-json (host, hostFingerprint, port, username, password, privateKey, root) or SFTP_* env vars",
     required: [],
   },
   sharepoint: {

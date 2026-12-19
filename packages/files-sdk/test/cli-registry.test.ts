@@ -182,7 +182,13 @@ const cases: Record<string, Case> = {
   scaleway: { expectedName: "scaleway", opts: baseS3 },
   sftp: {
     expectedName: "sftp",
-    opts: { configJson: { host: "localhost", username: "user" } },
+    opts: {
+      configJson: {
+        host: "localhost",
+        hostFingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        username: "user",
+      },
+    },
   },
   sharepoint: {
     expectedName: "sharepoint",

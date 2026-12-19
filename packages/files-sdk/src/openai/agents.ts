@@ -3,6 +3,7 @@ import { tool } from "@openai/agents";
 import type { Files } from "../index.js";
 import { resolveApproval } from "../internal/ai-tools/approval.js";
 import type { ApprovalConfig } from "../internal/ai-tools/approval.js";
+import { toolError } from "../internal/ai-tools/errors.js";
 import { executors } from "../internal/ai-tools/executors.js";
 import {
   TOOL_SCHEMAS,
@@ -30,15 +31,13 @@ const agentsUploadFileInput = TOOL_SCHEMAS.uploadFile.input.omit({
 const isWriteTool = (name: string): name is FileWriteToolName =>
   WRITE_TOOL_NAMES.has(name as FileWriteToolName);
 
-// Until 0.19 the Agents SDK's default `errorFunction` appended the thrown
-// error to its answer, which is how the model learned that a key was missing
-// or a download ran past `maxBytes`, and could correct itself on the next
-// turn. Since 0.19 the default answers every failure with one fixed sentence
-// and never reads the error, so each tool passes this one instead and the
-// reason reaches the model on every supported version. The wording is the
-// SDK's own, without the retry advice it dropped in 0.22.
-const toolFailure = (cause: unknown): string =>
-  `An error occurred while running the tool. Error: ${String(cause)}`;
+// Retain useful validation feedback even when the Agents SDK would replace
+// it with a fixed sentence. Failures before execute() also cross this boundary.
+const toolFailure = (cause: unknown): string => {
+  const { code, message } = toolError(cause);
+
+  return `An error occurred while running the tool. Error: FilesError: ${code}: ${message}`;
+};
 
 export const agentsListFiles = (
   files: Files,

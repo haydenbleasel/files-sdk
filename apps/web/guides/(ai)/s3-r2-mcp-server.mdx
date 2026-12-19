@@ -40,7 +40,7 @@ The MCP SDK is an optional dependency of `files-sdk`, so npm installs it by defa
 
 | Tool | What it does | Registered |
 | --- | --- | --- |
-| `list` | One page of keys, every page with `all`, or one folder level with `delimiter` | Always |
+| `list` | One page of keys, multiple pages with `all`, or one folder level with `delimiter` | Always |
 | `search` | Glob, regex, substring, or exact match over every key, following the cursor | Always |
 | `head` | Size, type, ETag, and metadata for one key, or an array of keys | Always |
 | `exists` | Whether one key, or each key in an array, exists | Always |
@@ -304,7 +304,7 @@ On S3, keep `--key-prefix` and the policy's `s3:prefix` condition in step, so a 
 - **Whole bodies travel as base64 in one response.** `download` refuses anything over 10 MiB. The agent can lower the cap with `maxBytes`, but a value above 10 MiB fails the tool's input schema (`Too big: expected number to be <=10485760`). A `range` counts only the requested bytes: 1 KiB from a 12 MiB object came back. The size is checked with `head()` first and enforced again on the bytes read.
 - **Clients cap tool output much lower.** Claude Code warns when an MCP tool result passes 10,000 tokens and limits it to 25,000 by default (`MAX_MCP_OUTPUT_TOKENS`). Base64 of a 10 MiB file is about 14 million characters, so in practice the agent should read text files, small objects, or ranges. For anything bigger, download it yourself with the [CLI](/docs/cli/commands).
 - **`url` is a bearer link, and the agent picks its lifetime.** It lasts 3600 seconds when the agent passes no `expiresIn`. `--default-url-expires-in 300` changes that default, but it isn't a maximum: a request for 604800 seconds still got a 7-day link, and only values above the SigV4 limit fail (`presigned URLs must expire within 604800 seconds (7 days), the SigV4 limit`). Deny or disable the tool if you don't need links.
-- **`search` and `list` with `all` walk every page.** On a large bucket, one call can mean many `LIST` requests. `--key-prefix`, and the `prefix` argument on `search`, bound the walk.
+- **Check for `truncated: true`.** The server limits list and search calls to 10,000 scanned entries, 1,000 results and 1 MiB of JSON by default, even with `all`. Narrow the prefix, page through `list` with a cursor, or configure the [server limits](/docs/cli/mcp#list-and-search-limits).
 - **Stdio only.** Each client session starts its own server process, and nothing listens on a port. Teammates each need their own credentials in their own environment.
 
 ## Troubleshooting

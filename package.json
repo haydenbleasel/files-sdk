@@ -36,7 +36,20 @@
     "ultracite": "8.3.2"
   },
   "overrides": {
-    "astro": "^7"
+    "@bunny.net/storage-sdk>zod": "^4.6.7",
+    "@mapbox/node-pre-gyp>tar": "^8.0.4",
+    "@tailwindcss/typography>postcss-selector-parser": "^6.1.5",
+    "@uploadthing/shared>effect": "^3.22.1",
+    "@vercel/cli-config>zod": "^4.6.7",
+    "@vercel/routing-utils>path-to-regexp": "6.3.0",
+    "astro": "^7",
+    "box-typescript-sdk-gen>uuid": "^11.1.1",
+    "css-select>css-what": "^8.1.0",
+    "get-uri>basic-ftp": "^6.2.6",
+    "svgo>css-what": "^8.1.0",
+    "uploadthing>@effect/platform": "^0.97.1",
+    "uploadthing>effect": "^3.22.1",
+    "webdav>minimatch": "^11.0.8"
   },
   "packageManager": "bun@1.4.4",
   "patchedDependencies": {

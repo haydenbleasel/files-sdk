@@ -49,7 +49,7 @@ events({
 | `sdk` | `false` | Also raise events for successful `upload` / `delete` / `copy` / `move` calls through this instance, with `source: "sdk"`. Delivered after the call settles and not awaited. With `sdk: true`, list `events()` first in `plugins`: construction throws `Invalid` if a plugin before it maps keys or sizes (`versioning`, `softDelete`, `dedup`, `encryption`, `compression`, `tiering`, …), since the `sdk` source would report its internal keys and stored sizes. |
 | `dedupe` | None | Skip event ids this store has seen. See [Delivery](/docs/events/delivery#dedupe-on-eventid). |
 | `dedupeTtl` | 24 hours | How long a handled id is remembered, in ms. |
-| `onError` | `console.error` | Called for every handler that throws, whatever the source. Unexpected webhook failures go to `webhook({ onError })` instead. |
+| `onError` | Log only the event type and failure | Called for every handler that throws, whatever the source. Unexpected webhook failures go to `webhook({ onError })` instead. |
 
 ## files.events
 
@@ -82,6 +82,7 @@ parse(input: unknown): Promise<FileEvent[]>;
 
 ```ts
 webhook(opts: {
+  maxBodySize?: number; // bytes, default 1 MiB. Larger deliveries get 413.
   verify:
     | false
     | { token: string }
@@ -92,7 +93,7 @@ webhook(opts: {
 }): { handle(req: Request): Promise<Response> };
 ```
 
-An HTTP endpoint for providers that push, mountable with any gateway binding. `onError` receives failures the response doesn't spell out (answered with a generic `500`), and defaults to `console.error`; a handler's error still goes to `events({ onError })`. See [Webhooks](/docs/events/webhooks) for verification, handshakes and status codes.
+An HTTP endpoint for providers that push, mountable with any gateway binding. `onError` receives failures the response doesn't spell out (answered with a generic `500`), and defaults to a generic log message. A handler's error still goes to `events({ onError })`. See [Webhooks](/docs/events/webhooks) for verification, handshakes and status codes.
 
 ### emit
 

@@ -11,11 +11,14 @@ related:
 
 Pass `--allow-writes` to also expose mutating tools: `upload`, `delete`, `copy`, `move`, and `sign-upload`. `transfer` and `sync` are registered only when the server is also started with `--to '<json>'`, a destination provider config chosen by the operator. The agent can't pick or change the destination: neither tool takes a `to` argument.
 
-The tools mirror the CLI surface: `download` accepts a byte `range` and an optional `maxBytes` cap (see below), `head`/`exists` take arrays of keys plus `concurrency`/`stopOnError`, `list` accepts `all` to walk every page or a `delimiter` to return one folder level (files in `items`, subfolders in `prefixes`), `search` takes a `pattern` plus `match`, `prefix`, `limit`, `maxResults`, and `caseInsensitive` (see the [`search` command](/docs/cli/commands#search)), and `capabilities` takes no arguments and returns what the bound adapter can do so the agent can branch before calling. `download`, and with `--allow-writes` `upload`, `delete`, and `copy`, accept a `condition` in the SDK's [conditional-predicate](/docs/conditional-operations) shapes (single key only; fails closed where `capabilities.conditional` says the adapter has no native primitive). With `--allow-writes`, `upload` accepts `multipart`, `delete` takes arrays of keys plus `concurrency`/`stopOnError`, `transfer` copies objects to the `--to` destination (with `prefix`, `overwrite`, `limit`, `concurrency`, and `stopOnError`), and `sync` mirrors onto it with `prune`, `compare`, `destPrefix`, and `dryRun` (set `dryRun` to preview the reconciliation plan read-only).
+The tools mirror the CLI surface: `download` accepts a byte `range` and an optional `maxBytes` cap (see below), `head`/`exists` take arrays of keys plus `concurrency`/`stopOnError`, `list` accepts `all` to walk multiple pages or a `delimiter` to return one folder level (files in `items`, subfolders in `prefixes`), `search` takes a `pattern` plus `match`, `prefix`, `limit`, `maxResults`, and `caseInsensitive` (see the [`search` command](/docs/cli/commands#search)), and `capabilities` takes no arguments and returns what the bound adapter can do so the agent can branch before calling. `download`, and with `--allow-writes` `upload`, `delete`, and `copy`, accept a `condition` in the SDK's [conditional-predicate](/docs/conditional-operations) shapes (single key only; fails closed where `capabilities.conditional` says the adapter has no native primitive). With `--allow-writes`, `upload` accepts `multipart`, `delete` takes arrays of keys plus `concurrency`/`stopOnError`, `transfer` copies objects to the `--to` destination (with `prefix`, `overwrite`, `limit`, `concurrency`, and `stopOnError`), and `sync` mirrors onto it with `prune`, `compare`, `destPrefix`, and `dryRun` (set `dryRun` to preview the reconciliation plan read-only).
 
 ```bash lineNumbers
 # Start the read-only MCP server on stdio
 files --provider r2 --bucket uploads mcp
+
+# Set per-call list and search limits at startup
+files --provider r2 --bucket uploads mcp --max-scan 2000 --max-results 100 --max-result-bytes 65536
 
 # Opt into mutation tools
 files --provider r2 --bucket uploads mcp --allow-writes
@@ -43,3 +46,17 @@ files --provider r2 --bucket uploads mcp --allow-writes \
 ```
 
 Binary payloads are roundtripped as base64 over MCP, so binary downloads (`download`) and, when writes are enabled, uploads (`upload` with a `base64` body) survive intact. Because the whole body travels in one tool response, `download` is capped at 10 MiB; an agent can lower the cap per call with `maxBytes` but can't raise it. The cap is checked against `head()` before the transfer and enforced again on the bytes actually read, so an object that grows in between is cut off rather than buffered.
+
+## List and search limits
+
+Each call to `list` or `search` is bounded by the server's startup flags. A caller can request fewer results. The same limits apply to `all: true`.
+
+| Flag | Default | What counts |
+| --- | --: | --- |
+| `--max-scan` | 10,000 | Entries read from SDK pages, including nonmatches. Empty pages also consume one unit. |
+| `--max-results` | 1,000 | Returned files and folder prefixes combined. |
+| `--max-result-bytes` | 1,048,576 | UTF-8 bytes of the JSON result, including the cursor and envelope. Minimum 29. |
+
+Follow `cursor` to fetch another ordinary list page. If `truncated: true` appears, the response is incomplete. Narrow the prefix or use smaller pages. An adapter that emulates pagination can still traverse more objects internally. Search patterns are limited to 256 characters and four unbounded wildcards or quantifiers, as in the [gateway](/docs/ui/server/gateway#request-limits).
+
+Tool errors retain SDK codes and validation guidance. Storage failures use fixed messages, including individual errors in bulk results.

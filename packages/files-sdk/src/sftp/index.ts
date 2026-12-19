@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 
 import SftpClient from "ssh2-sftp-client";
 
@@ -29,7 +30,7 @@ import {
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
-import { isNumber, isObject, isString } from "../internal/is.js";
+import { isFunction, isNumber, isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import { toNodeReadable, toWebStream } from "../internal/node-stream";
 import {
@@ -61,6 +62,10 @@ type SftpFileInfo = Awaited<ReturnType<SftpClient["list"]>>[number];
 export interface SftpAdapterOptions {
   /** SFTP host. Falls back to `SFTP_HOST`. */
   host?: string;
+  /** Trusted OpenSSH SHA256 fingerprint(s). Falls back to comma-separated
+   * SFTP_HOST_FINGERPRINT. Required for owned connections unless a custom
+   * connectOptions.hostVerifier is supplied. */
+  hostFingerprint?: string | readonly string[];
   /** Port. Falls back to `SFTP_PORT`, then `22`. */
   port?: number;
   /** Username. Falls back to `SFTP_USERNAME`. */
@@ -151,11 +156,11 @@ export const mapSftpError = makeErrorMapper({
       }
     }
 
-    if (!code && message) {
+    if ((!code || code === "ERR_GENERIC_CLIENT") && message) {
       if (/no such file|not found/iu.test(message)) {
         code = "ENOENT";
       } else if (
-        /permission denied|all configured authentication|authentication failed/iu.test(
+        /permission denied|host denied|all configured authentication|authentication failed/iu.test(
           message
         )
       ) {
@@ -250,8 +255,69 @@ type Resolved =
   | { injected: SftpClient }
   | { connectConfig: SftpConnectOptions };
 
+const validPin = /^SHA256:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]$/u;
+
+const serverIdentity = (opts: SftpAdapterOptions): SftpConnectOptions => {
+  const configured = opts.hostFingerprint ?? readEnv("SFTP_HOST_FINGERPRINT");
+
+  if (configured === undefined) {
+    const hostVerifier = opts.connectOptions?.hostVerifier;
+
+    if (isFunction(hostVerifier)) {
+      // A method on the prototype would be lost in the config spread.
+      return { hostVerifier };
+    }
+
+    throw new FilesError(
+      "Invalid",
+      "sftp: set hostFingerprint or SFTP_HOST_FINGERPRINT, or provide connectOptions.hostVerifier"
+    );
+  }
+
+  if (
+    opts.connectOptions?.hostHash !== undefined ||
+    opts.connectOptions?.hostVerifier !== undefined
+  ) {
+    throw new FilesError(
+      "Invalid",
+      "sftp: hostFingerprint cannot be combined with hostHash or hostVerifier"
+    );
+  }
+
+  const pins = isString(configured)
+    ? configured.split(",").map((pin) => pin.trim())
+    : configured;
+
+  if (
+    !Array.isArray(pins) ||
+    !pins.length ||
+    !pins.every((pin) => isString(pin) && validPin.test(pin))
+  ) {
+    throw new FilesError(
+      "Invalid",
+      "sftp: expected an OpenSSH SHA256: host fingerprint for each trusted key"
+    );
+  }
+
+  const trusted = new Set(pins);
+
+  return {
+    hostVerifier: (key: Buffer) =>
+      trusted.has(
+        `SHA256:${createHash("sha256").update(key).digest("base64").slice(0, -1)}`
+      ),
+  };
+};
+
 const resolveConnection = (opts: SftpAdapterOptions): Resolved => {
   if (opts.client) {
+    if (opts.hostFingerprint !== undefined) {
+      throw new FilesError(
+        "Invalid",
+        "sftp: verify the host key when connecting an injected client"
+      );
+    }
+
     return { injected: opts.client };
   }
 
@@ -279,6 +345,7 @@ const resolveConnection = (opts: SftpAdapterOptions): Resolved => {
     ...(passphrase && { passphrase }),
     ...(opts.readyTimeout !== undefined && { readyTimeout: opts.readyTimeout }),
     ...opts.connectOptions,
+    ...serverIdentity(opts),
   };
 
   return { connectConfig };

@@ -13,6 +13,7 @@ import { r2 } from "npm:files-sdk/r2";
 import { createFilesRouter } from "npm:files-sdk/api";
 
 const router = createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   files: createFiles({ adapter: r2({ bucket: "uploads" }) }),
   allowedOrigins: ["https://app.example.com"],
   authorize: async ({ req }) => {

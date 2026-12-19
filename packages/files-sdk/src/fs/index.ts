@@ -432,7 +432,7 @@ const hasDeletableBody = async (
     if (!rootStat.isDirectory()) {
       throw new FilesError(
         "Invalid",
-        `fs: adapter root is not a directory: ${JSON.stringify(root)}`,
+        "fs: adapter root is not a directory",
         error
       );
     }

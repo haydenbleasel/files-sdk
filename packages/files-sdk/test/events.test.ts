@@ -248,9 +248,9 @@ describe("dispatch / emit errors", () => {
     await files.upload("a.txt", "x");
     await files.events.settled();
     expect(error).toHaveBeenCalledTimes(1);
-    expect(String(error.mock.calls[0]?.[0])).toContain(
-      "created handler failed for a.txt"
-    );
+    expect(error.mock.calls[0]).toEqual([
+      "files-sdk/events: created handler failed",
+    ]);
 
     const throwing = createFiles({
       adapter: memory(),

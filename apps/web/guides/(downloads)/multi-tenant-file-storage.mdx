@@ -80,6 +80,7 @@ import { files } from "@/lib/files";
 import { tenantPolicy } from "@/lib/files-policy";
 
 const router = createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   files,
   authorize: tenantPolicy(getSession),
 });
@@ -146,6 +147,7 @@ await files.upload("orgs/acme-co/secret.txt", "acme-co only");
 
 // The production policy, with the session read from a test header.
 const router = createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   files,
   secret: "test-only-secret",
   authorize: tenantPolicy(async (headers) => {
@@ -381,6 +383,7 @@ function filesForOrg(orgId: string) {
 }
 
 const router = createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   files: async (req) => {
     const session = await getSession(req.headers);
     if (!session) {

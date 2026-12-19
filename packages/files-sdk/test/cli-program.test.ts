@@ -593,6 +593,27 @@ describe("cli/program parseAsync (fs end-to-end)", () => {
     expect(mcpStartArgs.at(-1)).toMatchObject({ allowWrites: false });
   });
 
+  test("mcp passes operator limits to the server", async () => {
+    await run(
+      "--provider",
+      "fs",
+      "--root",
+      root,
+      "mcp",
+      "--max-scan",
+      "123",
+      "--max-results",
+      "5",
+      "--max-result-bytes",
+      "512"
+    );
+    expect(mcpStartArgs.at(-1)).toMatchObject({
+      maxScan: 123,
+      maxResults: 5,
+      maxResultBytes: 512,
+    });
+  });
+
   test("mcp --allow-writes opts into mutation tools", async () => {
     await run("--provider", "fs", "--root", root, "mcp", "--allow-writes");
     expect(mcpStartArgs.at(-1)).toMatchObject({ allowWrites: true });

@@ -322,6 +322,25 @@ describe("createAgentsFileTools", () => {
     expect(typeof FilesError).toBe("function");
   });
 
+  test("model-visible failures omit raw provider diagnostics", async () => {
+    const files = new Files({
+      adapter: {
+        ...fakeAdapter(),
+        head: () =>
+          Promise.reject(
+            new FilesError("Unauthorized", "private.host /srv/private")
+          ),
+      },
+    });
+
+    const result = await invoke(createAgentsFileTools({ files }).downloadFile, {
+      key: "a.txt",
+    });
+
+    expect(result).toContain("Unauthorized");
+    expect(result).not.toContain("private");
+  });
+
   test("overrides patch description and approval without dropping required props", async () => {
     const tools = createAgentsFileTools({
       files: newFiles(),

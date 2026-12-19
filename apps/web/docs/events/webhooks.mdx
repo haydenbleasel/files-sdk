@@ -12,6 +12,7 @@ import { createRouteHandler } from "files-sdk/next";
 import { files } from "@/lib/files";
 
 const webhook = files.events.webhook({
+  maxBodySize: 1024 * 1024, // 1 MiB (default)
   verify: { token: process.env.STORAGE_WEBHOOK_TOKEN! },
 });
 
@@ -19,6 +20,8 @@ export const { POST } = createRouteHandler(webhook);
 ```
 
 The same handler works with [Hono](/docs/ui/server/hono), [Express](/docs/ui/server/express), [Fastify](/docs/ui/server/fastify) and the rest, or call `webhook.handle(request)` from anything that gives you a Web `Request`.
+
+The endpoint checks the declared length and counts the bytes it actually reads, including for signed deliveries. Oversized bodies are cancelled before dispatch. Header credentials can still be rejected before reading any bytes. Set `maxBodySize` to a positive whole number of bytes that fits your largest expected batch. Apply a matching limit upstream if the host buffers requests.
 
 ## Authenticating deliveries
 
@@ -55,10 +58,11 @@ The status tells the provider whether to try again:
 | `401` | The credential is missing or wrong. | Retries, then gives up or dead-letters. Fix the config. |
 | `400` | The body isn't JSON, isn't the provider's format, or a plugin refuses it (an `Invalid` or `Unsupported` error). | Retrying won't help. |
 | `405` | Not `POST` (or `OPTIONS`). |  |
+| `413` | The delivery exceeds `maxBodySize`. | Reduce the batch size or adjust the configured limit. |
 | `500` | A handler threw, or something else failed unexpectedly. The body is a generic message, since a handler's error may carry your data. | Redelivers. |
 | `502` | The SNS signing certificate or Google's keys couldn't be fetched. | Redelivers. |
 
-A handler's error goes to [`events({ onError })`](/docs/plugins/events#options). Any other unexpected failure, the kind answered with a generic `500`, goes to `webhook({ onError(cause, req) })`, which defaults to `console.error`.
+A handler's error goes to [`events({ onError })`](/docs/plugins/events#options). Any other unexpected failure, the kind answered with a generic `500`, goes to `webhook({ onError(cause, req) })`, which logs a generic message by default. Both hooks receive the original error, so redact sensitive fields before sending them to a log service.
 
 `webhook()` throws when it's created if the adapter has no [notification format](/docs/events#supported-providers) (including when a plugin turned it off, as [`tiering({ fallback: true })`](/docs/plugins/tiering) does), if `verify.sns.topicArn`, `verify.google.audience`, or `verify.google.email` is missing, if `verify: { secret }` is used for a format without a signature (Tigris, Supabase, Event Grid: use `{ token }`), if Appwrite's `url` is missing, or if an installed plugin can't map provider events (for example [`tiering({ fallback: true })`](/docs/plugins/tiering)), so a misconfigured endpoint fails at startup rather than on its first delivery.
 

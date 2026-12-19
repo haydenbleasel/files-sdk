@@ -123,6 +123,7 @@ const PROVIDER_OPTS = new Map<string, ProviderOpts>([
     {
       extra: {
         host: "sftp.example.com",
+        hostFingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         password: "password",
         username: "user",
       },

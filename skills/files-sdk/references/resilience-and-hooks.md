@@ -94,6 +94,8 @@ Still allowed: `download`, `head`, `exists`, `list`, `listAll`, `search`, `url`,
 
 ## Hooks
 
+Gateway and event defaults log only a category or generic message. Custom `onError` hooks receive the original failure. Redact diagnostics before forwarding. Set `compression({ maxDecompressedSize })` to limit inflated output and original uploads, in bytes, with a default of 512 MiB.
+
 `new Files({ hooks })` registers fire-and-forget observability callbacks. Each mirrors the lightweight `onProgress` style — caller-facing payloads, no internal adapter detail — and a throwing hook can never fail the operation it observes.
 
 ```ts

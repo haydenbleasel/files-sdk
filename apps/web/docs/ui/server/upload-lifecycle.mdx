@@ -16,6 +16,7 @@ import { createFilesRouter } from "files-sdk/api";
 import { createRouteHandler } from "files-sdk/next";
 
 export const router = createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   files: createFiles({ adapter: r2({ bucket: "uploads" }) }),
   authorize: async ({ req }) => {
     const user = await getUser(req);
@@ -43,7 +44,7 @@ No second "I finished uploading" endpoint, and no trusting the client to call on
 | Upload | Fires | `via` |
 | --- | --- | --- |
 | Keyless `upload(file)`, bytes sent straight to storage | In `complete`, after the gateway `head`s the object and checks `maxUploadSize` | `"presign"` |
-| Keyless `upload(file)`, bytes sent through the gateway (adapters that can't presign) | In `complete`, same checks | `"proxy"` |
+| Keyless `upload(file)`, bytes sent through the gateway (adapters that can't presign with the requested constraints) | In `complete`, same checks | `"proxy"` |
 | Keyed `upload(key, body)` | After `files.upload` stores the body | `"keyed"` |
 
 It fires once per upload, never on the proxy `PUT` itself, because the client still calls `complete` afterwards.
@@ -83,6 +84,7 @@ import { UploadRejectedError } from "files-sdk/api";
 const PNG = [0x89, 0x50, 0x4e, 0x47];
 
 createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   // …
   onUploadComplete: async ({ files, storageKey }) => {
     // Check the landed bytes yourself: here, the PNG signature.
@@ -99,7 +101,7 @@ createFilesRouter({
 
 - **`UploadRejectedError`** gives the client a `422` (`Validation`, reason `rejected`) carrying your message.
 - **A `FilesError`** keeps its code (`Conflict` → `409`, …).
-- **Anything else** (from the hook, from `authorize`, or from the `completions` store) gets a generic `500` ("internal server error"), so its message (a SQL error, a connection string) never reaches the browser. The original goes to the router's [`onError(error, req)`](/docs/ui/server/gateway#options), which defaults to `console.error`.
+- **Anything else** (from the hook, from `authorize`, or from the `completions` store) gets a generic `500` ("internal server error"), so its message (a SQL error, a connection string) never reaches the browser. The original goes to the router's [`onError(error, req)`](/docs/ui/server/gateway#options), which logs only the error category by default.
 
 Set `onRejected: "keep"` to leave rejected objects in place instead, for example to quarantine them for review. The same policy applies when the object fails the complete-time `maxUploadSize` check, which answers `Validation` with reason `size`.
 
@@ -117,6 +119,7 @@ To make completions single-use, pass a `completions` store. A replayed `complete
 
 ```ts lineNumbers
 createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   files,
   authorize,
   onUploadComplete,

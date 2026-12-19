@@ -1966,6 +1966,56 @@ describe("createFilesRouter — upload", () => {
     ).toBe("PUT");
   });
 
+  test("gateway rejects invalid upload caps and enforces a tighter cap on existing tokens", async () => {
+    const options = {
+      adapter: memory(),
+      operations: ["upload"] as const,
+      allowedOrigins: () => true,
+    };
+
+    for (const maxUploadSize of [Infinity, Number.NaN, -1, 1.5]) {
+      expect(() => router({ ...options, maxUploadSize })).toThrow(
+        "maxUploadSize"
+      );
+    }
+
+    const before = router(options);
+    const after = router({ ...options, maxUploadSize: 2 });
+
+    const res = await before.handle(
+      post({ op: "presign", files: [{ name: "old", type: "", size: 4 }] })
+    );
+
+    const minted = first(
+      (
+        await readJson<{
+          uploads: { id: string; key: string; target: { url: string } }[];
+        }>(res)
+      ).uploads
+    );
+
+    const proxy = new URL(minted.target.url).search.slice(1);
+    expect((await after.handle(put(proxy, "test"))).status).toBe(422);
+    expect((await before.handle(put(proxy, "test"))).status).toBe(200);
+
+    const complete = () =>
+      post({
+        op: "complete",
+        completions: [{ id: minted.id, key: minted.key }],
+      });
+
+    expect((await before.handle(complete())).status).toBe(200);
+    const result = await after.handle(complete());
+    // A policy change alone must not delete a previously accepted upload.
+    expect(
+      await createFiles({ adapter: options.adapter }).exists(minted.key)
+    ).toBe(true);
+
+    expect((await readJson<{ errors: unknown[] }>(result)).errors).toHaveLength(
+      1
+    );
+  });
+
   test("signed-upload-url op clamps maxSize to maxUploadSize", async () => {
     const seen: SignUploadOptions[] = [];
 
@@ -2692,9 +2742,7 @@ describe("createFilesRouter — error messages stay on the server", () => {
       console.error = original;
     }
 
-    expect(logged).toEqual([
-      ["files-sdk/api: unexpected error", "string thrown"],
-    ]);
+    expect(logged).toEqual([["files-sdk/api: unexpected error", "Internal"]]);
   });
 
   test("a provider's NotFound names neither the key prefix nor anything else", async () => {

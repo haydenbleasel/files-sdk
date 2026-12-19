@@ -850,6 +850,39 @@ describe("ftp connect-per-op (mocked basic-ftp)", () => {
     }
   });
 
+  test("defaults to TLS, requires explicit plaintext and refuses unknown modes", async () => {
+    const previous = process.env.FTP_SECURE;
+
+    try {
+      delete process.env.FTP_SECURE;
+      await new Files({ adapter: ftp({ host: "h" }) }).exists("a");
+      process.env.FTP_SECURE = "false";
+      await new Files({ adapter: ftp({ host: "h" }) }).exists("a");
+      process.env.FTP_SECURE = "tru";
+      expect(() => ftp({ host: "h" })).toThrow("FTP_SECURE");
+      await new Files({ adapter: ftp({ host: "h", secure: true }) }).exists(
+        "a"
+      );
+      await new Files({ adapter: ftp({ host: "h", secure: false }) }).exists(
+        "a"
+      );
+      expect(ftpAccessConfigs).toMatchObject([
+        { secure: true },
+        { secure: false },
+        { secure: true },
+        { secure: false },
+      ]);
+      // @ts-expect-error — JSON options have no static type checking
+      expect(() => ftp({ host: "h", secure: "off" })).toThrow("secure");
+    } finally {
+      if (previous === undefined) {
+        delete process.env.FTP_SECURE;
+      } else {
+        process.env.FTP_SECURE = previous;
+      }
+    }
+  });
+
   test("FTP_SECURE=true reaches the access config", async () => {
     process.env.FTP_SECURE = "true";
 

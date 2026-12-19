@@ -93,6 +93,8 @@ files --provider s3 --bucket live --dry-run sync --to '{"provider":"r2","bucket"
 
 ## MCP server
 
+Bound `list` and `search` with `--max-scan` (10,000), `--max-results` (1,000) and `--max-result-bytes` (1 MiB). Treat `truncated: true` as incomplete, narrow the prefix or page with `cursor`. The server also caps pattern complexity and redacts provider errors in single and bulk replies.
+
 `files … mcp` boots an MCP server on stdio. **Read-only by default** — exposes `download`, `head`, `exists`, `list`, `search`, `url`, `capabilities`. Pass **`--allow-writes`** to also expose `upload`, `delete`, `copy`, `move`, `sign-upload`. The `transfer` and `sync` tools need `--allow-writes` **and** a destination fixed by the operator at startup with `mcp --to '<json>'` — the agent never supplies the destination or its credentials. Provider + credentials are bound at startup (and the global `--key-prefix`/`--timeout`/`--retries` bind to the server's `Files` instance), so the agent only passes operation arguments, never secrets. Tools mirror the CLI surface: `download` takes a byte `range` and a `maxBytes` cap (default and maximum 10 MiB, enforced on the bytes actually read; use the CLI for larger bodies), `head`/`exists` take arrays + `concurrency`/`stopOnError`, `list` takes `all`; with writes, `upload` takes `multipart` and `delete` takes arrays. Binary payloads roundtrip as base64 (download bytes, and `upload` with a `base64` body).
 
 ```sh

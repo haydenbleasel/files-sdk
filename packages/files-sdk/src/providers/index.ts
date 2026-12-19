@@ -729,7 +729,7 @@ export const PROVIDERS = {
         },
       ],
       notes:
-        "Node-only (raw sockets). Plain FTP transmits credentials in cleartext — set FTP_SECURE=true for FTPS. Connect-per-operation; pass a pre-connected `client` for high throughput. `url()` requires `publicBaseUrl` (FTP serves no HTTP); `signedUploadUrl()` is unsupported.",
+        "Node-only (raw sockets). Explicit TLS is the default. FTP_SECURE=false sends credentials in cleartext. Connect-per-operation; pass a pre-connected `client` for high throughput. `url()` requires `publicBaseUrl` (FTP serves no HTTP); `signedUploadUrl()` is unsupported.",
       optional: [
         {
           description: "Port (default 21)",
@@ -738,7 +738,8 @@ export const PROVIDERS = {
           secret: false,
         },
         {
-          description: 'FTPS over TLS — "true" (explicit) or "implicit"',
+          description:
+            '"true" (default, explicit TLS), "implicit" (legacy TLS), or "false" (plaintext)',
           key: "FTP_SECURE",
           readBy: "files-sdk",
           secret: false,
@@ -1451,6 +1452,13 @@ export const PROVIDERS = {
         {
           description: "SFTP host",
           key: "SFTP_HOST",
+          readBy: "files-sdk",
+          secret: false,
+        },
+        {
+          description:
+            "Trusted OpenSSH SHA256 host fingerprints (comma-separated)",
+          key: "SFTP_HOST_FINGERPRINT",
           readBy: "files-sdk",
           secret: false,
         },

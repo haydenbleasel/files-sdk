@@ -73,6 +73,47 @@ const withTiering = (opts: EventsOptions) =>
   });
 
 describe("webhook() construction", () => {
+  test("enforces the byte limit before decoding or checking a body signature", async () => {
+    const files = filesAs("minio");
+    const received = mock(() => {});
+    files.events.on("*", received);
+    const size = new TextEncoder().encode(s3Body).length;
+    const hook = files.events.webhook({ maxBodySize: size, verify: false });
+    expect((await hook.handle(post(s3Body))).status).toBe(200);
+    expect((await hook.handle(post(`${s3Body} `))).status).toBe(413);
+    expect(
+      (await hook.handle(post(s3Body, { "content-length": String(size + 1) })))
+        .status
+    ).toBe(413);
+    expect(received).toHaveBeenCalledTimes(1);
+
+    const signed = filesAs("backblaze-b2").events.webhook({
+      maxBodySize: 1,
+      verify: { secret: "test" },
+    });
+
+    const cancel = mock(() => {});
+
+    const body = new ReadableStream<Uint8Array>({
+      cancel,
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("é"));
+        controller.enqueue(new Uint8Array(1));
+        controller.close();
+      },
+    });
+
+    const res = await signed.handle(
+      new Request(URL_, { body, method: "POST" })
+    );
+
+    expect(res.status).toBe(413);
+    expect(cancel).toHaveBeenCalled();
+    expect(() =>
+      files.events.webhook({ maxBodySize: Number.NaN, verify: false })
+    ).toThrow("maxBodySize");
+  });
+
   test("verify is required", () => {
     const files = filesAs("minio");
     expect(() =>
@@ -330,9 +371,9 @@ describe("status codes", () => {
       .handle(post(s3Body));
 
     expect(logged.status).toBe(500);
-    expect(String(error.mock.calls[0]?.[0])).toContain(
-      "webhook delivery to /hooks/storage failed"
-    );
+    expect(error.mock.calls[0]).toEqual([
+      "files-sdk/events: webhook delivery failed",
+    ]);
 
     const throwing = await failing.events
       .webhook({

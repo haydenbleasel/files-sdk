@@ -1,5 +1,7 @@
 # Client-side uploads with `signedUploadUrl`
 
+For gateway uploads, set `createFilesRouter({ files, authorize, maxUploadSize: 10 * 1024 * 1024 })` for a 10 MiB cap. This must be a non-negative safe integer. Providers that cannot sign a bound keyless upload need a proxy path. The current cap also applies to older proxy tokens and unsettled completions.
+
 The pattern: server mints a short-lived presigned credential, browser uploads directly to the storage provider. The bucket never sits behind your app server.
 
 ## The cardinal rule: pass `maxSize`

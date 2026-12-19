@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -300,6 +301,8 @@ class MockSftpClient {
 mock.module("ssh2-sftp-client", () => ({ default: MockSftpClient }));
 
 const { mapSftpError, sftp } = await import("../src/sftp/index.js");
+
+const trustedPin = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 const newFiles = (opts?: { publicBaseUrl?: string }) =>
   new Files({
@@ -755,9 +758,64 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
     sftpEndError = undefined;
   });
 
+  test("verifies the host key, supports overlapping pins and rejects conflicting settings", async () => {
+    const key = Buffer.from("known server");
+    const pin = `SHA256:${createHash("sha256").update(key).digest("base64").slice(0, -1)}`;
+    const other = trustedPin;
+    const base = { host: "h", username: "u" };
+    const previous = process.env.SFTP_HOST_FINGERPRINT;
+
+    try {
+      delete process.env.SFTP_HOST_FINGERPRINT;
+      expect(() => sftp(base)).toThrow("hostFingerprint");
+      expect(() => sftp({ ...base, hostFingerprint: "invalid" })).toThrow(
+        "SHA256"
+      );
+      expect(() => sftp({ ...base, hostFingerprint: [] })).toThrow("SHA256");
+      expect(() =>
+        sftp({
+          ...base,
+          hostFingerprint: pin,
+          connectOptions: { hostHash: "sha256" },
+        })
+      ).toThrow("hostHash");
+      expect(() =>
+        sftp({ client: makeFakeClient(), hostFingerprint: pin })
+      ).toThrow("client");
+      const custom = { hostVerifier: (server: Buffer) => server.equals(key) };
+      Object.defineProperty(custom, "hostVerifier", { enumerable: false });
+      const adapter = sftp({ ...base, connectOptions: custom });
+      process.env.SFTP_HOST_FINGERPRINT = `${other},${pin}`;
+      await new Files({ adapter: sftp(base) }).exists("x");
+      await new Files({
+        adapter: sftp({ ...base, hostFingerprint: other }),
+      }).exists("x");
+
+      const configs = sftpConnectConfigs as {
+        hostVerifier: (host: Buffer) => boolean;
+      }[];
+
+      expect(configs[0]?.hostVerifier(key)).toBe(true);
+      expect(configs[0]?.hostVerifier(Buffer.from("unknown"))).toBe(false);
+      expect(configs[1]?.hostVerifier(key)).toBe(false);
+      await new Files({ adapter }).exists("x");
+      expect(configs[2]?.hostVerifier).toBe(custom.hostVerifier);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.SFTP_HOST_FINGERPRINT;
+      } else {
+        process.env.SFTP_HOST_FINGERPRINT = previous;
+      }
+    }
+  });
+
   test("a failed close does not mask the operation's result", async () => {
     sftpEndError = new Error("socket already closed");
-    const files = new Files({ adapter: sftp({ host: "h", username: "u" }) });
+
+    const files = new Files({
+      adapter: sftp({ hostFingerprint: trustedPin, host: "h", username: "u" }),
+    });
+
     await files.upload("a.txt", "hello");
     const got = await files.download("a.txt");
     expect(await got.text()).toBe("hello");
@@ -772,7 +830,12 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
     );
 
     const files = new Files({
-      adapter: sftp({ host: "h", password: "bad", username: "u" }),
+      adapter: sftp({
+        hostFingerprint: trustedPin,
+        host: "h",
+        password: "bad",
+        username: "u",
+      }),
     });
 
     await expect(files.upload("a.txt", "x")).rejects.toMatchObject({
@@ -788,7 +851,11 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
       new Error("getConnection: Remote host refused connection"),
       { code: "ECONNREFUSED" }
     );
-    const files = new Files({ adapter: sftp({ host: "h", username: "u" }) });
+
+    const files = new Files({
+      adapter: sftp({ hostFingerprint: trustedPin, host: "h", username: "u" }),
+    });
+
     await expect(files.head("a.txt")).rejects.toMatchObject({
       code: "Provider",
     });
@@ -796,7 +863,12 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
 
   test("connects and ends the connection for each operation", async () => {
     const files = new Files({
-      adapter: sftp({ host: "sftp.example.com", password: "p", username: "u" }),
+      adapter: sftp({
+        hostFingerprint: trustedPin,
+        host: "sftp.example.com",
+        password: "p",
+        username: "u",
+      }),
     });
 
     await files.upload("a.txt", "hello");
@@ -817,7 +889,11 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
 
     try {
       const files = new Files({
-        adapter: sftp({ host: "h", username: "u" }),
+        adapter: sftp({
+          hostFingerprint: trustedPin,
+          host: "h",
+          username: "u",
+        }),
       });
 
       await files.exists("missing.txt");
@@ -828,7 +904,13 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
   });
 
   test("raw exposes a connect() factory and root when not injected", async () => {
-    const adapter = sftp({ host: "h", root: "/srv", username: "u" });
+    const adapter = sftp({
+      hostFingerprint: trustedPin,
+      host: "h",
+      root: "/srv",
+      username: "u",
+    });
+
     expect(adapter.root).toBe("/srv");
     const raw = adapter.raw as { connect: () => Promise<unknown> };
     expect(typeof raw.connect).toBe("function");
@@ -840,7 +922,7 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
     // fires the abort handler's release(); the operation then completes and the
     // finally block releases again — end() must still only run once.
     const files = new Files({
-      adapter: sftp({ host: "h", username: "u" }),
+      adapter: sftp({ hostFingerprint: trustedPin, host: "h", username: "u" }),
     });
 
     const controller = new AbortController();
@@ -1163,6 +1245,12 @@ describe("mapSftpError", () => {
     ).toBe("Unauthorized");
     expect(mapSftpError({ code: "ECONNREFUSED" }).code).toBe("Provider");
     expect(mapSftpError({ code: "ERR_BAD_AUTH" }).code).toBe("Unauthorized");
+    expect(
+      mapSftpError({
+        code: "ERR_GENERIC_CLIENT",
+        message: "getConnection: Host denied (verification failed)",
+      }).code
+    ).toBe("Unauthorized");
   });
 
   test("passes through an existing FilesError unchanged", () => {

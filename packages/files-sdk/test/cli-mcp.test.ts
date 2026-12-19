@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import type { GlobalCliOptions } from "../src/cli/loader.js";
+import { listForMcp, resolveListLimits } from "../src/cli/mcp-list.js";
 import {
   assertMcpDownloadFitsCap,
   buildMcpServer,
@@ -63,9 +64,19 @@ const connect = async (
   global: GlobalCliOptions,
   allowWrites: boolean,
   root: string,
-  destination?: GlobalCliOptions
+  destination?: GlobalCliOptions,
+  limits: {
+    maxScan?: number;
+    maxResults?: number;
+    maxResultBytes?: number;
+  } = {}
 ): Promise<Harness> => {
-  const server = await buildMcpServer({ allowWrites, destination, global });
+  const server = await buildMcpServer({
+    allowWrites,
+    destination,
+    global,
+    ...limits,
+  });
 
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
@@ -126,6 +137,111 @@ const toolNames = async (client: Client): Promise<string[]> => {
 
   return tools.map((t) => t.name);
 };
+
+test("MCP bounds empty pages and refuses oversized folder pages", async () => {
+  const limits = resolveListLimits({ maxScan: 2, maxResults: 1 });
+  let calls = 0;
+
+  const empty = {
+    list: () => {
+      calls += 1;
+
+      return Promise.resolve({ items: [], cursor: String(calls) });
+    },
+  };
+
+  expect(JSON.parse(await listForMcp(empty, { all: true }, limits))).toEqual({
+    items: [],
+    truncated: true,
+  });
+  expect(calls).toBe(2);
+
+  const folders = {
+    list: () => Promise.resolve({ items: [], prefixes: ["a/", "b/"] }),
+  };
+
+  expect(
+    JSON.parse(await listForMcp(folders, { delimiter: "/" }, limits))
+  ).toEqual({ items: [], truncated: true });
+});
+
+test("operator budgets cap MCP list, prefixes and search across pages", async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-budget-"));
+
+  const h = await connect({ provider: "fs", root }, true, root, undefined, {
+    maxResults: 2,
+    maxScan: 3,
+    maxResultBytes: 512,
+  });
+
+  try {
+    await Promise.all(
+      ["a", "b", "c", "d", "e/x", "f/x", "g/x", `z/${"é".repeat(60)}`].map(
+        (key) => call(h.client, "upload", { key, text: "ok" })
+      )
+    );
+    const all = await call(h.client, "list", { all: true, limit: 1 });
+    expect(all.data.items).toHaveLength(2);
+    expect(all.data.truncated).toBe(true);
+
+    const search = await call(h.client, "search", {
+      match: "exact",
+      pattern: "d",
+      limit: 1,
+    });
+
+    expect(search.data).toMatchObject({ items: [], truncated: true });
+
+    const matches = await call(h.client, "search", {
+      pattern: "*",
+      maxResults: 99,
+    });
+
+    expect(matches.data.items).toHaveLength(2);
+    expect(matches.data.truncated).toBe(true);
+
+    const folders = await call(h.client, "list", {
+      delimiter: "/",
+      prefix: "",
+      limit: 99,
+    });
+
+    expect(folders.data.items).toHaveLength(2);
+    expect(folders.data.cursor).toBeDefined();
+
+    const badPattern = await call(h.client, "search", {
+      pattern: "f".repeat(257),
+    });
+
+    expect(badPattern.isError).toBe(true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("MCP truncates oversized serialized results and rejects malformed limits", async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-bytes-"));
+  const global = { provider: "fs", root };
+  await expect(buildMcpServer({ global, maxScan: 0 })).rejects.toThrow(
+    "maxScan"
+  );
+
+  const h = await connect(global, true, root, undefined, {
+    maxResultBytes: 64,
+  });
+
+  try {
+    const key = "é".repeat(65);
+    await call(h.client, "upload", { key: `${key}/a`, text: "a" });
+    const list = await call(h.client, "list", { all: true });
+    expect(list.data).toEqual({ items: [], truncated: true });
+    const folder = await call(h.client, "list", { delimiter: "/" });
+    expect(folder.data.truncated).toBe(true);
+    expect(JSON.stringify(folder.data).length).toBeLessThanOrEqual(64);
+  } finally {
+    await h.close();
+  }
+});
 
 describe("cli/mcp tools (write-enabled)", () => {
   let h: Harness;
@@ -803,6 +919,16 @@ describe("cli/mcp tools (error paths)", () => {
     await h.close();
   });
 
+  test("bulk failures also hide the filesystem root", async () => {
+    const many = await call(h.client, "head", {
+      key: ["a", "b"],
+      stopOnError: false,
+    });
+
+    expect(many.data.errors).toHaveLength(2);
+    expect(JSON.stringify(many.data)).not.toContain(h.root);
+  });
+
   test("every fs-backed tool reports its failure as an MCP error", async () => {
     const cases: [string, Record<string, unknown>][] = [
       ["upload", { key: "k.txt", text: "x" }],
@@ -821,6 +947,7 @@ describe("cli/mcp tools (error paths)", () => {
       const res = await call(h.client, name, args);
       expect(res.isError).toBe(true);
       expect(res.data.error).toBeDefined();
+      expect(JSON.stringify(res.data)).not.toContain(h.root);
     }
   });
 });

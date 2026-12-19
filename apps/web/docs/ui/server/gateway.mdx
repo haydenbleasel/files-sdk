@@ -14,6 +14,7 @@ import { createFilesRouter } from "files-sdk/api";
 import { createRouteHandler } from "files-sdk/next";
 
 const router = createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   files: createFiles({ adapter: r2({ bucket: "uploads" }) }),
   authorize: async ({ req }) => {
     /* … */
@@ -65,7 +66,7 @@ createFilesRouter({
 
   // Gets every failure whose detail the client doesn't see: anything thrown
   // that isn't a FilesError or RouterError (a generic 500), and a storage
-  // Provider/Unauthorized error (sent with a fixed message). Default console.error.
+  // Provider/Unauthorized error (sent with a fixed message). The default logger emits the error category only.
   onError?: (error: unknown, req: Request) => void,
 
   // Limits on client-driven load (see "Request limits" below).
@@ -121,6 +122,10 @@ A keyless `upload(file)` runs a three-step protocol so bytes never round-trip th
 An explicit `upload(key, body)` skips presign and streams straight through the gateway, then runs `onUploadComplete` the same way. The stream reaches the adapter with no known length, so the S3-family adapters on their AWS SDK client need the optional `@aws-sdk/lib-storage` package for this path.
 
 ## Request limits
+
+**Set `maxUploadSize` on public upload routes.** The JSON limit does not cover file bytes. Choose a non-negative whole number of bytes that fits the app and host. Omitting it leaves the gateway without an operator-set upload ceiling. If storage cannot enforce this cap on a signed target, keyless uploads go through the gateway. Check your host's request limits and [R2 binding constraints](/guides/cloudflare-workers-r2-storage#limit-upload-size) before enabling proxy uploads.
+
+A tighter cap also applies to older proxy tokens and completions without a stored result. A policy change alone will not delete an object that met its original token limit. A stored completion still returns its recorded result. Configure `onError` for restricted diagnostics and redact paths, tokens and headers before logging.
 
 Every JSON request is untrusted input that turns into storage calls, so the gateway bounds how much work one request can ask for:
 

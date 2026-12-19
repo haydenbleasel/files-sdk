@@ -55,9 +55,9 @@ export interface FtpAdapterOptions {
   password?: string;
   /**
    * FTPS over TLS. `true` is preferred explicit TLS (AUTH TLS); `"implicit"`
-   * is legacy implicit TLS. Defaults to `false` — **plain FTP transmits
-   * credentials and data in cleartext; prefer `secure: true`.** Falls back to
-   * `FTP_SECURE` (`"true"` or `"implicit"`).
+   * is legacy implicit TLS. Defaults to explicit TLS. Only `false` opts into
+   * plaintext credentials and data. Falls back to `FTP_SECURE` ("true",
+   * "implicit" or "false").
    */
   secure?: boolean | "implicit";
   /** TLS options forwarded to the secure connection (e.g. `rejectUnauthorized`). */
@@ -395,6 +395,33 @@ interface Lease {
 
 type Resolved = { injected: Client } | { access: () => Promise<Client> };
 
+const resolveSecure = (
+  option: FtpAdapterOptions["secure"]
+): boolean | "implicit" => {
+  if (option === undefined) {
+    const mode = readEnv("FTP_SECURE");
+
+    if (mode === undefined || mode === "true") {
+      return true;
+    }
+
+    if (mode === "false") {
+      return false;
+    }
+
+    if (mode === "implicit") {
+      return mode;
+    }
+  } else if (option === true || option === false || option === "implicit") {
+    return option;
+  }
+
+  throw new FilesError(
+    "Invalid",
+    'ftp: secure or FTP_SECURE must be true, false or "implicit"'
+  );
+};
+
 const resolveConnection = (opts: FtpAdapterOptions): Resolved => {
   if (opts.client) {
     return { injected: opts.client };
@@ -410,25 +437,16 @@ const resolveConnection = (opts: FtpAdapterOptions): Resolved => {
   }
 
   const envPort = readEnv("FTP_PORT");
-  const envSecure = readEnv("FTP_SECURE");
+  const secure = resolveSecure(opts.secure);
   const user = opts.user ?? readEnv("FTP_USERNAME") ?? readEnv("FTP_USER");
   const password = opts.password ?? readEnv("FTP_PASSWORD");
-  let { secure } = opts;
-
-  if (secure === undefined) {
-    if (envSecure === "implicit") {
-      secure = "implicit";
-    } else if (envSecure === "true") {
-      secure = true;
-    }
-  }
 
   const accessConfig = {
     host,
     port: opts.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
     ...(user && { user }),
     ...(password && { password }),
-    ...(secure !== undefined && { secure }),
+    secure,
     ...(opts.secureOptions && { secureOptions: opts.secureOptions }),
   };
 

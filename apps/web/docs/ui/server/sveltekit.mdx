@@ -16,6 +16,7 @@ import { createFilesRouter } from "files-sdk/api";
 import { createRouteHandler } from "files-sdk/sveltekit";
 
 const router = createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   files: createFiles({ adapter: r2({ bucket: "uploads" }) }),
   allowedOrigins: ["https://app.example.com"],
   authorize: async ({ req }) => {

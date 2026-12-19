@@ -58,12 +58,13 @@ const bodyTooLarge = (maxBytes: number): RouterError =>
 
 // Read a POST body as text, refusing (413) once it passes `maxBytes` — before
 // buffering the rest — so an oversized body can't be streamed into memory.
-const readBoundedText = async (
+export const readBoundedText = async (
   req: Request,
   contentLength: number | undefined,
   maxBytes: number
 ): Promise<string> => {
   if (contentLength !== undefined && contentLength > maxBytes) {
+    await Promise.allSettled([req.body?.cancel()]);
     throw bodyTooLarge(maxBytes);
   }
 
@@ -88,7 +89,7 @@ const readBoundedText = async (
 
     if (total > maxBytes) {
       // oxlint-disable-next-line no-await-in-loop -- release the stream before refusing it
-      await reader.cancel();
+      await Promise.allSettled([reader.cancel()]);
       throw bodyTooLarge(maxBytes);
     }
 

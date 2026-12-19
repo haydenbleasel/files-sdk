@@ -15,6 +15,7 @@ You open it up with one hook.
 
 ```ts lineNumbers
 createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   files,
   authorize: async ({ operation, key, req }) => {
     const session = await auth(req);
@@ -119,6 +120,7 @@ State-changing actions check the `Origin` header before mutating storage. When `
 
 ```ts lineNumbers
 createFilesRouter({
+  maxUploadSize: 10 * 1024 * 1024, // 10 MiB
   files,
   authorize,
   allowedOrigins: ["https://app.example.com"],
@@ -129,4 +131,4 @@ The gateway reads no cookies except inside your `authorize` hook, so all authent
 
 ## What crosses the wire
 
-Errors are serialized to `{ error: { code, reason?, message } }` and the underlying `FilesError.cause` (provider request IDs, headers) is **never** included. A message the storage layer wrote (a `NotFound`, `Unauthorized`, `Conflict`, or `Provider` error from the adapter) can name a filesystem path, an internal hostname, or a bucket, so the client gets its code and status with a fixed message such as `not found`, and a `Provider` or `Unauthorized` one also goes to `onError`. The SDK's own refusals (`Invalid`, `Unsupported`, `ReadOnly`) and any `FilesError` your `authorize`, `files` factory, or `onUploadComplete` throws keep their message, rewritten to name the key the client sent so the `keyPrefix` never leaks. Anything thrown that isn't a `FilesError` or `RouterError` (a database error from your `authorize`, say) is answered with a generic `500` ("internal server error") and handed to the router's [`onError`](/docs/ui/server/gateway#options), which defaults to `console.error`. The client rebuilds a `FilesError` from the envelope, so `try/catch` in the browser behaves like the SDK.
+Errors are serialized to `{ error: { code, reason?, message } }` and the underlying `FilesError.cause` (provider request IDs, headers) is **never** included. A message the storage layer wrote (a `NotFound`, `Unauthorized`, `Conflict`, or `Provider` error from the adapter) can name a filesystem path, an internal hostname, or a bucket, so the client gets its code and status with a fixed message such as `not found`, and a `Provider` or `Unauthorized` one also goes to `onError`. The SDK's own refusals (`Invalid`, `Unsupported`, `ReadOnly`) and any `FilesError` your `authorize`, `files` factory, or `onUploadComplete` throws keep their message, rewritten to name the key the client sent so the `keyPrefix` never leaks. Anything thrown that isn't a `FilesError` or `RouterError` (a database error from your `authorize`, say) is answered with a generic `500` ("internal server error") and handed to the router's [`onError`](/docs/ui/server/gateway#options), which logs only the error category by default. The client rebuilds a `FilesError` from the envelope, so `try/catch` in the browser behaves like the SDK.

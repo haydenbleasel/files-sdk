@@ -511,7 +511,9 @@ const completeOne = async (
     };
   }
 
-  const { exp, key, maxSize, via } = verified.payload;
+  const { exp, key, via } = verified.payload;
+  // A token issued under an older policy must still respect today's cap.
+  const maxSize = clampMaxSize(verified.payload.maxSize, cfg.maxUploadSize);
 
   // The token is valid, but only for the caller whose `authorize` scope
   // minted it: another tenant presenting it must not learn the storage key or
@@ -547,15 +549,19 @@ const completeOne = async (
     const meta = await cfg.files.head(key, { signal: cfg.signal });
 
     if (maxSize !== undefined && meta.size > maxSize) {
-      // The key was minted by this server for this upload alone, so removing
-      // it can't touch anything else.
-      const removal = await discardRejected(
-        cfg.files,
-        cfg.lifecycle,
-        key,
-        cfg.signal,
-        cfg.reportError
-      );
+      // A stricter policy can catch a replay of an already accepted upload.
+      // Only discard bytes that also exceeded the original token's limit.
+      const removal =
+        verified.payload.maxSize !== undefined &&
+        meta.size > verified.payload.maxSize
+          ? await discardRejected(
+              cfg.files,
+              cfg.lifecycle,
+              key,
+              cfg.signal,
+              cfg.reportError
+            )
+          : "";
 
       return {
         error: {
@@ -669,7 +675,8 @@ export const handleProxyUpload = async (
     throw new RouterError("Unauthorized", verified.message);
   }
 
-  const { key, maxSize, contentType, via } = verified.payload;
+  const { key, contentType, via } = verified.payload;
+  const maxSize = clampMaxSize(verified.payload.maxSize, cfg.maxUploadSize);
 
   // A token minted for a storage-signed target redeems at storage, never
   // here: its bytes must arrive the way `presign` decided (and the way

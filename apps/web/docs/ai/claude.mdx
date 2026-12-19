@@ -44,6 +44,8 @@ for await (const message of query({
 }
 ```
 
+Tool failures keep SDK error codes and validation feedback. Provider failures use fixed messages and omit the original cause.
+
 ## Approval control
 
 For tools on its own MCP server, the bundled `canUseTool` denies any tool whose `needsApproval` resolves to `true` with a `"requires approval"` message, and allows the rest. Tools that don't need approval are also listed in `allowedTools`, so the SDK runs them without asking. `requireApproval` accepts a boolean for the all-or-nothing case, or an object keyed by write tool name for fine-grained control.

@@ -5,12 +5,15 @@ import { z } from "zod";
 
 import { sync, transfer } from "../index.js";
 import type { BulkOptions } from "../index.js";
+import { toolError } from "../internal/ai-tools/errors.js";
 import { rangedSize } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import { fileInfoToJson, filesErrorReplacer } from "./io.js";
 import { loadFiles } from "./loader.js";
 import type { GlobalCliOptions } from "./loader.js";
+import { listForMcp, resolveListLimits } from "./mcp-list.js";
+import type { McpListLimits } from "./mcp-list.js";
 import { readPackageVersion } from "./version.js";
 
 // Shared schema for the bulk-fanout knobs on the array-form tools.
@@ -189,7 +192,7 @@ const copyConditionArg = z
     "Copy only when the source still has `source.etag` and the destination is absent ({ type: 'create' }) or has `destination.etag` ({ type: 'replace' }). Both predicates are required; see `capabilities.conditional.copy`."
   );
 
-export interface McpServerOpts {
+export interface McpServerOpts extends McpListLimits {
   allowWrites?: boolean;
   destination?: GlobalCliOptions;
   global: GlobalCliOptions;
@@ -200,15 +203,22 @@ const ok = <T>(data: T) => ({
   // non-enumerable) and strips the provider `cause` from the MCP boundary.
   content: [
     {
-      text: JSON.stringify(data, filesErrorReplacer, 2),
+      text: JSON.stringify(
+        data,
+        (key, value) =>
+          filesErrorReplacer(
+            key,
+            value instanceof FilesError ? toolError(value) : value
+          ),
+        2
+      ),
       type: "text" as const,
     },
   ],
 });
 
 const errorPayload = (cause: unknown) => {
-  const code = cause instanceof FilesError ? cause.code : "Provider";
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const { code, message } = toolError(cause);
 
   return {
     content: [
@@ -238,6 +248,8 @@ const errorPayload = (cause: unknown) => {
 export const buildMcpServer = async (
   opts: McpServerOpts
 ): Promise<McpServer> => {
+  const limits = resolveListLimits(opts);
+
   const server = new McpServer({
     name: "files-sdk",
     version: readPackageVersion(),
@@ -547,18 +559,26 @@ export const buildMcpServer = async (
     () => ok(files.capabilities)
   );
 
+  const listTool = async (query: Parameters<typeof listForMcp>[1]) => {
+    try {
+      const text = await listForMcp(files, query, limits);
+
+      return { content: [{ text, type: "text" as const }] };
+    } catch (error) {
+      return errorPayload(error);
+    }
+  };
+
   server.registerTool(
     "list",
     {
       description:
-        'List up to `limit` objects under an optional `prefix`. Paginated via `cursor`. Pass `all: true` to walk every page (following the cursor) and return all items at once. Pass a `delimiter` (e.g. "/") to collapse keys into folders — direct files come back in `items`, subfolders in `prefixes` (throws on adapters with no folder concept; cannot combine with `all`).',
+        'List up to `limit` objects under an optional `prefix`. Paginated via `cursor`. Pass `all: true` to walk pages until a server limit is reached. Check `truncated` before treating results as complete. Pass a `delimiter` (e.g. "/") to collapse keys into folders — direct files come back in `items`, subfolders in `prefixes` (throws on adapters with no folder concept; cannot combine with `all`).',
       inputSchema: {
         all: z
           .boolean()
           .optional()
-          .describe(
-            "Walk every page and return all items (ignores cursor paging)"
-          ),
+          .describe("Walk multiple pages within the server limits"),
         cursor: z.string().optional(),
         delimiter: z
           .string()
@@ -571,48 +591,14 @@ export const buildMcpServer = async (
       },
       title: "List objects",
     },
-    async ({ prefix, cursor, limit, delimiter, all }) => {
-      try {
-        if (all) {
-          if (delimiter !== undefined) {
-            throw new FilesError(
-              "Invalid",
-              "`delimiter` lists one folder level and `all` walks the whole tree — pass one, not both"
-            );
-          }
-
-          const items: ReturnType<typeof fileInfoToJson>[] = [];
-
-          for await (const file of files.listAll({ cursor, limit, prefix })) {
-            items.push(fileInfoToJson(file));
-          }
-
-          return ok({ items });
-        }
-
-        const result = await files.list({
-          cursor,
-          ...(delimiter !== undefined && { delimiter }),
-          limit,
-          prefix,
-        });
-
-        return ok({
-          cursor: result.cursor,
-          items: result.items.map(fileInfoToJson),
-          ...(result.prefixes && { prefixes: result.prefixes }),
-        });
-      } catch (error) {
-        return errorPayload(error);
-      }
-    }
+    listTool
   );
 
   server.registerTool(
     "search",
     {
       description:
-        'Find objects whose key matches `pattern`. By default `pattern` is a glob (`*` within a path segment, `**` across `/`, `?` one character); set `match` to "regex", "substring", or "exact" to change that. Walks every page, following the cursor. A glob\'s literal prefix is pushed down automatically; for other modes (or a case-insensitive search) pass `prefix` to bound the walk over a large bucket.',
+        'Find objects whose key matches `pattern`. By default `pattern` is a glob (`*` within a path segment, `**` across `/`, `?` one character); set `match` to "regex", "substring", or "exact" to change that. Walks pages within server limits. Check `truncated` before treating results as complete. A glob\'s literal prefix is pushed down automatically; for other modes (or a case-insensitive search) pass `prefix` to bound the walk over a large bucket.',
       inputSchema: {
         caseInsensitive: z
           .boolean()
@@ -642,25 +628,7 @@ export const buildMcpServer = async (
       },
       title: "Search objects",
     },
-    async ({ pattern, match, prefix, limit, maxResults, caseInsensitive }) => {
-      try {
-        const items: ReturnType<typeof fileInfoToJson>[] = [];
-
-        for await (const file of files.search(pattern, {
-          caseInsensitive,
-          limit,
-          match,
-          maxResults,
-          prefix,
-        })) {
-          items.push(fileInfoToJson(file));
-        }
-
-        return ok({ items });
-      } catch (error) {
-        return errorPayload(error);
-      }
-    }
+    listTool
   );
 
   server.registerTool(

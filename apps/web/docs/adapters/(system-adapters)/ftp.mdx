@@ -28,7 +28,7 @@ const files = new Files({
     host: "ftp.example.com",
     user: process.env.FTP_USERNAME!,
     password: process.env.FTP_PASSWORD!,
-    secure: true, // FTPS over explicit TLS — strongly recommended
+    secure: true, // FTPS over explicit TLS (default)
     root: "/uploads", // virtual keys resolve under here; defaults to "."
   }),
 });
@@ -37,9 +37,11 @@ await files.upload("reports/q1.csv", csv, { contentType: "text/csv" });
 const file = await files.download("reports/q1.csv");
 ```
 
-Auth falls back to `FTP_HOST`, `FTP_USERNAME` (alias `FTP_USER`), `FTP_PASSWORD`, `FTP_SECURE` (`"true"` or `"implicit"`), and `FTP_PORT` (default `21`) when the matching option is omitted.
+Auth falls back to `FTP_HOST`, `FTP_USERNAME` (alias `FTP_USER`), `FTP_PASSWORD`, `FTP_SECURE` (`"true"`, `"implicit"` or `"false"`), and `FTP_PORT` (default `21`) when the matching option is omitted.
 
-> **Plain FTP is cleartext.** Without `secure`, credentials and file contents are transmitted unencrypted. Prefer `secure: true` (explicit TLS / AUTH TLS); use `"implicit"` only for legacy servers.
+SDK-managed connections use explicit TLS (`AUTH TLS`) by default. Use `secure: "implicit"` for servers that require implicit FTPS. The explicit option takes precedence over the environment. Unknown modes throw `Invalid`. For an injected client, configure TLS when opening the connection.
+
+> **Plain FTP exposes credentials and file contents.** A plaintext-only server requires an explicit `secure: false` or `FTP_SECURE=false`.
 
 ## Options
 

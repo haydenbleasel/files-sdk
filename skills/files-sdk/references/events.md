@@ -33,6 +33,8 @@ files.events.on("deleted", async (e) => {
 
 ## Consuming deliveries
 
+Webhooks count actual body bytes before dispatch. `maxBodySize` defaults to 1 MiB and overflow returns 413. Keep original failures in restricted `onError` hooks. The default event and webhook logs omit raw exceptions and keys.
+
 | Provider | Adapter(s) | Wire it |
 | --- | --- | --- |
 | S3 → SQS / Lambda / SNS→SQS / EventBridge | `s3`, `s3-fetch` (against AWS; `bun-s3` or a non-AWS endpoint needs `events({ format: "s3" })`) | `handler = (event) => files.events.dispatch(event)`; per-record `dispatch(record)` + `batchItemFailures` for partial retries |

@@ -32,6 +32,7 @@ import { sftp } from "files-sdk/sftp";
 const files = new Files({
   adapter: sftp({
     host: "files.example.com",
+    hostFingerprint: process.env.SFTP_HOST_FINGERPRINT!,
     username: process.env.SFTP_USERNAME!,
     // Password or private-key auth (privateKey takes precedence):
     privateKey: process.env.SFTP_PRIVATE_KEY!,
@@ -46,13 +47,32 @@ const file = await files.download("reports/q1.csv");
 
 Auth falls back to `SFTP_HOST`, `SFTP_USERNAME`, `SFTP_PASSWORD`, `SFTP_PRIVATE_KEY`, `SFTP_PASSPHRASE`, and `SFTP_PORT` (default `22`) when the matching option is omitted. Pass `connectOptions` to forward anything else to `ssh2` (e.g. `hostVerifier`, `algorithms`, `agent`).
 
+### Verify the server
+
+For connections the adapter opens, get the server's OpenSSH `SHA256:…` host fingerprint from its administrator through a trusted channel. Set `hostFingerprint` or export `SFTP_HOST_FINGERPRINT` for the SDK, CLI and MCP server. A missing or malformed pin fails at setup. A key mismatch stops the connection before login.
+
+During rotation, use an array of trusted fingerprints or a comma-separated environment value. Remove the old fingerprint after the switch. If you supply your own `connectOptions.hostVerifier`, leave the pin and its environment variable unset. The built-in verifier needs the raw key and rejects a custom `hostHash`.
+
 ### Reusing a connection
 
+The adapter cannot verify an already connected client. Verify the key when you connect, as in the [SFTP import guide](/guides/sftp-to-s3-import-pipeline).
+
 ```ts
+import { createHash } from "node:crypto";
 import SftpClient from "ssh2-sftp-client";
 
 const client = new SftpClient();
-await client.connect({ host: "files.example.com", username, privateKey });
+const expected = process.env.SFTP_HOST_FINGERPRINT;
+if (!expected) throw new Error("Missing trusted server fingerprint");
+
+await client.connect({
+  host: "files.example.com",
+  username,
+  privateKey,
+  hostVerifier: (key: Buffer) =>
+    `SHA256:${createHash("sha256").update(key).digest("base64").slice(0, -1)}` ===
+    expected,
+});
 
 const files = new Files({ adapter: sftp({ client }) });
 // ...many operations over the one connection...

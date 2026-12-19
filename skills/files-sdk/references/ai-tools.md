@@ -1,5 +1,7 @@
 # AI tool bindings
 
+The built-in executors keep SDK validation feedback and replace storage errors with fixed messages. Provider causes stay private. Apply the same redaction to custom tools and diagnostics.
+
 Three subpaths expose a configured `Files` instance as ready-made **in-process** tools for AI agents. They share the same eight operations (`listFiles`, `getFileMetadata`, `downloadFile`, `getFileUrl`, `uploadFile`, `deleteFile`, `copyFile`, `signUploadUrl`) and the same approval-gating defaults — only the _shape of the binding_ differs per SDK.
 
 The four writes (`uploadFile`, `deleteFile`, `copyFile`, `signUploadUrl`) are approval-gated by default. Reads are not. `downloadFile` accepts a `maxBytes` guard (and overrides are capped to a safe ceiling) so a model can't pull an unbounded object into context.

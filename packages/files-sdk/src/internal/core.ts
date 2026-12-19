@@ -463,7 +463,8 @@ export const existsByProbe = async <Probe>(
  */
 export const collectStream = async (
   stream: ReadableStream<Uint8Array>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  maxBytes?: number
 ): Promise<Uint8Array> => {
   const reader = stream.getReader();
 
@@ -500,8 +501,18 @@ export const collectStream = async (
       }
 
       if (value) {
-        chunks.push(value);
         total += value.byteLength;
+
+        if (maxBytes !== undefined && total > maxBytes) {
+          // oxlint-disable-next-line no-await-in-loop -- cancel the stream before returning the limit error
+          await Promise.allSettled([reader.cancel()]);
+          throw new FilesError(
+            "Invalid",
+            `stream exceeds the ${maxBytes}-byte limit`
+          );
+        }
+
+        chunks.push(value);
       }
     }
   } finally {

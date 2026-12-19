@@ -362,6 +362,9 @@ const bulkBuilder = (
 });
 
 interface McpFlags {
+  maxScan?: number;
+  maxResults?: number;
+  maxResultBytes?: number;
   allowWrites?: boolean;
   to?: string;
 }
@@ -859,6 +862,21 @@ export const buildProgram = (
       TO_JSON_FLAG,
       "operator-trusted destination provider options for MCP transfer/sync"
     )
+    .option(
+      "--max-scan <n>",
+      "maximum entries scanned per MCP list/search (10000)",
+      intArg
+    )
+    .option(
+      "--max-results <n>",
+      "maximum results per MCP list/search (1000)",
+      intArg
+    )
+    .option(
+      "--max-result-bytes <n>",
+      "maximum JSON bytes per MCP list/search (1048576)",
+      intArg
+    )
     .action(async (opts: McpFlags, cmd: Command) => {
       const raw = rawFlags(cmd);
       const out = resolveOutput(raw);
@@ -880,6 +898,9 @@ export const buildProgram = (
 
         await mcp.startMcpServer({
           allowWrites: opts.allowWrites === true,
+          maxScan: opts.maxScan,
+          maxResults: opts.maxResults,
+          maxResultBytes: opts.maxResultBytes,
           destination,
           global,
         });

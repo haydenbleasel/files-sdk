@@ -107,7 +107,7 @@ export interface EventsOptions {
    * Called for every handler that throws, whatever the source. `dispatch()`,
    * `emit()` and the webhook still reject (so the provider redelivers); events
    * nothing awaits (the memory adapter, the `sdk` source, gateway uploads) are
-   * reported only here. Defaults to `console.error`.
+   * reported only here. The default logger includes just the event type.
    */
   onError?: (cause: unknown, event: FileEvent) => void;
 }
@@ -250,12 +250,12 @@ const handlerFailure = (failures: readonly unknown[]): FilesError => {
   return error;
 };
 
-const defaultOnError = (cause: unknown, event: FileEvent): void => {
+const defaultOnError: NonNullable<EventsOptions["onError"]> = (
+  _cause,
+  event
+) => {
   // oxlint-disable-next-line no-console -- the default for a handler failure nothing else would see; override with `onError`.
-  console.error(
-    `files-sdk/events: ${event.type} handler failed for ${event.key}`,
-    cause
-  );
+  console.error(`files-sdk/events: ${event.type} handler failed`);
 };
 
 // The events a successful write through the instance stands for.

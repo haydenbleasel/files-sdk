@@ -1,5 +1,7 @@
 # Adapter setup
 
+For `files-sdk/sftp`, configure a trusted `hostFingerprint` (`SHA256:…`), a comma-separated `SFTP_HOST_FINGERPRINT` for the SDK and CLI, or `connectOptions.hostVerifier`. Never mix pins with a custom verifier or `hostHash`. Verify injected clients when connecting. `files-sdk/ftp` defaults to explicit TLS. `FTP_SECURE=implicit` selects implicit FTPS. Only an explicit `false` opts into insecure plaintext.
+
 Construction snippets and the non-obvious knobs for the most common adapters. The catalog at <https://files-sdk.dev> is the canonical list — this page covers the ones users ask about most often.
 
 ## S3 — `files-sdk/s3`

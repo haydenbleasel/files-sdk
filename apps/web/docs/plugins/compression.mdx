@@ -37,6 +37,12 @@ One exception: on adapters whose listing carries no metadata (S3 and the S3-comp
 
 Because the algorithm is stored per object, reads always decompress with the right one. Changing the `format` option later never breaks objects written under the old format. An object whose marker names an algorithm this version can't decode (a newer writer's, or a hand-edited one) fails `download()` with `Unsupported`, which is never retried.
 
+## Limit decompressed size
+
+`compression({ maxDecompressedSize: 32 * 1024 * 1024 })` sets a 32 MiB ceiling on each original upload and each inflated download. The default is 512 MiB. The plugin counts actual output bytes during decompression, cancels the stream on overflow and throws `Invalid` even if stored metadata reports a smaller size. Choose a positive whole number of bytes that leaves room for concurrent transfers and buffering.
+
+Before upgrading, check the original sizes of existing compressed files. Larger files need a higher ceiling to download. Unmarked and verbatim downloads pass through without decompression. Apply a separate upload limit at the gateway.
+
 ## Choosing a format
 
 `compression()` defaults to gzip. Pass `format` to pick another:

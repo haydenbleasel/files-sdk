@@ -10,6 +10,7 @@
 // `capabilities` answers. See `authorize` for the per-operation gate.
 
 import type { Files } from "../index.js";
+import { FilesError } from "../internal/errors.js";
 import type { Authorize } from "../internal/files-router/authorize.js";
 import type { HandlerContext } from "../internal/files-router/handler.js";
 import { dispatch } from "../internal/files-router/handler.js";
@@ -105,7 +106,7 @@ export interface CreateFilesRouterOptions<TData = unknown, TContext = unknown> {
    * gateway itself; the client gets a generic 500), and a storage
    * `Provider`/`Unauthorized` error, whose provider message (a filesystem
    * path, an internal hostname) the client hears only as a fixed one.
-   * Default: `console.error`.
+   * The default logger emits only the error category.
    */
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- public hook contract: it receives whatever was thrown, by design
   onError?: (error: unknown, req: Request) => void;
@@ -202,6 +203,20 @@ const resolveFiles = async (
   }
 };
 
+const resolveUploadSize = (maxUploadSize?: number) => {
+  if (
+    maxUploadSize !== undefined &&
+    (!Number.isSafeInteger(maxUploadSize) || maxUploadSize < 0)
+  ) {
+    throw new FilesError(
+      "Invalid",
+      "maxUploadSize must be a non-negative safe integer in bytes"
+    );
+  }
+
+  return maxUploadSize;
+};
+
 export const createFilesRouter = <TData = undefined, TContext = undefined>(
   opts: CreateFilesRouterOptions<TData, TContext>
 ): FilesApi<TData> => {
@@ -232,7 +247,7 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
     maxListLimit: opts.maxListLimit ?? 1000,
     maxSearchResults: opts.maxSearchResults ?? 1000,
     maxSearchScan: opts.maxSearchScan ?? 10_000,
-    maxUploadSize: opts.maxUploadSize,
+    maxUploadSize: resolveUploadSize(opts.maxUploadSize),
     now: opts.now ?? Date.now,
     onRejected: opts.onRejected ?? "delete",
     onUnsupportedRange: opts.onUnsupportedRange ?? "reject",
@@ -261,7 +276,10 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- receives whatever was thrown
     ((error: unknown) => {
       // oxlint-disable-next-line no-console -- the default sink for errors the client only sees as a generic 500; replace it with `onError`.
-      console.error("files-sdk/api: unexpected error", error);
+      console.error(
+        "files-sdk/api: unexpected error",
+        error instanceof FilesError ? error.code : "Internal"
+      );
     });
 
   const handle = async (req: Request): Promise<Response> => {

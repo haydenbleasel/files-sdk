@@ -12,6 +12,11 @@
 
 import { FilesError } from "../internal/errors.js";
 import type { FileEvent } from "../internal/events.js";
+import { RouterError } from "../internal/router-core/envelope.js";
+import {
+  DEFAULT_MAX_JSON_BODY_SIZE,
+  readBoundedText,
+} from "../internal/router-core/web.js";
 import type { Delivery, EventParser } from "./formats/index.js";
 import type { SnsVerifyOptions } from "./sns.js";
 import { snsHandshake, snsVerifier } from "./sns.js";
@@ -38,6 +43,8 @@ export interface SignatureVerifyOptions {
 }
 
 export interface EventsWebhookOptions {
+  /** Maximum raw delivery size in bytes. Defaults to 1 MiB. Larger requests get 413. */
+  maxBodySize?: number;
   /**
    * How deliveries are authenticated. Required, so an endpoint is never
    * accidentally open:
@@ -62,8 +69,8 @@ export interface EventsWebhookOptions {
   /**
    * Called with a failure the response doesn't spell out: an unexpected error
    * while authenticating or parsing a delivery (answered with a generic
-   * `500`). A handler's error goes to `events({ onError })` instead. Defaults
-   * to `console.error`.
+   * `500`). A handler's error goes to `events({ onError })` instead. The default
+   * logger emits a generic failure message.
    */
   onError?: (cause: unknown, req: Request) => void;
 }
@@ -107,12 +114,9 @@ type Authenticate = (
 const errorResponse = (status: number, message: string): Response =>
   Response.json({ error: { message } }, { status });
 
-const defaultOnError = (cause: unknown, req: Request): void => {
+const defaultOnError = (): void => {
   // oxlint-disable-next-line no-console -- the default for a failure the response can't describe; override with `onError`.
-  console.error(
-    `files-sdk/events: webhook delivery to ${new URL(req.url).pathname} failed`,
-    cause
-  );
+  console.error("files-sdk/events: webhook delivery failed");
 };
 
 const misconfigured = (message: string): FilesError =>
@@ -209,6 +213,12 @@ export const createWebhook = (
     );
   }
 
+  const maxBodySize = opts.maxBodySize ?? DEFAULT_MAX_JSON_BODY_SIZE;
+
+  if (!Number.isSafeInteger(maxBodySize) || maxBodySize <= 0) {
+    throw misconfigured("maxBodySize must be a positive integer");
+  }
+
   const { parser } = deps;
   const authenticate = authenticator(opts.verify, parser);
   const onError = opts.onError ?? defaultOnError;
@@ -260,12 +270,19 @@ export const createWebhook = (
     let raw: Promise<string> | undefined;
 
     const readBody = (): Promise<string> => {
-      raw ??= req.method === "POST" ? req.text() : Promise.resolve("");
+      raw ??=
+        req.method === "POST"
+          ? readBoundedText(
+              req,
+              Number(req.headers.get("content-length")),
+              maxBodySize
+            )
+          : Promise.resolve("");
 
       return raw;
     };
 
-    let verified: string | undefined;
+    let body: string;
 
     try {
       const authenticated = await authenticate(req, readBody);
@@ -274,12 +291,14 @@ export const createWebhook = (
         return authenticated.answer;
       }
 
-      verified = authenticated?.verified;
+      body = authenticated?.verified ?? (await readBody());
     } catch (error) {
+      if (error instanceof RouterError && error.status === 413) {
+        return errorResponse(413, "webhook delivery exceeds maxBodySize");
+      }
+
       return authFailure(error, req);
     }
-
-    const body = verified === undefined ? await readBody() : verified;
 
     if (req.method === "OPTIONS") {
       return (
