@@ -1,5 +1,7 @@
 # r2/ fixture sources (Cloudflare R2 event notifications → Queues)
 
+[Fixture licenses and notices](../NOTICE.md)
+
 Fetched 2026-10-08. The primary source is https://developers.cloudflare.com/r2/buckets/event-notifications/ ("Message format"). The doc source is https://github.com/cloudflare/cloudflare-docs/blob/production/src/content/docs/r2/buckets/event-notifications.mdx, and the live `index.md` was checked and matches. JSON files were re-serialized with 2-space indentation.
 
 The docs contain **one** example message body, for `CopyObject`. The other three bodies are derived from it using the documented property table. These are edits, not captures.

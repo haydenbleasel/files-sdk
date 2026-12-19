@@ -1,5 +1,7 @@
 # tigris/ fixture sources (Tigris Object Notifications)
 
+[Fixture licenses and notices](../NOTICE.md)
+
 Fetched 2026-10-08 (the doc page says "Last updated on Sep 10, 2026"). `.json` files were re-serialized with 2-space indentation, so whitespace can differ from the source.
 
 | Fixture | Source | Edits |

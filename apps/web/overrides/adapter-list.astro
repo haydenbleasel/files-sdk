@@ -8,7 +8,7 @@ import { RECOMMENDED_PROVIDERS, SPONSORS_URL } from "@/lib/recommended";
 interface Props {
   /**
    * `recommended`: the sponsor-backed adapters, larger, followed by a
-   * "Become a recommended adapter" link. `other`: every remaining adapter.
+   * "Sponsor Files SDK" link. `other`: every remaining adapter.
    */
   group: "other" | "recommended";
 }
@@ -97,7 +97,7 @@ const SLUG =
               <Icon class="size-3.5" name="plus" />
             </span>
             <span class="min-w-0 truncate font-display text-base/6 font-semibold tracking-tight">
-              Become a recommended adapter
+              Sponsor Files SDK
             </span>
           </span>
           <Icon class:list={["size-4 shrink-0", MUTED]} name="arrow-up-right" />

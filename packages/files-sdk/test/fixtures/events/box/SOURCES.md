@@ -1,5 +1,7 @@
 # box/ fixture sources (Box webhooks v2)
 
+[Fixture licenses and notices](../NOTICE.md)
+
 Fetched 2026-10-08. `.json` files were re-serialized with 2-space indentation. `.body` files are byte-exact because the HMAC covers the raw bytes.
 
 | Fixture | Source | Edits |
@@ -12,17 +14,9 @@ Fetched 2026-10-08. `.json` files were re-serialized with 2-space indentation. `
 | `file-trashed.derived.json` | Derived from `file-uploaded.json`, reshaped as Box's Trashed File resource (https://developer.box.com/reference/resources/trash-file/, fetched 2026-10-09): `path_collection` is "A list of parent folders for an item in the trash" and the doc example holds only `{ "name": "Trash", "sequence_id": null, "etag": null }`, while `parent` stays the folder the file was in. | **Derived, not from a doc.** `trigger` set to `FILE.TRASHED`; `path_collection` replaced by a single Trash entry (id `1` is made up); `item_status: "trashed"`, `trashed_at` and `purged_at` set; `parent` kept. Box publishes no `FILE.TRASHED` webhook payload, so whether `source` takes this shape is an assumption. **Live capture needed.** |
 | `file-deleted.derived.json` | Derived from `file-uploaded.json`. | **Derived, not from a doc.** Only `trigger` was changed. A permanently deleted item may carry a reduced `source`. **Live capture needed.** |
 
-## Signature, quoted
+## Signature
 
-From https://developer.box.com/guides/webhooks/v2/signatures-v2/:
-
-> "Check if the timestamp in the `BOX-DELIVERY-TIMESTAMP` header of the payload is not older than ten minutes."
->
-> "Ensure you append the bytes of the payload body first, and then the bytes of the timestamp found in the `BOX-DELIVERY-TIMESTAMP` header."
->
-> "Convert the HMAC to a `Base64` encoded digest."
->
-> "Compare the value of the `BOX-SIGNATURE-PRIMARY` header to the digest created with the primary key, and the value of the `BOX-SIGNATURE-SECONDARY` header to the digest created with the secondary key. Make sure to use a timing-safe comparison between signatures to prevent timing attacks."
+[Box verification](https://developer.box.com/guides/webhooks/v2/signatures-v2/) uses a ten-minute freshness window. The signed bytes are the payload followed by `BOX-DELIVERY-TIMESTAMP`. Compare each base64 HMAC with the matching primary or secondary header using a timing-safe comparison.
 
 From https://developer.box.com/guides/webhooks/v2/: `BOX-SIGNATURE-VERSION` "Value is always `1`." `BOX-SIGNATURE-ALGORITHM` "Value is always `HmacSHA256`." The SDK returns no signature (fails) if either differs.
 

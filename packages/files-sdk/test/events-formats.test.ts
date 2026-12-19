@@ -317,9 +317,9 @@ describe("s3", () => {
     ).toEqual([
       {
         contentType: "image/jpeg",
-        etag: "eb52f8e46f60a27a8a1a704e25757f30",
+        etag: "f0e1d2c3b4a5968778695a4b3c2d1e0f",
         key: "image.jpg",
-        size: 84_452,
+        size: 32_768,
         type: "created",
         versionId: undefined,
       },
@@ -347,14 +347,14 @@ describe("s3", () => {
     );
 
     expect(fromRustfs).toMatchObject({
-      key: "uploads/hello.dat",
+      key: "archive/sample.bin",
       type: "created",
     });
     const wasabiMessage = fixture("s3-compatible/wasabi-sns-message.json");
     const [direct] = await parse("wasabi", wasabiMessage);
     expect(direct).toMatchObject({
-      key: "heart.jpg",
-      size: 9061,
+      key: "summary.csv",
+      size: 1024,
       type: "created",
     });
 
@@ -364,7 +364,7 @@ describe("s3", () => {
       Type: "Notification",
     });
 
-    expect(viaSns.map((e) => e.key)).toEqual(["heart.jpg"]);
+    expect(viaSns.map((e) => e.key)).toEqual(["summary.csv"]);
   });
 
   describe("Storj, through Google Pub/Sub", () => {
@@ -562,20 +562,20 @@ describe("s3", () => {
     expect(parsed[0]?.id).toBe(
       "created:amzn-s3-demo-bucket/HappyFace.jpg@096fKKXTRTtl3on89fVO.nfljtsv6qko#1970-01-01T00:00:00.000Z#d41d8cd98f00b204e9800998ecf8427e"
     );
-    // RustFS's documented record has no sequencer, time, version or ETag: the
+    // The minimal RustFS record has no sequencer, time, version or ETag: the
     // id is a hash of the record, the same on every redelivery.
     const rustfsEvent = fixture("s3-compatible/rustfs-webhook.json");
     const [first] = await parse("rustfs", rustfsEvent);
     await Bun.sleep(2);
     const [again] = await parse("rustfs", structuredClone(rustfsEvent));
     expect(first?.id).toMatch(
-      /^created:my-bucket\/uploads\/hello\.dat@h:[0-9a-f]{16}$/u
+      /^created:test-archive\/archive\/sample\.bin@h:[0-9a-f]{16}$/u
     );
     expect(again?.id).toBe(first?.id as string);
 
     // Key order doesn't change the hash (a string, so it stays reversed).
     const reordered =
-      '{"Records":[{"s3":{"object":{"key":"uploads%2Fhello.dat"},"bucket":{"name":"my-bucket"}},"eventName":"s3:ObjectCreated:Put"}]}';
+      '{"Records":[{"s3":{"object":{"key":"archive%2Fsample.bin"},"bucket":{"name":"test-archive"}},"eventName":"s3:ObjectCreated:Put"}]}';
 
     const [fromReordered] = await parse("rustfs", reordered);
     expect(fromReordered?.id).toBe(first?.id as string);
@@ -585,8 +585,8 @@ describe("s3", () => {
         {
           eventName: "s3:ObjectCreated:Put",
           s3: {
-            bucket: { name: "my-bucket" },
-            object: { key: "uploads%2Fhello.dat" },
+            bucket: { name: "test-archive" },
+            object: { key: "archive%2Fsample.bin" },
           },
           userIdentity: { principalId: "x" },
         },

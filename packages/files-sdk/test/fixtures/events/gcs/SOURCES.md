@@ -1,5 +1,7 @@
 # gcs/ fixture sources (Cloud Storage → Pub/Sub, and Eventarc CloudEvents)
 
+[Fixture licenses and notices](../NOTICE.md)
+
 Fetched 2026-10-08. JSON files were re-serialized with 2-space indentation.
 
 **Google's docs show no complete GCS Pub/Sub notification message.** They document the attributes in a table and say the payload is the JSON API object resource. Every `pubsub-*` fixture is therefore **assembled**:

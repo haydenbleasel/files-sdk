@@ -1,5 +1,7 @@
 # b2/ fixture sources (Backblaze B2 Event Notifications)
 
+[Fixture licenses and notices](../NOTICE.md)
+
 Fetched 2026-10-08. `.json` files were re-serialized with 2-space indentation (and may be reformatted by the repo's oxfmt), so whitespace can differ from the source. Values and key order are unchanged unless an edit is listed.
 
 `.body` files are **byte-exact** request bodies (no trailing newline) because the HMAC covers the raw bytes. They deliberately do not use the `.json` extension, so `bun run fix` (oxfmt) never rewrites them. Read them as text or bytes.
@@ -16,13 +18,9 @@ Fetched 2026-10-08. `.json` files were re-serialized with 2-space indentation (a
 | `delete.derived.json` | Derived from `upload.json`. | **Derived, not from a doc.** Only `eventType` was changed, to `b2:ObjectDeleted:Delete`. `objectSize` is kept because the reference guide says "The objectSize is non-null on deletes". The Java SDK getter comment disagrees ("objectSize would be null for hide marker, delete, and test events"), so parsers must accept both. |
 | `hide-marker.derived.json` | Derived from `upload.json`. | **Derived, not from a doc.** `eventType` was changed to `b2:HideMarkerCreated:Hide` and `objectSize` to `0`, per the guide: "The objectSize is 0 for hide markers". |
 
-## Signature, quoted
+## Signature
 
-From the reference guide, "Verifying the Webhook Request Signature":
-
-> "The signature header value comprises the signature version, always v1, followed by an equals sign =, followed by the lowercase hex-encoded signature value."
->
-> "To verify the signature, create an HMAC SHA-256 digest using the hmacSha256SigningSecret from the Event Notification rule as the key, with the request payload as the data. The resulting hex-encoded HMAC digest value must match the signature in the header."
+The [reference guide](https://www.backblaze.com/docs/cloud-storage-event-notifications-reference-guide) specifies a `v1=` prefix followed by the lowercase hex HMAC-SHA256 of the original payload, keyed by the rule’s `hmacSha256SigningSecret`.
 
 The key is the UTF-8 bytes of the 32-character secret string. It is **not** base64-decoded, even though the doc's sample secret `MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0` looks like base64. Source: `SignatureUtils.computeHmacSha256Signature` in `core/src/main/java/com/backblaze/b2/client/structures/B2EventNotification.java`. The same SDK splits the header value on `,` and accepts a match on any part, so tolerate a comma-separated list.
 

@@ -1,5 +1,7 @@
 # supabase/ fixture sources (Supabase Database Webhooks on `storage.objects`)
 
+[Fixture licenses and notices](../NOTICE.md)
+
 Fetched 2026-10-08. `.json` files were re-serialized with 2-space indentation, so whitespace can differ from what pg_net sends.
 
 ## Which feature

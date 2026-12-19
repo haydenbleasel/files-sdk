@@ -1,5 +1,7 @@
 # azure/ fixture sources (Blob Storage → Event Grid)
 
+[Fixture licenses and notices](../NOTICE.md)
+
 Fetched 2026-10-08. Event examples come from https://learn.microsoft.com/en-us/azure/event-grid/event-schema-blob-storage (ms.date 2025-10-21, page updated 2026-03-25). The source is https://github.com/MicrosoftDocs/azure-docs/blob/main/articles/event-grid/event-schema-blob-storage.md, and the live page was checked and matches. JSON files were re-serialized with 2-space indentation.
 
 | Fixture | Source section | Edits |

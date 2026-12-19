@@ -149,6 +149,10 @@ Conventions:
 - Callouts are `:::` fences.
 - If your change is user-facing, also update `skills/files-sdk/SKILL.md` (and the relevant `references/*.md`) so agents get the same information.
 
+## Third-party material
+
+Keep the upstream copyright, license, and applicable notices with any copied or adapted material. Record the original source and edits in the [third-party notices](../THIRD-PARTY-NOTICES.md). For event samples, update the provider’s `SOURCES.md` and keep signed request bytes intact. Use generic storage icons in the provider catalog. Blume collects browser licenses and known font credits. Check its build warnings and add any missing notices for copied code or assets in [build-registry.ts](../apps/web/scripts/build-registry.ts).
+
 ## Changesets
 
 We use [Changesets](https://github.com/changesets/changesets) to manage versions and the changelog.

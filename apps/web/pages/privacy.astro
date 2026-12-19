@@ -1,0 +1,100 @@
+---
+import PageLayout from "blume/components/layout/PageLayout.astro";
+import data from "blume:data";
+
+import Footer from "@/components/home/footer.astro";
+
+const { config } = data;
+const route = "/privacy";
+const title = "Privacy policy - Files SDK";
+
+const description =
+  "How files-sdk.dev handles website traffic, documentation assistant conversations and file demos, and how to contact the maintainer.";
+---
+
+<PageLayout
+  analytics={config.analytics}
+  appleIcon={config.appleIcon}
+  banner={config.banner}
+  clientData={{
+    config: data.config,
+    navigation: data.navigation,
+    page: { route, title },
+  }}
+  favicon={config.favicon}
+  fontCssVars={data.fontCssVars}
+  logo={config.logo}
+  navigation={data.navigation}
+  ogEnabled={config.og.enabled}
+  page={{ description, route, title }}
+  searchEnabled={config.search.enabled}
+  site={{ title: config.title, description: config.description }}
+  siteUrl={config.site}
+  structuredDataEnabled={config.structuredData}
+  themeMode={config.theme.mode}
+  ui={data.ui}
+  x={config.x}
+>
+  <article class="mx-auto max-w-3xl space-y-5 px-6 py-16 text-base/7 text-pretty sm:py-24 [&_a]:underline [&_a]:underline-offset-4 [&_h2]:mt-10 [&_h2]:font-display [&_h2]:text-2xl [&_h2]:font-semibold">
+    <h1 class="font-display text-5xl font-semibold tracking-tight">Privacy policy</h1>
+    <p class="text-muted-foreground">Effective December 19, 2026</p>
+    <p>
+      Hayden Bleasel maintains files-sdk.dev. This policy covers the website,
+      its documentation assistant and its demos. When you use the Files SDK
+      library in an app, the app operator and the storage providers it uses
+      determine how they handle your files.
+    </p>
+
+    <h2>Documentation assistant</h2>
+    <p>
+      When you send a question, the site sends your message, the recent conversation,
+      any code you attach and the current page path to a Cloudflare Worker. The
+      Worker uses the page to find relevant documentation and sends the chat and
+      documentation context to OpenAI to generate a response. Leave out credentials,
+      signed URLs, private files and personal information.
+    </p>
+    <p>
+      The conversation stays in browser memory as you navigate. Use the clear
+      conversation button to remove it from the panel. Clearing the panel cannot
+      withdraw messages already sent. The site has no chat history database and
+      requests that OpenAI disable response storage. OpenAI may retain content
+      in abuse monitoring logs for up to 30 days by default, or longer for legal
+      or safety reasons. See <a href="https://developers.openai.com/api/docs/guides/your-data/">OpenAI’s data controls</a>.
+    </p>
+
+    <h2>Hosting and analytics</h2>
+    <p>
+      Cloudflare processes network and request information, including IP addresses,
+      browser details, requested URLs and timestamps, to serve and protect the site.
+      The site uses IP addresses to rate limit assistant requests. Operational logs
+      help diagnose failures. Cloudflare documents a maximum retention of seven days
+      for <a href="https://developers.cloudflare.com/workers/observability/logs/workers-logs/#limits">Workers Logs</a>.
+      Other Cloudflare data is subject to its
+      <a href="https://www.cloudflare.com/privacypolicy/">privacy policy</a>.
+    </p>
+    <p>
+      Cloudflare Web Analytics can collect page visits, referrers and performance
+      measurements. The site does not use advertising trackers or change its
+      behavior in response to Do Not Track signals. External links, including
+      sponsor links, lead to sites with their own policies.
+    </p>
+
+    <h2>Browser preferences and file demos</h2>
+    <p>
+      Your browser can save preferences such as the color theme in local storage.
+      Clear site data in your browser to reset them. The interactive file components
+      simulate storage operations in the browser. Choosing a file in a demo does
+      not upload its contents to a storage service.
+    </p>
+
+    <h2>Requests and changes</h2>
+    <p>
+      For questions or to request access, correction or deletion, email
+      <a href="mailto:hello@haydenbleasel.com">hello@haydenbleasel.com</a>.
+      Include the page and approximate time of your visit so the maintainer can
+      check what information is available. Please leave out sensitive content.
+      Changes to this policy will appear here with an updated effective date.
+    </p>
+  </article>
+  <Footer slot="footer" />
+</PageLayout>

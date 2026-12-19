@@ -100,7 +100,10 @@ const isExternal = (href: string) => href.startsWith("https://");
       class="mt-16 flex flex-col gap-2 border-t border-neutral-950/5 pt-8 text-base/6 text-neutral-600 sm:flex-row sm:items-center sm:justify-between sm:text-sm/6 dark:border-white/10 dark:text-neutral-400"
     >
       <p>&copy; {year} Hayden Bleasel</p>
-      <p class="font-mono">MIT License</p>
+      <nav aria-label="Legal" class="flex gap-5">
+        <a class="hover:underline" href="/privacy">Privacy</a>
+        <a class="hover:underline" href="/third-party-notices.txt">Licenses</a>
+      </nav>
     </div>
   </div>
 </footer>

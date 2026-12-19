@@ -213,10 +213,9 @@ function upload(file: Blob | NativeFileRef): Promise<UploadOutcome>;
 function upload(key: string, body: UploadBody): Promise<UploadOutcome>;
 function upload(items: UploadManyClientItem[]): Promise<UploadManyResult>;
 function upload(
-  target: Blob | NativeFileRef | string | UploadManyClientItem[],
-  ...args: unknown[]
+  target: Blob | NativeFileRef | string | UploadManyClientItem[]
 ): Promise<UploadOutcome | UploadManyResult> {
-  log("upload", target, ...args);
+  log("upload");
 
   if (Array.isArray(target)) {
     return Promise.resolve({

@@ -58,7 +58,7 @@ const SLUG =
       <h3
         class="font-display text-xl font-semibold tracking-tight text-neutral-950 dark:text-white"
       >
-        Recommended adapters
+        Sponsored adapters
       </h3>
       <p
         class="mt-2 max-w-[72ch] text-base/7 text-pretty text-neutral-600 sm:text-sm/6 dark:text-neutral-400"
@@ -73,7 +73,7 @@ const SLUG =
                 <span class="flex min-w-0 items-center gap-4">
                   <ProviderMark class="size-8" slug={adapter.slug} />
                   <span class="min-w-0 truncate font-display text-2xl font-semibold tracking-tight">
-                    {adapter.name}
+                    {adapter.name}{adapter.slug === "google-drive" && "™"}
                   </span>
                 </span>
                 <span class={SLUG}>{adapter.slug}</span>
@@ -101,7 +101,7 @@ const SLUG =
               <span
                 class="min-w-0 truncate font-display text-2xl font-semibold tracking-tight"
               >
-                Become a recommended adapter
+                Sponsor Files SDK
               </span>
             </span>
             <Icon
@@ -126,7 +126,7 @@ const SLUG =
               <a class:list={[ROW, INK, "py-3"]} href={`/docs/adapters/${adapter.slug}`}>
                 <span class="flex min-w-0 items-center gap-3">
                   <ProviderMark class="size-5" slug={adapter.slug} />
-                  <span class="min-w-0 truncate text-base/6">{adapter.name}</span>
+                  <span class="min-w-0 truncate text-base/6">{adapter.name}{adapter.slug === "google-drive" && "™"}</span>
                 </span>
                 <span class:list={[SLUG, "max-xl:hidden"]}>{adapter.slug}</span>
               </a>

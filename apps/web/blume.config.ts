@@ -185,8 +185,8 @@ export default defineConfig({
       instructions:
         "This server searches and reads the Files SDK documentation. It doesn't access any storage. To give an agent file operations, run the `files` CLI's MCP server instead (see /docs/cli/mcp).",
     },
-    // Publishes skills/files-sdk at /.well-known/agent-skills/files-sdk/ and
-    // /skill.md, in place of the generated docs-map skill of the same name.
+    // Skills with references ship as an archive at
+    // /.well-known/agent-skills/files-sdk.tar.gz. See scripts/build-registry.ts.
     skills: "../../skills",
   },
   ai: {
@@ -195,8 +195,15 @@ export default defineConfig({
     // request time: a Worker secret in production (`wrangler secret put
     // OPENAI_API_KEY`), `.env.local` for `blume dev`.
     assistant: {
+      disclosure: {
+        link: { href: "/privacy", label: "Privacy policy" },
+        text: "OpenAI processes your chat and attached code. Leave out personal data, credentials and signed URLs.",
+      },
       enabled: true,
-      provider: openai({ model: "gpt-6-luna" }),
+      provider: openai({
+        model: "gpt-6-luna",
+        providerOptions: { openai: { store: false } },
+      }),
       suggestions: [
         { icon: "arrow-left-right", label: "How do I switch from S3 to R2?" },
         { icon: "upload", label: "How do I upload files from the browser?" },
@@ -261,6 +268,8 @@ export default defineConfig({
   footer: {
     copyright: `© ${new Date().getFullYear()} Hayden Bleasel. MIT licensed.`,
     links: [
+      { href: "/privacy", label: "Privacy" },
+      { href: "/third-party-notices.txt", label: "Licenses" },
       { href: "https://www.npmjs.com/package/files-sdk", label: "npm" },
       { href: "https://github.com/sponsors/haydenbleasel", label: "Sponsor" },
       {
@@ -285,6 +294,9 @@ export default defineConfig({
   // "Last updated" dates from each page's git history. The deploy workflow
   // checks out the full history for this.
   lastModified: "git",
+
+  // Keep the browser inventory alongside Blume's human-readable notices.
+  licenseInventory: true,
 
   // The dog-ear mark + outlined "Files SDK" wordmark, as per-mode images so the
   // lockup renders identically in the docs header and on custom pages (whose

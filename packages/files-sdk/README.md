@@ -120,4 +120,6 @@ Live tests never run on `pull_request` from forks. In CI they run only when a ma
 
 ## License
 
-MIT
+Files SDK is available under the [MIT License](https://github.com/haydenbleasel/files-sdk/blob/main/LICENSE). Keep the copyright and permission notices with copies or substantial portions of the software. The linked text is also available for older releases that omitted the license file.
+
+See the [third-party notices](https://github.com/haydenbleasel/files-sdk/blob/main/THIRD-PARTY-NOTICES.md) for material in the repository and website. Separately installed dependencies and provider services have their own terms.

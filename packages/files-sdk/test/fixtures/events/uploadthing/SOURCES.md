@@ -1,5 +1,7 @@
 # uploadthing/ fixture sources (UploadThing upload callback)
 
+[Fixture licenses and notices](../NOTICE.md)
+
 Fetched 2026-10-08. UploadThing has **no bucket-notification or webhook product**. The only server-to-server request is the **upload callback** that the UploadThing API sends to the `callbackUrl` registered for a file-route upload. Its body is checked against an SDK schema and run as `onUploadComplete`. The docs publish no example body, so the payload below is taken from the official SDK test suite. `.body` files are byte-exact because the HMAC covers the raw bytes.
 
 | Fixture | Source | Edits |
@@ -9,15 +11,9 @@ Fetched 2026-10-08. UploadThing has **no bucket-notification or webhook product*
 | `error.body` / `error.headers.json` | Shape from `handleErrorRequest` in `packages/uploadthing/src/_internal/handler.ts`: `Schema.Struct({ fileKey: Schema.String, error: Schema.String })`, hook value `"error"` (`UploadThingHook = S.Literal("callback", "error")`). | **Derived.** The `error` text is a placeholder. The signature is computed with `sk_foo`. |
 | `signing.json` | Algorithm from `packages/shared/src/crypto.ts`: `signaturePrefix = "hmac-sha256="`, `{ name: "HMAC", hash: "SHA-256" }`, key = UTF-8 bytes of the API key, data = raw body text, hex digest. | Computed values for both bodies. |
 
-## Signature, quoted
+## Signature
 
-From https://docs.uploadthing.com/uploading-files ("Handling the callback request"):
-
-> "The signature is a HMAC SHA256 of the request body signed using your API key, which you can verify to ensure the request is authentic and originates from the UploadThing server."
-
-From https://docs.uploadthing.com/concepts/auth-security:
-
-> "The callback data is signed (HMAC SHA256) using the API key that uploaded the file. Since `v6.7` of the Uploadthing SDK, the callback data is automatically verified before executing the callback."
+[UploadThing callbacks](https://docs.uploadthing.com/uploading-files) use an HMAC-SHA256 over the original body with the upload’s API key. The [SDK security guide](https://docs.uploadthing.com/concepts/auth-security) describes automatic verification before callback execution since v6.7.
 
 The API key is the `apiKey` field (`sk_...`) inside the base64-JSON `UPLOADTHING_TOKEN` (`ParsedToken` in `shared-schemas.ts`). There is no timestamp, so there is no replay window.
 

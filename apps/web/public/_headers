@@ -3,7 +3,7 @@
 # Shipping this file from public/ replaces the _headers Blume would otherwise
 # emit, so its rules are reproduced below (copy them from a fresh dist/_headers
 # after temporarily moving this file aside, whenever Blume's set changes; last
-# synced with Blume 2.3.0).
+# synced with Blume 2.3.2).
 
 # shadcn registry: allow browser clients (v0, playgrounds) to fetch items.
 /r/*
@@ -23,6 +23,7 @@
 # generated, /.well-known/api-catalog has no Content-Type there. One block per
 # path behaves the same in both, so merge repeated paths when re-syncing.
 /_astro/*
+  Link: </third-party-notices.txt>; rel="describedby"; type="text/plain"
   Cache-Control: public, max-age=31536000, immutable
 /*.md
   Content-Type: text/markdown; charset=utf-8

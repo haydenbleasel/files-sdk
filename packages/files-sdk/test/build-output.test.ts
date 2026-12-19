@@ -139,6 +139,38 @@ const ensureBuilt = () => {
 };
 
 test(
+  "the packed SDK includes the repository's complete MIT notice",
+  async () => {
+    ensureBuilt();
+    const dir = mkdtempSync(path.join(tmpdir(), "files-sdk-pack-"));
+
+    try {
+      const filename = path.join(dir, "files-sdk.tgz");
+
+      const result = Bun.spawnSync(
+        ["bun", "pm", "pack", "--ignore-scripts", "--filename", filename],
+        { cwd: pkgRoot, stderr: "pipe", stdout: "pipe" }
+      );
+
+      expect(result.success, result.stderr.toString()).toBe(true);
+      const archive = new Bun.Archive(readFileSync(filename));
+      const files = await archive.files("package/LICENSE");
+
+      const license = readFileSync(
+        path.resolve(pkgRoot, "../../LICENSE"),
+        "utf-8"
+      );
+
+      expect(license).toContain("Permission is hereby granted");
+      expect(await files.get("package/LICENSE")?.text()).toBe(license);
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  },
+  COLD_BUILD_TIMEOUT_MS
+);
+
+test(
   "CLI bundle never statically imports an optional peer dependency (#67)",
   () => {
     ensureBuilt();

@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "bun scripts/build-registry.ts && blume dev",
-    "build": "bun scripts/build-registry.ts && blume build",
+    "build": "bun scripts/build-registry.ts && blume build && bun scripts/check-distribution.ts",
     "preview": "blume preview",
     "audit": "blume audit",
     "deploy": "wrangler deploy",
@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.134",
-    "blume": "^2.3.0",
+    "blume": "^2.3.2",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "cookie": "^2.0.2",

@@ -2,6 +2,13 @@
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
   "envMode": "loose",
+  "globalDependencies": [
+    "LICENSE",
+    "apps/web/docs/**",
+    "licenses/**",
+    "patches/**",
+    "skills/files-sdk/**"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

@@ -1,5 +1,7 @@
 # sns-http/ fixture sources (Amazon SNS HTTP/S delivery)
 
+[Fixture licenses and notices](../NOTICE.md)
+
 Fetched 2026-10-08. The source files use SNS's own `"Key" : "value"` formatting. The repo's oxfmt normalized the whitespace here to `"Key": "value"`. That is harmless: SNS signatures cover field **values**, not body bytes, and every message below still verifies after formatting.
 
 ## Real, verifiable messages
@@ -35,25 +37,14 @@ Offline tests must not check certificate expiry against the real clock (both cer
 | `s3-test-event.derived.json` | Same, with the doc's "Amazon S3 test message" (`"Event":"s3:TestEvent"`) as `Message`. | Same as above |
 | `raw-delivery-s3-put.derived.json` / `.headers.json` | Raw message delivery: "When you enable raw message delivery for HTTP/S endpoints, the HTTP header `x-amz-sns-rawdelivery` with its value set to `true` is added", and the body is the published message itself, https://docs.aws.amazon.com/sns/latest/dg/sns-large-payload-raw-message-delivery.html | **Derived.** The body is the S3 example. A raw delivery has **no signature at all**. |
 
-## Signature, quoted
+## Signature
 
-From https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message-verify-message-signature.html:
+[SNS verification](https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message-verify-message-signature.html) uses alternating field names and values, each followed by a newline, including the final value. Include only the following fields in order.
 
-> "Notification message – Includes Message, MessageId, Subject (if present), Timestamp, TopicArn, and Type."
->
-> "SubscriptionConfirmation or UnsubscribeConfirmation message – Includes Message, MessageId, SubscribeURL, Timestamp, Token, TopicArn, and Type."
->
-> "Amazon SNS requires the string to sign to follow a strict, fixed field order for verification. Only the explicitly required fields must be included—no extra fields can be added. Optional fields, such as Subject, must be included only if present"
->
-> "KeyNameOne\nValueOne\nKeyNameTwo\nValueTwo\n"
->
-> "The complete string to sign ends with a single trailing newline character after the last field's value."
->
-> "For SignatureVersion1, use SHA1 ... For SignatureVersion2, use SHA256"
+- Notifications use `Message`, `MessageId`, `Subject` if present, `Timestamp`, `TopicArn`, `Type`.
+- Subscription and unsubscribe confirmations use `Message`, `MessageId`, `SubscribeURL`, `Timestamp`, `Token`, `TopicArn`, `Type`.
 
-From https://docs.aws.amazon.com/sns/latest/dg/http-subscription-confirmation-json.html: "If the `SignatureVersion` is **1**, `Signature` is a Base64-encoded `SHA1withRSA` signature ... If the `SignatureVersion` is **2**, `Signature` is a Base64-encoded `SHA256withRSA` signature". Topics default to version 1 (https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message-configure-message-signature.html).
-
-From https://docs.aws.amazon.com/sns/latest/dg/http-header.html: "By default, Amazon SNS sends all the notification to HTTP/S endpoints with `Content-Type` set to `text/plain; charset=UTF-8`."
+The [signature](https://docs.aws.amazon.com/sns/latest/dg/http-subscription-confirmation-json.html) is base64 RSA with SHA-1 for version 1 and SHA-256 for version 2. [Topics default to version 1](https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message-configure-message-signature.html). The [default content type](https://docs.aws.amazon.com/sns/latest/dg/http-header.html) is `text/plain; charset=UTF-8`.
 
 ## SigningCertURL host validation
 

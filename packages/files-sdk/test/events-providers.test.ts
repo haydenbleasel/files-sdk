@@ -405,12 +405,12 @@ describe("cloudinary", () => {
     expect(res.status).toBe(200);
     expect(seen[0]).toMatchObject({
       contentType: "image/png",
-      etag: "ac03de878dde557f29c59e83edcbd74b",
-      id: "0cc3e0d9a2ce2703563b0c93c51c35ee",
-      key: "jeans",
-      size: 147_954,
+      etag: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      id: "00000000000000000000000000000001",
+      key: "gallery/lake",
+      size: 16_384,
       type: "created",
-      versionId: "40c79d9223f1ca2797a55787b9c8f503",
+      versionId: "00000000000000000000000000000002",
     });
   });
 
@@ -456,14 +456,14 @@ describe("cloudinary", () => {
     const files = filesAs({ name: "cloudinary" });
     const [deleted] = await files.events.parse(json("cloudinary/delete.json"));
     expect(deleted).toMatchObject({
-      key: "kids_playing_with_puppy",
-      time: Date.parse("2024-06-25T12:24:29.599Z"),
+      key: "gallery/river",
+      time: Date.parse("2026-01-02T03:04:06.123Z"),
       type: "deleted",
     });
     const renamed = await files.events.parse(json("cloudinary/rename.json"));
     expect(renamed.map(({ key, type }) => `${type}:${key}`)).toEqual([
-      "deleted:strawberry_milk_splash-qwer129-aslk-srghta",
-      "created:strawberry_milk_splash",
+      "deleted:gallery/proof",
+      "created:gallery/final",
     ]);
     expect(
       (await files.events.parse(json("cloudinary/upload-simple.json")))[0]?.type
@@ -541,7 +541,7 @@ describe("cloudinary", () => {
     const renamed = await files.events.parse(body);
 
     const stamp =
-      "rename:005b8a1aca3783a729054c1533624cbb@2024-06-25T11:29:09.004998Z";
+      "rename:dddddddddddddddddddddddddddddddd@2026-01-02T03:04:07.456789Z";
 
     expect(renamed.map(({ id, type }) => `${type}:${id}`)).toEqual([
       `deleted:${stamp}:from`,

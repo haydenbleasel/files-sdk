@@ -1,6 +1,8 @@
 # s3/ fixture sources (AWS S3 + MinIO)
 
-All fixtures were fetched on 2026-10-08. Every JSON file was parsed and re-serialized with 2-space indentation, so whitespace differs from the source. Values and key order are unchanged unless an edit is listed below.
+[Fixture licenses and notices](../NOTICE.md)
+
+Upstream examples were fetched on 2026-10-08. Every JSON file was parsed and re-serialized with 2-space indentation, so whitespace differs from the source. Values and key order are unchanged unless an edit is listed below.
 
 ## AWS S3, classic notification format (`Records[]`)
 
@@ -33,29 +35,21 @@ The S3 event type to EventBridge `detail-type` mapping is at https://docs.aws.am
 
 - `lambda-delete-marker.json` (`ObjectRemoved:DeleteMarkerCreated` in `Records[]` form) was **not created**. No AWS doc, SAM template or Powertools fixture shows one. The event name is documented at https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-how-to-event-types-and-destinations.html. Tests can derive one from `lambda-delete.json` by changing `eventName`.
 
-## Key encoding, quoted
+## Key encoding
 
-From https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-content-structure.html:
-
-> "The object key name value is URL encoded. For example, red flower.jpg becomes red+flower.jpg. (Amazon S3 returns "application/x-www-form-urlencoded" as the content type in the response.)"
-
-> "The eventName key value references the list of event notification types but doesn't contain the s3: prefix."
-
-The official Lambda handler (Node, same tutorial page) decodes with `decodeURIComponent(event.Records[0].s3.object.key.replace(/\+/g, ' '))`. The Python handler uses `urllib.parse.unquote_plus(...)`.
+[Amazon S3 event records](https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-content-structure.html) use form encoding for object keys, so a plus sign represents a space. The Lambda examples handle this with a plus-to-space substitution before URI decoding in Node and `urllib.parse.unquote_plus` in Python. AWS omits the `s3:` prefix from `eventName`.
 
 ## MinIO
 
-| Fixture | Source | Edits |
-| --- | --- | --- |
-| `minio-webhook-put.json` | "Example … notification for an s3:ObjectCreated:Put event", MinIO AIStor docs, https://docs.min.io/aistor/administration/bucket-notifications/. The old URL https://min.io/docs/minio/linux/administration/monitoring/bucket-notifications.html redirects there. | None. The top-level `EventName` and `Key` and the `s3:` prefix in `eventName` are all present. The same envelope (`EventName`, `Key`, `Records`) appears in the community README examples (Kafka/NSQ/Redis), https://github.com/minio/minio/blob/master/docs/bucket/notifications/README.md. |
-| `minio-webhook-put.headers.json` | **Derived from source code, not docs.** https://github.com/minio/minio/blob/master/internal/event/target/webhook.go (`send()`) | Contains only the two headers MinIO sets. `<auth_token>` is a placeholder. |
-| `minio-webhook-put-encoded-key.json` | Copy of `minio-webhook-put.json`. | **Edited** to show MinIO's documented-by-code encoding. `Records[0].s3.object.key` is set to `photos%2Fmy+summer%282024%29.jpg`, which is Go `url.QueryEscape` of `photos/my summer(2024).jpg`. Top-level `Key` is set to `test-bucket/photos/my summer(2024).jpg`, which is the bucket plus the unescaped key. Basis: `cmd/event-notification.go` `ToEvent(escape)` runs `keyName = url.QueryEscape(args.Object.Name)` (https://github.com/minio/minio/blob/master/cmd/event-notification.go), and `webhook.go` runs `url.QueryUnescape(eventData.S3.Object.Key)` then `key := bucket + "/" + objectName`. Issue https://github.com/minio/minio/issues/7665 (closed "working as intended") shows a real payload with `"Key": "mybucket/5cdfb588cea4de1db3034a87/colors.xml"` next to `"key": "5cdfb588cea4de1db3034a87%2Fcolors.xml"`. |
-| `minio-webhook-delete.json` | **Derived.** No MinIO doc shows a delete payload. Built from `minio-webhook-put.json`. | **Edited.** `EventName` and `eventName` were set to `s3:ObjectRemoved:Delete`, and `size`, `eTag`, `contentType` and `userMetadata` were removed. Per `ToEvent`: `isRemovedEvent := …ObjectRemovedDelete \|\| …ObjectRemovedDeleteMarkerCreated \|\| …ObjectRemovedNoOP; if !isRemovedEvent { ETag, Size, ContentType, UserMetadata … }`. `versionId` is absent, as in the source example (unversioned). `eventTime`, ids and `sequencer` are unchanged from the put example and are placeholders. |
+The webhook fixtures use synthetic data. See the [AIStor notification schema](https://docs.min.io/aistor/administration/bucket-notifications/) and [community examples](https://github.com/minio/minio/blob/master/docs/bucket/notifications/README.md).
 
-MinIO webhook auth: the header is `Authorization`. The docs and the code disagree on its format.
+| Fixture | Behavior tested |
+| --- | --- |
+| `minio-webhook-put.json` | A JPEG upload with the top-level `EventName` and `Key`, an `s3:` prefix on the record event name, content type and user metadata. |
+| `minio-webhook-put.headers.json` | The two [webhook headers](https://github.com/minio/minio/blob/master/internal/event/target/webhook.go) with a placeholder token. |
+| `minio-webhook-put-encoded-key.json` | The top-level key includes the bucket and raw path. The record uses Go query escaping, including `%2F` for a slash and `+` for a space. See [event construction](https://github.com/minio/minio/blob/master/cmd/event-notification.go) and [issue 7665](https://github.com/minio/minio/issues/7665). |
+| `minio-webhook-delete.json` | An unversioned delete omits size, ETag, content type and metadata. |
 
-- AIStor docs (https://docs.min.io/aistor/reference/aistor-server/settings/notifications/webhook-service/, "Auth token"): "MinIO AIStor creates the request authentication header using the value exactly as specified. Depending on the endpoint, you may need to include additional information. For example, for a Bearer token, prepend Bearer: `export MINIO_NOTIFY_WEBHOOK_AUTH_TOKEN_myendpoint="Bearer 1a2b3c4f5e"`". A custom scheme such as `"ServiceXYZ 1a2b3c4f5e"` is also allowed.
-- Community MinIO source (`internal/event/target/webhook.go`, master): `tokens := strings.Fields(target.args.AuthToken); switch len(tokens) { case 2: req.Header.Set("Authorization", target.args.AuthToken); case 1: req.Header.Set("Authorization", "Bearer "+target.args.AuthToken) }`. A bare token therefore gets `Bearer ` prepended automatically. `Content-Type: application/json` is always set, and the request is a `POST` to the configured endpoint.
-- Community README env/config help: `auth_token (string) opaque string or JWT authorization token`.
+The [AIStor settings](https://docs.min.io/aistor/reference/aistor-server/settings/notifications/webhook-service/) describe passing the configured authorization value through unchanged. The [community webhook sender](https://github.com/minio/minio/blob/master/internal/event/target/webhook.go) adds `Bearer` to a bare token and preserves an explicit two-part scheme and token. It sends a JSON POST.
 
 The MinIO event type list (AIStor docs page above) also includes `s3:ObjectCreated:PutTagging|DeleteTagging|PutRetention|PutLegalHold|PutEncryption`, `s3:ObjectRemoved:DeleteAllVersions|NoOP` and `s3:LifecycleDelMarkerExpiration:Delete`. See NOTES.md for how to map them.
