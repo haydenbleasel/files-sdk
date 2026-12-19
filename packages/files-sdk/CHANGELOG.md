@@ -1,5 +1,18 @@
 # files-sdk
 
+## 3.2.3
+
+### Patch Changes
+
+- dbba3a1: `files-sdk/events` now limits webhook deliveries to 1 MiB by default and returns HTTP 413 when the declared or streamed body exceeds the limit. Set `maxBodySize` in bytes on `files.events.webhook()` for larger batches.
+- dbba3a1: `files-sdk/api` now rejects invalid `maxUploadSize` settings and applies the current cap to proxy uploads and unsettled completions even when their tokens predate a policy change. A file that met its original token limit is preserved if a later policy rejects it.
+- dbba3a1: `files-sdk/compression` now stops decompression when the output exceeds `maxDecompressedSize` and rejects larger original uploads. The default is 512 MiB. Set a higher byte limit before reading larger compressed objects.
+- dbba3a1: The `files mcp` server now limits `list` and `search` to 10,000 scanned entries, 1,000 results and 1 MiB of JSON per call by default. Check `truncated` before treating results as complete. Operators can set `--max-scan`, `--max-results` and `--max-result-bytes`.
+- dbba3a1: The default loggers in `files-sdk/api` and `files-sdk/events` now omit raw errors, request details and object keys. Use a custom `onError` hook for restricted diagnostics.
+- dbba3a1: `files-sdk/openai`, `files-sdk/ai-sdk`, `files-sdk/claude` and `files mcp` now return fixed messages for storage failures, including partial failures in MCP bulk operations. SDK validation feedback and error codes remain available. `files-sdk/fs` also omits the local root path from its directory validation error.
+- dbba3a1: `files-sdk/ftp` now uses explicit TLS by default and rejects unknown security settings. Set `secure: "implicit"` for implicit FTPS. Plaintext connections require an explicit `secure: false` or `FTP_SECURE=false` and expose credentials and file contents.
+- dbba3a1: `files-sdk/sftp` now requires host verification for connections it opens. Supply a trusted OpenSSH SHA256 fingerprint with `hostFingerprint` or `SFTP_HOST_FINGERPRINT`, or provide `connectOptions.hostVerifier`. Verify preconnected clients before passing them to the adapter.
+
 ## 3.2.2
 
 ### Patch Changes
