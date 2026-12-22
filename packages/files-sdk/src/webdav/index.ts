@@ -457,6 +457,12 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
 
       try {
         await assertFileTransfer(from, fromRemote, to, toRemote, opts2?.signal);
+
+        if (fromRemote === toRemote) {
+          // See `move`.
+          return;
+        }
+
         // Native server-side COPY — no body round-trip through this process.
         await ensureParentDir(toRemote, opts2?.signal);
         await client.copyFile(fromRemote, toRemote, {
@@ -745,6 +751,15 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
 
       try {
         await assertFileTransfer(from, fromRemote, to, toRemote, opts2?.signal);
+
+        if (fromRemote === toRemote) {
+          // Two spellings of one path (`a//b`, `a/./b`): a no-op, like moving
+          // a key onto itself. A server clears the destination of an
+          // overwriting MOVE first, which here is the source; one that checks
+          // for it answers 403.
+          return;
+        }
+
         // Native server-side MOVE — no body round-trip.
         await ensureParentDir(toRemote, opts2?.signal);
         await client.moveFile(fromRemote, toRemote, {

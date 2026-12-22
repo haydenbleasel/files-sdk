@@ -574,6 +574,24 @@ describe("webdav collections are not objects", () => {
     expect(calls).toEqual([]);
   });
 
+  test("copy and move between two spellings of one path send nothing", async () => {
+    const client = Object.assign(makeFakeClient(), {
+      copyFile: () => Promise.reject(webdavError(403, "Forbidden")),
+      moveFile: () => Promise.reject(webdavError(403, "Forbidden")),
+    });
+
+    const files = new Files({ adapter: webdav({ client }) });
+    await files.upload("a/b.txt", "keep");
+    await files.copy("a/b.txt", "a//b.txt");
+    await files.move("a/b.txt", "a/./b.txt");
+
+    const file = await files.download("a/b.txt");
+    expect(await file.text()).toBe("keep");
+    await expect(files.move("gone.txt", "/gone.txt")).rejects.toMatchObject({
+      code: "NotFound",
+    });
+  });
+
   test("copy and move refuse a collection destination as Conflict", async () => {
     const { calls, files } = trackedClient();
     await files.upload("a.txt", "a");
