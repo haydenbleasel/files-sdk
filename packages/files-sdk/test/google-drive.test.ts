@@ -1880,6 +1880,25 @@ describe("google-drive adapter", () => {
     expect(filesListMock).not.toHaveBeenCalled();
   });
 
+  test("signedUploadUrl maps a rejected OAuth grant to Unauthorized without retrying", async () => {
+    const revoked = Object.assign(new Error("invalid_grant"), {
+      response: { data: { error: "invalid_grant" }, status: 400 },
+    });
+
+    jwtTokenSpy.mockClear();
+    jwtTokenSpy.mockImplementationOnce(() => Promise.reject(revoked));
+
+    const files = new Files({
+      adapter: googleDrive(baseOpts),
+      retries: { backoff: () => 0, max: 2 },
+    });
+
+    await expect(
+      files.signedUploadUrl("a.txt", { expiresIn: 60 })
+    ).rejects.toMatchObject({ cause: revoked, code: "Unauthorized" });
+    expect(jwtTokenSpy).toHaveBeenCalledTimes(1);
+  });
+
   test("signedUploadUrl maps a network failure on the session POST", async () => {
     const networkError = new TypeError("fetch failed");
     globalThis.fetch = (() =>

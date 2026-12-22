@@ -1319,8 +1319,14 @@ export const googleDrive = (
 
       const nextProps = { [KEY_PROP]: key };
       assertAppPropertiesFit(nextProps);
-      const tokenResp = await authForTokens.getAccessToken();
-      const token = isString(tokenResp) ? tokenResp : tokenResp?.token;
+      let token: string | null | undefined;
+
+      try {
+        const tokenResp = await authForTokens.getAccessToken();
+        token = isString(tokenResp) ? tokenResp : tokenResp?.token;
+      } catch (error) {
+        throw mapDriveError(error);
+      }
 
       if (!token) {
         throw new FilesError(
