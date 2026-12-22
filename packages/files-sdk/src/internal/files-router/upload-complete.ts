@@ -132,6 +132,10 @@ export const uploadIdFor = async (token: string): Promise<string> => {
     .replace(/[=]+$/u, "");
 };
 
+// How long removing a rejected object may take before the rejection is answered
+// without it.
+const DISCARD_TIMEOUT_MS = 10_000;
+
 /**
  * Delete a rejected object (unless configured to keep it). The rejection is
  * what the client needs to hear, so a removal that fails doesn't replace it;
@@ -139,12 +143,15 @@ export const uploadIdFor = async (token: string): Promise<string> => {
  * object is gone or kept). The suffix carries only what the client may read
  * of the failure; `report` (the router's `onError`) gets the original when
  * its detail is withheld.
+ *
+ * The delete runs under its own timeout, never the request's signal: a client
+ * that disconnects after sending a refused upload must not be able to keep it
+ * stored.
  */
 export const discardRejected = async (
   files: Files,
   lifecycle: UploadLifecycle | undefined,
   storageKey: string,
-  signal: AbortSignal,
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- the router's `onError`, which takes any thrown value
   report: (error: unknown) => void
 ): Promise<string> => {
@@ -153,7 +160,7 @@ export const discardRejected = async (
   }
 
   try {
-    await files.delete(storageKey, { signal });
+    await files.delete(storageKey, { timeout: DISCARD_TIMEOUT_MS });
 
     return "";
   } catch (error) {

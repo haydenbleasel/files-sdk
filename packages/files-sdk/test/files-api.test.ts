@@ -1,7 +1,7 @@
 // oxlint-disable unicorn/no-await-expression-member -- asserting `.status`/JSON fields off awaited Responses is the natural shape here.
 import { beforeEach, describe, expect, test } from "bun:test";
 
-import { createFilesRouter } from "../src/api/index.js";
+import { createFilesRouter, UploadRejectedError } from "../src/api/index.js";
 import type { Authorize, CreateFilesRouterOptions } from "../src/api/index.js";
 import type { Adapter, SignUploadOptions, UrlOptions } from "../src/index.js";
 import { createFiles } from "../src/index.js";
@@ -2339,6 +2339,34 @@ describe("createFilesRouter — request signal", () => {
 
     expect(body.files).toEqual([]);
     expect(first(body.errors).error.aborted).toBe(true);
+  });
+
+  test("a rejected upload is removed even when the client has gone", async () => {
+    const controller = new AbortController();
+    const files = createFiles({ adapter: memory() });
+
+    const r = createFilesRouter({
+      files,
+      now: () => NOW,
+      onUploadComplete: () => {
+        controller.abort();
+
+        throw new UploadRejectedError("refused");
+      },
+      operations: ["upload"],
+      secret: SECRET,
+    });
+
+    const res = await r.handle(
+      new Request(`${ENDPOINT}?op=upload&key=a.txt`, {
+        body: "hello",
+        method: "PUT",
+        signal: controller.signal,
+      })
+    );
+
+    expect(res.status).toBe(422);
+    expect(await files.exists("a.txt")).toBe(false);
   });
 });
 

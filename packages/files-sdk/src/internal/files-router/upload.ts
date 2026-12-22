@@ -482,7 +482,6 @@ const settleUpload = async (
       cfg.files,
       cfg.lifecycle,
       upload.storageKey,
-      cfg.signal,
       cfg.reportError
     );
 
@@ -558,7 +557,6 @@ const completeOne = async (
               cfg.files,
               cfg.lifecycle,
               key,
-              cfg.signal,
               cfg.reportError
             )
           : "";
