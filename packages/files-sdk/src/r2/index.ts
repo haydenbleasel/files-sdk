@@ -45,6 +45,10 @@ const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 // The Workers binding's `delete()` accepts at most 1000 keys per call.
 const DELETE_BATCH_SIZE = 1000;
 
+// The binding's `list()` throws above this, where the S3 API returns a
+// 1000-key page and a cursor.
+const MAX_LIST_LIMIT = 1000;
+
 export interface R2HttpOptions {
   /** R2 bucket name. */
   bucket: string;
@@ -628,7 +632,9 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
       try {
         result = await bucket.list({
           ...(options?.prefix && { prefix: options.prefix }),
-          ...(options?.limit !== undefined && { limit: options.limit }),
+          ...(options?.limit !== undefined && {
+            limit: Math.min(options.limit, MAX_LIST_LIMIT),
+          }),
           ...(options?.cursor && { cursor: options.cursor }),
           ...(options?.delimiter && { delimiter: options.delimiter }),
           // R2 omits httpMetadata/customMetadata from list() results unless

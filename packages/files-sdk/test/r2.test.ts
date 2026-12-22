@@ -1496,6 +1496,35 @@ describe("r2 adapter — Workers binding path", () => {
     expect(out.prefixes?.toSorted()).toEqual(["a/b/", "a/c/"]);
   });
 
+  test("binding list caps limit at the 1000 the binding accepts", async () => {
+    const { bucket } = fakeBinding();
+    const limits: (number | undefined)[] = [];
+
+    const strict = {
+      ...bucket,
+      // workerd refuses a larger limit instead of clamping it as S3 does.
+      list: (opts?: { limit?: number }) => {
+        limits.push(opts?.limit);
+
+        if (opts?.limit !== undefined && opts.limit > 1000) {
+          throw new Error(
+            "list: MaxKeys params must be positive integer <= 1000. (10022)"
+          );
+        }
+
+        return bucket.list(opts);
+      },
+    };
+
+    const files = new Files({ adapter: r2({ binding: strict as never }) });
+    await files.upload("a.txt", "1");
+    const page = await files.list({ limit: 5000 });
+    expect(page.items.map((item) => item.key)).toEqual(["a.txt"]);
+    await files.list({ limit: 10 });
+    await files.list();
+    expect(limits).toEqual([1000, 10, undefined]);
+  });
+
   test("binding copy throws NotFound when source is missing", async () => {
     const { bucket } = fakeBinding();
     const files = new Files({ adapter: r2({ binding: bucket as never }) });
