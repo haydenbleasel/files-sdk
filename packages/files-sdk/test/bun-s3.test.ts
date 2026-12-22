@@ -1698,6 +1698,42 @@ describe("bunS3 keys Bun would rewrite", () => {
     expect([...client.entries.keys()]).toEqual(["a", "a/b"]);
   });
 
+  test("a trailing slash is refused only by a client that drops it", async () => {
+    // Bun before 1.5 sends `folder/` as `folder`; later versions keep it.
+    class TrimmingClient extends FakeBunS3Client {
+      override readonly presign = (path: string): string =>
+        `${this.signingOrigin}/${path.replace(/\/+$/u, "")}?X-Amz-Expires=60`;
+    }
+
+    const trimming = new TrimmingClient();
+    const old = bunS3({ client: trimming });
+    await old.upload("folder", "keep");
+
+    await expect(old.delete("folder/")).rejects.toMatchObject({
+      code: "Invalid",
+      message: expect.stringContaining("Before Bun 1.5"),
+    });
+    await expect(old.url("folder//")).rejects.toMatchObject({
+      code: "Invalid",
+    });
+    expect([...trimming.entries.keys()]).toEqual(["folder"]);
+
+    const current = new FakeBunS3Client();
+    await bunS3({ client: current }).upload("folder/", "");
+    expect([...current.entries.keys()]).toEqual(["folder/"]);
+  });
+
+  test("a client that can't sign still gets the call, to report why", async () => {
+    const client = Object.assign(new FakeBunS3Client(), {
+      presign: (): string => {
+        throw new Error("Missing S3 credentials");
+      },
+    });
+
+    await bunS3({ client }).upload("folder/", "");
+    expect([...client.entries.keys()]).toEqual(["folder/"]);
+  });
+
   test("a publicBaseUrl link never goes through Bun, so it still takes any key", async () => {
     const adapter = bunS3({
       client: new FakeBunS3Client(),
@@ -1737,9 +1773,16 @@ describe("bunS3 keys Bun would rewrite", () => {
 
       paths.length = 0;
       const adapter = bunS3(options);
-      await adapter.delete("folder/");
       await adapter.delete("a//b");
-      expect(paths).toEqual(["/b/folder/", "/b/a//b"]);
+      expect(paths).toEqual(["/b/a//b"]);
+
+      // Kept by Bun 1.5, dropped (so refused here) before it: either way
+      // `folder` itself is never touched.
+      paths.length = 0;
+      await adapter.delete("folder/").catch((error: unknown) => {
+        expect(error).toMatchObject({ code: "Invalid" });
+      });
+      expect(paths).not.toContain("/b/folder");
     } finally {
       server.stop(true);
     }

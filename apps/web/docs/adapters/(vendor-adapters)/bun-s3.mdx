@@ -146,7 +146,7 @@ const result = await files.upload("videos/clip.mp4", res.body!, {
 // → { key, size, contentType, etag, lastModified }
 ```
 
-Bun's S3 client drops leading slashes from a key and turns `\` into `/`, so `/a` would address the object `a`. The adapter throws `Invalid` for a key that starts with `/` or contains `\`; use [`files-sdk/s3`](/docs/adapters/s3) or [`files-sdk/s3-fetch`](/docs/adapters/s3-fetch) for a bucket that holds such keys.
+Bun's S3 client drops leading slashes from a key and turns `\` into `/`, so `/a` would address the object `a`. Before Bun 1.5 it also drops trailing slashes, so `folder/` would address `folder`. The adapter throws `Invalid` for a key that starts with `/` or contains `\`, and for one that ends in `/` when the client would drop it; use [`files-sdk/s3`](/docs/adapters/s3) or [`files-sdk/s3-fetch`](/docs/adapters/s3-fetch) for a bucket that holds such keys.
 
 The stored Content-Type is the `contentType` option when you pass one, otherwise a `Blob`'s own `type`, `text/plain; charset=utf-8` for a string, and `application/octet-stream` for anything else. Stream bodies are wrapped in a `Response` and handed to Bun's writer. `onProgress` is reported by the SDK: byte by byte for stream bodies, and as a start and finish event for buffered ones.
 

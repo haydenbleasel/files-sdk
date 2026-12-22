@@ -44,22 +44,45 @@ const expiresInError = (expiresIn: number): FilesError | undefined =>
 // the object `a`. No spelling of those keys gets through, so refuse them.
 const REWRITTEN_KEY = /^\/|\\/u;
 
-/** The refusal for a key Bun would send as a different one, or `undefined`. */
-const keyError = (key: string): FilesError | undefined =>
-  REWRITTEN_KEY.test(key)
-    ? new FilesError(
-        "Invalid",
-        `bun-s3: Bun's S3 client can't address key ${JSON.stringify(key)}. It drops leading slashes and turns "\\" into "/", so the request would name a different object. Rename the key, or use the \`s3()\` or \`s3Fetch()\` adapter.`
-      )
-    : undefined;
-
-/** {@link keyError}, thrown. */
-const assertKey = (key: string): void => {
-  const error = keyError(key);
-
-  if (error) {
-    throw error;
+/**
+ * Whether this client drops the slash `key` ends in, as Bun before 1.5 does
+ * (`folder/` becomes `folder`). Signing is local and builds the same path a
+ * request would, so the client itself has the answer.
+ */
+const dropsTrailingSlash = (client: BunS3ClientLike, key: string): boolean => {
+  if (!key.endsWith("/")) {
+    return false;
   }
+
+  try {
+    const [path = ""] = client.presign(key).split("?");
+
+    return !/(?:\/|%2F)$/iu.test(path);
+  } catch {
+    // It can't sign (no credentials, say): the call itself reports why.
+    return false;
+  }
+};
+
+/** The refusal for a key Bun would send as a different one, or `undefined`. */
+const keyError = (
+  client: BunS3ClientLike,
+  key: string
+): FilesError | undefined => {
+  let rewrite: string | undefined;
+
+  if (REWRITTEN_KEY.test(key)) {
+    rewrite = 'It drops leading slashes and turns "\\" into "/"';
+  } else if (dropsTrailingSlash(client, key)) {
+    rewrite = "Before Bun 1.5 it drops trailing slashes";
+  }
+
+  return rewrite === undefined
+    ? undefined
+    : new FilesError(
+        "Invalid",
+        `bun-s3: Bun's S3 client can't address key ${JSON.stringify(key)}. ${rewrite}, so the request would name a different object. Rename the key, or use the \`s3()\` or \`s3Fetch()\` adapter.`
+      );
 };
 
 export interface BunS3OperationOptions {
@@ -419,6 +442,15 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         ...(opts.sessionToken && { sessionToken: opts.sessionToken }),
       });
     })();
+
+  /** {@link keyError}, thrown. */
+  const assertKey = (key: string): void => {
+    const error = keyError(client, key);
+
+    if (error) {
+      throw error;
+    }
+  };
 
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
@@ -829,7 +861,8 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         );
       }
 
-      const refusal = keyError(key) ?? expiresInError(signOpts.expiresIn);
+      const refusal =
+        keyError(client, key) ?? expiresInError(signOpts.expiresIn);
 
       if (refusal) {
         return Promise.reject(refusal);
@@ -903,7 +936,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       }
 
       const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
-      const refusal = keyError(key) ?? expiresInError(expiresIn);
+      const refusal = keyError(client, key) ?? expiresInError(expiresIn);
 
       if (refusal) {
         return Promise.reject(refusal);
