@@ -6,9 +6,11 @@ import type {
   FilesPlugin,
   ListOptions,
   ListResult,
+  OperationOptions,
   OperationResult,
   PluginNext,
 } from "../index.js";
+import { callControls } from "../internal/call-controls.js";
 import { FilesError } from "../internal/errors.js";
 import { reserveKeyPrefix } from "../internal/files-router/reserved.js";
 import { resolvesUnder } from "../internal/key-prefix.js";
@@ -291,7 +293,8 @@ export const versioning = (
   const prune = async (
     key: string,
     next: PluginNext,
-    max: number
+    max: number,
+    controls: OperationOptions
   ): Promise<void> => {
     const dir = versionsDirFor(key);
     // Paginate to exhaustion (like versions() does) — a single page would
@@ -304,7 +307,11 @@ export const versioning = (
       // eslint-disable-next-line no-await-in-loop -- pagination: each page's cursor comes from the previous response.
       const page = await next({
         kind: "list",
-        options: { prefix: dir, ...(cursor !== undefined && { cursor }) },
+        options: {
+          ...controls,
+          prefix: dir,
+          ...(cursor !== undefined && { cursor }),
+        },
       });
 
       for (const file of page.items) {
@@ -326,7 +333,7 @@ export const versioning = (
 
     for (const versionKey of excess) {
       // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- prune oldest-first sequentially; stops at the first delete failure.
-      await next({ key: versionKey, kind: "delete" });
+      await next({ key: versionKey, kind: "delete", options: controls });
     }
   };
 
@@ -336,7 +343,11 @@ export const versioning = (
    * this plugin, which is what keeps `restoreVersion`'s copy from recursing. Resolves
    * to whether a snapshot was taken, so the caller knows to enforce `limit`.
    */
-  const snapshot = async (key: string, next: PluginNext): Promise<boolean> => {
+  const snapshot = async (
+    key: string,
+    next: PluginNext,
+    controls: OperationOptions
+  ): Promise<boolean> => {
     if (isUnversioned(key)) {
       return false;
     }
@@ -344,7 +355,7 @@ export const versioning = (
     let current: FileInfo;
 
     try {
-      current = await next({ key, kind: "head" });
+      current = await next({ key, kind: "head", options: controls });
     } catch (error) {
       // Nothing there yet — a first write or a restore onto a deleted key.
       if (error instanceof FilesError && error.code === "NotFound") {
@@ -357,6 +368,7 @@ export const versioning = (
     await next({
       from: key,
       kind: "copy",
+      options: controls,
       to: `${versionsDirFor(key)}${versionId(current, takenAt())}`,
     });
 
@@ -367,10 +379,11 @@ export const versioning = (
   const enforceLimit = async (
     key: string,
     next: PluginNext,
-    taken: boolean
+    taken: boolean,
+    controls: OperationOptions
   ): Promise<void> => {
     if (taken && limit !== undefined) {
-      await prune(key, next, limit);
+      await prune(key, next, limit, controls);
     }
   };
 
@@ -516,16 +529,20 @@ export const versioning = (
       );
     }
 
+    // The snapshot and prune are part of the caller's operation, so its
+    // `signal` / `timeout` / `retries` must apply to them too.
+    const controls = callControls(op.options);
+
     switch (op.kind) {
       case "upload":
       case "delete": {
-        const taken = await snapshot(op.key, next);
+        const taken = await snapshot(op.key, next, controls);
         const result = await next(op);
         // Prune only once the write has landed: a failed write leaves the
         // live object in place, so evicting history for it would lose a
         // version for nothing (with a `limit`, repeated failures would push
         // out every real version in favour of copies of the current bytes).
-        await enforceLimit(op.key, next, taken);
+        await enforceLimit(op.key, next, taken, controls);
 
         return result;
       }
@@ -539,13 +556,13 @@ export const versioning = (
           return next(op);
         }
 
-        const taken = await snapshot(op.to, next);
+        const taken = await snapshot(op.to, next, controls);
         const result = await next(op);
         // Prune only once the copy has landed. When the source is one of the
         // destination's own versions (a `restore`), the fresh snapshot can push
         // that very version past `limit` — pruning first would delete it before
         // it's copied, failing the restore and losing the version for good.
-        await enforceLimit(op.to, next, taken);
+        await enforceLimit(op.to, next, taken, controls);
 
         return result;
       }

@@ -12,6 +12,7 @@ import type {
   UploadOptions,
   UploadResult,
 } from "../index.js";
+import { callControls } from "../internal/call-controls.js";
 import { collectStream, normalizeBody } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
 import { reserveKeyPrefix } from "../internal/files-router/reserved.js";
@@ -395,7 +396,13 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
     // and bulk calls alike). The metadata describing the logical object rides
     // on the pointer, not the blob, so the blob stays a pure function of its
     // content.
-    if (!(await next({ key: blobKey, kind: "exists" }))) {
+    const stored = await next({
+      key: blobKey,
+      kind: "exists",
+      options: callControls(op.options),
+    });
+
+    if (!stored) {
       await next({
         body: bytes,
         key: blobKey,

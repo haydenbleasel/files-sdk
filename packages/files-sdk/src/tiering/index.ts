@@ -18,6 +18,7 @@ import type {
   UploadResult,
   UrlOptions,
 } from "../index.js";
+import { callControls } from "../internal/call-controls.js";
 import { intersectCapabilities } from "../internal/capabilities.js";
 import { FilesError } from "../internal/errors.js";
 import { isFunction, isObject, isString } from "../internal/is.js";
@@ -634,15 +635,16 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
   /** Find which tier holds `key`, checking the routed one first. */
   const locate = async (
     hot: TierRunner,
-    key: string
+    key: string,
+    controls?: OperationOptions
   ): Promise<Tier | undefined> => {
     const guess = route({ key });
 
-    if (await pick(hot, guess).exists(key)) {
+    if (await pick(hot, guess).exists(key, controls)) {
       return guess;
     }
 
-    return (await pick(hot, otherTier(guess)).exists(key))
+    return (await pick(hot, otherTier(guess)).exists(key, controls))
       ? otherTier(guess)
       : undefined;
   };
@@ -701,7 +703,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     if (fallback) {
       // Keep a single copy: a re-upload that flips tiers would otherwise leave a
       // stale shadow that a fallback read could surface first.
-      await evict(pick(hot, otherTier(tier)), key);
+      await evict(pick(hot, otherTier(tier)), key, callControls(opts));
     }
 
     return result;
@@ -745,7 +747,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     opts?: OperationOptions
   ): Promise<void> => {
     const srcTier = fallback
-      ? ((await locate(hot, from)) ?? route({ key: from }))
+      ? ((await locate(hot, from, callControls(opts))) ?? route({ key: from }))
       : route({ key: from });
 
     const dstTier = route({ key: to });
@@ -837,7 +839,9 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
         // exists, so a read-through miss never happens here: sign against
         // the tier that actually holds the key (the routed tier when neither
         // does), or a size-routed / `tier()`-moved object gets a dead link.
-        const tier = (await locate(hot, op.key)) ?? route({ key: op.key });
+        const tier =
+          (await locate(hot, op.key, callControls(op.options))) ??
+          route({ key: op.key });
 
         return pick(hot, tier).url(op.key, op.options);
       }
