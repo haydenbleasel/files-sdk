@@ -529,3 +529,22 @@ describe("validation plugin — rejections are permanent", () => {
     expect(secondary.raw.size).toBe(0);
   });
 });
+
+describe("validation plugin — misconfigured bounds", () => {
+  test.each([
+    ["maxSize", Number.NaN],
+    ["maxSize", -1],
+    ["minSize", Number.NaN],
+    ["minSize", "10" as unknown as number],
+  ])("refuses %s: %p instead of dropping the rule", (name, bound) => {
+    expect(() => validation({ [name]: bound })).toThrow(
+      new RegExp(`${name} must be a non-negative number`, "u")
+    );
+  });
+
+  test("accepts zero and Infinity", async () => {
+    const files = withValidation({ maxSize: Infinity, minSize: 0 });
+    const result = await files.upload("a.txt", "");
+    expect(result.size).toBe(0);
+  });
+});

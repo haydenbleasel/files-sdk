@@ -2,7 +2,7 @@ import { handlers } from "../index.js";
 import type { Body, FilesPlugin } from "../index.js";
 import { collectStream } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
-import { isFunction, isString } from "../internal/is.js";
+import { isFunction, isNumber, isString } from "../internal/is.js";
 import { mediaTypeEssence } from "../internal/media-type.js";
 import { inferTypeFromName } from "../internal/mime.js";
 
@@ -308,6 +308,17 @@ const measure = async (
  */
 export const validation = (options: ValidationOptions = {}): FilesPlugin => {
   const { allowedTypes, key: keyRule, maxSize, minSize } = options;
+
+  // Every comparison with `NaN` is false, so a limit read from a missing
+  // environment variable (`Number(undefined)`) would switch the rule off.
+  for (const [name, bound] of Object.entries({ maxSize, minSize })) {
+    if (bound !== undefined && !(isNumber(bound) && bound >= 0)) {
+      throw new FilesError(
+        "Invalid",
+        `validation: ${name} must be a non-negative number of bytes, received ${String(bound)}`
+      );
+    }
+  }
 
   const hasBodyRule =
     allowedTypes !== undefined ||
