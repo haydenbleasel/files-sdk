@@ -12,6 +12,20 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 
 /** View a Node `Readable` as the web `ReadableStream` the SDK's `Body` speaks. */
 export const toWebStream = (readable: Readable): ReadableStream<Uint8Array> => {
+  // A lazily read body can fail before anyone reads it: the connection drops,
+  // or the signal fires. Node's `toWeb` turns a `Readable` that is already
+  // destroyed into an empty stream that closes normally, so the failure would
+  // read as a successful zero-byte body. Hand back a stream that errors.
+  if (readable.destroyed && !readable.readableEnded) {
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(
+          readable.errored ?? new Error("stream closed before it was read")
+        );
+      },
+    });
+  }
+
   const stream: AsyncIterable<Uint8Array> = Readable.toWeb(readable);
 
   // SAFETY: `Readable.toWeb` returns the platform `ReadableStream` (see
