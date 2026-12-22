@@ -803,3 +803,29 @@ test("a contentType override keeps the File in the upload state", async () => {
     new Set([JSON.stringify([true, "report.bin", "application/pdf"])])
   );
 });
+
+test("a keyed upload sends contentType exactly as given", async () => {
+  const contentType = "multipart/mixed; boundary=AbC";
+  const sent: (string | undefined)[] = [];
+
+  const client = createFilesClient({
+    endpoint: ENDPOINT,
+    transport: (req) => {
+      sent.push(req.headers?.["content-type"]);
+
+      return Promise.resolve({
+        status: 200,
+        text: JSON.stringify({
+          file: { contentType, key: "k", name: "k", size: 1 },
+        }),
+      });
+    },
+  });
+
+  for (const body of ["x", new Blob(["x"]), new Uint8Array([1])]) {
+    // oxlint-disable-next-line no-await-in-loop -- one upload at a time
+    await client.upload("k", body, { contentType });
+  }
+
+  expect(sent).toEqual([contentType, contentType, contentType]);
+});

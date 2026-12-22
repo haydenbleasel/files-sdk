@@ -294,10 +294,13 @@ interface NormalizedBody {
   type: string;
 }
 
-const fromBlob = (blob: Blob): NormalizedBody => ({
+// A Blob lowercases its type, parameters included, which breaks a
+// case-sensitive one (`boundary=AbC`), so the caller's own `contentType` is
+// carried next to it.
+const fromBlob = (blob: Blob, contentType?: string): NormalizedBody => ({
   body: blob,
   size: blob.size,
-  type: blob.type,
+  type: contentType || blob.type,
 });
 
 // SAFETY: Blob parts and request bodies (BufferSource) reject
@@ -325,13 +328,15 @@ const toBody = (
     return fromBlob(
       contentType && body.type !== contentType
         ? new Blob([body], { type: contentType })
-        : body
+        : body,
+      contentType
     );
   }
 
   if (isString(body)) {
     return fromBlob(
-      new Blob([body], { type: contentType || STRING_BODY_TYPE })
+      new Blob([body], { type: contentType || STRING_BODY_TYPE }),
+      contentType
     );
   }
 
@@ -339,7 +344,8 @@ const toBody = (
 
   try {
     return fromBlob(
-      new Blob([bytes], contentType ? { type: contentType } : undefined)
+      new Blob([bytes], contentType ? { type: contentType } : undefined),
+      contentType
     );
   } catch {
     // React Native's Blob cannot be constructed from ArrayBuffer parts; the
