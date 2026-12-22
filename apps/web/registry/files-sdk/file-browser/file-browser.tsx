@@ -221,6 +221,11 @@ export const FileBrowser = ({
     [canDelimit, prefix, delimiter, pageSize]
   );
 
+  // A row action can settle after you've opened another folder, so it re-lists
+  // through this ref: the folder on screen, not the one the action began in.
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
   // A new folder (or page size) starts from a clean slate rather than showing
   // the previous listing's rows under the new breadcrumb while it loads.
   useEffect(() => {
@@ -255,9 +260,9 @@ export const FileBrowser = ({
   // A copy/rename/move/delete can move a key out of (or into) the current
   // folder, so re-list the prefix from scratch rather than splicing locally.
   const changed = useCallback(() => {
-    void load();
+    void loadRef.current();
     onChanged?.();
-  }, [load, onChanged]);
+  }, [onChanged]);
 
   const crumbs = crumbsOf(prefix, delimiter);
   const isEmpty = !(isLoading || listError || folders.length || items.length);
