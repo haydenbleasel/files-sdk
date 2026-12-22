@@ -68,8 +68,8 @@ export interface VercelBlobAdapterOptions {
    * Accepted in either `store_<id>` or `<id>` form (mirrors the SDK).
    *
    * Independently powers the `url()` fast path: when a `storeId` is known
-   * (from option, env, or derived from a `vercel_blob_rw_<storeId>_…`
-   * token), public URLs are synthesized without a round trip if
+   * (from this option, a `vercel_blob_rw_<storeId>_…` `token` option, the env
+   * var, or a read-write token in the env, in that order), public URLs are synthesized without a round trip if
    * `addRandomSuffix: false`.
    */
   storeId?: string;
@@ -631,14 +631,24 @@ export const vercelBlob = (
   };
 
   // A public URL is built from the store id and the key alone, so it needs no
-  // OIDC token, which may only exist inside a request. Prefer the store id
-  // from the option or `BLOB_STORE_ID` (whatever the active auth scheme),
-  // then fall back to deriving it from a read-write token (the only
-  // credential shape that embeds one) so token-only setups keep the
-  // no-round-trip fast path. `resolveAuth()` still runs, so an adapter with
+  // OIDC token, which may only exist inside a request. The `storeId` option
+  // wins. Next comes the store an explicit `token` belongs to (a read-write
+  // token embeds its id): every other call goes to that store, so a
+  // `BLOB_STORE_ID` for another one must not name it in the link. Then
+  // `BLOB_STORE_ID`, and last a read-write token from the env, so token-only
+  // setups keep the no-round-trip fast path. `resolveAuth()` still runs, so an adapter with
   // nothing to authenticate with fails loudly here too.
   const resolveStoreId = (): string | undefined => {
     const auth = resolveAuth();
+
+    const tokenStoreId = auth.token
+      ? deriveStoreIdFromToken(auth.token)
+      : undefined;
+
+    if (explicitToken && !explicitStoreId && tokenStoreId) {
+      return tokenStoreId;
+    }
+
     const resolvedStoreId = explicitStoreId ?? readEnv("BLOB_STORE_ID");
 
     if (resolvedStoreId) {
@@ -649,7 +659,7 @@ export const vercelBlob = (
       }
     }
 
-    return auth.token ? deriveStoreIdFromToken(auth.token) : undefined;
+    return tokenStoreId;
   };
 
   const headRaw = async (key: string, signal?: AbortSignal) => {

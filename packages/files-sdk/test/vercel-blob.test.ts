@@ -2095,6 +2095,33 @@ describe("vercel-blob adapter", () => {
       expect(headMock).not.toHaveBeenCalled();
     });
 
+    test("url follows an explicit token's store over BLOB_STORE_ID", async () => {
+      // Every other call authenticates with the token, so the link must name
+      // the token's store, not the one the env connects the project to.
+      process.env.BLOB_STORE_ID = "envstore123";
+      const token = "vercel_blob_rw_tokenstore1_random";
+      headMock.mockClear();
+      const fromToken = new Files({ adapter: vercelBlob({ token }) });
+      expect(await fromToken.url("a.txt")).toBe(
+        "https://tokenstore1.public.blob.vercel-storage.com/a.txt"
+      );
+
+      const explicit = new Files({
+        adapter: vercelBlob({ storeId: "optstore123", token }),
+      });
+
+      expect(await explicit.url("a.txt")).toBe(
+        "https://optstore123.public.blob.vercel-storage.com/a.txt"
+      );
+
+      // A token that names no store still falls back to the env.
+      const opaque = new Files({ adapter: vercelBlob({ token: "opaque" }) });
+      expect(await opaque.url("a.txt")).toBe(
+        "https://envstore123.public.blob.vercel-storage.com/a.txt"
+      );
+      expect(headMock).not.toHaveBeenCalled();
+    });
+
     test("url re-resolves a rotated BLOB_STORE_ID", async () => {
       delete process.env.BLOB_READ_WRITE_TOKEN;
       process.env.VERCEL_OIDC_TOKEN = "oidc-token";
