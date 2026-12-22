@@ -87,9 +87,10 @@ export interface CreateFilesRouterOptions<TData = unknown, TContext = unknown> {
    * Makes keyless completions single-use: a replayed `complete` gets the
    * recorded result instead of firing `onUploadComplete` again, and the proxy
    * PUT refuses (409) further bytes for an upload that already completed.
-   * Upload tokens are stateless, so without a store a client can re-`complete`
-   * an upload, and re-PUT through the proxy, until its token expires — dedupe
-   * on `uploadId` in the hook either way.
+   * Upload tokens are stateless, so without a store a client can re-PUT an
+   * upload through the proxy until its token expires, and re-`complete` it
+   * until `completeGracePeriod` after that — dedupe on `uploadId` in the hook
+   * either way.
    */
   completions?: CompletionStore;
   /**

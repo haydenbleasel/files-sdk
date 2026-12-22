@@ -62,9 +62,10 @@ export interface CompletionRecord {
  * Makes keyless completions single-use. Before `onUploadComplete` runs, the
  * gateway looks the upload's id up; a hit is answered with the recorded result
  * and the hook does not fire again. After the hook resolves, the result is
- * written with a TTL (ms) that lasts until the upload token expires — after
- * that the token itself is refused. A `Map`-backed store works for a single
- * process; back it with Redis/KV/a table across instances.
+ * written with a TTL (ms) that lasts until the upload token expires plus
+ * `completeGracePeriod` — after that `complete` refuses the token itself. A
+ * `Map`-backed store works for a single process; back it with Redis/KV/a table
+ * across instances.
  *
  * A get-then-set store narrows the replay window to two `complete`s racing
  * each other; make the hook idempotent on `uploadId` (a unique column) where
