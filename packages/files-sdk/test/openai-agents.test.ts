@@ -322,6 +322,27 @@ describe("createAgentsFileTools", () => {
     expect(typeof FilesError).toBe("function");
   });
 
+  test("bad arguments are reported as Invalid, without echoing them", async () => {
+    // Regression: the Agents SDK rejects these before execute() with its own
+    // error, which came back as "Provider: storage provider error".
+    const { downloadFile } = createAgentsFileTools({ files: newFiles() });
+
+    for (const input of [
+      '{"key":"private-key","binary":null,"maxBytes":99999999}',
+      '{"key":["private-key"]}',
+      "{private-key",
+    ]) {
+      // eslint-disable-next-line no-await-in-loop -- one tool, one call at a time
+      const result = await asTool(downloadFile).invoke(new RunContext(), input);
+
+      expect(result).toStartWith(
+        "An error occurred while running the tool. Error: FilesError: Invalid: "
+      );
+      expect(result).toContain("schema");
+      expect(result).not.toContain("private-key");
+    }
+  });
+
   test("model-visible failures omit raw provider diagnostics", async () => {
     const files = new Files({
       adapter: {

@@ -82,7 +82,7 @@ const result = await run(agent, "List my files.");
 
 The Agents SDK runs Zod-typed tools in OpenAI strict mode, so each tool's parameter schema is strict-valid: optional arguments are sent as `null` and read as absent, and `uploadFile` takes no `metadata` argument (strict mode can't express a free-form map). Attach metadata from your own code, or use the Responses factory without `strict`, if the model needs to set it.
 
-An error thrown from `execute()` goes back to the model as a string (`An error occurred while running the tool. Error: FilesError: ...`), including the SDK code and actionable validation feedback. Storage failures use fixed messages. Each tool sets its own `errorFunction` to do this, because since `@openai/agents` 0.19 the SDK's default leaves the error out of that string. This differs from the Responses flow, where `FilesError` rethrows.
+An error thrown from `execute()` goes back to the model as a string (`An error occurred while running the tool. Error: FilesError: ...`), including the SDK code and actionable validation feedback. Arguments that don't match a tool's schema come back as `Invalid`, without repeating them. Storage failures use fixed messages. Each tool sets its own `errorFunction` to do this, because since `@openai/agents` 0.19 the SDK's default leaves the error out of that string. This differs from the Responses flow, where `FilesError` rethrows.
 
 ## Approval, read-only, overrides
 

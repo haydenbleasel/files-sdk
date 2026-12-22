@@ -14,6 +14,7 @@ import type {
   FileToolName,
   FileWriteToolName,
 } from "../internal/ai-tools/schemas.js";
+import { FilesError } from "../internal/errors.js";
 import type { AgentsToolOverrides } from "./types.js";
 
 // The Agents SDK emits every Zod-parameterised tool with `strict: true`, and
@@ -31,10 +32,27 @@ const agentsUploadFileInput = TOOL_SCHEMAS.uploadFile.input.omit({
 const isWriteTool = (name: string): name is FileWriteToolName =>
   WRITE_TOOL_NAMES.has(name as FileWriteToolName);
 
+// The Agents SDK checks the model's arguments before execute() and throws its
+// own error for a bad call. Matched by name, since the class isn't one this
+// module can count on importing from every supported version of the peer.
+const isInvalidInput = (cause: unknown): boolean =>
+  cause instanceof Error &&
+  (cause.name === "InvalidToolInputError" ||
+    cause.constructor.name === "InvalidToolInputError");
+
 // Retain useful validation feedback even when the Agents SDK would replace
-// it with a fixed sentence. Failures before execute() also cross this boundary.
+// it with a fixed sentence. Failures before execute() also cross this boundary:
+// they are the model's to fix, not a storage failure, and the message stays
+// fixed because the SDK's error can carry the raw arguments.
 const toolFailure = (cause: unknown): string => {
-  const { code, message } = toolError(cause);
+  const { code, message } = toolError(
+    isInvalidInput(cause)
+      ? new FilesError(
+          "Invalid",
+          "the arguments are not valid JSON matching this tool's parameter schema; correct them and call it again"
+        )
+      : cause
+  );
 
   return `An error occurred while running the tool. Error: FilesError: ${code}: ${message}`;
 };
