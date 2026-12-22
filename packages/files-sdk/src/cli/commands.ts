@@ -208,13 +208,24 @@ const runUploadDir = async (
     throw SINGLE_KEY_CONDITION("--if-match / --if-none-match", "upload");
   }
 
+  const metadata = parseKeyValuePairs(opts.metadata);
+
   if (opts.dryRun) {
     // Local-only preview — don't walk the tree, matching the single-upload
     // dry-run which doesn't stat its --file either.
-    return dryRun("upload", { dir, multipart }, opts);
+    return dryRun(
+      "upload",
+      {
+        cacheControl: opts.cacheControl,
+        contentType: opts.contentType,
+        dir,
+        metadata,
+        multipart,
+      },
+      opts
+    );
   }
 
-  const metadata = parseKeyValuePairs(opts.metadata);
   const { files } = await loadFiles(opts.global);
   const walked = await walkDir(dir);
 

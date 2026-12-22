@@ -263,6 +263,30 @@ describe("cli/commands dry-run", () => {
     });
   });
 
+  test("upload --dir dry-run echoes and checks the per-file options", async () => {
+    await runUpload({
+      ...baseOpts({ dryRun: true }),
+      cacheControl: "no-store",
+      contentType: "image/png",
+      dir: "./build",
+      metadata: ["team=web"],
+    });
+    expect(lastJson(cap.stdout)).toMatchObject({
+      cacheControl: "no-store",
+      contentType: "image/png",
+      dir: "./build",
+      metadata: { team: "web" },
+    });
+
+    await expect(
+      runUpload({
+        ...baseOpts({ dryRun: true }),
+        dir: "./build",
+        metadata: ["no-equals"],
+      })
+    ).rejects.toMatchObject({ code: "Invalid" });
+  });
+
   test("search dry-run resolves --regex to match: regex", async () => {
     await runSearch({
       ...baseOpts({ dryRun: true }),
