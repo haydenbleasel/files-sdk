@@ -1375,3 +1375,32 @@ describe("cache plugin — leading slashes", () => {
     expect([bare.size, slashed.size]).toEqual([1, 2]);
   });
 });
+
+test("cache({ ttl: 0 }) hits through a store that serializes to JSON", async () => {
+  const records = new Map<string, string>();
+
+  const store: CacheStore = {
+    clear: () => records.clear(),
+    delete: (key) => {
+      records.delete(key);
+    },
+    get: (key) => {
+      const raw = records.get(key);
+
+      return raw === undefined ? undefined : (JSON.parse(raw) as CacheRecord);
+    },
+    set: (key, record) => {
+      records.set(key, JSON.stringify(record));
+    },
+  };
+
+  const files = createFiles({
+    adapter: memoryAdapter(),
+    plugins: [cache({ namespace: "json", store, ttl: 0 })],
+  });
+
+  await files.upload("a", "1");
+  await files.head("a");
+  await files.head("a");
+  expect(files.cacheStats()).toEqual({ hits: 1, misses: 1 });
+});

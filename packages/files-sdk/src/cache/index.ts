@@ -414,7 +414,9 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
 
   /** Compute an absolute expiry, optionally capped by a verb-specific window. */
   const expiryFrom = (now: number, capMs?: number): number => {
-    const base = ttl > 0 ? now + ttl : Number.POSITIVE_INFINITY;
+    // "Never" has to survive a JSON round-trip through a custom store, which
+    // turns `Infinity` into `null` (and so into an entry that never hits).
+    const base = ttl > 0 ? now + ttl : Number.MAX_SAFE_INTEGER;
 
     return capMs === undefined ? base : Math.min(base, now + capMs);
   };
