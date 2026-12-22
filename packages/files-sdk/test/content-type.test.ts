@@ -22,7 +22,7 @@ const ascii = (text: string): Uint8Array<ArrayBuffer> =>
 const PNG = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0);
 const JPEG = bytes(0xff, 0xd8, 0xff, 0xe0, 0, 0);
 const GIF = ascii("GIF89a....");
-const BMP = ascii("BM......");
+const BMP = bytes(0x42, 0x4d, 0x3a, 0, 0, 0, 0, 0, 0, 0, 0x36, 0, 0, 0);
 
 const WEBP = bytes(
   0x52,
@@ -709,4 +709,12 @@ describe("contentType plugin — XML under a media type", () => {
       files.upload("notes.txt", `<feed xmlns="http://www.w3.org/2005/Atom"/>`)
     ).rejects.toThrow(/could not identify/u);
   });
+});
+
+test("text that starts with BM is not taken for a bitmap", async () => {
+  const files = withContentType({ onMismatch: "reject" });
+  await files.upload("health.csv", "BMI,weight\n22,70\n", {
+    contentType: "text/csv",
+  });
+  expect(await typeOf(files, "health.csv")).toBe("text/csv");
 });

@@ -88,7 +88,15 @@ const BINARY_SIGNATURES: BinarySignature[] = [
   },
   { segments: [[0, [0xff, 0xd8, 0xff]]], type: "image/jpeg" },
   { segments: [[0, [0x47, 0x49, 0x46, 0x38]]], type: "image/gif" },
-  { segments: [[0, [0x42, 0x4d]]], type: "image/bmp" },
+  {
+    // "BM" alone also opens ordinary text ("BMI,weight"), so require the four
+    // reserved zero bytes of the file header as well.
+    segments: [
+      [0, [0x42, 0x4d]],
+      [6, [0x00, 0x00, 0x00, 0x00]],
+    ],
+    type: "image/bmp",
+  },
   {
     segments: [
       [0, [0x52, 0x49, 0x46, 0x46]],
