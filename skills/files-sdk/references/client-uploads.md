@@ -62,12 +62,15 @@ export async function POST(req: Request) {
 ## Client: handle both PUT and POST
 
 ```ts
+import type { SignedUpload } from "files-sdk";
+
 async function uploadFromBrowser(file: File) {
   const res = await fetch("/api/uploads/sign", {
     method: "POST",
     body: JSON.stringify({ filename: file.name, contentType: file.type }),
   });
-  const { key, signed } = await res.json();
+  const { key, signed }: { key: string; signed: SignedUpload } =
+    await res.json();
 
   if (signed.method === "PUT") {
     const put = await fetch(signed.url, {
