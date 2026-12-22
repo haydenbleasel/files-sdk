@@ -71,6 +71,17 @@ const settledOutcome = async (upload: Promise<unknown>): Promise<unknown> => {
   }
 };
 
+// A key (`report`) with no sidecar, whose sidecar path is a folder of other
+// keys.
+const seedFolderAtSidecarPath = async (): Promise<Files> => {
+  const root = await makeRoot();
+  const files = new Files({ adapter: fsAdapter({ root }), retries: 0 });
+  await files.upload("report.meta.json/page.txt", "p");
+  await fsp.writeFile(path.join(root, "report"), "by hand");
+
+  return files;
+};
+
 describe("fs adapter", () => {
   describe("construction", () => {
     test("missing root throws", () => {
@@ -884,12 +895,15 @@ describe("fs adapter", () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
       await files.upload("src.txt", "data", { metadata: { v: "1" } });
-      // A directory at the destination's sidecar path makes the sidecar
-      // rename fail with EISDIR, which isn't the "source had none" ENOENT.
+      // The sidecar can't land on a folder, so nothing is moved at all.
       await fsp.mkdir(path.join(root, "dst.txt.meta.json"));
       await expect(files.move("src.txt", "dst.txt")).rejects.toMatchObject({
         code: "Conflict",
       });
+
+      const kept = await files.download("src.txt");
+      expect(await kept.text()).toBe("data");
+      expect(await files.exists("dst.txt")).toBe(false);
 
       // The metadata is still on disk at the source sidecar, not discarded.
       const sidecar = JSON.parse(
@@ -1724,6 +1738,32 @@ describe("fs adapter", () => {
       expect(await kept.text()).toBe("by hand");
       const entries = await fsp.readdir(root);
       expect(entries.some((name) => name.endsWith(".fls-tmp"))).toBe(false);
+    });
+  });
+
+  describe("a folder at the sidecar path", () => {
+    test("delete removes the file and leaves the folder alone", async () => {
+      const files = await seedFolderAtSidecarPath();
+      await files.delete("report");
+      // Deleting a missing key stays a no-op there too.
+      await files.delete("report");
+      const { items } = await files.list();
+      expect(items.map((item) => item.key)).toEqual([
+        "report.meta.json/page.txt",
+      ]);
+    });
+
+    test("move takes only the file and clears a stale destination sidecar", async () => {
+      const files = await seedFolderAtSidecarPath();
+      await files.upload("moved", "old", { metadata: { stale: "yes" } });
+      await files.move("report", "moved");
+      const { items } = await files.list();
+      expect(items.map((item) => item.key)).toEqual([
+        "moved",
+        "report.meta.json/page.txt",
+      ]);
+      const moved = await files.head("moved");
+      expect(moved.metadata).toBeUndefined();
     });
   });
 

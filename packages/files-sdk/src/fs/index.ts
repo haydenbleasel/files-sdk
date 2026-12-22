@@ -469,15 +469,30 @@ const readSidecar = async (bodyPath: string): Promise<Sidecar | undefined> => {
   }
 };
 
-// Whether a folder occupies `sidecarPath` (see `readSidecar`). Any failure to
-// look reads as "no": the commit's own renames report what's really wrong.
-const isFolder = async (sidecarPath: string): Promise<boolean> => {
+// What occupies `sidecarPath`: a folder there is not a sidecar (see
+// `readSidecar`). Any failure to look reads as "none": the commit's own renames
+// report what's really wrong.
+const sidecarEntry = async (
+  sidecarPath: string
+): Promise<"file" | "folder" | "none"> => {
   try {
     const stat = await fsp.lstat(sidecarPath);
 
-    return stat.isDirectory();
+    return stat.isDirectory() ? "folder" : "file";
   } catch {
-    return false;
+    return "none";
+  }
+};
+
+// A sidecar is renamed into place after its body, so one that can never land
+// (a folder is in its way) would fail the write with the new body already
+// published. Refuse before anything is renamed.
+const assertSidecarCanLand = async (sidecarPath: string): Promise<void> => {
+  if ((await sidecarEntry(sidecarPath)) === "folder") {
+    throw new FilesError(
+      "Conflict",
+      "fs: a folder sits where this key's sidecar belongs"
+    );
   }
 };
 
@@ -570,17 +585,7 @@ const commitStaged = async (
   sidecar: Sidecar
 ): Promise<void> => {
   const sidecarPath = sidecarPathOf(bodyPath);
-
-  // The sidecar is renamed into place after the body, so one that can never
-  // land (a folder is in its way) would fail the write with the new body
-  // already published. Refuse before anything is renamed.
-  if (await isFolder(sidecarPath)) {
-    throw new FilesError(
-      "Conflict",
-      "fs: a folder sits where this key's sidecar belongs"
-    );
-  }
-
+  await assertSidecarCanLand(sidecarPath);
   const stagedSidecarPath = tempPathFor(sidecarPath);
 
   try {
@@ -770,7 +775,11 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         // `force: true` makes both unlinks idempotent — matches the
         // silent-on-missing behavior of S3/Azure.
         await fsp.rm(bodyPath, { force: true });
-        await fsp.rm(sidecarPathOf(bodyPath), { force: true });
+        const sidecarPath = sidecarPathOf(bodyPath);
+
+        if ((await sidecarEntry(sidecarPath)) !== "folder") {
+          await fsp.rm(sidecarPath, { force: true });
+        }
       } catch (error) {
         throw mapFsError(error);
       }
@@ -936,21 +945,25 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         // tree under it, which no other adapter's `move(key)` does.
         await statFile(fromPath, from);
         await ensureDirFor(toPath);
+        const fromSidecarPath = sidecarPathOf(fromPath);
+        const toSidecarPath = sidecarPathOf(toPath);
+        // A folder at the source's sidecar path holds other keys: it is not
+        // this key's sidecar, and stays where it is.
+        const hasSidecar = (await sidecarEntry(fromSidecarPath)) === "file";
+
+        if (hasSidecar) {
+          await assertSidecarCanLand(toSidecarPath);
+        }
+
         // Atomic per-file rename — no byte round-trip, unlike copy()+delete().
         await fsp.rename(fromPath, toPath);
 
         // Move the sidecar alongside the body. If the source had none, mirror
         // that by clearing any stale destination sidecar from a prior upload
         // at the same key (same stance as copy()).
-        try {
-          await fsp.rename(sidecarPathOf(fromPath), sidecarPathOf(toPath));
-        } catch (error) {
-          if (errorCode(error) === "ENOENT") {
-            await bestEffortRm(sidecarPathOf(toPath));
-          } else {
-            throw error;
-          }
-        }
+        await (hasSidecar
+          ? fsp.rename(fromSidecarPath, toSidecarPath)
+          : bestEffortRm(toSidecarPath));
       } catch (error) {
         throw mapFsError(error);
       }
