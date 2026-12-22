@@ -884,6 +884,16 @@ export const buildProgram = (
       try {
         const global = resolveGlobal(raw);
         const destination = parseDestination(opts.to);
+
+        // The tools have no dry-run mode, so honoring one flag means breaking
+        // the other's promise.
+        if (raw.dryRun && opts.allowWrites) {
+          throw new FilesError(
+            "Invalid",
+            "--dry-run cannot be combined with `mcp --allow-writes`: the server's tools really write. Drop --allow-writes for a read-only server"
+          );
+        }
+
         // `@modelcontextprotocol/sdk` is an optional dependency — pulling
         // it in lazily means library-only consumers don't pay the install
         // cost. If it's missing, give a clearer hint than the raw

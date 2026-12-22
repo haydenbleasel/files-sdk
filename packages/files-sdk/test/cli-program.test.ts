@@ -635,6 +635,25 @@ describe("cli/program parseAsync (fs end-to-end)", () => {
     expect(mcpStartArgs.at(-1)).toMatchObject({ allowWrites: true });
   });
 
+  test("mcp --allow-writes refuses --dry-run", async () => {
+    // Regression: the flag was ignored and the server's tools really wrote.
+    const before = mcpStartCalls;
+    const base = ["--provider", "fs", "--root", root, "--dry-run", "mcp"];
+
+    await expect(run(...base, "--allow-writes")).rejects.toThrow("__exit:2");
+    expect(mcpStartCalls).toBe(before);
+    expect(JSON.parse(cap.stderr.join(""))).toMatchObject({
+      error: {
+        code: "Invalid",
+        message: expect.stringContaining("--dry-run"),
+      },
+    });
+
+    // Read-only has nothing to hold back.
+    await run(...base);
+    expect(mcpStartCalls).toBe(before + 1);
+  });
+
   test("mcp --to binds an operator destination for transfer and sync", async () => {
     const destination = { provider: "fs", root };
     await run(
