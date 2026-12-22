@@ -135,6 +135,7 @@ const upload = await files.signedUploadUrl("avatars/u_123.png", {
 // → { method: "POST", url, fields }
 
 // In the browser
+if (upload.method !== "POST") throw new Error("expected a POST form");
 const form = new FormData();
 for (const [name, value] of Object.entries(upload.fields)) {
   form.append(name, value);
