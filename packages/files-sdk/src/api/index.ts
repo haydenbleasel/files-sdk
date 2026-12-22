@@ -147,7 +147,11 @@ export interface CreateFilesRouterOptions<TData = unknown, TContext = unknown> {
    * Most unbounded wildcards/quantifiers (`*`, `**`, `+`, `{n,}`; an unanchored
    * regex counts one extra) a `search` pattern may carry. Each one multiplies
    * the backtracking work per key, so this bounds a client-supplied pattern's
-   * CPU cost. Nested repetition (`(a+)+`) is always refused. Default 4.
+   * CPU cost. Repeating a group that holds a repetition or a choice
+   * (`(a+)+`, `(a|ab)+`) is always refused, unless each alternative opens with
+   * its own letter or digit (`(jpg|png)+`). Finite choices (`a?`, `(a|ab)`)
+   * get four two-way choices per allowed wildcard, at least 16, less about two
+   * for each wildcard the pattern uses. Default 4.
    */
   maxSearchWildcards?: number;
   /** `download` strategy. Default `"auto"` (redirect when the adapter can sign, else proxy). */

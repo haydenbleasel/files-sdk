@@ -3036,6 +3036,34 @@ describe("createFilesRouter — search scan budget", () => {
   });
 });
 
+describe("createFilesRouter — ambiguous search patterns", () => {
+  test("a pattern with exponential backtracking gets a 422", async () => {
+    const adapter = memory();
+    await seed(adapter, "aaaaaaaaaaaaaaaaaaaa", "x");
+    const r = router({ adapter, operations: ["search"] });
+
+    for (const body of [
+      { isRegex: true, pattern: "^(?:.|..)+!$" },
+      { match: "regex", pattern: "^(?:a?b?)+!$" },
+      { match: "glob", pattern: "+(ab|abab)" },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- each case is independent
+      const res = await r.handle(post({ op: "search", ...body }));
+      expect(res.status).toBe(422);
+      // oxlint-disable-next-line no-await-in-loop -- each case is independent
+      expect((await readJson<Envelope>(res)).error.message).toContain(
+        "too complex"
+      );
+    }
+
+    const ok = await r.handle(
+      post({ isRegex: true, op: "search", pattern: "^(aa|b)+$" })
+    );
+
+    expect(ok.status).toBe(200);
+  });
+});
+
 describe("createFilesRouter — upload tokens", () => {
   test("a direct-to-storage token doesn't redeem at the proxy", async () => {
     const adapter = signing();

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { globSource } from "../src/internal/glob.js";
 import {
+  buildSearchMatcher,
   countUnboundedQuantifiers,
   isSearchMatch,
   searchPatternProblem,
@@ -23,6 +24,12 @@ describe("countUnboundedQuantifiers", () => {
     expect(countUnboundedQuantifiers("\\*\\+[*+]")).toBe(0);
     expect(countUnboundedQuantifiers("[\\]*]x")).toBe(0);
     expect(countUnboundedQuantifiers("[a-z]*")).toBe(1);
+  });
+
+  test("reads a code point escape as one character", () => {
+    expect(countUnboundedQuantifiers("^\\u{61}+\\u{62}*$")).toBe(2);
+    expect(countUnboundedQuantifiers("^(\\u{61}+)+$")).toBe(Infinity);
+    expect(countUnboundedQuantifiers("^(?:\\u{61}+){2,9}$")).toBe(9);
   });
 
   test("takes the costliest alternative, not the sum", () => {
@@ -51,6 +58,159 @@ describe("countUnboundedQuantifiers", () => {
 
   test("tolerates an unmatched close paren", () => {
     expect(countUnboundedQuantifiers("a*)b*")).toBe(2);
+  });
+});
+
+const REPEATS_A_CHOICE = "repeats a group that can match in more than one way";
+const TOO_MANY_CHOICES = "too many optional or alternative parts";
+
+const regexProblem = (pattern: string | RegExp) =>
+  searchPatternProblem(pattern, "regex", false, LIMITS);
+
+const globProblem = (pattern: string) =>
+  searchPatternProblem(pattern, "glob", false, LIMITS);
+
+// The `v` flag has no literal under the ES2023 target.
+const setsRegex = (source: string) => new RegExp(source, "v");
+
+// Keys that make an engine try every way through a repeated group.
+const HARD_KEYS = ["a", "ab", "jpg", "1", "/", "a1/"].map(
+  (unit) => `${unit.repeat(200).slice(0, 199)}!`
+);
+
+const expectFast = (pattern: string, match: "glob" | "regex") => {
+  const matches = buildSearchMatcher(pattern, match, false);
+  const start = performance.now();
+
+  for (const key of HARD_KEYS) {
+    matches(key);
+  }
+
+  // Takes a few ms at most; exponential backtracking would take years.
+  expect([pattern, performance.now() - start < 1000]).toEqual([pattern, true]);
+};
+
+describe("searchPatternProblem — choices", () => {
+  test("accepts everyday regexes, and they run fast", () => {
+    for (const pattern of [
+      "(jpg|png)",
+      "^(jpg|png)+$",
+      "^(?:foo|Bar|7z)+$",
+      "\\.(jpg|jpeg|png)$",
+      "https?://(www\\.)?a\\.jpe?g$",
+      "\\d{4}-\\d{2}",
+      "^\\d{4}-\\d{1,2}-\\d{1,2}T\\d{1,2}$",
+      "^\\d{1,3}(?:\\.\\d\\d){3}$",
+      "^[a-z]{2,16}-[a-z]{2,16}\\.pdf$",
+      "^(?!tmp/)(?:\\d-){1,40}\\b",
+      "(?<first>\\w)\\k<first>\\1",
+      "\\(?1\\)?",
+      "^a{0}b$",
+    ]) {
+      expect([pattern, regexProblem(pattern)]).toEqual([pattern, undefined]);
+      expectFast(pattern, "regex");
+    }
+
+    expect(regexProblem(setsRegex(String.raw`^a+\.png$`))).toBeUndefined();
+  });
+
+  test("accepts everyday globs, and they run fast", () => {
+    for (const glob of [
+      "**/*.{jpg,png}",
+      "**/*.{jpg,jpeg,png,webp}",
+      "a/*/b-?.txt",
+      "a/**/b/**/*.{jpg,jpeg}",
+      "a/**/b/**/c/**/*.{jpg,jpeg}",
+      "[0-9]*",
+      "@(a|b)",
+      "@(a|ab).txt",
+      "+(jpg|png)",
+      "*(a|b)",
+      "?(a)b",
+      "!(a|b).txt",
+      "!(*.png)",
+      "**/!(node_modules)/**",
+      "**/{a,b}/**/*.@(jpg|jpeg|png)",
+    ]) {
+      expect([glob, globProblem(glob)]).toEqual([glob, undefined]);
+      expectFast(glob, "glob");
+    }
+  });
+
+  test("rejects a repeated group that holds a choice", () => {
+    for (const pattern of [
+      "^(?:.|..)+!$",
+      "(?:a|a)*x",
+      "^(?:B|b)+!",
+      "^(?:a?b?)+!$",
+      "^(?:a{0}b|b)+!$",
+      "^(?:a|b|ab)+$",
+      "^(?:.|..){1,100}!",
+      "^(?:.{1,2})+!",
+      "^(?:a?){20,}!",
+      "^(?:\\w|\\d)+!",
+      "^(?:(a)\\1|a)+$",
+      "^(a)(?:\\1)+$",
+      "^(?<x>a)(?:b\\k<x>)+$",
+      "^(?:\\b)+a",
+      "^(?:a|(?!x).)+$",
+      "^((a|ab)c)+$",
+      // The repetition counts inside a lookaround, too.
+      "(?=(?:.|..)+!)",
+      "^(?<!(?:.|..)+)a",
+      // Inline modifiers change what the opening letters match.
+      "^(?-i:b|b)+!",
+      "^(?i:a)$",
+      // Harmless, but the rule errs towards refusing.
+      "^(jpg|jpeg)+$",
+    ]) {
+      expect([pattern, regexProblem(pattern)]).toEqual([
+        pattern,
+        expect.stringContaining(REPEATS_A_CHOICE),
+      ]);
+    }
+
+    expect(globProblem("+(ab|abab)")).toContain(REPEATS_A_CHOICE);
+    expect(globProblem("*(a|a?)")).toContain(REPEATS_A_CHOICE);
+    expect(regexProblem(/^(?:ā|Ā)+!/iu)).toContain(REPEATS_A_CHOICE);
+    expect(regexProblem(/^(?:s|ſ)+!/iu)).toContain(REPEATS_A_CHOICE);
+    expect(regexProblem(setsRegex("^(?:[[a]]|a)+!"))).toContain("unsupported");
+    expect(regexProblem(setsRegex(String.raw`^[\q{a|aa}]+!`))).toContain(
+      "unsupported"
+    );
+  });
+
+  test("rejects long runs of finite choices", () => {
+    for (const pattern of [
+      `^${".?".repeat(20)}!`,
+      `^${"(?:.|..)".repeat(20)}!`,
+      `^${".{0,16}".repeat(6)}!`,
+      "^(?:.|..){20}!",
+      "(?:.{0,16}){8}!",
+      `(?=${"a?".repeat(20)}!)`,
+      // Every choice runs the wildcards again.
+      `^.*.*.*.*${"(?:.|..)".repeat(10)}!$`,
+      // Every way through the first part runs the lookahead again.
+      "^(?:.?){10}(?=(?:.?){10}!)",
+    ]) {
+      expect([pattern, regexProblem(pattern)]).toEqual([
+        pattern,
+        expect.stringContaining(TOO_MANY_CHOICES),
+      ]);
+    }
+
+    expect(globProblem("{a,aa}".repeat(20))).toContain(TOO_MANY_CHOICES);
+    expect(globProblem("?(a)".repeat(20))).toContain(TOO_MANY_CHOICES);
+    expect(
+      searchPatternProblem(`^${".?".repeat(20)}`, "regex", false, {
+        maxLength: 256,
+        maxWildcards: 8,
+      })
+    ).toBeUndefined();
+  });
+
+  test("a developer's own pattern keeps the looser rules", () => {
+    expect(buildSearchMatcher("^(?:.|..)+$", "regex", false)("abc")).toBe(true);
   });
 });
 

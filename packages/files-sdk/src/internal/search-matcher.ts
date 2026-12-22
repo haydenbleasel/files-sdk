@@ -37,6 +37,8 @@ export interface SearchPatternLimits {
 const WIDE_RANGE = 16;
 
 interface Quantifier {
+  /** Fewest repetitions. */
+  min: number;
   /** Upper bound on repetitions; `Infinity` for `*`, `+`, `{n,}`. */
   max: number;
   /** `true` when the quantifier backtracks like an unbounded one. */
@@ -52,9 +54,14 @@ const readQuantifier = (source: string, at: number): Quantifier | undefined => {
   let quantifier: Quantifier | undefined;
 
   if (ch === "*" || ch === "+") {
-    quantifier = { length: 1, max: Infinity, unbounded: true };
+    quantifier = {
+      length: 1,
+      max: Infinity,
+      min: ch === "*" ? 0 : 1,
+      unbounded: true,
+    };
   } else if (ch === "?") {
-    quantifier = { length: 1, max: 1, unbounded: false };
+    quantifier = { length: 1, max: 1, min: 0, unbounded: false };
   } else if (ch === "{") {
     const groups = BRACE_QUANTIFIER.exec(source.slice(at))?.groups;
 
@@ -69,6 +76,7 @@ const readQuantifier = (source: string, at: number): Quantifier | undefined => {
       quantifier = {
         length: groups.min.length + (groups.comma?.length ?? 0) + 2,
         max,
+        min,
         unbounded: max - min > WIDE_RANGE,
       };
     }
@@ -104,6 +112,13 @@ const groupPrefixLength = (source: string, at: number): number => {
 
   return close === -1 ? 2 : close - at + 1;
 };
+
+// `\u{61}` is one character, not a `u` repeated 61 times.
+const CODE_POINT_ESCAPE = /^\\u\{[\da-f]+\}/iu;
+
+// Characters the escape at `at` occupies.
+const escapeLength = (source: string, at: number): number =>
+  CODE_POINT_ESCAPE.exec(source.slice(at))?.[0].length ?? 2;
 
 // Index just past the character class opening at `at` (`[` … `]`).
 const skipClass = (source: string, at: number): number => {
@@ -162,7 +177,7 @@ export const countUnboundedQuantifiers = (source: string): number => {
     } else if (ch === "[") {
       i = skipClass(source, i);
     } else {
-      i += ch === "\\" ? 2 : 1;
+      i += ch === "\\" ? escapeLength(source, i) : 1;
     }
 
     // SAFETY: see above — after a pop the enclosing tally is still present.
@@ -192,6 +207,176 @@ export const countUnboundedQuantifiers = (source: string): number => {
 
   return Math.max(root.best, root.current);
 };
+
+/**
+ * What part of a pattern adds to the ways an engine can try to match it, in
+ * bits: every bit doubles them.
+ */
+interface Price {
+  /** Choices the engine can come back to. `Infinity` for a refused group. */
+  bits: number;
+  /**
+   * The dearest lookaround. The engine never goes back into one it has left,
+   * so a repetition or the next lookaround adds to its work, but every way of
+   * matching the rest runs it again.
+   */
+  look: number;
+  /** `true` when it can match nothing. */
+  empty: boolean;
+  /** `true` when its length depends on a backreference. */
+  backreference: boolean;
+}
+
+const CHARACTER: Price = {
+  backreference: false,
+  bits: 0,
+  empty: false,
+  look: 0,
+};
+
+const NOTHING: Price = { ...CHARACTER, empty: true };
+const BACKREFERENCE: Price = { ...NOTHING, backreference: true };
+
+const priceEscape = (ch = ""): Price => {
+  if (/[1-9k]/u.test(ch)) {
+    return BACKREFERENCE;
+  }
+
+  return ch === "b" || ch === "B" ? NOTHING : CHARACTER;
+};
+
+const priceRepeat = (price: Price, quantifier?: Quantifier): Price => {
+  if (!quantifier) {
+    return price;
+  }
+
+  const { max, min, unbounded } = quantifier;
+  const empty = price.empty || min === 0;
+
+  if (unbounded) {
+    // Repeating anything but fixed text can split a key between repetitions
+    // in exponentially many ways: `(?:.|..)+`, `(?:a?b?)+`.
+    const refused = price.bits > 0 || price.empty || price.backreference;
+
+    return { ...price, bits: refused ? Infinity : 0, empty };
+  }
+
+  return {
+    ...price,
+    bits: price.bits * Math.max(max, 1) + Math.log2(max - min + 1),
+    empty,
+  };
+};
+
+// The letter or digit a branch has to start with, if it's plain to see.
+const openingLetter = (source: string, at: number): string | undefined => {
+  const ch = source[at];
+
+  // Spelled out because `/[a-z]/iu` also matches `ſ`, which `s` folds to.
+  return ch && /[\dA-Za-z]/u.test(ch) && !readQuantifier(source, at + 1)
+    ? ch.toLowerCase()
+    : undefined;
+};
+
+/**
+ * Price the alternatives from `start` to the `)` at `end` (or the end of the
+ * pattern). Like {@link countUnboundedQuantifiers} this is a lexical scan, and
+ * it errs towards refusing: alternatives cost nothing only if each is fixed
+ * text opening with its own letter or digit, as in `(jpg|png)`.
+ */
+const priceChoices = (
+  source: string,
+  start: number
+): Price & { end: number } => {
+  const total = { ...CHARACTER };
+  const letters: (string | undefined)[] = [openingLetter(source, start)];
+  let branch = NOTHING;
+  let i = start;
+
+  const endBranch = (): void => {
+    total.backreference ||= branch.backreference;
+    total.bits = Math.max(total.bits, branch.bits);
+    total.empty ||= branch.empty;
+    total.look = Math.max(total.look, branch.look);
+  };
+
+  while (i < source.length && source[i] !== ")") {
+    const ch = source[i];
+
+    if (ch === "|") {
+      endBranch();
+      branch = NOTHING;
+      i += 1;
+      letters.push(openingLetter(source, i));
+      continue;
+    }
+
+    let atom = ch === "^" || ch === "$" ? NOTHING : CHARACTER;
+
+    if (ch === "(") {
+      const body = i + 1 + groupPrefixLength(source, i + 1);
+      const { end, ...inner } = priceChoices(source, body);
+
+      if (/^\(\?<?[=!]/u.test(source.slice(i, body))) {
+        const look = inner.bits + inner.look;
+        atom = { ...inner, bits: 0, empty: true, look };
+      } else {
+        // Inline modifiers (`(?i:…)`) change what the letters below match.
+        const plain = /^\((?:\?[:<]|$)/u.test(source.slice(i, body));
+        atom = plain ? inner : { ...inner, bits: Infinity };
+      }
+
+      i = end + 1;
+    } else if (ch === "\\") {
+      atom = priceEscape(source[i + 1]);
+      i += escapeLength(source, i);
+    } else {
+      i = ch === "[" ? skipClass(source, i) : i + 1;
+    }
+
+    const quantifier = readQuantifier(source, i);
+    const item = priceRepeat(atom, quantifier);
+
+    i += quantifier?.length ?? 0;
+    branch = {
+      backreference: branch.backreference || item.backreference,
+      bits: branch.bits + item.bits,
+      empty: branch.empty && item.empty,
+      look: Math.max(branch.look, item.look),
+    };
+  }
+
+  endBranch();
+
+  const settled =
+    total.bits === 0 &&
+    !total.backreference &&
+    !letters.includes(undefined) &&
+    new Set(letters).size === letters.length;
+
+  if (!settled) {
+    total.bits += Math.log2(letters.length);
+  }
+
+  return { ...total, end: i };
+};
+
+// The `v` flag's nested classes and sets of strings, which the scans above
+// would misread.
+const isUnreadable = (pattern: string | RegExp): boolean =>
+  !isString(pattern) &&
+  pattern.flags.includes("v") &&
+  /\[|\\p/iu.test(pattern.source);
+
+// Finite choices get an allowance of their own: 16 two-way ones at the default
+// limit, and more once an operator raises it.
+const BITS_PER_WILDCARD = 4;
+const MIN_CHOICE_BITS = 16;
+
+// Every choice runs the wildcards after it again, so each wildcard in use takes
+// this much off the allowance. That leaves 9 bits next to 4 wildcards, just
+// enough for a glob like `a/**/b/**/c/**/*.{jpg,jpeg}`.
+const BITS_USED_PER_WILDCARD = 1.75;
 
 /**
  * Why `pattern` exceeds `limits`, or `undefined` when it is within them.
@@ -228,6 +413,20 @@ export const searchPatternProblem = (
 
   if (wildcards > limits.maxWildcards) {
     return `search pattern is too complex (${wildcards} unbounded wildcards; at most ${limits.maxWildcards})`;
+  }
+
+  const { bits, look } = priceChoices(source, 0);
+
+  if (bits + look === Infinity || isUnreadable(pattern)) {
+    return "search pattern is too complex (it repeats a group that can match in more than one way, or uses unsupported syntax)";
+  }
+
+  if (
+    bits + look >
+    Math.max(limits.maxWildcards * BITS_PER_WILDCARD, MIN_CHOICE_BITS) -
+      wildcards * BITS_USED_PER_WILDCARD
+  ) {
+    return "search pattern is too complex (too many optional or alternative parts)";
   }
 
   return undefined;
