@@ -1651,6 +1651,24 @@ describe("box adapter", () => {
     expect(file?.bytes.toString("utf-8")).toBe("v2");
   });
 
+  test("upload creates the file when it is deleted between the lookup and the write", async () => {
+    const files = new Files({ adapter: box(baseOpts), retries: 0 });
+    await files.upload("a.txt", "v1");
+    const id = [...store.values()].find((it) => it.name === "a.txt")?.id ?? "";
+
+    uploadFileVersionMock.mockImplementationOnce(() => {
+      store.delete(id);
+
+      return Promise.reject(boxApiError(404, "not_found"));
+    });
+
+    // A second instance has nothing cached, so it looks the file up first.
+    const other = new Files({ adapter: box(baseOpts), retries: 0 });
+    await other.upload("a.txt", "v2");
+    const written = [...store.values()].find((it) => it.name === "a.txt");
+    expect((written as FakeFile).bytes.toString()).toBe("v2");
+  });
+
   test("upload throws Conflict when the leaf name is taken by a non-file", async () => {
     // Pre-seed a *folder* named "collide.txt" under the root, then attempt
     // to upload a file with the same key — resolveExistingFileForUpload

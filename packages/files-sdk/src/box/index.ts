@@ -1085,7 +1085,13 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
       const { parents, leaf } = splitKey(key);
 
       const item = await withFreshIds(
-        () => evictKey(key),
+        () => {
+          evictKey(key);
+
+          // Even with nothing cached: the file can be deleted between the
+          // lookup and the write, and then has to be created instead.
+          return true;
+        },
         async () => {
           const folderId = await resolveFolderId(parents, { create: true });
 
