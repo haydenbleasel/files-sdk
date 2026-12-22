@@ -714,18 +714,25 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
         // until it is consumed or cancelled.
         const { signal } = downloadOpts;
         const { client, interrupt, release } = await acquireMapped(signal);
+        const pass = new PassThrough();
+
+        // Destroying `pass` fails basic-ftp's pipe, so the transfer below
+        // settles (and releases) on abort or cancel too.
+        const onAbort = (): void => {
+          pass.destroy();
+          interrupt();
+        };
+
+        signal?.addEventListener("abort", onAbort, { once: true });
 
         try {
           const size = await client.size(remote);
           const lastModified = await tryLastMod(client, remote);
-          const pass = new PassThrough();
-
-          // Destroying `pass` fails basic-ftp's pipe, so the transfer below
-          // settles (and releases) on abort or cancel too.
-          const onAbort = (): void => {
-            pass.destroy();
-            interrupt();
-          };
+          // An abort can't cut a command short on an injected client, so it
+          // may have fired during the two above. The caller is already
+          // rejected and nobody would ever read the stream, which would hold
+          // the client for good: give it back instead of starting.
+          throwIfAborted(signal);
 
           // Detach from the signal once the stream settles: it can be a
           // long-lived (e.g. constructor-level) signal, and a listener left
@@ -738,7 +745,6 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
           pass.once("end", cleanup);
           pass.once("error", cleanup);
           pass.once("close", cleanup);
-          signal?.addEventListener("abort", onAbort, { once: true });
 
           // Kick off the transfer without awaiting; basic-ftp pipes the data
           // socket into `pass` and resolves when it completes. It rejects with
@@ -769,6 +775,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             }
           );
         } catch (error) {
+          signal?.removeEventListener("abort", onAbort);
           release();
           throw mapFtpError(error);
         }

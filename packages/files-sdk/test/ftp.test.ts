@@ -1134,6 +1134,41 @@ describe("ftp injected client: one command at a time", () => {
     expect(other.size).toBe(1);
   });
 
+  test("a stream download aborted before its transfer starts gives the client back", async () => {
+    const sizeAsked = Promise.withResolvers<null>();
+    const answerSize = Promise.withResolvers<null>();
+    const fake = makeFakeClient();
+
+    const client = {
+      ...fake,
+      async size(path: string) {
+        sizeAsked.resolve(null);
+        await answerSize.promise;
+
+        return fake.size(path);
+      },
+    } as unknown as Client;
+
+    // Larger than the stream's buffer, so the transfer only settles once read.
+    store.set("s.txt", Buffer.alloc(1_000_000));
+    const files = new Files({ adapter: ftp({ client }), retries: 0 });
+    const controller = new AbortController();
+
+    const abandoned = files.download("s.txt", {
+      as: "stream",
+      signal: controller.signal,
+    });
+
+    await sizeAsked.promise;
+    controller.abort();
+    await expect(abandoned).rejects.toMatchObject({ aborted: true });
+    answerSize.resolve(null);
+    // Nobody holds the abandoned stream, so a transfer into it would never
+    // drain and this call would wait for its turn for good.
+    const next = await files.head("s.txt", { timeout: 500 });
+    expect(next.size).toBe(1_000_000);
+  });
+
   test("an adapter-level call whose signal fired while queued rejects as aborted", async () => {
     const { base, finishTransfer } = makeGatedDownloads();
     store.set("s.txt", Buffer.from("x"));
