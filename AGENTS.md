@@ -24,7 +24,7 @@ Design intent that decides most API questions:
 
 ## Commands
 
-Install once at the root (`bun install`, Bun 1.4, hoisted linker). Then:
+Install once at the root (`bun install`, Bun 1.5, hoisted linker). Then:
 
 ```sh
 # Repo root (Turbo fans out to every workspace)

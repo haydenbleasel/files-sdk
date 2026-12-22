@@ -51,7 +51,7 @@
     "uploadthing>effect": "^3.22.1",
     "webdav>minimatch": "^11.0.8"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "patchedDependencies": {
     "oxfmt@0.82.0": "patches/oxfmt@0.82.0.patch"
   }

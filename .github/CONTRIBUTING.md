@@ -54,7 +54,7 @@ The repo is a Bun + Turbo monorepo:
 
 1. Fork the repository on GitHub
 2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/files-sdk.git`
-3. Install dependencies: `bun install` (Bun 1.4+; the root `bunfig.toml` uses the hoisted linker)
+3. Install dependencies: `bun install` (Bun 1.5+; the root `bunfig.toml` uses the hoisted linker)
 4. Create a branch: `git checkout -b your-branch-name`
 5. Make your changes
 6. Run tests and type checks (see below)

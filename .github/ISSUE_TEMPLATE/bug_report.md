@@ -27,6 +27,6 @@ await files.upload("key.txt", "body"); // the call that fails
 
 - `files-sdk` version: [e.g. 2.6.0]
 - Adapter: [e.g. `files-sdk/s3`, `files-sdk/r2`, `files-sdk/vercel-blob`]
-- Runtime and version: [e.g. Node 22.11, Bun 1.4.2, Cloudflare Workers, Deno 2.1]
+- Runtime and version: [e.g. Node 22.11, Bun 1.5.0, Cloudflare Workers, Deno 2.1]
 - Provider SDK version, if relevant: [e.g. `@aws-sdk/client-s3` 3.700.0]
 - OS: [e.g. macOS 15, Ubuntu 24.04]
