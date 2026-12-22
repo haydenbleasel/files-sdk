@@ -17,6 +17,7 @@ import { aggregate, createFilesClient } from "../client/index.js";
 import {
   rememberCall,
   rememberIteration,
+  signalledClient,
   signalledFetch,
 } from "../client/remember.js";
 import { defaultTransport } from "../client/transport.js";
@@ -127,21 +128,24 @@ export const useFiles = <TData = unknown>(
   const client = useMemo<FilesClient>(() => {
     const baseFetch = baseFetchImpl ?? fetch;
 
-    return createFilesClient({
-      concurrency,
-      endpoint,
-      fetchImpl: signalledFetch(baseFetch, mergedSignals),
-      headers: async () => {
-        const { headers } = optsRef.current;
+    return signalledClient(
+      createFilesClient({
+        concurrency,
+        endpoint,
+        fetchImpl: signalledFetch(baseFetch, mergedSignals),
+        headers: async () => {
+          const { headers } = optsRef.current;
 
-        return isFunction(headers) ? await headers() : (headers ?? {});
-      },
-      transport: (req) => {
-        const base = baseTransport ?? defaultTransport(baseFetch);
+          return isFunction(headers) ? await headers() : (headers ?? {});
+        },
+        transport: (req) => {
+          const base = baseTransport ?? defaultTransport(baseFetch);
 
-        return base({ ...req, signal: mergedSignals(req.signal) });
-      },
-    });
+          return base({ ...req, signal: mergedSignals(req.signal) });
+        },
+      }),
+      mergedSignals
+    );
     // optsRef carries the live headers/signal; only the structural config rebinds the client.
   }, [endpoint, concurrency, baseFetchImpl, baseTransport]);
 

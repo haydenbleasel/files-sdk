@@ -12,6 +12,24 @@ import { memory } from "../src/memory/index.js";
 import { useFile, useList, useSearch } from "../src/vue/use-files-query.js";
 import { useFiles } from "../src/vue/use-files.js";
 
+// A fetch that holds the first request until its signal aborts, recording the
+// key of every request made.
+const recordingFetch = () => {
+  const started: (string | null)[] = [];
+
+  const fetchImpl = ((input: string, init?: RequestInit) => {
+    const signal = init?.signal;
+    started.push(new URL(input).searchParams.get("key"));
+
+    // oxlint-disable-next-line promise/avoid-new -- settles only on abort
+    return new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason));
+    });
+  }) as typeof fetch;
+
+  return { fetchImpl, started };
+};
+
 const config = (
   adapter: Adapter,
   onUploadComplete?: (ctx: { file: { key: string } }) => unknown
@@ -206,6 +224,22 @@ describe("vue useFiles", () => {
       expect(files.error.value?.code).toBe("NotFound");
       files.reset();
       expect(files.error.value).toBeUndefined();
+    });
+  });
+
+  test("abort() then reset() does not revive a bulk download", async () => {
+    await withScope(async () => {
+      const { fetchImpl, started } = recordingFetch();
+      const files = useFiles({ ...config(memory()), fetchImpl });
+      const bulk = files.download(["a", "b", "c"], { concurrency: 1 });
+      await Bun.sleep(0);
+      files.abort();
+      files.reset();
+
+      const { errors, results } = await bulk;
+      expect(results).toEqual([]);
+      expect(errors).toHaveLength(3);
+      expect(started).toEqual(["a"]);
     });
   });
 

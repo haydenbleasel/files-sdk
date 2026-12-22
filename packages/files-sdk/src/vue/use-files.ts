@@ -18,6 +18,7 @@ import { aggregate, createFilesClient } from "../client/index.js";
 import {
   rememberCall,
   rememberIteration,
+  signalledClient,
   signalledFetch,
 } from "../client/remember.js";
 import { defaultTransport } from "../client/transport.js";
@@ -87,17 +88,20 @@ export const useFiles = <TData = unknown>(
     return mergeSignals(signals).signal as AbortSignal;
   };
 
-  const client = createFilesClient({
-    concurrency: opts.concurrency,
-    endpoint: opts.endpoint,
-    fetchImpl: signalledFetch(baseFetch, mergedSignal),
-    headers: opts.headers,
-    transport: (req) =>
-      (opts.transport ?? defaultTransport(baseFetch))({
-        ...req,
-        signal: mergedSignal(req.signal),
-      }),
-  });
+  const client = signalledClient(
+    createFilesClient({
+      concurrency: opts.concurrency,
+      endpoint: opts.endpoint,
+      fetchImpl: signalledFetch(baseFetch, mergedSignal),
+      headers: opts.headers,
+      transport: (req) =>
+        (opts.transport ?? defaultTransport(baseFetch))({
+          ...req,
+          signal: mergedSignal(req.signal),
+        }),
+    }),
+    mergedSignal
+  );
 
   const recordError = (cause: unknown): void => {
     errorRef.value = FilesError.wrap(cause);

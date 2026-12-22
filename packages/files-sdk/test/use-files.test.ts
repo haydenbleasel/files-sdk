@@ -126,6 +126,24 @@ const pluginConfig = (files: Files) => {
   return { endpoint: "https://app.test/api/files", fetchImpl, transport };
 };
 
+// A fetch that holds the first request until its signal aborts, recording the
+// key of every request made.
+const recordingFetch = () => {
+  const started: (string | null)[] = [];
+
+  const fetchImpl = ((input: string, init?: RequestInit) => {
+    const signal = init?.signal;
+    started.push(new URL(input).searchParams.get("key"));
+
+    // oxlint-disable-next-line promise/avoid-new -- settles only on abort
+    return new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason));
+    });
+  }) as typeof fetch;
+
+  return { fetchImpl, started };
+};
+
 // A transport that only settles when its signal aborts.
 const hanging: Transport = (req) =>
   // oxlint-disable-next-line promise/avoid-new -- settles only on abort
@@ -478,6 +496,39 @@ describe("useFiles", () => {
 });
 
 describe("useFiles errors are FilesErrors", () => {
+  test("abort() then reset(), or an unmount, does not revive a bulk download", async () => {
+    for (const stop of ["reset", "unmount"] as const) {
+      const { fetchImpl, started } = recordingFetch();
+
+      const { result, unmount } = renderHook(() =>
+        useFiles({ endpoint: "https://app.test/api/files", fetchImpl })
+      );
+
+      const bulk = result.current.download(["a", "b", "c"], { concurrency: 1 });
+      // oxlint-disable-next-line no-await-in-loop -- one hook at a time
+      await waitFor(() => expect(started).toEqual(["a"]));
+
+      if (stop === "unmount") {
+        unmount();
+      } else {
+        act(() => {
+          result.current.abort();
+          result.current.reset();
+        });
+      }
+
+      // oxlint-disable-next-line no-await-in-loop -- one hook at a time
+      const { errors, results } = await bulk;
+      expect(results).toEqual([]);
+      expect(errors?.map(({ error }) => error.aborted)).toEqual([
+        true,
+        true,
+        true,
+      ]);
+      expect(started).toEqual(["a"]);
+    }
+  });
+
   test("abort() rejects an in-flight verb with an aborted FilesError and records it", async () => {
     const { result } = renderHook(() =>
       useFiles({ ...config(memory()), fetchImpl: pendingFetch })
