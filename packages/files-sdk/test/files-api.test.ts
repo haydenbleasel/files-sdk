@@ -49,6 +49,9 @@ const post = (body: unknown, headers: Record<string, string> = {}) =>
 const get = (query: string, headers: Record<string, string> = {}) =>
   new Request(`${ENDPOINT}?${query}`, { headers, method: "GET" });
 
+const headDownload = () =>
+  new Request(`${ENDPOINT}?op=download&key=a.txt`, { method: "HEAD" });
+
 const put = (
   query: string,
   body: string,
@@ -2601,19 +2604,36 @@ describe("createFilesRouter — proxied download headers", () => {
     );
     expect(head.headers.get("etag")).not.toBeNull();
     expect(downloads).toBe(0);
+  });
 
-    // On a signing adapter, a HEAD gets the same redirect a GET would.
+  test("HEAD is answered directly where a GET redirects to a signed URL", async () => {
     const signer = signing();
     await seed(signer, "a.txt", "hello");
+    const auto = router({ adapter: signer, operations: ["download"] });
 
-    const redirected = await router({
+    // The URL is signed for GET alone, so storage would refuse the HEAD.
+    const answered = await auto.handle(headDownload());
+    expect(answered.status).toBe(200);
+    expect(answered.headers.get("content-length")).toBe("5");
+    expect((await auto.handle(get("op=download&key=a.txt"))).status).toBe(302);
+
+    // `downloadMode: "redirect"` always redirects.
+    const forced = router({
       adapter: signer,
+      downloadMode: "redirect",
       operations: ["download"],
-    }).handle(
-      new Request(`${ENDPOINT}?op=download&key=a.txt`, { method: "HEAD" })
-    );
+    });
 
-    expect(redirected.status).toBe(302);
+    expect((await forced.handle(headDownload())).status).toBe(302);
+
+    // A permanent public link answers any method.
+    const linked = router({
+      adapter: withCapabilities(signer, { publicUrl: true }),
+      forceDownloadDisposition: false,
+      operations: ["download"],
+    });
+
+    expect((await linked.handle(headDownload())).status).toBe(302);
   });
 });
 

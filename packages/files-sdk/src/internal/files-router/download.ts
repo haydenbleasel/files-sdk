@@ -324,12 +324,16 @@ const redirectPaths = (
  * `authorize` doesn't cap the lifetime. Anything else streams through the
  * proxy, which sets them itself. An adapter refusal the declarations didn't
  * predict still falls back to the proxy in `auto` mode.
+ *
+ * A URL is signed for `GET`, and a provider refuses a `HEAD` sent to it (S3
+ * covers the method in the signature), so `auto` answers a `HEAD` itself.
  */
 const redirectTarget = async (
   cfg: DownloadConfig,
   storageKey: string,
   scope: Scope,
   disposition: string | undefined,
+  head: boolean,
   signal: AbortSignal
 ): Promise<ResultModel | undefined> => {
   const caps = cfg.files.capabilities;
@@ -358,6 +362,10 @@ const redirectTarget = async (
 
       throw error;
     }
+  }
+
+  if (head && cfg.downloadMode === "auto") {
+    return undefined;
   }
 
   let expiresIn = cfg.defaultExpiresIn;
@@ -511,6 +519,7 @@ export const handleDownload = async (
     storageKey,
     scope,
     disposition,
+    request.head,
     signal
   );
 
