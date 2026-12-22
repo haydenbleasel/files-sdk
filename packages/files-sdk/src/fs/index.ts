@@ -1112,6 +1112,16 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
             );
 
             try {
+              const { size } = await handle.stat();
+
+              // The partial lost bytes this upload already wrote (a cleanup
+              // job removed it, and the open above recreated it empty).
+              // Writing past its end would fill the hole with zeros, so
+              // report how far it really goes instead.
+              if (size < offset) {
+                return { nextOffset: size };
+              }
+
               await handle.write(data, 0, data.byteLength, offset);
             } finally {
               await handle.close();

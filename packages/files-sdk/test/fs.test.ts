@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
+import { rmSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
@@ -2067,6 +2068,28 @@ describe("fs resumable uploads", () => {
     expect(result.size).toBe(12);
     const got = await files.download("z.bin");
     expect(await got.text()).toBe("abcdefghijkl");
+  });
+
+  test("a partial removed mid-upload fails instead of leaving a hole of zeros", async () => {
+    const root = await makeRoot();
+    const files = new Files({ adapter: fsAdapter({ root }), retries: 0 });
+    let removed = false;
+
+    await expect(
+      files.upload("r.bin", "abcdefghijkl", {
+        control: new UploadControl(),
+        multipart: { partSize: 4 },
+        onProgress: ({ loaded }) => {
+          if (loaded === 8 && !removed) {
+            removed = true;
+            rmSync(path.join(root, "r.bin.fls-part"));
+          }
+        },
+      })
+    ).rejects.toThrow(/made no progress/u);
+
+    expect(removed).toBe(true);
+    expect(await files.exists("r.bin")).toBe(false);
   });
 
   test("resuming a token for a different key throws", async () => {
