@@ -1741,6 +1741,86 @@ describe("fs adapter", () => {
     });
   });
 
+  describe("writes racing on one key", () => {
+    test("an upload during a delete keeps its own metadata", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("k", "old", { contentType: "text/csv" });
+      const bodyRemoved = Promise.withResolvers<null>();
+      const originalRm = fsp.rm;
+      const rmSpy = spyOn(fsp, "rm");
+      // Leave a gap between the body's removal and the sidecar's.
+      rmSpy.mockImplementation((async (...args: Parameters<typeof fsp.rm>) => {
+        await originalRm(...args);
+
+        if (path.basename(String(args[0])) === "k") {
+          bodyRemoved.resolve(null);
+          await delay(25);
+        }
+      }) as typeof fsp.rm);
+
+      try {
+        const deleted = files.delete("k");
+        await bodyRemoved.promise;
+        await files.upload("k", "new", { contentType: "text/html" });
+        await deleted;
+      } finally {
+        rmSpy.mockRestore();
+      }
+
+      const got = await files.download("k");
+      expect(await got.text()).toBe("new");
+      expect(got.type).toBe("text/html");
+    });
+
+    test("an upload during a move onto its key never mixes the two", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("src", "moved", { contentType: "text/csv" });
+      const bodyMoved = Promise.withResolvers<null>();
+      const originalRename = fsp.rename;
+      const renameSpy = spyOn(fsp, "rename");
+      // Leave a gap between the body's rename and the sidecar's.
+      renameSpy.mockImplementation((async (
+        ...args: Parameters<typeof fsp.rename>
+      ) => {
+        await originalRename(...args);
+
+        if (path.basename(String(args[0])) === "src") {
+          bodyMoved.resolve(null);
+          await delay(25);
+        }
+      }) as typeof fsp.rename);
+
+      try {
+        const moved = files.move("src", "k");
+        await bodyMoved.promise;
+        await files.upload("k", "uploaded", { contentType: "text/html" });
+        await moved;
+      } finally {
+        renameSpy.mockRestore();
+      }
+
+      const got = await files.download("k");
+      expect(await got.text()).toBe("uploaded");
+      expect(got.type).toBe("text/html");
+    });
+
+    test("opposite moves and a move onto itself don't deadlock", async () => {
+      const root = await makeRoot();
+      // The adapter itself: `Files` handles a same-key move on its own.
+      const adapter = fsAdapter({ root });
+      await adapter.upload("a", "a");
+      await adapter.upload("b", "b");
+      const move = adapter.move?.bind(adapter);
+      await move?.("a", "a");
+      // Whichever runs first leaves the other's source replaced or in place.
+      await Promise.all([move?.("a", "b"), move?.("b", "a")]);
+      const { items } = await adapter.list();
+      expect(items).toHaveLength(1);
+    });
+  });
+
   describe("a folder at the sidecar path", () => {
     test("delete removes the file and leaves the folder alone", async () => {
       const files = await seedFolderAtSidecarPath();

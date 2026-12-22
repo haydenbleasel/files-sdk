@@ -538,9 +538,10 @@ const tempPathFor = (finalPath: string): string =>
   `${finalPath}.${randomUUID()}${TEMP_SUFFIX}`;
 
 // Serializes the commit step (body rename, then sidecar rename) per body path
-// so two same-key uploads in one process can't interleave their renames and
-// leave one call's body beside the other's sidecar/etag. Only the renames are
-// held — the (slow) staging writes still run concurrently. Cross-process
+// so two same-key writes in one process can't interleave their renames and
+// leave one call's body beside the other's sidecar/etag. `delete()` and
+// `move()` touch the same pair of files, so they take the lock too. Only the
+// renames are held — the (slow) staging writes still run concurrently. Cross-process
 // writers are covered by the per-call staging names; there the last rename
 // wins per file, the same last-writer-wins a cloud backend gives.
 const commitLocks = new Map<string, Promise<unknown>>();
@@ -572,6 +573,25 @@ const withCommitLock = async <T>(
       commitLocks.delete(bodyPath);
     }
   }
+};
+
+// Hold the locks of both ends of a move. Always taken in the same order, so
+// two opposite moves (`a` to `b` and `b` to `a`) can't each hold the lock the
+// other waits for; a move onto itself takes its one lock once, since a nested
+// second turn would wait for the first forever.
+const withMoveLocks = (
+  fromPath: string,
+  toPath: string,
+  fn: () => Promise<void>
+): Promise<void> => {
+  if (fromPath === toPath) {
+    return withCommitLock(fromPath, fn);
+  }
+
+  const [first, second] =
+    fromPath < toPath ? [fromPath, toPath] : [toPath, fromPath];
+
+  return withCommitLock(first, () => withCommitLock(second, fn));
 };
 
 // Publish a fully-staged body at `bodyPath` together with its sidecar: the
@@ -765,21 +785,23 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           key
         );
 
-        // A directory at the key is not an object (`head` reports it as
-        // `NotFound`), so deleting it is the same no-op as deleting a missing
-        // key — never a recursive removal of everything under it.
-        if (!(await hasDeletableBody(root, bodyPath))) {
-          return;
-        }
+        await withCommitLock(bodyPath, async () => {
+          // A directory at the key is not an object (`head` reports it as
+          // `NotFound`), so deleting it is the same no-op as deleting a
+          // missing key — never a recursive removal of everything under it.
+          if (!(await hasDeletableBody(root, bodyPath))) {
+            return;
+          }
 
-        // `force: true` makes both unlinks idempotent — matches the
-        // silent-on-missing behavior of S3/Azure.
-        await fsp.rm(bodyPath, { force: true });
-        const sidecarPath = sidecarPathOf(bodyPath);
+          // `force: true` makes both unlinks idempotent — matches the
+          // silent-on-missing behavior of S3/Azure.
+          await fsp.rm(bodyPath, { force: true });
+          const sidecarPath = sidecarPathOf(bodyPath);
 
-        if ((await sidecarEntry(sidecarPath)) !== "folder") {
-          await fsp.rm(sidecarPath, { force: true });
-        }
+          if ((await sidecarEntry(sidecarPath)) !== "folder") {
+            await fsp.rm(sidecarPath, { force: true });
+          }
+        });
       } catch (error) {
         throw mapFsError(error);
       }
@@ -941,29 +963,33 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           writePathUnderRoot(root, resolveKeyPath(root, to), to),
         ]);
 
-        // Only a file moves: `rename` on a directory would carry the whole
-        // tree under it, which no other adapter's `move(key)` does.
-        await statFile(fromPath, from);
-        await ensureDirFor(toPath);
-        const fromSidecarPath = sidecarPathOf(fromPath);
-        const toSidecarPath = sidecarPathOf(toPath);
-        // A folder at the source's sidecar path holds other keys: it is not
-        // this key's sidecar, and stays where it is.
-        const hasSidecar = (await sidecarEntry(fromSidecarPath)) === "file";
+        await withMoveLocks(fromPath, toPath, async () => {
+          // Only a file moves: `rename` on a directory would carry the whole
+          // tree under it, which no other adapter's `move(key)` does.
+          await statFile(fromPath, from);
+          await ensureDirFor(toPath);
+          const fromSidecarPath = sidecarPathOf(fromPath);
+          const toSidecarPath = sidecarPathOf(toPath);
 
-        if (hasSidecar) {
-          await assertSidecarCanLand(toSidecarPath);
-        }
+          // A folder at the source's sidecar path holds other keys: it is not
+          // this key's sidecar, and stays where it is.
+          const hasSidecar = (await sidecarEntry(fromSidecarPath)) === "file";
 
-        // Atomic per-file rename — no byte round-trip, unlike copy()+delete().
-        await fsp.rename(fromPath, toPath);
+          if (hasSidecar) {
+            await assertSidecarCanLand(toSidecarPath);
+          }
 
-        // Move the sidecar alongside the body. If the source had none, mirror
-        // that by clearing any stale destination sidecar from a prior upload
-        // at the same key (same stance as copy()).
-        await (hasSidecar
-          ? fsp.rename(fromSidecarPath, toSidecarPath)
-          : bestEffortRm(toSidecarPath));
+          // Atomic per-file rename — no byte round-trip, unlike
+          // copy()+delete().
+          await fsp.rename(fromPath, toPath);
+
+          // Move the sidecar alongside the body. If the source had none,
+          // mirror that by clearing any stale destination sidecar from a prior
+          // upload at the same key (same stance as copy()).
+          await (hasSidecar
+            ? fsp.rename(fromSidecarPath, toSidecarPath)
+            : bestEffortRm(toSidecarPath));
+        });
       } catch (error) {
         throw mapFsError(error);
       }
