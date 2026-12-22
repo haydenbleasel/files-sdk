@@ -306,13 +306,15 @@ export const usage = (options: UsageOptions = {}): FilesPlugin<UsageApi> => {
       resetUsage: () => groups.clear(),
       usage: () => aggregate(groups.values()),
       usageByGroup: () => {
-        const out: Record<string, UsageStats> = {};
+        const out = new Map<string, UsageStats>();
 
         for (const [key, stats] of groups) {
-          out[key] = snapshot(stats);
+          out.set(key, snapshot(stats));
         }
 
-        return out;
+        // Defines each entry, where assigning `out["__proto__"]` would set the
+        // object's prototype and lose the group.
+        return Object.fromEntries(out);
       },
     }),
     name: "usage",

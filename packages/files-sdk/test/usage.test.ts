@@ -337,3 +337,17 @@ describe("usage", () => {
     });
   });
 });
+
+test("usageByGroup() keeps a group named __proto__", async () => {
+  const files = createFiles({
+    adapter: memory(),
+    plugins: [usage({ group: (op) => ("key" in op ? op.key : "other") })],
+  });
+
+  await files.upload("__proto__", "x");
+  await files.upload("b", "x");
+  expect(Object.keys(files.usageByGroup()).toSorted()).toEqual([
+    "__proto__",
+    "b",
+  ]);
+});
