@@ -27,6 +27,9 @@ export const createUploadLedger = (): UploadLedger => {
   // Map insertion order is the display order; `set` on an existing key keeps
   // the entry's position.
   const entries = new Map<FileUploadState, FileUploadState>();
+  // A batch reports its whole file list each time, so a finished file cleared
+  // mid-batch comes up again on the next report and has to stay gone.
+  const cleared = new WeakSet<FileUploadState>();
   const list = (): FileUploadState[] => [...entries.values()];
 
   return {
@@ -34,6 +37,7 @@ export const createUploadLedger = (): UploadLedger => {
       for (const [live, snapshot] of entries) {
         if (isFinishedUpload(snapshot)) {
           entries.delete(live);
+          cleared.add(live);
         }
       }
 
@@ -41,7 +45,9 @@ export const createUploadLedger = (): UploadLedger => {
     },
     report(perFile) {
       for (const state of perFile) {
-        entries.set(state, { ...state });
+        if (!cleared.has(state)) {
+          entries.set(state, { ...state });
+        }
       }
 
       return list();

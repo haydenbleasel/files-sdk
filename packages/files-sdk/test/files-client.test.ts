@@ -10,6 +10,7 @@ import {
   fetchTransport,
   xhrTransport,
 } from "../src/client/transport.js";
+import { createUploadLedger } from "../src/client/upload-ledger.js";
 import type { Adapter, Files } from "../src/index.js";
 import { createFiles } from "../src/index.js";
 import { FilesError } from "../src/internal/errors.js";
@@ -756,4 +757,21 @@ describe("createFilesClient — plugin verbs", () => {
     await client.purge();
     expect(await client.trashed()).toHaveLength(0);
   });
+});
+
+test("the upload ledger keeps a cleared file out of its batch's later reports", () => {
+  const ledger = createUploadLedger();
+  const done = initialState(new File(["a"], "a.txt"));
+  const running = initialState(new File(["b"], "b.txt"));
+  done.status = "success";
+  running.status = "uploading";
+
+  expect(ledger.report([done, running])).toHaveLength(2);
+  expect(ledger.clearFinished().map((entry) => entry.name)).toEqual(["b.txt"]);
+
+  running.loaded = 1;
+  const after = ledger.report([done, running]);
+  expect(after.map((entry) => [entry.name, entry.loaded])).toEqual([
+    ["b.txt", 1],
+  ]);
 });
