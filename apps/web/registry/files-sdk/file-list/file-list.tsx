@@ -216,7 +216,10 @@ export const FileList = ({
     }
   }, [prefix]);
 
+  // A new prefix starts from a clean slate: the previous prefix's files must
+  // not be listed under this one while it loads, or if its load fails.
   useEffect(() => {
+    setItems([]);
     void refresh();
   }, [refresh]);
 
@@ -285,6 +288,20 @@ export const FileList = ({
     }
   }, []);
 
+  const refreshButton = (
+    <Button
+      onClick={() => {
+        void refresh();
+      }}
+      size="icon-sm"
+      type="button"
+      variant="ghost"
+    >
+      <RefreshCwIcon className={cn(isLoading && "animate-spin")} />
+      <span className="sr-only">Refresh</span>
+    </Button>
+  );
+
   if (isLoading && !items.length) {
     return (
       <div
@@ -308,6 +325,7 @@ export const FileList = ({
       >
         <FileIcon className="size-6" />
         Nothing here yet.
+        {refreshButton}
       </div>
     );
   }
@@ -318,17 +336,7 @@ export const FileList = ({
         <p className="text-muted-foreground text-xs">
           {items.length} {items.length === 1 ? "file" : "files"}
         </p>
-        <Button
-          onClick={() => {
-            void refresh();
-          }}
-          size="icon-sm"
-          type="button"
-          variant="ghost"
-        >
-          <RefreshCwIcon className={cn(isLoading && "animate-spin")} />
-          <span className="sr-only">Refresh</span>
-        </Button>
+        {refreshButton}
       </div>
       {actionError && (
         <p className="text-destructive text-xs" role="alert">
