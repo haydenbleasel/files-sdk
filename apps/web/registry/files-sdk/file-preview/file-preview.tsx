@@ -371,6 +371,8 @@ export const FilePreview = ({
 
     const run = async () => {
       setLoadError(undefined);
+      // The previous file's name and size must not stand in for this one's.
+      setMeta(isKey(file) ? undefined : file);
       setType(undefined);
       setSrc(undefined);
       setText(undefined);
