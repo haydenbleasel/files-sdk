@@ -1,4 +1,5 @@
 import type { Adapter } from "../index.js";
+import { FilesError } from "../internal/errors.js";
 
 /** Repeated required-flag label, hoisted to satisfy no-duplicate-string. */
 const ENDPOINT_FLAG = "--endpoint";
@@ -131,6 +132,25 @@ const s3Credentials = (opts: ProviderOpts) =>
         sessionToken: opts.sessionToken,
       }
     : undefined;
+
+/**
+ * Refuse half a key pair on `s3`. Its adapter only takes a whole one, so the
+ * half would be dropped and the call signed with whatever the AWS credential
+ * chain finds: another identity than the one asked for. (The other S3-family
+ * adapters read each half on its own and fill the rest from their env vars.)
+ * `credentials` in `--config-json` are a whole pair of their own.
+ */
+const assertWholeKeyPair = (opts: ProviderOpts): void => {
+  if (
+    Boolean(opts.accessKeyId) !== Boolean(opts.secretAccessKey) &&
+    !(opts.extra && "credentials" in opts.extra)
+  ) {
+    throw new FilesError(
+      "Invalid",
+      "s3: pass both --access-key-id and --secret-access-key, or neither to use the AWS credential chain"
+    );
+  }
+};
 
 const s3LikeOpts = (opts: ProviderOpts) => ({
   // The s3() adapter reads credentials as a nested object; every other
@@ -534,6 +554,7 @@ export const PROVIDERS: ProviderRegistry = {
   },
   s3: {
     load: async (opts) => {
+      assertWholeKeyPair(opts);
       const { s3 } = await import("../s3/index.js");
 
       return construct(s3, s3LikeOpts(opts), opts.extra);

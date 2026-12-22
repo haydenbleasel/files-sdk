@@ -297,6 +297,38 @@ describe("cli/registry option merging", () => {
     expect(result.files.adapter.name).toBe("s3");
   });
 
+  test("s3 with half a key pair is Invalid, not the default chain's identity", async () => {
+    // Regression: one flag without the other was dropped, so the command ran
+    // as whoever the ambient AWS credentials belonged to.
+    for (const half of [
+      { accessKeyId: "AKIAFLAG" },
+      { secretAccessKey: "secret" },
+      { accessKeyId: "AKIAFLAG", configJson: { secretAccessKey: "s" } },
+    ]) {
+      // eslint-disable-next-line no-await-in-loop -- independent probes, kept in order for a readable failure
+      await expect(
+        loadFiles({ bucket: "b", provider: "s3", region: "us-east-1", ...half })
+      ).rejects.toMatchObject({
+        code: "Invalid",
+        message: expect.stringContaining("--secret-access-key"),
+      });
+    }
+  });
+
+  test("s3 credentials in --config-json still stand in for half a pair", async () => {
+    const { files } = await loadFiles({
+      accessKeyId: "AKIAFLAG",
+      bucket: "b",
+      configJson: {
+        credentials: { accessKeyId: "AKIACONFIG", secretAccessKey: "s" },
+      },
+      provider: "s3",
+      region: "us-east-1",
+    });
+
+    expect(await files.url("k", { expiresIn: 60 })).toContain("AKIACONFIG");
+  });
+
   test("flat --access-key-id reaches non-s3 S3 wrappers", async () => {
     // Regression: the registry used to wrap creds as `{credentials: {…}}`
     // only, which the wrapper adapters (vultr, wasabi, akamai, …) ignore
