@@ -421,7 +421,8 @@ const proxyDisposition = (
 /** What the proxy sends for a request's `Range`: a slice, or the whole body. */
 interface Served {
   range: ByteRange | undefined;
-  length: number;
+  /** `undefined` when only reading the body to its end would tell. */
+  length: number | undefined;
   status: 200 | 206;
 }
 
@@ -475,7 +476,9 @@ const proxyHeaders = (
     // same URL for every user under their own `keyPrefix`), so no shared cache
     // may store one user's bytes and serve them to the next.
     "cache-control": "private, no-store",
-    "content-length": String(served.length),
+    ...(served.length !== undefined && {
+      "content-length": String(served.length),
+    }),
     "content-type": contentType,
     // The body is storage content served from the app's origin: never let the
     // browser sniff it into something executable (HTML/script).
@@ -490,7 +493,7 @@ const proxyHeaders = (
       metadata: meta.metadata,
       // The whole object's size, for a client behind compression middleware
       // that drops `Content-Length`. A 206 slice's length isn't the size.
-      ...(served.status === 200 && { size: meta.size }),
+      ...(served.status === 200 && { size: served.length }),
     }),
     ...(meta.etag && { etag: entityTag(meta.etag) }),
     ...(meta.lastModified !== undefined && {
@@ -563,13 +566,18 @@ export const handleDownload = async (
         ...(served.range && { range: served.range }),
       });
 
+  // A provider decodes an object stored with `Content-Encoding: gzip` on the
+  // way out and reports a size of 0, since `head()`'s is the encoded one.
+  // Sending that as the length would cut the decoded body short.
+  const isDecoded = served.status === 200 && file?.size === 0 && meta.size > 0;
+
   // `authorize`'s override replaces the stored type, and the sandbox check in
   // `proxyHeaders` judges the type actually sent.
   const headers = proxyHeaders(
     cfg,
     meta,
     scope.responseContentType ?? sendableType((file ?? meta).contentType),
-    served,
+    isDecoded ? { ...served, length: undefined } : served,
     { disposition: sentDisposition, key: unscopedKey }
   );
 

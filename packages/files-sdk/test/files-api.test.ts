@@ -2568,6 +2568,37 @@ describe("createFilesRouter — proxied download headers", () => {
     expect(filesMeta(slice).size).toBeUndefined();
   });
 
+  test("a body the provider decoded is sent without the stored length", async () => {
+    const base = withCapabilities(fakeAdapter(), {
+      signedUrl: { supported: false },
+    });
+
+    await seed(base, "a.txt", "decoded text");
+    await seed(base, "empty.txt", "");
+
+    const adapter: Adapter = {
+      ...base,
+      // What the S3 fetch engine and GCS do for `Content-Encoding: gzip`:
+      // `head()` has the encoded size, the opened file reports none.
+      download: async (key, opts) => {
+        const file = await base.download(key, opts);
+
+        return { ...file, size: 0, stream: () => file.stream() };
+      },
+    };
+
+    const r = router({ adapter, operations: ["download"] });
+    const decoded = await r.handle(get("op=download&key=a.txt"));
+    expect(decoded.status).toBe(200);
+    expect(decoded.headers.get("content-length")).toBeNull();
+    expect(filesMeta(decoded).size).toBeUndefined();
+    expect(await decoded.text()).toBe("decoded text");
+
+    const empty = await r.handle(get("op=download&key=empty.txt"));
+    expect(empty.headers.get("content-length")).toBe("0");
+    expect(filesMeta(empty).size).toBe(0);
+  });
+
   test("HEAD answers with the GET's headers and never opens the body", async () => {
     const base = withCapabilities(fakeAdapter({ supportsRange: true }), {
       signedUrl: { supported: false },
