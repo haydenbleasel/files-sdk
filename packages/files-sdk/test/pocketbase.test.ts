@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
 import type PocketBaseClient from "pocketbase";
+import { ClientResponseError } from "pocketbase";
 
 import { Files, FilesError } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { makeFakePocketBase, pocketBaseError } from "./fake-pocketbase.js";
 import { unrangedResponse } from "./unranged-response.js";
 
 const lastArgOf = (m: { mock: { calls: unknown[][] } }, index: number) =>
@@ -13,418 +15,46 @@ const requestKeyOf = (m: { mock: { calls: unknown[][] } }, index: number) =>
   (m.mock.calls.at(-1)?.[index] as { requestKey?: unknown } | undefined)
     ?.requestKey;
 
-interface StoredEntry {
-  bytes: Uint8Array;
-  contentType: string;
-  filename: string;
-  recordId: string;
-  updated: string;
-}
+const fake = makeFakePocketBase();
+const { backing } = fake;
 
-const COLLECTION_ID = "col-files";
-const COLLECTION_NAME = "files";
+const getFirstListItemMock = mock(fake.handlers.getFirstListItem);
 
-// Backing store mirrors a single PocketBase collection. Key = the
-// user-supplied `key` field; value = the simulated record + file body.
-const backing = new Map<string, StoredEntry>();
-let recordCounter = 0;
+const getListMock = mock(fake.handlers.getList);
 
-const nextRecordId = (): string => {
-  recordCounter += 1;
+const createMock = mock(fake.handlers.create);
 
-  return `rec-${recordCounter}`;
-};
+const updateMock = mock(fake.handlers.update);
 
-class FakeClientResponseError extends Error {
-  override readonly name = "FakeClientResponseError";
-  url = "";
-  status: number;
-  response: Record<string, unknown>;
-  isAbort = false;
-  originalError: unknown = null;
-  constructor({
-    status,
-    message,
-    response,
-  }: {
-    status: number;
-    message?: string;
-    response?: Record<string, unknown>;
-  }) {
-    super(message ?? "ClientResponseError");
-    this.status = status;
-    this.response = response ?? {};
-  }
-}
+const deleteMock = mock(fake.handlers.delete);
 
-const makeRecord = (
-  key: string,
-  entry: StoredEntry
-): Record<string, unknown> => ({
-  collectionId: COLLECTION_ID,
-  collectionName: COLLECTION_NAME,
-  created: "2024-01-01T00:00:00.000Z",
-  file: entry.filename,
-  id: entry.recordId,
-  key,
-  updated: entry.updated,
-});
+const authWithPasswordMock = mock(fake.handlers.authWithPassword);
 
-interface SimpleFilter {
-  field: string;
-  op: "=" | "~";
-  value: string;
-}
+const getTokenMock = mock(fake.handlers.getToken);
 
-const parseFilter = (filter: string): SimpleFilter | undefined => {
-  // The adapter only emits two shapes via `pb.filter`:
-  //   key = 'value'
-  //   key ~ 'prefix%'
-  const m = /^(?<field>\w+)\s*(?<op>[=~])\s*'(?<value>(?:[^'\\]|\\.)*)'$/u.exec(
-    filter
-  );
+const getURLMock = mock(fake.handlers.getURL);
 
-  if (!m) {
-    return;
-  }
-
-  const [, field, op, raw] = m;
-
-  if (!field || !op || raw === undefined) {
-    return;
-  }
-
-  const value = raw.replaceAll(/\\(?<ch>.)/gu, "$1");
-
-  return { field, op: op as "=" | "~", value };
-};
-
-const findRecord = (key: string): StoredEntry | undefined => backing.get(key);
-
-const getFirstListItemMock = mock((filter: string) => {
-  const parsed = parseFilter(filter);
-
-  if (!parsed || parsed.op !== "=") {
-    return Promise.reject(
-      new FakeClientResponseError({ message: "bad filter", status: 400 })
-    );
-  }
-
-  const entry = findRecord(parsed.value);
-
-  if (!entry) {
-    return Promise.reject(
-      new FakeClientResponseError({ message: "not found", status: 404 })
-    );
-  }
-
-  return Promise.resolve(makeRecord(parsed.value, entry));
-});
-
-const getListMock = mock(
-  (
-    page: number,
-    perPage: number,
-    opts?: { filter?: string; sort?: string }
-  ) => {
-    let keys = [...backing.keys()];
-
-    if (opts?.filter) {
-      const parsed = parseFilter(opts.filter);
-
-      if (parsed?.op === "~") {
-        // SQLite LIKE, as PocketBase runs `~` when the value already holds a
-        // `%`: `%` / `_` are wildcards and ASCII matches case-insensitively.
-        const pattern = new RegExp(
-          `^${[...parsed.value]
-            .map((ch) => {
-              if (ch === "%") {
-                return ".*";
-              }
-
-              return ch === "_" ? "." : RegExp.escape(ch);
-            })
-            .join("")}$`,
-          "iu"
-        );
-
-        keys = keys.filter((k) => pattern.test(k));
-      } else if (parsed?.op === "=") {
-        keys = keys.filter((k) => k === parsed.value);
-      }
-    }
-
-    keys.sort();
-    const totalItems = keys.length;
-    const totalPages = Math.max(1, Math.ceil(totalItems / perPage));
-    const start = (page - 1) * perPage;
-
-    const items = keys.slice(start, start + perPage).map((k) => {
-      const entry = backing.get(k);
-
-      if (!entry) {
-        throw new Error("inconsistent backing store");
-      }
-
-      return makeRecord(k, entry);
-    });
-
-    return Promise.resolve({ items, page, perPage, totalItems, totalPages });
-  }
-);
-
-const createMock = mock(async (formData: FormData) => {
-  // Find the non-"file" string field; that's the user-configured keyField.
-  let key: string | undefined;
-
-  for (const [name, value] of formData.entries()) {
-    if (name === "file") {
-      continue;
-    }
-
-    if (typeof value === "string") {
-      key = value;
-      break;
-    }
-  }
-
-  const fileBlob = formData.get("file");
-
-  if (typeof key !== "string") {
-    throw new FakeClientResponseError({
-      message: "missing key field",
-      status: 400,
-    });
-  }
-
-  if (backing.has(key)) {
-    throw new FakeClientResponseError({
-      message: "duplicate key",
-      status: 409,
-    });
-  }
-
-  if (!(fileBlob instanceof Blob)) {
-    throw new FakeClientResponseError({
-      message: "missing file field",
-      status: 400,
-    });
-  }
-
-  const bytes = new Uint8Array(await fileBlob.arrayBuffer());
-
-  const filename =
-    fileBlob instanceof File ? fileBlob.name : `${key.split("/").pop()}`;
-
-  const entry: StoredEntry = {
-    bytes,
-    contentType: fileBlob.type || "application/octet-stream",
-    filename,
-    recordId: nextRecordId(),
-    updated: "2024-01-02T03:04:05.000Z",
-  };
-
-  backing.set(key, entry);
-
-  return makeRecord(key, entry);
-});
-
-const updateMock = mock(async (id: string, formData: FormData) => {
-  // Find by record id
-  for (const [key, entry] of backing.entries()) {
-    if (entry.recordId !== id) {
-      continue;
-    }
-
-    const fileBlob = formData.get("file");
-
-    if (fileBlob instanceof Blob) {
-      // eslint-disable-next-line no-await-in-loop -- scans backing entries for the matching record and returns on first hit
-      const bytes = new Uint8Array(await fileBlob.arrayBuffer());
-
-      const filename =
-        fileBlob instanceof File ? fileBlob.name : entry.filename;
-
-      const updated: StoredEntry = {
-        bytes,
-        contentType: fileBlob.type || "application/octet-stream",
-        filename,
-        recordId: entry.recordId,
-        updated: "2024-01-03T03:04:05.000Z",
-      };
-
-      backing.set(key, updated);
-
-      return makeRecord(key, updated);
-    }
-
-    return makeRecord(key, entry);
-  }
-
-  throw new FakeClientResponseError({ message: "not found", status: 404 });
-});
-
-const deleteMock = mock((id: string) => {
-  for (const [key, entry] of backing.entries()) {
-    if (entry.recordId === id) {
-      backing.delete(key);
-
-      return Promise.resolve(true);
-    }
-  }
-
-  return Promise.reject(
-    new FakeClientResponseError({ message: "not found", status: 404 })
-  );
-});
-
-const authWithPasswordMock = mock((_email: string, _password: string) =>
-  Promise.resolve({
-    record: { id: "su-1" },
-    token: "mock-admin-token",
-  })
-);
-
-const getTokenMock = mock(() => Promise.resolve("mock-file-token"));
-
-const getURLMock = mock(
-  (
-    record: { collectionId?: string; collectionName?: string; id?: string },
-    filename: string,
-    queryParams?: Record<string, string | number | boolean>
-  ) => {
-    let url = `http://pb.test/api/files/${record.collectionId ?? record.collectionName ?? ""}/${record.id ?? ""}/${filename}`;
-
-    if (queryParams) {
-      const search = new URLSearchParams();
-
-      for (const [k, v] of Object.entries(queryParams)) {
-        search.set(k, String(v));
-      }
-
-      const qs = search.toString();
-
-      if (qs) {
-        url += `?${qs}`;
-      }
-    }
-
-    return url;
-  }
-);
-
-const filterMock = mock((template: string, params: Record<string, string>) =>
-  template.replaceAll(/\{:(?<name>\w+)\}/gu, (_, name: string) => {
-    const v = params[name] ?? "";
-
-    return `'${v.replaceAll("\\", String.raw`\\`).replaceAll("'", String.raw`\'`)}'`;
-  })
-);
-
-// `FakeClientResponseError` above must extend Error for `instanceof` checks;
-// FakePocketBase must be `new`-able because the adapter calls
-// `new PocketBaseClient(url)`. Both classes are genuinely required.
-// oxlint-disable-next-line max-classes-per-file
-class FakePocketBase {
-  baseURL: string;
-  authStore: {
-    token: string;
-    isValid: boolean;
-    save: (token: string, model: unknown) => void;
-    clear: () => void;
-  };
-  files: {
-    getURL: typeof getURLMock;
-    getToken: typeof getTokenMock;
-  };
-  // Arrow-function fields rather than class methods so they capture the
-  // module-level mocks via closure without triggering `class-methods-use-this`.
-  filter: (template: string, params: Record<string, string>) => string;
-  collection: (name: string) => {
-    authWithPassword: typeof authWithPasswordMock;
-    create: typeof createMock;
-    delete: typeof deleteMock;
-    getFirstListItem: typeof getFirstListItemMock;
-    getList: typeof getListMock;
-    update: typeof updateMock;
-  };
-  constructor(baseURL = "http://pb.test") {
-    this.baseURL = baseURL;
-    let token = "";
-    let valid = false;
-    this.authStore = {
-      clear: () => {
-        token = "";
-        valid = false;
-      },
-      get isValid() {
-        return valid;
-      },
-      save: (t: string) => {
-        token = t;
-        valid = Boolean(t);
-      },
-      get token() {
-        return token;
-      },
-    };
-    this.files = { getToken: getTokenMock, getURL: getURLMock };
-    this.filter = (template, params) => filterMock(template, params);
-
-    // Like the real SDK, a successful password auth saves the token into the
-    // client's auth store.
-    const authWithPassword = (async (email: string, password: string) => {
-      const result = await authWithPasswordMock(email, password);
-      this.authStore.save(result.token, result.record);
-
-      return result;
-    }) as typeof authWithPasswordMock;
-
-    this.collection = (_name) => ({
-      authWithPassword,
-      create: createMock,
-      delete: deleteMock,
-      getFirstListItem: getFirstListItemMock,
-      getList: getListMock,
-      update: updateMock,
-    });
-  }
-}
+const filterMock = mock(fake.handlers.filter);
 
 mock.module("pocketbase", () => ({
-  ClientResponseError: FakeClientResponseError,
-  default: FakePocketBase,
+  ClientResponseError,
+  default: fake.clientOver({
+    authWithPassword: authWithPasswordMock,
+    create: createMock,
+    delete: deleteMock,
+    filter: filterMock,
+    getFirstListItem: getFirstListItemMock,
+    getList: getListMock,
+    getToken: getTokenMock,
+    getURL: getURLMock,
+    update: updateMock,
+  }),
 }));
 
 // Stub global fetch — adapter calls fetch(url) for file downloads.
-const fetchMock = mock((url: string | URL | Request) => {
-  const urlStr = typeof url === "string" ? url : url.toString();
-
-  // Parse /api/files/<collectionId>/<recordId>/<filename>(?token=...)
-  const m =
-    /\/api\/files\/[^/]+\/(?<collection>[^/]+)\/(?<filename>[^?]+)/u.exec(
-      urlStr
-    );
-
-  if (!m) {
-    return Promise.resolve(new Response("not found", { status: 404 }));
-  }
-
-  const [, recordId] = m;
-
-  for (const entry of backing.values()) {
-    if (entry.recordId === recordId) {
-      return Promise.resolve(
-        new Response(entry.bytes as BodyInit, {
-          headers: { "Content-Type": entry.contentType },
-          status: 200,
-        })
-      );
-    }
-  }
-
-  return Promise.resolve(new Response("not found", { status: 404 }));
-});
+const fetchMock = mock((url: string | URL | Request, init?: RequestInit) =>
+  fake.fetchImpl(new Request(url, init))
+);
 
 const { pocketbase, mapPocketBaseError } =
   await import("../src/pocketbase/index.js");
@@ -432,8 +62,7 @@ const { pocketbase, mapPocketBaseError } =
 const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
-  backing.clear();
-  recordCounter = 0;
+  fake.reset();
   getFirstListItemMock.mockClear();
   getListMock.mockClear();
   createMock.mockClear();
@@ -522,14 +151,10 @@ describe("pocketbase adapter", () => {
   });
 
   test("accepts an existing client without instantiating a new one", () => {
-    const client = new FakePocketBase("http://pb.test");
-
-    const adapter = pocketbase({
-      client: client as unknown as Parameters<typeof pocketbase>[0]["client"],
-      collection: "files",
-    });
-
-    expect(adapter.raw as unknown as FakePocketBase).toBe(client);
+    const Client = fake.clientOver(fake.handlers);
+    const client = new Client("http://pb.test");
+    const adapter = pocketbase({ client, collection: "files" });
+    expect(adapter.raw).toBe(client);
   });
 
   test("upload creates a new record with key and file fields", async () => {
@@ -1138,34 +763,26 @@ describe("pocketbase adapter", () => {
 
   describe("error mapping", () => {
     test("404 ClientResponseError maps to NotFound", () => {
-      const err = mapPocketBaseError(
-        new FakeClientResponseError({ message: "missing", status: 404 })
-      );
+      const err = mapPocketBaseError(pocketBaseError(404, "missing"));
 
       expect(err.code).toBe("NotFound");
       expect(err.message).toBe("missing");
     });
 
     test("403 maps to Unauthorized", () => {
-      const err = mapPocketBaseError(
-        new FakeClientResponseError({ message: "forbidden", status: 403 })
-      );
+      const err = mapPocketBaseError(pocketBaseError(403, "forbidden"));
 
       expect(err.code).toBe("Unauthorized");
     });
 
     test("409 maps to Conflict", () => {
-      const err = mapPocketBaseError(
-        new FakeClientResponseError({ message: "dup", status: 409 })
-      );
+      const err = mapPocketBaseError(pocketBaseError(409, "dup"));
 
       expect(err.code).toBe("Conflict");
     });
 
     test("500 maps to Provider", () => {
-      const err = mapPocketBaseError(
-        new FakeClientResponseError({ message: "boom", status: 500 })
-      );
+      const err = mapPocketBaseError(pocketBaseError(500, "boom"));
 
       expect(err.code).toBe("Provider");
     });
@@ -1220,8 +837,8 @@ describe("pocketbase adapter", () => {
 
       createMock.mockImplementationOnce((() =>
         Promise.resolve({
-          collectionId: COLLECTION_ID,
-          collectionName: COLLECTION_NAME,
+          collectionId: "col-files",
+          collectionName: "files",
           file: "a.txt",
           id: "rec-bare",
           key: "a.txt",
@@ -1326,7 +943,7 @@ describe("pocketbase adapter", () => {
         bytes: new Uint8Array(),
         contentType: "application/octet-stream",
         filename: "",
-        recordId: nextRecordId(),
+        recordId: fake.nextRecordId(),
         updated: "2024-01-01T00:00:00.000Z",
       });
       await expect(adapter.download("ghost.txt")).rejects.toMatchObject({
@@ -1346,9 +963,7 @@ describe("pocketbase adapter", () => {
       });
 
       getFirstListItemMock.mockImplementationOnce(() =>
-        Promise.reject(
-          new FakeClientResponseError({ message: "boom", status: 500 })
-        )
+        Promise.reject(pocketBaseError(500, "boom"))
       );
       await expect(adapter.upload("a.txt", "hello")).rejects.toMatchObject({
         code: "Provider",
@@ -1362,9 +977,7 @@ describe("pocketbase adapter", () => {
       });
 
       createMock.mockImplementationOnce(() =>
-        Promise.reject(
-          new FakeClientResponseError({ message: "duplicate", status: 409 })
-        )
+        Promise.reject(pocketBaseError(409, "duplicate"))
       );
       await expect(adapter.upload("a.txt", "hello")).rejects.toMatchObject({
         code: "Conflict",
@@ -1379,9 +992,7 @@ describe("pocketbase adapter", () => {
 
       await adapter.upload("a.txt", "hello");
       deleteMock.mockImplementationOnce(() =>
-        Promise.reject(
-          new FakeClientResponseError({ message: "forbidden", status: 403 })
-        )
+        Promise.reject(pocketBaseError(403, "forbidden"))
       );
       await expect(adapter.delete("a.txt")).rejects.toMatchObject({
         code: "Unauthorized",
@@ -1395,9 +1006,7 @@ describe("pocketbase adapter", () => {
       });
 
       getFirstListItemMock.mockImplementationOnce(() =>
-        Promise.reject(
-          new FakeClientResponseError({ message: "boom", status: 500 })
-        )
+        Promise.reject(pocketBaseError(500, "boom"))
       );
       await expect(adapter.head("a.txt")).rejects.toMatchObject({
         code: "Provider",
@@ -1434,9 +1043,7 @@ describe("pocketbase adapter", () => {
       });
 
       getListMock.mockImplementationOnce(() =>
-        Promise.reject(
-          new FakeClientResponseError({ message: "boom", status: 500 })
-        )
+        Promise.reject(pocketBaseError(500, "boom"))
       );
       await expect(adapter.list()).rejects.toMatchObject({
         code: "Provider",
@@ -1513,9 +1120,7 @@ describe("pocketbase adapter", () => {
       });
 
       getFirstListItemMock.mockImplementationOnce(() =>
-        Promise.reject(
-          new FakeClientResponseError({ message: "boom", status: 500 })
-        )
+        Promise.reject(pocketBaseError(500, "boom"))
       );
       await expect(adapter.url("a.txt")).rejects.toMatchObject({
         code: "Provider",

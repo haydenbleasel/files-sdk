@@ -2,215 +2,22 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { Files, FilesError } from "../src/index.js";
+import { makeFakeNetlifyStore } from "./fake-netlify-blobs.js";
 
-interface StoredEntry {
-  data: Uint8Array;
-  etag: string;
-  metadata: Record<string, unknown>;
-}
+const fake = makeFakeNetlifyStore();
+const { backing } = fake;
 
-const backing = new Map<string, StoredEntry>();
+const setMock = mock(fake.store.set);
 
-const toBytes = (data: string | ArrayBuffer | Blob): Promise<Uint8Array> => {
-  if (typeof data === "string") {
-    return Promise.resolve(new TextEncoder().encode(data));
-  }
+const getMock = mock(fake.store.get);
 
-  if (data instanceof Blob) {
-    return data.arrayBuffer().then((b) => new Uint8Array(b));
-  }
+const getMetadataMock = mock(fake.store.getMetadata);
 
-  return Promise.resolve(new Uint8Array(data));
-};
+const getWithMetadataMock = mock(fake.store.getWithMetadata);
 
-let etagCounter = 0;
+const deleteMock = mock(fake.store.delete);
 
-const nextEtag = (): string => {
-  etagCounter += 1;
-
-  return `"etag-${etagCounter}"`;
-};
-
-// Closure-captured Store mock. We re-create it per-test (via the factory)
-// so each test starts from a clean slate and can override individual methods
-// without leaking to others.
-type GetWithMetadataResult = {
-  data: ArrayBuffer | ReadableStream<Uint8Array>;
-  etag: string;
-  metadata: Record<string, unknown>;
-} | null;
-
-const setMock = mock(
-  async (
-    key: string,
-    data: string | ArrayBuffer | Blob,
-    opts?: { metadata?: Record<string, unknown> }
-  ): Promise<{ etag: string; modified: true }> => {
-    const bytes = await toBytes(data);
-    const etag = nextEtag();
-    backing.set(key, {
-      data: bytes,
-      etag,
-      metadata: opts?.metadata ?? {},
-    });
-
-    return { etag, modified: true };
-  }
-);
-
-const getMock = mock(
-  (
-    key: string,
-    opts?: { type?: "arrayBuffer" | "stream" | "text" | "json" | "blob" }
-  ): Promise<unknown> => {
-    const entry = backing.get(key);
-
-    if (!entry) {
-      return Promise.resolve(null);
-    }
-
-    const type = opts?.type ?? "text";
-
-    if (type === "arrayBuffer") {
-      return Promise.resolve(
-        entry.data.buffer.slice(
-          entry.data.byteOffset,
-          entry.data.byteOffset + entry.data.byteLength
-        )
-      );
-    }
-
-    if (type === "stream") {
-      return Promise.resolve(
-        new ReadableStream<Uint8Array>({
-          start(c) {
-            c.enqueue(entry.data);
-            c.close();
-          },
-        })
-      );
-    }
-
-    return Promise.resolve(new TextDecoder().decode(entry.data));
-  }
-);
-
-const getMetadataMock = mock(
-  (
-    key: string
-  ): Promise<{
-    etag: string;
-    metadata: Record<string, unknown>;
-  } | null> => {
-    const entry = backing.get(key);
-
-    if (!entry) {
-      return Promise.resolve(null);
-    }
-
-    return Promise.resolve({ etag: entry.etag, metadata: entry.metadata });
-  }
-);
-
-const getWithMetadataMock = mock(
-  (
-    key: string,
-    opts?: { type?: "arrayBuffer" | "stream" | "text" }
-  ): Promise<GetWithMetadataResult> => {
-    const entry = backing.get(key);
-
-    if (!entry) {
-      return Promise.resolve(null);
-    }
-
-    const type = opts?.type ?? "text";
-
-    if (type === "stream") {
-      const stream = new ReadableStream<Uint8Array>({
-        start(c) {
-          c.enqueue(entry.data);
-          c.close();
-        },
-      });
-
-      return Promise.resolve({
-        data: stream,
-        etag: entry.etag,
-        metadata: entry.metadata,
-      });
-    }
-
-    const ab = entry.data.buffer.slice(
-      entry.data.byteOffset,
-      entry.data.byteOffset + entry.data.byteLength
-    ) as ArrayBuffer;
-
-    return Promise.resolve({
-      data: ab,
-      etag: entry.etag,
-      metadata: entry.metadata,
-    });
-  }
-);
-
-const deleteMock = mock((key: string): Promise<void> => {
-  backing.delete(key);
-
-  return Promise.resolve();
-});
-
-// Page size for the paginated mock. Real Netlify uses ~1000; the mock keeps
-// it small so tests can verify the adapter stops iterating once `limit` is
-// satisfied without needing thousands of fixtures.
-const MOCK_PAGE_SIZE = 2;
-let listPagesYielded = 0;
-
-const matchingBlobs = (prefix?: string): { etag: string; key: string }[] =>
-  [...backing.entries()].flatMap(([key, entry]) =>
-    !prefix || key.startsWith(prefix) ? [{ etag: entry.etag, key }] : []
-  );
-
-const listMock = mock(
-  (opts?: {
-    prefix?: string;
-    paginate?: boolean;
-    directories?: boolean;
-  }):
-    | Promise<{
-        blobs: { etag: string; key: string }[];
-        directories: string[];
-      }>
-    | AsyncIterable<{
-        blobs: { etag: string; key: string }[];
-        directories: string[];
-      }> => {
-    const all = matchingBlobs(opts?.prefix);
-
-    if (opts?.paginate) {
-      return {
-        async *[Symbol.asyncIterator]() {
-          for (let i = 0; i < all.length; i += MOCK_PAGE_SIZE) {
-            listPagesYielded += 1;
-            yield {
-              blobs: all.slice(i, i + MOCK_PAGE_SIZE),
-              directories: [],
-            };
-          }
-
-          // If the store is empty, real Netlify still yields one (empty)
-          // page before completing — match that so callers always see at
-          // least one tick of the iterator.
-          if (all.length === 0) {
-            listPagesYielded += 1;
-            yield { blobs: [], directories: [] };
-          }
-        },
-      };
-    }
-
-    return Promise.resolve({ blobs: all, directories: [] });
-  }
-);
+const listMock = mock(fake.store.list);
 
 const fakeStore = () => ({
   delete: deleteMock,
@@ -232,9 +39,7 @@ mock.module("@netlify/blobs", () => ({
 const { netlifyBlobs } = await import("../src/netlify-blobs/index.js");
 
 beforeEach(() => {
-  backing.clear();
-  etagCounter = 0;
-  listPagesYielded = 0;
+  fake.reset();
   setMock.mockClear();
   getMock.mockClear();
   getMetadataMock.mockClear();
@@ -691,7 +496,7 @@ describe("netlify-blobs adapter", () => {
   });
 
   test("list with a small limit stops iterating server-side pages", async () => {
-    // Upload 6 items at MOCK_PAGE_SIZE=2 → 3 pages. limit=3 should consume
+    // Upload 6 items at PAGE_SIZE=2 → 3 pages. limit=3 should consume
     // exactly 2 pages (the second page completes the 3rd item) and skip
     // the third page entirely. This is the perf-cliff regression test:
     // before pagination, the adapter drained all pages regardless of limit.
@@ -699,20 +504,20 @@ describe("netlify-blobs adapter", () => {
     await Promise.all(
       ["a", "b", "c", "d", "e", "f"].map((k) => files.upload(k, k))
     );
-    listPagesYielded = 0;
+    fake.state.pagesYielded = 0;
     const out = await files.list({ limit: 3 });
     expect(out.items).toHaveLength(3);
-    expect(listPagesYielded).toBe(2);
+    expect(fake.state.pagesYielded).toBe(2);
   });
 
   test("list without a limit drains all pages", async () => {
     const files = new Files({ adapter: netlifyBlobs({ name: "s" }) });
     await Promise.all(["a", "b", "c", "d", "e"].map((k) => files.upload(k, k)));
-    listPagesYielded = 0;
+    fake.state.pagesYielded = 0;
     const out = await files.list();
     expect(out.items).toHaveLength(5);
-    // 5 items at MOCK_PAGE_SIZE=2 → ceil(5/2) = 3 pages.
-    expect(listPagesYielded).toBe(3);
+    // 5 items at PAGE_SIZE=2 → ceil(5/2) = 3 pages.
+    expect(fake.state.pagesYielded).toBe(3);
   });
 
   test("list passes paginate: true to the underlying SDK", async () => {
@@ -783,7 +588,7 @@ describe("netlify-blobs adapter", () => {
     // not guaranteed. Stopping early would drop or repeat entries.
     const unordered = () => ({
       async *[Symbol.asyncIterator]() {
-        listPagesYielded += 1;
+        fake.state.pagesYielded += 1;
         yield {
           blobs: [
             { etag: '"c"', key: "c" },
@@ -791,7 +596,7 @@ describe("netlify-blobs adapter", () => {
           ],
           directories: [],
         };
-        listPagesYielded += 1;
+        fake.state.pagesYielded += 1;
         yield {
           blobs: [
             { etag: '"d"', key: "d" },
@@ -808,7 +613,7 @@ describe("netlify-blobs adapter", () => {
     const first = await files.list({ limit: 1 });
     expect(first.items.map((i) => [i.key, i.etag])).toEqual([["a", '"a"']]);
     expect(first.cursor).toBe("a");
-    expect(listPagesYielded).toBe(2);
+    expect(fake.state.pagesYielded).toBe(2);
     const second = await files.list({ cursor: first.cursor, limit: 2 });
     expect(second.items.map((i) => i.key)).toEqual(["b", "c"]);
     expect(second.cursor).toBe("c");

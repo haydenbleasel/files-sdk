@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Buffer } from "node:buffer";
 
 import type { Dropbox } from "dropbox";
-import { DropboxResponseError } from "dropbox";
 
 import { dropbox } from "../src/dropbox/index.js";
 import { Files, FilesError, UploadControl } from "../src/index.js";
@@ -11,6 +10,14 @@ import type {
   ResumableUploadSession,
 } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import {
+  STABLE_MODIFIED,
+  conflictError,
+  fileMetadata,
+  makeFakeDropbox,
+  responseError,
+  wrapResult,
+} from "./fake-dropbox.js";
 import { unrangedResponse } from "./unranged-response.js";
 
 // Read helpers (an `await` result is never dereferenced inline).
@@ -23,29 +30,10 @@ const sizeOf = async (
   return info.size;
 };
 
-interface FakeFile {
-  id: string;
-  name: string;
-  size: number;
-  rev: string;
-  serverModified: string;
-  bytes: Buffer;
-}
-
-const STABLE_MODIFIED = "2024-01-02T03:04:05Z";
 const STABLE_MODIFIED_MS = new Date(STABLE_MODIFIED).getTime();
 
-let store: Map<string, FakeFile>;
-let nextId = 0;
-
-const newId = (): string => {
-  nextId += 1;
-
-  return `id:${nextId}`;
-};
-
-const keyFromPath = (path: string): string =>
-  path.startsWith("/") ? path.slice(1) : path;
+const fake = makeFakeDropbox();
+const { makeFile, store } = fake;
 
 // Build a Dropbox-style discriminated error body from a stub summary string
 // so the tag-walking classifier sees a representative shape for each case.
@@ -77,313 +65,34 @@ const parseSummaryToErrorBody = (summary: string): Record<string, unknown> => {
   return { ".tag": "other" };
 };
 
-const fileMetadataReference = (it: FakeFile, key: string) => ({
-  ".tag": "file" as const,
-  client_modified: it.serverModified,
-  id: it.id,
-  name: it.name,
-  path_display: `/${key}`,
-  path_lower: `/${key}`.toLowerCase(),
-  rev: it.rev,
-  server_modified: it.serverModified,
-  size: it.size,
-});
+const filesUploadMock = mock(fake.handlers.filesUpload);
 
-const fileMetadata = (it: FakeFile, key: string) => ({
-  client_modified: it.serverModified,
-  id: it.id,
-  name: it.name,
-  path_display: `/${key}`,
-  path_lower: `/${key}`.toLowerCase(),
-  rev: it.rev,
-  server_modified: it.serverModified,
-  size: it.size,
-});
+const filesDownloadMock = mock(fake.handlers.filesDownload);
 
-const makeFile = (key: string, bytes: Buffer): FakeFile => {
-  const id = newId();
-  const idx = key.lastIndexOf("/");
-  const name = idx === -1 ? key : key.slice(idx + 1);
+const filesGetMetadataMock = mock(fake.handlers.filesGetMetadata);
 
-  return {
-    bytes,
-    id,
-    name,
-    rev: `rev-${id}`,
-    serverModified: STABLE_MODIFIED,
-    size: bytes.byteLength,
-  };
-};
+const filesDeleteV2Mock = mock(fake.handlers.filesDeleteV2);
 
-const wrapResult = <T>(result: T) => ({ headers: {}, result, status: 200 });
+const filesCopyV2Mock = mock(fake.handlers.filesCopyV2);
 
-const responseError = (
-  status: number,
-  errorBody: unknown
-): DropboxResponseError<unknown> =>
-  new DropboxResponseError(status, {}, errorBody);
+const filesListFolderMock = mock(fake.handlers.filesListFolder);
 
-const filesUploadMock = mock(
-  (arg: { contents: Buffer; path: string; mode?: { ".tag": string } }) => {
-    const key = keyFromPath(arg.path);
-    const item = makeFile(key, Buffer.from(arg.contents));
-    store.set(key, item);
+const filesListFolderContinueMock = mock(fake.handlers.filesListFolderContinue);
 
-    return Promise.resolve(wrapResult(fileMetadata(item, key)));
-  }
-);
-
-const filesDownloadMock = mock((arg: { path: string }) => {
-  const key = keyFromPath(arg.path);
-  const it = store.get(key);
-
-  if (!it) {
-    return Promise.reject(
-      responseError(409, {
-        error: { ".tag": "path", path: { ".tag": "not_found" } },
-        error_summary: "path/not_found/",
-      })
-    );
-  }
-
-  // Mimic SDK by attaching fileBinary onto the result.
-  const meta: Record<string, unknown> = {
-    ...fileMetadata(it, key),
-    fileBinary: it.bytes,
-  };
-
-  return Promise.resolve(wrapResult(meta));
-});
-
-// A key that prefixes stored files is a folder in this fake.
-const isFolderKey = (key: string): boolean =>
-  key === "" || [...store.keys()].some((k) => k.startsWith(`${key}/`));
-
-const conflictError = (leaf: "file" | "folder") =>
-  responseError(409, {
-    error: {
-      ".tag": "to",
-      to: { ".tag": "conflict", conflict: { ".tag": leaf } },
-    },
-    error_summary: `to/conflict/${leaf}/`,
-  });
-
-const filesGetMetadataMock = mock((arg: { path: string }) => {
-  const key = keyFromPath(arg.path);
-  const it = store.get(key);
-
-  if (!it && isFolderKey(key)) {
-    return Promise.resolve(
-      wrapResult({ ".tag": "folder", id: `folder-${key}`, name: key })
-    );
-  }
-
-  if (!it) {
-    return Promise.reject(
-      responseError(409, {
-        error: { ".tag": "path", path: { ".tag": "not_found" } },
-        error_summary: "path/not_found/",
-      })
-    );
-  }
-
-  return Promise.resolve(wrapResult(fileMetadataReference(it, key)));
-});
-
-const filesDeleteV2Mock = mock((arg: { path: string }) => {
-  const key = keyFromPath(arg.path);
-  const it = store.get(key);
-
-  if (!it && isFolderKey(key)) {
-    // Like Dropbox: deleting a folder removes everything under it.
-    for (const k of store.keys()) {
-      if (key === "" || k.startsWith(`${key}/`)) {
-        store.delete(k);
-      }
-    }
-
-    return Promise.resolve(wrapResult({ metadata: { ".tag": "folder" } }));
-  }
-
-  if (!it) {
-    return Promise.reject(
-      responseError(409, {
-        error: { ".tag": "path_lookup", path_lookup: { ".tag": "not_found" } },
-        error_summary: "path_lookup/not_found/",
-      })
-    );
-  }
-
-  store.delete(key);
-
-  return Promise.resolve(
-    wrapResult({ metadata: fileMetadataReference(it, key) })
-  );
-});
-
-const filesCopyV2Mock = mock((arg: { from_path: string; to_path: string }) => {
-  const fromKey = keyFromPath(arg.from_path);
-  const toKey = keyFromPath(arg.to_path);
-  const src = store.get(fromKey);
-
-  if (!src) {
-    return Promise.reject(
-      responseError(409, {
-        error: {
-          ".tag": "from_lookup",
-          from_lookup: { ".tag": "not_found" },
-        },
-        error_summary: "from_lookup/not_found/",
-      })
-    );
-  }
-
-  if (store.has(toKey)) {
-    return Promise.reject(conflictError("file"));
-  }
-
-  if (isFolderKey(toKey)) {
-    return Promise.reject(conflictError("folder"));
-  }
-
-  const copy = makeFile(toKey, src.bytes);
-  store.set(toKey, copy);
-
-  return Promise.resolve(
-    wrapResult({ metadata: fileMetadataReference(copy, toKey) })
-  );
-});
-
-const folderMetadataReference = (name: string, pathKey: string) => ({
-  ".tag": "folder" as const,
-  id: `folder-${name}`,
-  name,
-  path_display: `/${pathKey}`,
-  path_lower: `/${pathKey}`.toLowerCase(),
-});
-
-const filesListFolderMock = mock(
-  (arg: { path: string; recursive?: boolean; limit?: number }) => {
-    const root = arg.path === "" ? "" : keyFromPath(arg.path);
-
-    if (arg.recursive === false) {
-      // Immediate children: direct files plus one entry per subfolder.
-      const entries: unknown[] = [];
-      const folders = new Set<string>();
-
-      for (const [k, it] of store) {
-        if (root && !(k === root || k.startsWith(`${root}/`))) {
-          continue;
-        }
-
-        const rest = root ? k.slice(root.length + 1) : k;
-        const slash = rest.indexOf("/");
-
-        if (slash === -1) {
-          entries.push(fileMetadataReference(it, k));
-        } else {
-          folders.add(rest.slice(0, slash));
-        }
-      }
-
-      for (const name of folders) {
-        entries.push(
-          folderMetadataReference(name, root ? `${root}/${name}` : name)
-        );
-      }
-
-      return Promise.resolve(
-        wrapResult({ cursor: "next-cursor", entries, has_more: false })
-      );
-    }
-
-    const entries = [...store.entries()].flatMap(([k, it]) =>
-      !root || k === root || k.startsWith(`${root}/`)
-        ? [fileMetadataReference(it, k)]
-        : []
-    );
-
-    return Promise.resolve(
-      wrapResult({ cursor: "next-cursor", entries, has_more: false })
-    );
-  }
-);
-
-const filesListFolderContinueMock = mock((_arg: { cursor: string }) =>
-  Promise.resolve(wrapResult({ cursor: "", entries: [], has_more: false }))
-);
-
-const filesGetTemporaryLinkMock = mock((arg: { path: string }) => {
-  const key = keyFromPath(arg.path);
-  const it = store.get(key);
-
-  if (!it) {
-    return Promise.reject(
-      responseError(409, {
-        error: { ".tag": "path", path: { ".tag": "not_found" } },
-        error_summary: "path/not_found/",
-      })
-    );
-  }
-
-  return Promise.resolve(
-    wrapResult({
-      link: `https://content.dropboxapi.com/tmp/${it.id}`,
-      metadata: fileMetadata(it, key),
-    })
-  );
-});
+const filesGetTemporaryLinkMock = mock(fake.handlers.filesGetTemporaryLink);
 
 const sharingCreateSharedLinkWithSettingsMock = mock(
-  (arg: { path: string }) => {
-    const key = keyFromPath(arg.path);
-    const it = store.get(key);
-
-    if (!it) {
-      return Promise.reject(
-        responseError(409, {
-          error: { ".tag": "path", path: { ".tag": "not_found" } },
-          error_summary: "path/not_found/",
-        })
-      );
-    }
-
-    return Promise.resolve(
-      wrapResult({
-        ".tag": "file",
-        id: it.id,
-        name: it.name,
-        url: `https://www.dropbox.com/scl/fi/${it.id}?dl=0`,
-      })
-    );
-  }
+  fake.client.sharingCreateSharedLinkWithSettings
 );
 
-const filesUploadSessionStartMock = mock(
-  (_arg: { close: boolean; contents: Buffer }) =>
-    Promise.resolve(wrapResult({ session_id: "session-1" }))
-);
+const filesUploadSessionStartMock = mock(fake.handlers.filesUploadSessionStart);
 
 const filesUploadSessionAppendV2Mock = mock(
-  (_arg: {
-    close: boolean;
-    contents: Buffer;
-    cursor: { offset: number; session_id: string };
-  }) => Promise.resolve(wrapResult({}))
+  fake.handlers.filesUploadSessionAppendV2
 );
 
 const filesUploadSessionFinishMock = mock(
-  (arg: {
-    commit: { path: string; mode?: { ".tag": string }; mute?: boolean };
-    contents: Buffer;
-    cursor: { offset: number; session_id: string };
-  }) => {
-    const key = keyFromPath(arg.commit.path);
-    const item = makeFile(key, Buffer.from(arg.contents));
-    store.set(key, item);
-
-    return Promise.resolve(wrapResult(fileMetadata(item, key)));
-  }
+  fake.handlers.filesUploadSessionFinish
 );
 
 const fakeAuth = {
@@ -414,8 +123,7 @@ const requestOptions = (m: { mock: { calls: unknown[][] } }) =>
   m.mock.calls.map((call) => call[1]);
 
 beforeEach(() => {
-  store = new Map();
-  nextId = 0;
+  fake.reset();
   filesUploadMock.mockClear();
   filesDownloadMock.mockClear();
   filesGetMetadataMock.mockClear();
@@ -446,7 +154,6 @@ const listedEntry = (path: string, tag: "file" | "folder" = "file") => ({
   size: 3,
 });
 
-// Reads `store` at call time: it is reassigned per test.
 const storedFileId = (key: string) => store.get(key)?.id;
 
 describe("dropbox adapter", () => {

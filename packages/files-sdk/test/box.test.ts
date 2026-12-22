@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -16,6 +15,13 @@ import type {
   ResumableUploadSession,
 } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import {
+  ROOT_ID,
+  STABLE_MODIFIED,
+  boxApiError,
+  makeFakeBox,
+} from "./fake-box.js";
+import type { FakeFile, FakeFolder } from "./fake-box.js";
 import { unrangedResponse } from "./unranged-response.js";
 
 // Read helpers (an `await` result is never dereferenced inline).
@@ -47,75 +53,10 @@ const stubFetchCapturing = (sink: { signal?: AbortSignal }) => {
   }) as typeof fetch;
 };
 
-interface FakeFile {
-  type: "file";
-  id: string;
-  name: string;
-  parentId: string;
-  size: number;
-  etag: string;
-  modifiedAt: string;
-  bytes: Buffer;
-  sharedLink?: { url: string; downloadUrl: string };
-}
-
-interface FakeFolder {
-  type: "folder";
-  id: string;
-  name: string;
-  parentId: string | null;
-}
-
-type FakeItem = FakeFile | FakeFolder;
-
-const STABLE_MODIFIED = "2024-01-02T03:04:05Z";
 const STABLE_MODIFIED_MS = new Date(STABLE_MODIFIED).getTime();
 
-let store: Map<string, FakeItem>;
-let nextId = 0;
-
-const newId = (): string => {
-  nextId += 1;
-
-  return `id_${nextId}`;
-};
-
-const ROOT_ID = "0";
-
-const seedRoot = () => {
-  store.set(ROOT_ID, {
-    id: ROOT_ID,
-    name: "root",
-    parentId: null,
-    type: "folder",
-  });
-};
-
-const findChild = (parentId: string, name: string): FakeItem | undefined => {
-  for (const item of store.values()) {
-    if (
-      (item.type === "file" || item.type === "folder") &&
-      item.parentId === parentId &&
-      item.name === name
-    ) {
-      return item;
-    }
-  }
-
-  return undefined;
-};
-
-// Construct a BoxApiError-shaped object — matches the duck-typing in
-// `mapBoxError` (looks for `responseInfo.statusCode` / `responseInfo.code`).
-const apiError = (statusCode: number, code: string, message?: string) => {
-  const err = new Error(message ?? code) as Error & {
-    responseInfo: { statusCode: number; code: string };
-  };
-
-  err.responseInfo = { code, statusCode };
-
-  return err;
-};
+const fake = makeFakeBox();
+const { store } = fake;
 
 // A real BoxApiError, built with the fields the SDK's network client passes.
 const sdkApiError = (status: number) =>
@@ -127,492 +68,43 @@ const sdkApiError = (status: number) =>
     timestamp: "0",
   });
 
-// ===== Manager mocks =====
+const getFolderItemsMock = mock(fake.client.folders.getFolderItems);
 
-const getFolderItemsMock = mock(
-  (
-    folderId: string,
-    optionals?: {
-      queryParams?: {
-        offset?: number;
-        limit?: number;
-        usemarker?: boolean;
-        marker?: string;
-      };
-    }
-  ) => {
-    const folder = store.get(folderId);
+const createFolderMock = mock(fake.client.folders.createFolder);
 
-    if (!folder || folder.type !== "folder") {
-      return Promise.reject(apiError(404, "not_found", "folder not found"));
-    }
+const getFileByIdMock = mock(fake.client.files.getFileById);
 
-    const query = optionals?.queryParams;
+const deleteFileByIdMock = mock(fake.client.files.deleteFileById);
 
-    // Box rejects offset paging past 10000; marker paging is the fix.
-    if ((query?.offset ?? 0) > 10_000) {
-      return Promise.reject(apiError(400, "bad_request", "offset too large"));
-    }
+const copyFileMock = mock(fake.client.files.copyFile);
 
-    // Markers are opaque to the adapter; the fake encodes the next offset.
-    const offset = query?.usemarker
-      ? Number(query.marker?.replace(/^mk_/u, "") ?? 0)
-      : (query?.offset ?? 0);
+const uploadFileMock = mock(fake.client.uploads.uploadFile);
 
-    const limit = query?.limit ?? 1000;
+const uploadFileVersionMock = mock(fake.client.uploads.uploadFileVersion);
 
-    const children = [...store.values()].flatMap((it) =>
-      (it.type === "file" || it.type === "folder") && it.parentId === folderId
-        ? [
-            {
-              etag: it.type === "file" ? it.etag : undefined,
-              id: it.id,
-              modifiedAt: it.type === "file" ? it.modifiedAt : undefined,
-              name: it.name,
-              size: it.type === "file" ? it.size : undefined,
-              type: it.type,
-            },
-          ]
-        : []
-    );
-
-    const slice = children.slice(offset, offset + limit);
-    const next = offset + limit;
-
-    // Marker paging returns `nextMarker` and omits `totalCount`.
-    return Promise.resolve({
-      entries: slice,
-      nextMarker:
-        query?.usemarker && next < children.length ? `mk_${next}` : null,
-      ...(!query?.usemarker && { totalCount: children.length }),
-    });
-  }
-);
-
-const createFolderMock = mock(
-  (body: { name: string; parent: { id: string } }) => {
-    const parent = store.get(body.parent.id);
-
-    if (!parent || parent.type !== "folder") {
-      return Promise.reject(apiError(404, "not_found"));
-    }
-
-    const existing = findChild(body.parent.id, body.name);
-
-    if (existing) {
-      return Promise.reject(apiError(409, "item_name_in_use"));
-    }
-
-    const id = newId();
-
-    const folder: FakeFolder = {
-      id,
-      name: body.name,
-      parentId: body.parent.id,
-      type: "folder",
-    };
-
-    store.set(id, folder);
-
-    return Promise.resolve({ id, name: body.name, type: "folder" });
-  }
-);
-
-const getFileByIdMock = mock((fileId: string) => {
-  const file = store.get(fileId);
-
-  if (!file || file.type !== "file") {
-    return Promise.reject(apiError(404, "not_found"));
-  }
-
-  return Promise.resolve({
-    etag: file.etag,
-    id: file.id,
-    modifiedAt: file.modifiedAt,
-    name: file.name,
-    sharedLink: file.sharedLink,
-    size: file.size,
-    type: "file",
-  });
-});
-
-const deleteFileByIdMock = mock((fileId: string) => {
-  const file = store.get(fileId);
-
-  if (!file || file.type !== "file") {
-    return Promise.reject(apiError(404, "not_found"));
-  }
-
-  store.delete(fileId);
-
-  return Promise.resolve();
-});
-
-const copyFileMock = mock(
-  (fileId: string, body: { name?: string; parent: { id: string } }) => {
-    const src = store.get(fileId);
-
-    if (!src || src.type !== "file") {
-      return Promise.reject(apiError(404, "not_found"));
-    }
-
-    const dest = store.get(body.parent.id);
-
-    if (!dest || dest.type !== "folder") {
-      return Promise.reject(apiError(404, "not_found"));
-    }
-
-    const name = body.name ?? src.name;
-
-    if (findChild(body.parent.id, name)) {
-      return Promise.reject(apiError(409, "item_name_in_use"));
-    }
-
-    const id = newId();
-
-    const copy: FakeFile = {
-      bytes: Buffer.from(src.bytes),
-      etag: `etag_${id}`,
-      id,
-      modifiedAt: STABLE_MODIFIED,
-      name,
-      parentId: body.parent.id,
-      size: src.size,
-      type: "file",
-    };
-
-    store.set(id, copy);
-
-    return Promise.resolve({ id, name, type: "file" });
-  }
-);
-
-const readReadable = async (stream: unknown): Promise<Buffer> => {
-  if (stream instanceof Readable) {
-    const chunks: Buffer[] = [];
-
-    for await (const chunk of stream) {
-      chunks.push(
-        Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as ArrayBuffer)
-      );
-    }
-
-    return Buffer.concat(chunks);
-  }
-
-  if (stream instanceof Uint8Array) {
-    return Buffer.from(stream.buffer, stream.byteOffset, stream.byteLength);
-  }
-
-  return Buffer.alloc(0);
-};
-
-const uploadFileMock = mock(
-  async (body: {
-    attributes: { name: string; parent: { id: string } };
-    file: unknown;
-  }) => {
-    const parent = store.get(body.attributes.parent.id);
-
-    if (!parent || parent.type !== "folder") {
-      throw apiError(404, "not_found");
-    }
-
-    const existing = findChild(body.attributes.parent.id, body.attributes.name);
-
-    if (existing) {
-      throw apiError(409, "item_name_in_use");
-    }
-
-    const bytes = await readReadable(body.file);
-    const id = newId();
-
-    const file: FakeFile = {
-      bytes,
-      etag: `etag_${id}`,
-      id,
-      modifiedAt: STABLE_MODIFIED,
-      name: body.attributes.name,
-      parentId: body.attributes.parent.id,
-      size: bytes.byteLength,
-      type: "file",
-    };
-
-    store.set(id, file);
-
-    return {
-      entries: [
-        {
-          etag: file.etag,
-          id,
-          modifiedAt: file.modifiedAt,
-          name: file.name,
-          size: file.size,
-          type: "file",
-        },
-      ],
-    };
-  }
-);
-
-const uploadFileVersionMock = mock(
-  async (
-    fileId: string,
-    body: { attributes: { name: string }; file: unknown }
-  ) => {
-    const file = store.get(fileId);
-
-    if (!file || file.type !== "file") {
-      throw apiError(404, "not_found");
-    }
-
-    const bytes = await readReadable(body.file);
-    file.bytes = bytes;
-    file.size = bytes.byteLength;
-    file.etag = `etag_${file.id}_v2`;
-    file.modifiedAt = STABLE_MODIFIED;
-    file.name = body.attributes.name;
-
-    return {
-      entries: [
-        {
-          etag: file.etag,
-          id: file.id,
-          modifiedAt: file.modifiedAt,
-          name: file.name,
-          size: file.size,
-          type: "file",
-        },
-      ],
-    };
-  }
-);
-
-const uploadBigFileMock = mock(
-  async (
-    file: unknown,
-    fileName: string,
-    fileSize: number,
-    parentFolderId: string
-  ) => {
-    const parent = store.get(parentFolderId);
-
-    if (!parent || parent.type !== "folder") {
-      throw apiError(404, "not_found");
-    }
-
-    // The SDK helper always opens a NEW-file session, which Box refuses when
-    // the name is already taken in that folder.
-    if (findChild(parentFolderId, fileName)) {
-      throw apiError(409, "item_name_in_use");
-    }
-
-    const bytes = await readReadable(file);
-    const id = newId();
-
-    const fakeFile: FakeFile = {
-      bytes,
-      etag: `etag_${id}`,
-      id,
-      modifiedAt: STABLE_MODIFIED,
-      name: fileName,
-      parentId: parentFolderId,
-      size: fileSize,
-      type: "file",
-    };
-
-    store.set(id, fakeFile);
-
-    return {
-      etag: fakeFile.etag,
-      id,
-      modifiedAt: fakeFile.modifiedAt,
-      name: fakeFile.name,
-      size: fakeFile.size,
-      type: "file",
-    };
-  }
-);
-
-// Existing-file chunked upload sessions. Models Box's server-side checks:
-// per-part SHA-1 digests and content ranges must match the bytes, and the
-// commit digest must match the whole file.
-interface FakeSession {
-  fileId: string;
-  fileName?: string;
-  fileSize: number;
-  received: Buffer[];
-}
-
-const FAKE_PART_SIZE = 20 * 1024 * 1024;
-let sessions: Map<string, FakeSession>;
-
-const sha1Base64 = (data: Buffer): string =>
-  createHash("sha1").update(data).digest("base64");
+const uploadBigFileMock = mock(fake.client.chunkedUploads.uploadBigFile);
 
 const createFileUploadSessionForExistingFileMock = mock(
-  (fileId: string, body: { fileSize: number; fileName?: string }) => {
-    const file = store.get(fileId);
-
-    if (!file || file.type !== "file") {
-      return Promise.reject(apiError(404, "not_found"));
-    }
-
-    const id = `sess_${newId()}`;
-    sessions.set(id, {
-      fileId,
-      fileName: body.fileName,
-      fileSize: body.fileSize,
-      received: [],
-    });
-
-    return Promise.resolve({
-      id,
-      numPartsProcessed: 0,
-      partSize: FAKE_PART_SIZE,
-      totalParts: Math.ceil(body.fileSize / FAKE_PART_SIZE),
-    });
-  }
+  fake.client.chunkedUploads.createFileUploadSessionForExistingFile
 );
 
-const uploadFilePartMock = mock(
-  async (
-    sessionId: string,
-    stream: unknown,
-    headers: { digest: string; contentRange: string }
-  ) => {
-    const session = sessions.get(sessionId);
-
-    if (!session) {
-      throw apiError(404, "not_found");
-    }
-
-    const chunk = await readReadable(stream);
-
-    const range = /^bytes (?<start>\d+)-(?<end>\d+)\/(?<total>\d+)$/u.exec(
-      headers.contentRange
-    );
-
-    const start = Number(range?.groups?.start);
-    const end = Number(range?.groups?.end);
-
-    if (
-      !range ||
-      Number(range.groups?.total) !== session.fileSize ||
-      end - start + 1 !== chunk.byteLength ||
-      headers.digest !== `sha=${sha1Base64(chunk)}`
-    ) {
-      throw apiError(400, "bad_digest");
-    }
-
-    session.received.push(chunk);
-
-    return {
-      part: {
-        offset: start,
-        partId: `part_${session.received.length}`,
-        sha1: createHash("sha1").update(chunk).digest("hex"),
-        size: chunk.byteLength,
-      },
-    };
-  }
-);
+const uploadFilePartMock = mock(fake.client.chunkedUploads.uploadFilePart);
 
 const createFileUploadSessionCommitMock = mock(
-  (
-    sessionId: string,
-    body: { parts: { partId?: string }[] },
-    headers: { digest: string }
-  ) => {
-    const session = sessions.get(sessionId);
-
-    if (!session) {
-      return Promise.reject(apiError(404, "not_found"));
-    }
-
-    const bytes = Buffer.concat(session.received);
-
-    if (
-      body.parts.length !== session.received.length ||
-      bytes.byteLength !== session.fileSize ||
-      headers.digest !== `sha=${sha1Base64(bytes)}`
-    ) {
-      return Promise.reject(apiError(400, "bad_digest"));
-    }
-
-    const file = store.get(session.fileId) as FakeFile;
-    file.bytes = bytes;
-    file.size = bytes.byteLength;
-    file.etag = `etag_${file.id}_v2`;
-    file.modifiedAt = STABLE_MODIFIED;
-    file.name = session.fileName ?? file.name;
-    sessions.delete(sessionId);
-
-    return Promise.resolve({
-      entries: [
-        {
-          etag: file.etag,
-          id: file.id,
-          modifiedAt: file.modifiedAt,
-          name: file.name,
-          size: file.size,
-          type: "file",
-        },
-      ],
-    });
-  }
+  fake.client.chunkedUploads.createFileUploadSessionCommit
 );
 
-const getDownloadFileUrlMock = mock((fileId: string) => {
-  const file = store.get(fileId);
+const getDownloadFileUrlMock = mock(fake.client.downloads.getDownloadFileUrl);
 
-  if (!file || file.type !== "file") {
-    return Promise.reject(apiError(404, "not_found"));
-  }
-
-  return Promise.resolve(`https://dl.box.test/${fileId}`);
-});
-
-const downloadFileMock = mock((fileId: string) => {
-  const file = store.get(fileId);
-
-  if (!file || file.type !== "file") {
-    return Promise.reject(apiError(404, "not_found"));
-  }
-
-  return Promise.resolve(Readable.from(file.bytes));
-});
+const downloadFileMock = mock(fake.client.downloads.downloadFile);
 
 const addShareLinkToFileMock = mock(
-  (fileId: string, _body: unknown, _query: unknown) => {
-    const file = store.get(fileId);
-
-    if (!file || file.type !== "file") {
-      return Promise.reject(apiError(404, "not_found"));
-    }
-
-    if (file.sharedLink) {
-      return Promise.reject(apiError(409, "item_name_in_use"));
-    }
-
-    file.sharedLink = {
-      downloadUrl: `https://app.box.test/d/${fileId}/dl`,
-      url: `https://app.box.test/s/${fileId}`,
-    };
-
-    return Promise.resolve({ id: fileId, sharedLink: file.sharedLink });
-  }
+  fake.client.sharedLinksFiles.addShareLinkToFile
 );
 
-const getSharedLinkForFileMock = mock((fileId: string, _query: unknown) => {
-  const file = store.get(fileId);
-
-  if (!file || file.type !== "file") {
-    return Promise.reject(apiError(404, "not_found"));
-  }
-
-  return Promise.resolve({ id: fileId, sharedLink: file.sharedLink });
-});
+const getSharedLinkForFileMock = mock(
+  fake.client.sharedLinksFiles.getSharedLinkForFile
+);
 
 const fakeClient = {
   chunkedUploads: {
@@ -666,10 +158,7 @@ const allMocks = [
 ];
 
 beforeEach(() => {
-  store = new Map();
-  sessions = new Map();
-  nextId = 0;
-  seedRoot();
+  fake.reset();
 
   for (const m of allMocks) {
     m.mockClear();
@@ -1360,7 +849,7 @@ describe("box adapter", () => {
       // attempts.
       for (let i = 0; i < (expected === "NotFound" ? 2 : 1); i += 1) {
         getFileByIdMock.mockImplementationOnce(() =>
-          Promise.reject(apiError(status, code ?? "other"))
+          Promise.reject(boxApiError(status, code ?? "other"))
         );
       }
 
@@ -1377,7 +866,7 @@ describe("box adapter", () => {
     // Both the cached-id attempt and the re-resolved retry 404.
     for (let i = 0; i < 2; i += 1) {
       getFileByIdMock.mockImplementationOnce(() =>
-        Promise.reject(apiError(404, "not_found", "the file is gone"))
+        Promise.reject(boxApiError(404, "not_found", "the file is gone"))
       );
     }
 
@@ -1718,7 +1207,7 @@ describe("box adapter", () => {
     // First clear the cached file ID so resolveFileId actually walks.
     await files.delete("a.txt");
     getFolderItemsMock.mockImplementationOnce(() =>
-      Promise.reject(apiError(401, "unauthorized"))
+      Promise.reject(boxApiError(401, "unauthorized"))
     );
     await expect(files.delete("a.txt")).rejects.toMatchObject({
       code: "Unauthorized",
@@ -1729,7 +1218,7 @@ describe("box adapter", () => {
     const files = new Files({ adapter: box(baseOpts) });
     await files.upload("a.txt", "hi");
     deleteFileByIdMock.mockImplementationOnce(() =>
-      Promise.reject(apiError(403, "access_denied_insufficient_permissions"))
+      Promise.reject(boxApiError(403, "access_denied_insufficient_permissions"))
     );
     await expect(files.delete("a.txt")).rejects.toMatchObject({
       code: "Unauthorized",
@@ -1742,7 +1231,7 @@ describe("box adapter", () => {
     // Cached file ID exists; deletion via the SDK returns 404 because
     // someone else removed the file first. Adapter must return cleanly.
     deleteFileByIdMock.mockImplementationOnce(() =>
-      Promise.reject(apiError(404, "not_found"))
+      Promise.reject(boxApiError(404, "not_found"))
     );
     await files.delete("a.txt");
   });
@@ -1776,7 +1265,7 @@ describe("box adapter", () => {
       // Land the folder in the store on the conflict path.
       store.set(racedFolder.id, racedFolder);
 
-      return Promise.reject(apiError(409, "item_name_in_use"));
+      return Promise.reject(boxApiError(409, "item_name_in_use"));
     });
     await files.upload("raced/a.txt", "hi");
     expect(
@@ -1792,7 +1281,7 @@ describe("box adapter", () => {
     // Conflict and no folder lands in store → recovery findChildByName
     // returns undefined, so the Conflict error rethrows.
     createFolderMock.mockImplementationOnce(() =>
-      Promise.reject(apiError(409, "item_name_in_use"))
+      Promise.reject(boxApiError(409, "item_name_in_use"))
     );
     await expect(files.upload("raced/a.txt", "hi")).rejects.toMatchObject({
       code: "Conflict",
@@ -1957,7 +1446,7 @@ describe("box adapter", () => {
     const files = new Files({ adapter: box(baseOpts) });
     await files.upload("from.txt", "hi");
     copyFileMock.mockImplementationOnce(() =>
-      Promise.reject(apiError(403, "access_denied_insufficient_permissions"))
+      Promise.reject(boxApiError(403, "access_denied_insufficient_permissions"))
     );
     await expect(files.copy("from.txt", "to.txt")).rejects.toMatchObject({
       code: "Unauthorized",
@@ -2166,7 +1655,7 @@ describe("box adapter", () => {
     // Pre-seed a *folder* named "collide.txt" under the root, then attempt
     // to upload a file with the same key — resolveExistingFileForUpload
     // must reject with Conflict.
-    const collideId = newId();
+    const collideId = "id_taken";
     store.set(collideId, {
       id: collideId,
       name: "collide.txt",
@@ -2321,7 +1810,7 @@ describe("box adapter", () => {
       const files = new Files({ adapter: box(baseOpts) });
       await files.upload("from.txt", "new");
       copyFileMock.mockImplementationOnce(() =>
-        Promise.reject(apiError(409, "item_name_in_use"))
+        Promise.reject(boxApiError(409, "item_name_in_use"))
       );
       await expect(files.copy("from.txt", "to.txt")).rejects.toMatchObject({
         code: "Conflict",
@@ -2434,7 +1923,7 @@ describe("box resumable uploads (in-process)", () => {
       total: 5,
     });
     uploadFileMock.mockImplementationOnce(() =>
-      Promise.reject(apiError(503, "unavailable", "try again"))
+      Promise.reject(boxApiError(503, "unavailable", "try again"))
     );
     await expect(driver.complete([])).rejects.toMatchObject({
       code: "Provider",

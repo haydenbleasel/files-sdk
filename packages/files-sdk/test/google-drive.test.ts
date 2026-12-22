@@ -17,273 +17,31 @@ import type { JWT } from "google-auth-library";
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { STABLE_MODIFIED, makeFakeGoogleDrive } from "./fake-google-drive.js";
+import type { FakeFile } from "./fake-google-drive.js";
 
 const reqOptsOf = (m: { mock: { calls: unknown[][] } }) =>
   m.mock.calls.at(-1)?.[1] as { signal?: AbortSignal } | undefined;
 
-interface FakeFile {
-  id: string;
-  name: string;
-  size?: string;
-  mimeType?: string;
-  md5Checksum?: string;
-  modifiedTime?: string;
-  appProperties?: Record<string, string>;
-  parents?: string[];
-  trashed?: boolean;
-}
-
-const STABLE_MODIFIED = "2024-01-02T03:04:05.000Z";
 const STABLE_MODIFIED_MS = new Date(STABLE_MODIFIED).getTime();
 const OCTET = "application/octet-stream";
 
-let store: Map<string, FakeFile>;
+const fake = makeFakeGoogleDrive();
+const { contents, store } = fake;
 
-// The media bytes each `files.create` received, by the file id it minted.
-let uploadedBytes: Map<string, Buffer>;
-let nextId = 0;
+const filesCreateMock = mock(fake.client.files.create);
 
-const newId = (): string => {
-  nextId += 1;
+const filesUpdateMock = mock(fake.client.files.update);
 
-  return `id-${nextId}`;
-};
+const filesListMock = mock(fake.client.files.list);
 
-// Per-call lookup mocks. Tests can override the impl per-test via .mockImpl().
-const filesCreateMock = mock(async (params: unknown) => {
-  const p = params as {
-    requestBody: {
-      name: string;
-      parents?: string[];
-      appProperties?: Record<string, string>;
-      mimeType?: string;
-    };
-    media?: { body: Readable; mimeType?: string };
-  };
+const filesGetMock = mock(fake.client.files.get);
 
-  // Drain the media so tests can inspect uploaded bytes if needed.
-  const chunks: Buffer[] = [];
+const filesDeleteMock = mock(fake.client.files.delete);
 
-  if (p.media?.body) {
-    for await (const chunk of p.media.body as AsyncIterable<Uint8Array>) {
-      chunks.push(Buffer.from(chunk));
-    }
-  }
+const filesCopyMock = mock(fake.client.files.copy);
 
-  const bytes = Buffer.concat(chunks);
-  const size = bytes.byteLength;
-  const id = newId();
-  uploadedBytes.set(id, bytes);
-
-  const file: FakeFile = {
-    appProperties: p.requestBody.appProperties,
-    id,
-    md5Checksum: `etag-${id}`,
-    mimeType: p.requestBody.mimeType,
-    modifiedTime: STABLE_MODIFIED,
-    name: p.requestBody.name,
-    parents: p.requestBody.parents,
-    size: String(size),
-  };
-
-  store.set(id, file);
-
-  return { data: file };
-});
-
-const filesUpdateMock = mock(async (params: unknown) => {
-  const p = params as {
-    fileId: string;
-    requestBody: {
-      name: string;
-      parents?: string[];
-      appProperties?: Record<string, string>;
-      mimeType?: string;
-    };
-    media?: { body: Readable; mimeType?: string };
-  };
-
-  const existing = store.get(p.fileId);
-
-  if (!existing) {
-    throw Object.assign(new Error("Not Found"), { code: 404 });
-  }
-
-  if (p.requestBody.parents) {
-    throw Object.assign(
-      new Error(
-        "The parents field is not directly writable in update requests."
-      ),
-      { code: 403 }
-    );
-  }
-
-  let size = 0;
-
-  if (p.media?.body) {
-    for await (const chunk of p.media.body as AsyncIterable<Buffer>) {
-      size += (chunk as Buffer).byteLength ?? 0;
-    }
-  }
-
-  // Drive MERGES appProperties on update: existing keys survive unless the
-  // request sends them as `null`, which clears them.
-  const mergedProps: Record<string, string> = { ...existing.appProperties };
-
-  for (const [k, v] of Object.entries(
-    (p.requestBody.appProperties ?? {}) as Record<string, string | null>
-  )) {
-    if (v === null) {
-      Reflect.deleteProperty(mergedProps, k);
-    } else {
-      mergedProps[k] = v;
-    }
-  }
-
-  const file: FakeFile = {
-    ...existing,
-    appProperties: mergedProps,
-    md5Checksum: `etag-${existing.id}-${size}`,
-    mimeType: p.requestBody.mimeType ?? existing.mimeType,
-    modifiedTime: STABLE_MODIFIED,
-    name: p.requestBody.name ?? existing.name,
-    size: String(size),
-  };
-
-  store.set(existing.id, file);
-
-  return { data: file };
-});
-
-const filesListMock = mock((params: unknown) => {
-  const p = params as { q?: string; pageSize?: number; pageToken?: string };
-  const q = p.q ?? "";
-  let matches: FakeFile[] = [...store.values()];
-
-  // Very small subset of Drive's q syntax for the tests:
-  // 1) `appProperties has { key='K' and value='V' } and trashed=false`
-  // 2) `'<folderId>' in parents and trashed=false`
-  const propMatch =
-    /appProperties has \{ key='(?<key>[^']+)' and value='(?<value>[^']*(?:\\'[^']*)*)' \}/u.exec(
-      q
-    );
-
-  if (propMatch) {
-    const [, wantKey = "", rawValue = ""] = propMatch;
-    const wantValue = rawValue.replaceAll("\\'", "'").replaceAll("\\\\", "\\");
-    matches = matches.filter(
-      (f) => (f.appProperties ?? {})[wantKey] === wantValue
-    );
-  }
-
-  const parentsMatch = /'(?<parent>[^']+)' in parents/u.exec(q);
-
-  if (parentsMatch) {
-    const [, wantParent = ""] = parentsMatch;
-    matches = matches.filter((f) => (f.parents ?? []).includes(wantParent));
-  }
-
-  if (q.includes("trashed=false")) {
-    matches = matches.filter((f) => !f.trashed);
-  }
-
-  return Promise.resolve({ data: { files: matches } });
-});
-
-const fakeFilesGet = (params: unknown, requestOpts?: unknown) => {
-  const p = params as { fileId: string; alt?: string };
-  const file = store.get(p.fileId);
-
-  if (!file) {
-    throw Object.assign(new Error("Not Found"), { code: 404 });
-  }
-
-  if (p.alt === "media") {
-    const opts = requestOpts as
-      | { responseType?: string; headers?: Record<string, string> }
-      | undefined;
-
-    const rangeHeader = opts?.headers?.Range;
-    const full = Buffer.from(`body-${file.id}`);
-    let body = full;
-
-    if (rangeHeader) {
-      const m = /bytes=(?<start>\d+)-(?<end>\d*)/u.exec(rangeHeader);
-      const start = Number(m?.[1] ?? 0);
-      const end = m?.[2] ? Number(m[2]) : full.length - 1;
-      body = full.subarray(start, end + 1);
-    }
-
-    // A ranged request gets 206 Partial Content, matching real Drive.
-    const status = rangeHeader ? 206 : 200;
-
-    if (opts?.responseType === "stream") {
-      return Promise.resolve({ data: Readable.from(body), status });
-    }
-
-    return Promise.resolve({
-      data: body.buffer.slice(
-        body.byteOffset,
-        body.byteOffset + body.byteLength
-      ),
-      status,
-    });
-  }
-
-  return Promise.resolve({ data: file });
-};
-
-const filesGetMock = mock(fakeFilesGet);
-
-const filesDeleteMock = mock((params: unknown) => {
-  const p = params as { fileId: string };
-
-  if (!store.has(p.fileId)) {
-    throw Object.assign(new Error("Not Found"), { code: 404 });
-  }
-
-  store.delete(p.fileId);
-
-  return Promise.resolve({ data: undefined });
-});
-
-const filesCopyMock = mock((params: unknown) => {
-  const p = params as {
-    fileId: string;
-    requestBody: {
-      name: string;
-      parents?: string[];
-      appProperties?: Record<string, string>;
-    };
-  };
-
-  const src = store.get(p.fileId);
-
-  if (!src) {
-    throw Object.assign(new Error("Not Found"), { code: 404 });
-  }
-
-  const id = newId();
-
-  const file: FakeFile = {
-    appProperties: p.requestBody.appProperties,
-    id,
-    md5Checksum: src.md5Checksum,
-    mimeType: src.mimeType,
-    modifiedTime: STABLE_MODIFIED,
-    name: p.requestBody.name,
-    parents: p.requestBody.parents,
-    size: src.size,
-  };
-
-  store.set(id, file);
-
-  return Promise.resolve({ data: file });
-});
-
-const permissionsCreateMock = mock((_params: unknown) =>
-  Promise.resolve({ data: { id: "perm-1" } })
-);
+const permissionsCreateMock = mock(fake.client.permissions.create);
 
 const fakeDriveClient = {
   files: {
@@ -344,9 +102,7 @@ const baseOpts = {
 const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
-  store = new Map();
-  uploadedBytes = new Map();
-  nextId = 0;
+  fake.reset();
   filesCreateMock.mockClear();
   filesUpdateMock.mockClear();
   filesListMock.mockClear();
@@ -392,7 +148,7 @@ const withMediaPayload = (payload: unknown, fn: () => Promise<void>) =>
     (params, requestOpts) =>
       (params as { alt?: string }).alt === "media"
         ? Promise.resolve({ data: payload as never, status: 200 })
-        : fakeFilesGet(params, requestOpts),
+        : fake.client.files.get(params, requestOpts),
     fn
   );
 
@@ -403,7 +159,7 @@ const createdMedia = () => {
   };
 
   return {
-    bytes: [...(uploadedBytes.get("id-1") ?? [])],
+    bytes: [...(contents.get("id-1") ?? [])],
     mediaType: args.media.mimeType,
     storedType: args.requestBody.appProperties.fsdkContentType,
   };
@@ -747,7 +503,7 @@ describe("google-drive adapter", () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
     await files.upload("a.txt", "hi");
     const f = await files.download("a.txt");
-    expect(await f.text()).toBe("body-id-1");
+    expect(await f.text()).toBe("hi");
     expect(f.etag).toBe("etag-id-1");
     expect(f.lastModified).toBe(STABLE_MODIFIED_MS);
   });
@@ -772,15 +528,14 @@ describe("google-drive adapter", () => {
       }
     }
 
-    expect(total).toBe("body-id-1".length);
+    expect(total).toBe("hi".length);
   });
 
   test("download (buffer) with a range sends a Range header and returns the slice", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
     await files.upload("a.txt", "0123456789");
     const f = await files.download("a.txt", { range: { end: 3, start: 0 } });
-    // Synthetic body is `body-<id>`; bytes 0..3 inclusive → "body".
-    expect(await f.text()).toBe("body");
+    expect(await f.text()).toBe("0123");
     expect(f.size).toBe(4);
   });
 
@@ -791,7 +546,7 @@ describe("google-drive adapter", () => {
     filesGetMock.mockImplementation((params, opts) =>
       (params as { alt?: string }).alt === "media"
         ? Promise.resolve({ data: whole, status: 200 })
-        : fakeFilesGet(params, opts)
+        : fake.client.files.get(params, opts)
     );
 
     try {
@@ -800,7 +555,7 @@ describe("google-drive adapter", () => {
       ).rejects.toThrow(/ignored the requested byte range/u);
       expect(whole.destroyed).toBe(true);
     } finally {
-      filesGetMock.mockImplementation(fakeFilesGet);
+      filesGetMock.mockImplementation(fake.client.files.get);
     }
   });
 
@@ -819,7 +574,7 @@ describe("google-drive adapter", () => {
         files.download("a.txt", { range: { start: 2 } })
       ).rejects.toMatchObject({ code: "Invalid" });
     } finally {
-      filesGetMock.mockImplementation(fakeFilesGet);
+      filesGetMock.mockImplementation(fake.client.files.get);
     }
   });
 
@@ -1011,7 +766,7 @@ describe("google-drive adapter", () => {
     expect(carriers).toHaveLength(1);
     const fresh = new Files({ adapter: googleDrive(baseOpts) });
     const body = await fresh.download("dst.txt").then((f) => f.text());
-    expect(body).toBe(`body-${carriers[0]?.id}`);
+    expect(body).toBe("hi");
   });
 
   test("delete is idempotent on missing keys", async () => {
@@ -1042,16 +797,12 @@ describe("google-drive adapter", () => {
     await b.delete("k.txt");
     await b.upload("k.txt", "v2-longer");
 
-    const liveId = [...store.values()].find(
-      (f) => f.appProperties?.fsdkKey === "k.txt"
-    )?.id;
-
     await expect(a.head("k.txt")).resolves.toMatchObject({
       size: "v2-longer".length,
     });
     await expect(a.exists("k.txt")).resolves.toBe(true);
     await expect(a.download("k.txt").then((f) => f.text())).resolves.toBe(
-      `body-${liveId}`
+      "v2-longer"
     );
 
     // And a delete through the stale cache removes the live file instead of
