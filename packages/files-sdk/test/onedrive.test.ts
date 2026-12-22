@@ -1086,6 +1086,28 @@ describe("onedrive adapter", () => {
     );
   });
 
+  test("list follows the nextLink of a client set up for the beta API", async () => {
+    const files = new Files({
+      adapter: onedrive({ ...baseOpts, rootFolderPath: "safe" }),
+    });
+
+    await files.list({
+      cursor:
+        "https://graph.microsoft.com/beta/me/drive/root:/safe:/children?$skiptoken=abc",
+    });
+    expect(dispatchGet.mock.calls.at(-1)?.[0]).toBe(
+      "/me/drive/root:/safe:/children?$skiptoken=abc"
+    );
+
+    // Still bound to the configured root.
+    await expect(
+      files.list({
+        cursor:
+          "https://graph.microsoft.com/beta/me/drive/root/children?$skiptoken=abc",
+      })
+    ).rejects.toMatchObject({ code: "Invalid" });
+  });
+
   test("list follows a nextLink that percent-encodes its path differently", async () => {
     // Graph hands back a site id's commas, and `@ , ; = + $ &` in folder
     // names, literal; the adapter's own path encodes them.
@@ -1124,8 +1146,8 @@ describe("onedrive adapter", () => {
       "http://graph.microsoft.com/v1.0/me/drive/root/children?$skiptoken=abc",
     ],
     [
-      "a URL outside the v1.0 API",
-      "https://graph.microsoft.com/beta/me/drive/root/children?$skiptoken=abc",
+      "a URL outside the Graph API",
+      "https://graph.microsoft.com/v2.0/me/drive/root/children?$skiptoken=abc",
     ],
     [
       "an unparseable URL",

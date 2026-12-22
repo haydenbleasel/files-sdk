@@ -382,7 +382,10 @@ const splitListPrefix = (prefix: string) => {
   };
 };
 
-const GRAPH_API_VERSION_PREFIX = "/v1.0";
+// Graph's two API versions. An injected client may be set up for either, and
+// its `@odata.nextLink`s name the one it uses. Only the path after it is kept,
+// so the client's own version still decides where the next page is read from.
+const GRAPH_API_VERSION = /^\/(?:v1\.0|beta)(?=\/)/u;
 
 const throwListCursorRootMismatch = (): never => {
   throw new FilesError(
@@ -407,16 +410,11 @@ const normalizeListCursor = (cursor: string, expectedPath: string): string => {
     try {
       const url = new URL(cursor);
 
-      if (
-        url.protocol !== "https:" ||
-        !url.pathname.startsWith(`${GRAPH_API_VERSION_PREFIX}/`)
-      ) {
+      if (url.protocol !== "https:" || !GRAPH_API_VERSION.test(url.pathname)) {
         throwListCursorRootMismatch();
       }
 
-      apiPath = `${url.pathname.slice(GRAPH_API_VERSION_PREFIX.length)}${
-        url.search
-      }`;
+      apiPath = `${url.pathname.replace(GRAPH_API_VERSION, "")}${url.search}`;
     } catch {
       throwListCursorRootMismatch();
     }
