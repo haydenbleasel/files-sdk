@@ -227,6 +227,7 @@ export const PROVIDERS: ProviderRegistry = {
           connectionString: opts.connectionString,
           container: opts.container,
           defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
+          endpoint: opts.endpoint,
           publicBaseUrl: opts.publicBaseUrl,
         },
         opts.extra

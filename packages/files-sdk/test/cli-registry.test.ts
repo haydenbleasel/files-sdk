@@ -396,6 +396,20 @@ describe("cli/registry option merging", () => {
     ).toThrow(/s3, s3-fetch/u);
   });
 
+  test("--endpoint reaches azure", async () => {
+    // Regression: the flag was dropped, so a sovereign-cloud or Azurite
+    // endpoint silently became the public cloud's.
+    const { files } = await loadFiles({
+      ...cases.azure?.opts,
+      endpoint: "http://127.0.0.1:10000/devstoreaccount1",
+      provider: "azure",
+    });
+
+    expect(files.raw).toMatchObject({
+      url: expect.stringContaining("http://127.0.0.1:10000/devstoreaccount1"),
+    });
+  });
+
   test("--root reaches ftp, sftp, and webdav", async () => {
     // Regression: the flag was dropped, so writes landed outside the root.
     for (const [provider, configJson] of [

@@ -154,7 +154,7 @@ const buildGlobal = (program: Command): void => {
     .option("--region <region>", `${G.S3} region (S3 family)`)
     .option(
       "--endpoint <url>",
-      `${G.S3} endpoint (required for MinIO, RustFS, iDrive e2, s3-fetch; optional elsewhere)`
+      `${G.SHARED} endpoint (S3 family, Azure; required for MinIO, RustFS, iDrive e2, s3-fetch)`
     )
     .option("--force-path-style", `${G.S3} force path-style URLs`)
     .option("--access-key-id <id>", `${G.S3} access key id`)
