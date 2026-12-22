@@ -12,7 +12,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -69,7 +69,7 @@ const parentOf = (key: string): string => {
  * all routed through the `useFiles()` instance you pass in. Copy/rename/move open
  * a small prompt for the destination; delete confirms first. A failed action is
  * shown in its dialog (download has none, so its failure surfaces through the
- * hook's `files.error`).
+ * hook's `files.error`, as does one whose dialog was dismissed while it ran).
  */
 export const FileActions = ({
   files,
@@ -83,15 +83,25 @@ export const FileActions = ({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
+  // Each opened or dismissed dialog takes a ticket, so an action still running
+  // from an earlier one can't close, unlock or put its error in this one.
+  const dialogRef = useRef(0);
+
+  const show = useCallback((next: Action | null) => {
+    dialogRef.current += 1;
+    setBusy(false);
+    setActionError(undefined);
+    setAction(next);
+  }, []);
+
   const open = useCallback(
     (next: Action) => {
       const parent = parentOf(fileKey);
       // Rename edits just the basename; copy/move edit the whole key.
       setDest(next === "rename" ? fileKey.slice(parent.length) : fileKey);
-      setActionError(undefined);
-      setAction(next);
+      show(next);
     },
-    [fileKey]
+    [fileKey, show]
   );
 
   const download = useCallback(async () => {
@@ -115,6 +125,8 @@ export const FileActions = ({
       return;
     }
 
+    const dialog = dialogRef.current;
+    const isCurrent = () => dialog === dialogRef.current;
     setBusy(true);
     setActionError(undefined);
 
@@ -129,16 +141,20 @@ export const FileActions = ({
         await files.move(fileKey, target);
       }
 
-      setAction(null);
+      if (isCurrent()) {
+        show(null);
+      }
+
       onChanged?.();
     } catch (error) {
       // Keep the dialog open with the reason so the user can fix the
       // destination or retry (the hook also mirrors it to `files.error`).
-      setActionError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
+      if (isCurrent()) {
+        setBusy(false);
+        setActionError(error instanceof Error ? error.message : String(error));
+      }
     }
-  }, [action, dest, files, fileKey, onChanged]);
+  }, [action, dest, files, fileKey, onChanged, show]);
 
   const isRename = action === "rename";
   const isDelete = action === "delete";
@@ -207,7 +223,7 @@ export const FileActions = ({
       </DropdownMenu>
 
       <Dialog
-        onOpenChange={(next) => !next && setAction(null)}
+        onOpenChange={(next) => !next && show(null)}
         open={action !== null}
       >
         <DialogContent>
@@ -235,11 +251,7 @@ export const FileActions = ({
           )}
 
           <DialogFooter>
-            <Button
-              onClick={() => setAction(null)}
-              type="button"
-              variant="outline"
-            >
+            <Button onClick={() => show(null)} type="button" variant="outline">
               Cancel
             </Button>
             <Button
