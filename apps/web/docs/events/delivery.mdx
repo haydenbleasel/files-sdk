@@ -65,7 +65,7 @@ files.events.on("*", async (event) => {
 
 ## Failures and retries
 
-When a handler throws, `dispatch()` rejects after trying every event, and the webhook answers `500`. Leave the message unacknowledged, and the provider will deliver it again. Every failure also goes to `onError`, which defaults to `console.error`.
+When a handler throws, `dispatch()` rejects after trying every event, and the webhook answers `500`. Leave the message unacknowledged, and the provider will deliver it again. Every failure also goes to `onError`, which logs only the event type by default.
 
 Handlers run one at a time, in the order they were registered. Await anything that has to finish before the delivery counts as handled.
 

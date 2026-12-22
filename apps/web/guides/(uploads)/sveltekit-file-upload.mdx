@@ -295,7 +295,7 @@ adapter-node reads request bodies with a limit of `BODY_SIZE_LIMIT`, which [defa
 }
 ```
 
-The gateway withholds storage error messages from the client, so the cause is in the server log: `Content-length of 1048576 exceeds limit of 524288 bytes.` A chunked body without `Content-Length` failed the same way, with `request body size exceeded BODY_SIZE_LIMIT of 524288` in the log. No object was left behind in either case. With `BODY_SIZE_LIMIT=10M` the same 1 MiB upload stored normally.
+The gateway withholds storage error messages from the client, and the default `onError` logs only the code, so pass your own `onError` to see the cause: `Content-length of 1048576 exceeds limit of 524288 bytes.` A chunked body without `Content-Length` failed the same way, with `request body size exceeded BODY_SIZE_LIMIT of 524288`. No object was left behind in either case. With `BODY_SIZE_LIMIT=10M` the same 1 MiB upload stored normally.
 
 Set it to the largest keyed upload you accept:
 
@@ -366,7 +366,7 @@ Deploy with `--service-account "$SA"`, and set `FILES_API_SECRET` and `BODY_SIZE
 
 **`upload failed (403)` on a keyed upload, with no JSON body.** SvelteKit's CSRF check refused a cross-origin `PUT`. Add the origin to `csrf.trustedOrigins`, as well as to `allowedOrigins`.
 
-**`storage provider error` (`500`) on a keyed upload, with `Content-length of … exceeds limit of 524288 bytes.` in the server log.** A keyed upload hit adapter-node's default `BODY_SIZE_LIMIT`. Raise it, or switch to `upload(file)`.
+**`storage provider error` (`500`) on a keyed upload, with `Content-length of … exceeds limit of 524288 bytes.` in a custom `onError`.** A keyed upload hit adapter-node's default `BODY_SIZE_LIMIT`. Raise it, or switch to `upload(file)`.
 
 **`network error during upload` and a CORS error in the console.** The preflight to `storage.googleapis.com` didn't match the bucket's CORS rule. Check that the page's exact origin is listed and `POST` is in `method`.
 

@@ -93,7 +93,7 @@ Deploy the server and client together: the wire format changed, so a v2 client c
 - Re-add the [registry components](/docs/ui#prebuilt-components) you installed (`npx shadcn@latest add <url> --overwrite`). Copies installed from v2 still read `file.type` and `caps.multipart`.
 - `useFiles` `uploads[]` entries keep the browser file's `name` and `type`. The upload result is a `FileInfo` with `contentType`.
 - Keys and `list`/`search` prefixes inside `versioning()`'s or `softDelete()`'s storage (`.versions`, `.trash`) now get `403` unless they sit under an `authorize` `keyPrefix`. Use the plugin verbs (`versions`, `restoreVersion`, `trashed`, `restoreTrashed`, `purge`) instead.
-- Anything thrown from `authorize`, `onUploadComplete`, or the `completions` store that isn't a `FilesError` (or `UploadRejectedError`) now answers a generic `500` ("internal server error") instead of carrying its message. The original goes to the new [`onError`](/docs/ui/server/gateway#options) option, which defaults to `console.error`.
+- Anything thrown from `authorize`, `onUploadComplete`, or the `completions` store that isn't a `FilesError` (or `UploadRejectedError`) now answers a generic `500` ("internal server error") instead of carrying its message. The original goes to the new [`onError`](/docs/ui/server/gateway#options) option, which logs only the error code by default.
 
 ## Capabilities
 

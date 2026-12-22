@@ -282,7 +282,7 @@ export default {
 
 Each message is acknowledged on its own. If the Worker threw out of `queue()` instead, Queues would [retry the whole batch](https://developers.cloudflare.com/queues/configuration/batching-retries/) except the messages already acknowledged. Per-message `ack()` and `retry()` keep one bad file from holding back the other nine.
 
-`dispatch()` runs the handlers and resolves once they finish. When a handler throws, it rejects with a `Provider` error after trying every event in the message, and it reports the handler's error to the plugin's `onError` first, which logs it with `console.error` by default. A body that isn't an R2 notification at all is different: `dispatch()` rejects with `Invalid` before any handler runs, and no retry can fix it, so the consumer parks it straight away.
+`dispatch()` runs the handlers and resolves once they finish. When a handler throws, it rejects with a `Provider` error after trying every event in the message, and it reports the handler's error to the plugin's `onError` first, which logs only the event type by default. A body that isn't an R2 notification at all is different: `dispatch()` rejects with `Invalid` before any handler runs, and no retry can fix it, so the consumer parks it straight away.
 
 The backoff waits 30, 60, then 120 seconds between attempts. `delaySeconds` can go up to [24 hours](https://developers.cloudflare.com/queues/configuration/batching-retries/), and `retry_delay` on the consumer sets a default when you call `retry()` without one.
 
@@ -422,6 +422,6 @@ Use `onUploadComplete` for what needs the user's request: record the owner from 
 
 **Handlers never run, and `dispatch()` returns an empty array.** The event was filtered out before any handler. Check the body's `bucket` against `events({ bucket })`, the key against the `on()` pattern, and the instance `prefix` if you set one. Actions other than the five listed above also parse to nothing.
 
-**`files-sdk/events: created handler failed for users/… Error: …` in the logs, with the message retried.** That's `onError` reporting a handler that threw. The message is retried with backoff and lands in `failed_events` after the last attempt. Fix the cause, then call the replay route.
+**`files-sdk/events: created handler failed` in the logs, with the message retried.** That's the default `onError` reporting a handler that threw. Pass `events({ onError })` to log the error and key. The message is retried with backoff and lands in `failed_events` after the last attempt. Fix the cause, then call the replay route.
 
 **A file's row still says `processed` after it was deleted.** The delete's `event_time` was older than the row's, so the guard refused it. Within R2's own notifications that means the file was re-created later. If you also write this table from the gateway or a script, their clocks differ from R2's; see [Gateway completions, SDK writes, and notifications](#gateway-completions-sdk-writes-and-notifications).
