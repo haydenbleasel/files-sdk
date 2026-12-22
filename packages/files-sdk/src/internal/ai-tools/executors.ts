@@ -1,5 +1,6 @@
 import type { Files } from "../../index.js";
 import { FilesError } from "../errors.js";
+import { base64ToBytes } from "./base64.js";
 import { toolError } from "./errors.js";
 import { DEFAULT_MAX_DOWNLOAD_BYTES, MAX_DOWNLOAD_BYTES } from "./schemas.js";
 import type {
@@ -14,32 +15,6 @@ import type {
 } from "./schemas.js";
 
 const BASE64_CHUNK_SIZE = 0x80_00;
-
-const base64ToBytes = (input: string): Uint8Array => {
-  let binary: string;
-
-  try {
-    binary = atob(input);
-  } catch (error) {
-    // Bad input from the model, not a backend failure: `Invalid` comes back
-    // to the model as a tool error it can fix instead of escaping execute().
-    throw new FilesError(
-      "Invalid",
-      'content is not valid base64; pass encoding: "text" for plain text',
-      error
-    );
-  }
-
-  const bytes = new Uint8Array(binary.length);
-
-  for (let i = 0; i < binary.length; i += 1) {
-    // atob() yields one code point per byte (0-255), so the nullish coalesce
-    // is a type-safety floor — it can never actually trigger inside the loop.
-    bytes[i] = binary.codePointAt(i) ?? 0;
-  }
-
-  return bytes;
-};
 
 const bytesToBase64 = (bytes: Uint8Array): string => {
   let binary = "";
@@ -253,7 +228,13 @@ export const executors = {
         metadata,
       }: UploadFileInput
     ) => {
-      const body = encoding === "base64" ? base64ToBytes(content) : content;
+      const body =
+        encoding === "base64"
+          ? base64ToBytes(
+              content,
+              'content is not valid base64; pass encoding: "text" for plain text'
+            )
+          : content;
 
       const result = await files.upload(key, body, {
         cacheControl,

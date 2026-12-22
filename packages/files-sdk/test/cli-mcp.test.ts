@@ -254,6 +254,48 @@ describe("cli/mcp tools (write-enabled)", () => {
     await h.close();
   });
 
+  test("upload refuses a base64 body that doesn't decode", async () => {
+    // Regression: Buffer skips characters outside the alphabet, so this was
+    // stored as six bytes of noise.
+    const { client, close } = await healthyServer();
+
+    try {
+      const bad = await call(client, "upload", {
+        base64: "not base64!!",
+        key: "bad.bin",
+      });
+
+      expect(bad.isError).toBe(true);
+      expect(bad.data).toMatchObject({
+        error: {
+          code: "Invalid",
+          message: expect.stringContaining("`text`"),
+        },
+      });
+
+      const { data } = await call(client, "exists", { key: "bad.bin" });
+      expect(data.exists).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+
+  test("upload still takes unpadded, URL-safe and wrapped base64", async () => {
+    const { client, close } = await healthyServer();
+
+    try {
+      for (const base64 of ["-_-_AQ", "+/+/\nAQ==\n"]) {
+        // eslint-disable-next-line no-await-in-loop -- each upload is read back before the next
+        await call(client, "upload", { base64, key: "ok.bin" });
+        // eslint-disable-next-line no-await-in-loop -- see above
+        const { data } = await call(client, "download", { key: "ok.bin" });
+        expect(data.base64).toBe("+/+/AQ==");
+      }
+    } finally {
+      await close();
+    }
+  });
+
   test("upload (text + base64 + multipart) and download round-trip", async () => {
     const up = await call(h.client, "upload", {
       cacheControl: "no-cache",

@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { sync, transfer } from "../index.js";
 import type { BulkOptions } from "../index.js";
+import { base64ToBytes } from "../internal/ai-tools/base64.js";
 import { toolError } from "../internal/ai-tools/errors.js";
 import { rangedSize } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
@@ -148,7 +149,10 @@ const encodeUploadBody = (text?: string, base64?: string): Uint8Array => {
   }
 
   if (base64 !== undefined) {
-    return new Uint8Array(Buffer.from(base64, "base64"));
+    return base64ToBytes(
+      base64,
+      "`base64` is not valid base64; pass plain text as `text`"
+    );
   }
 
   throw new FilesError("Invalid", "expected either `text` or `base64` body");
