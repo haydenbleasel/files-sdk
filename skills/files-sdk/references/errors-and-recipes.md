@@ -27,7 +27,7 @@ class FilesError extends Error {
 | `Unauthorized` | Credentials are missing, wrong, or lack the required permission. |
 | `Conflict` | Precondition failed — e.g. `If-Match` mismatch, create-only collision. |
 | `ReadOnly` | A write was attempted on a `new Files({ readonly: true })` / `files.readonly()`. |
-| `Invalid` | The call is wrong: an empty / `..` key, a malformed range, ETag, or condition, contradictory options, bad constructor config, a `validation()` rejection. Fix the call. |
+| `Invalid` | The call is wrong: an empty / `..` key, a malformed range, ETag, or condition, a range that starts past the end of the object, contradictory options, bad constructor config, a `validation()` rejection. Fix the call. |
 | `Unsupported` | The call is fine but this adapter (mode, plugins) can't do it: `range` without range reads, `metadata` on Vercel Blob, `url()` under `encryption()`. Check `files.capabilities` first. |
 | `Provider` | The backend or transport failed (network, throttling, 5xx, timeouts, aborts). |
 

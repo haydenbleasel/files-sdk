@@ -22,6 +22,7 @@ import {
   makeErrorMapper,
   normalizeBody as coreNormalizeBody,
   rangeRequestHeaders,
+  assertRangeSatisfiable,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
@@ -384,6 +385,8 @@ export const pocketbase = (
       ...(signal && { signal }),
       ...(range && { headers: rangeRequestHeaders(range) }),
     });
+
+    assertRangeSatisfiable(res.status, "pocketbase");
 
     if (!res.ok) {
       // Classify like the SDK calls (404 NotFound, 401/403 Unauthorized) so

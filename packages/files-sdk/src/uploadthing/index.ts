@@ -14,6 +14,7 @@ import {
   deleteManyWithFallback,
   existsByProbe,
   rangeRequestHeaders,
+  assertRangeSatisfiable,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
@@ -565,6 +566,8 @@ export const uploadthing = (
       } catch (error) {
         throw mapUploadThingError(error);
       }
+
+      assertRangeSatisfiable(res.status, "uploadthing");
 
       if (!res.ok) {
         throw statusError(

@@ -754,6 +754,13 @@ describe("firebase-storage adapter", () => {
     expect(createReadStreamMock).toHaveBeenCalledWith({ start: 2 });
   });
 
+  test("a stream whose range starts past the end is Invalid", async () => {
+    const files = new Files({ adapter: firebaseStorage({ projectId: "p" }) });
+    await expect(
+      files.download("a.txt", { as: "stream", range: { start: 5 } })
+    ).rejects.toMatchObject({ code: "Invalid" });
+  });
+
   test("head returns metadata only", async () => {
     const files = new Files({
       adapter: firebaseStorage({ projectId: "p" }),

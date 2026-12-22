@@ -39,7 +39,7 @@ try {
 - `"Unauthorized"` — credentials missing, expired, or insufficient for the operation.
 - `"Conflict"` — a precondition failed, e.g. a conditional write that lost a race.
 - `"ReadOnly"` — the operation tried to mutate a read-only `Files` instance.
-- `"Invalid"` — the call itself is wrong: an empty or `..` key, a malformed range, ETag, or condition, a contradictory option, bad constructor config, or a file a [`validation()`](/docs/plugins/validation) rule rejects. Fix the call; retrying it can't help.
+- `"Invalid"` — the call itself is wrong: an empty or `..` key, a malformed range, ETag, or condition, a range that starts past the end of the object, a contradictory option, bad constructor config, or a file a [`validation()`](/docs/plugins/validation) rule rejects. Fix the call; retrying it can't help.
 - `"Unsupported"` — the call is well-formed, but this adapter (in this mode, with these plugins) can't do it: a `range` on an adapter without range reads, `metadata` on Vercel Blob, `url()` under [`encryption()`](/docs/plugins/encryption), a `signedUploadUrl()` `maxSize` the provider can't enforce. Check [`files.capabilities`](/docs/capabilities) to branch before calling.
 - `"Provider"` — the backend or transport failed: network errors, throttling, 5xx responses, timeouts, and aborts. Inspect `cause` for the underlying error.
 

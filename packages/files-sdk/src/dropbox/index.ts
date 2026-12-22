@@ -29,6 +29,7 @@ import {
   joinPublicUrl,
   rangeRequestHeaders,
   rangedResponseSize,
+  assertRangeSatisfiable,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
@@ -1438,6 +1439,8 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
             ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
             ...(range && { headers: rangeRequestHeaders(range) }),
           });
+
+          assertRangeSatisfiable(linkRes.status, "dropbox");
 
           if (!linkRes.ok || !linkRes.body) {
             throw new FilesError(

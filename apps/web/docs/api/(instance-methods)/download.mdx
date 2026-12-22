@@ -74,7 +74,7 @@ const opts = files.capabilities.rangeRead ? { range: { start, end } } : {};
 const file = await files.download(key, opts);
 ```
 
-An out-of-shape range (`start` negative or non-integer, or `end` below `start`) throws before any provider call.
+An out-of-shape range (`start` negative or non-integer, or `end` below `start`) throws `Invalid` before any provider call. So does a range that starts at or past the end of the object, once the provider has answered: `{ start: 10 }` on a 10-byte file, or any range of an empty one. An `end` past the last byte is fine, and returns everything up to it.
 
 ## Many keys
 

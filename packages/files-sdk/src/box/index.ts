@@ -32,6 +32,7 @@ import {
   joinPublicUrl,
   rangeRequestHeaders,
   rangedResponseSize,
+  assertRangeSatisfiable,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
@@ -1255,6 +1256,8 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
           ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
           ...(range && { headers: rangeRequestHeaders(range) }),
         });
+
+        assertRangeSatisfiable(res.status, "box");
 
         if (!res.ok) {
           throw new FilesError(

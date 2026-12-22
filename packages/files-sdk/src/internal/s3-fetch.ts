@@ -34,7 +34,6 @@ import {
   assertSigV4ExpiresIn,
   copyParts,
   isAwsHost,
-  isUnsatisfiableRange,
   mayBeCopySizeRefusal,
 } from "../s3/shared.js";
 import {
@@ -429,14 +428,6 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
       ...(message && { message }),
       status,
     };
-
-    // 416: the range starts past the end of the object. A provider answer,
-    // so still `Provider`, but reissuing it can only fail the same way.
-    if (isUnsatisfiableRange(code || undefined, status)) {
-      return new FilesError("Provider", message ?? providerLabel, extracted, {
-        permanent: true,
-      });
-    }
 
     return mapError(extracted);
   };

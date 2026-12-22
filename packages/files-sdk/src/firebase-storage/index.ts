@@ -24,9 +24,9 @@ import {
   joinPublicUrl,
   makeErrorMapper,
   normalizeBody,
-  rangedSize,
   resolveUrlStrategy,
   resumableChunkSize,
+  streamedRangeSize,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
@@ -267,7 +267,7 @@ const streamedSize = (
     return 0;
   }
 
-  return range ? rangedSize(size, range) : size;
+  return range ? streamedRangeSize(size, range) : size;
 };
 
 const metaToStored = (meta: FileMetadata | undefined): StoredObjectMeta => {

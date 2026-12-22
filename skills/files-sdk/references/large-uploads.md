@@ -101,7 +101,7 @@ const head = await files.download("video.mp4", {
 const rest = await files.download("video.mp4", { range: { start: 1024 } });
 ```
 
-Both bounds are **0-based** and `end` is **inclusive**. The returned `StoredFile.size` reflects the range length, not the full object. **Supported** by adapters with a native range primitive: S3 + S3-compatible (both engines, incl. R2 HTTP and the R2 Workers binding), bun-s3, GCS, Firebase, Azure, Google Drive, Dropbox, Box, OneDrive, SharePoint, Cloudinary, UploadThing, PocketBase, WebDAV, FTP, SFTP, Vercel Blob (public mode), `fs`, and memory. **Throws** an `Unsupported` `FilesError` on Appwrite, Bunny Storage, Convex, Netlify Blobs, Supabase, and Vercel Blob (private mode) rather than silently downloading the whole object and slicing it — check `files.capabilities.rangeRead` to branch at runtime.
+Both bounds are **0-based** and `end` is **inclusive**. The returned `StoredFile.size` reflects the range length, not the full object. A range that starts at or past the end of the object (any range of an empty one) throws `Invalid`; an `end` past the last byte is fine. **Supported** by adapters with a native range primitive: S3 + S3-compatible (both engines, incl. R2 HTTP and the R2 Workers binding), bun-s3, GCS, Firebase, Azure, Google Drive, Dropbox, Box, OneDrive, SharePoint, Cloudinary, UploadThing, PocketBase, WebDAV, FTP, SFTP, Vercel Blob (public mode), `fs`, and memory. **Throws** an `Unsupported` `FilesError` on Appwrite, Bunny Storage, Convex, Netlify Blobs, Supabase, and Vercel Blob (private mode) rather than silently downloading the whole object and slicing it — check `files.capabilities.rangeRead` to branch at runtime.
 
 ## `onProgress` — upload progress
 

@@ -21,6 +21,7 @@ import {
   rangeRequestHeaders,
   rangedResponseSize,
   survivesRawUrlPath,
+  assertRangeSatisfiable,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
@@ -790,6 +791,8 @@ export const vercelBlob = (
           downloadOpts?.signal,
           rangeRequestHeaders(range)
         );
+
+        assertRangeSatisfiable(res.status, PROVIDER);
 
         if (!res.ok) {
           // Standard status buckets: 404 → NotFound, 401/403 → Unauthorized,

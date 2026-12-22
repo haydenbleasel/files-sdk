@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   assertRangeHonored,
+  assertRangeSatisfiable,
   collectStream,
   deleteManyWithFallback,
   httpRangeHeader,
@@ -11,6 +12,7 @@ import {
   rangeRequestHeaders,
   rangedResponseSize,
   rangedSize,
+  streamedRangeSize,
   survivesRawUrlPath,
 } from "../src/internal/core.js";
 import { FilesError } from "../src/internal/errors.js";
@@ -163,6 +165,17 @@ describe("range helpers", () => {
     // start at/after EOF yields 0 rather than a negative length.
     expect(rangedSize(5, { start: 5 })).toBe(0);
     expect(rangedSize(5, { start: 9 })).toBe(0);
+  });
+
+  test("a range past the end is Invalid, from a 416 or a known size", () => {
+    expect(() => assertRangeSatisfiable(206, "box")).not.toThrow();
+    expect(() => assertRangeSatisfiable(416, "box")).toThrow(
+      expect.objectContaining({ code: "Invalid" })
+    );
+    expect(streamedRangeSize(5, { start: 4 })).toBe(1);
+    expect(() => streamedRangeSize(5, { start: 5 })).toThrow(
+      expect.objectContaining({ code: "Invalid" })
+    );
   });
 
   test("rangedResponseSize prefers the Content-Length, else computes it", () => {

@@ -674,7 +674,7 @@ describe("bun-s3 adapter", () => {
     }
   });
 
-  test("a range past the end of the object (InvalidRange) is a permanent Provider error", async () => {
+  test("a range past the end of the object (InvalidRange) is Invalid, and not retried", async () => {
     const client = new FakeBunS3Client();
     await client.write("small.txt", "abc");
     let reads = 0;
@@ -707,7 +707,7 @@ describe("bun-s3 adapter", () => {
     await expect(
       files.download("small.txt", { range: { start: 10 } })
     ).rejects.toMatchObject({
-      code: "Provider",
+      code: "Invalid",
       message: "The requested range is not satisfiable",
       permanent: true,
     });

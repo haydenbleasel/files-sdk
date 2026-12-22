@@ -22,6 +22,7 @@ import {
   rangeRequestHeaders,
   rangedSize,
   resumableChunkSize,
+  unsatisfiableRange,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
@@ -214,6 +215,23 @@ const driveErrorReasons = (data: JsonObject): string[] => {
   );
 };
 
+// The HTTP status, from the error itself or from the response it carries.
+const driveErrorStatus = (cause: unknown): number | undefined => {
+  if (!isObject(cause)) {
+    return undefined;
+  }
+
+  if ("code" in cause && isNumber(cause.code)) {
+    return cause.code;
+  }
+
+  if ("status" in cause && isNumber(cause.status)) {
+    return cause.status;
+  }
+
+  return "response" in cause ? driveErrorStatus(cause.response) : undefined;
+};
+
 // googleapis surfaces failures as gaxios errors: `code`/`status` carry the
 // HTTP status and `response.data` is Drive's JSON error body
 // (`{ error: { message } }`). Anything else is read as a plain `message`.
@@ -227,15 +245,7 @@ export const mapDriveError = (cause: unknown): FilesError => {
   const response =
     "response" in source && isObject(source.response) ? source.response : {};
 
-  let status: number | undefined;
-
-  if ("code" in source && isNumber(source.code)) {
-    status = source.code;
-  } else if ("status" in source && isNumber(source.status)) {
-    ({ status } = source);
-  } else if ("status" in response && isNumber(response.status)) {
-    ({ status } = response);
-  }
+  const status = driveErrorStatus(cause);
 
   const data =
     "data" in response && isJsonObject(response.data) ? response.data : {};
@@ -255,10 +265,14 @@ export const mapDriveError = (cause: unknown): FilesError => {
       ? source.message
       : undefined;
 
-  const message =
-    (isString(nestedMessage) ? nestedMessage : undefined) ??
-    ownMessage ??
-    DEFAULT_MESSAGES[errorCode];
+  const providerMessage =
+    (isString(nestedMessage) ? nestedMessage : undefined) ?? ownMessage;
+
+  if (status === 416) {
+    return unsatisfiableRange(cause, providerMessage);
+  }
+
+  const message = providerMessage ?? DEFAULT_MESSAGES[errorCode];
 
   return new FilesError(errorCode, message, cause);
 };

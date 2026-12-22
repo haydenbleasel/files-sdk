@@ -1058,7 +1058,7 @@ describe("s3-fetch core — error classification", () => {
     }
   });
 
-  test("a range past the end of the object (416 InvalidRange) is a permanent Provider error", async () => {
+  test("a range past the end of the object (416 InvalidRange) is Invalid, and not retried", async () => {
     let calls = 0;
 
     const adapter = makeAdapter({
@@ -1076,14 +1076,14 @@ describe("s3-fetch core — error classification", () => {
       new Files({ adapter, retries: 3 }).download("small.txt", {
         range: { start: 10 },
       }),
-      "Provider"
+      "Invalid"
     );
 
     expect(error.permanent).toBe(true);
     expect(error.message).toBe("The requested range is not satisfiable");
     expect(calls).toBe(1);
 
-    // A bodyless 416 is classified by status and labeled by the provider.
+    // A bodyless 416 is classified by status.
     const bare = makeAdapter({
       fetch: () => Promise.resolve(new Response(null, { status: 416 })),
       providerLabel: "R2 error",
@@ -1091,10 +1091,13 @@ describe("s3-fetch core — error classification", () => {
 
     const bareError = await expectCode(
       bare.download("small.txt", { range: { start: 10 } }),
-      "Provider"
+      "Invalid"
     );
 
-    expect(bareError).toMatchObject({ message: "R2 error", permanent: true });
+    expect(bareError).toMatchObject({
+      message: "range starts past the end of the object",
+      permanent: true,
+    });
   });
 });
 

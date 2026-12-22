@@ -27,6 +27,7 @@ import {
   makeErrorMapper,
   normalizeBody,
   rangeRequestHeaders,
+  assertRangeSatisfiable,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
@@ -416,6 +417,8 @@ export const cloudinaryAdapter = (
       ...(signal && { signal }),
       ...(range && { headers: rangeRequestHeaders(range) }),
     });
+
+    assertRangeSatisfiable(res.status, "cloudinary");
 
     if (!res.ok) {
       // Standard status buckets: 404 → NotFound, 401/403 → Unauthorized,

@@ -163,17 +163,6 @@ export const assertSigV4ExpiresIn = (
   }
 };
 
-/**
- * Whether an S3 error is `416 Range Not Satisfiable` (`InvalidRange`): a
- * `range` that starts at or past the end of the object. The same request
- * fails the same way every time, so the caller maps it to a permanent
- * `Provider` error rather than one `retries` reissues.
- */
-export const isUnsatisfiableRange = (
-  code: string | undefined,
-  status: number | undefined
-): boolean => code === "InvalidRange" || status === 416;
-
 /** CopyObject's ceiling: a single request copies a source of at most 5 GiB. */
 export const S3_MAX_COPY_OBJECT_SIZE = 5 * 1024 * 1024 * 1024;
 

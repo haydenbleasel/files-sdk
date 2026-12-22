@@ -179,6 +179,55 @@ export const rangedResponseSize = (
   contentLength ? Number(contentLength) : rangedSize(fullSize, range);
 
 /**
+ * Whether a provider error is `416 Range Not Satisfiable` (`InvalidRange` on
+ * S3 and Azure): a `range` that starts at or past the end of the object.
+ */
+const isUnsatisfiableRange = (
+  code: string | undefined,
+  status: number | undefined
+): boolean => code === "InvalidRange" || status === 416;
+
+/**
+ * The error for a `range` that starts at or past the end of the object. The
+ * call asks for bytes that don't exist, so it is `Invalid` whether the provider
+ * refused it (`cause`) or answered with nothing.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- `cause` is whatever the provider threw
+export const unsatisfiableRange = (
+  cause?: unknown,
+  message = "range starts past the end of the object"
+): FilesError => new FilesError("Invalid", message, cause);
+
+/**
+ * {@link rangedSize} for a stream that opens lazily: a range past the end is
+ * refused here, where the caller sees it, since the provider's own refusal
+ * would only surface once the stream is read.
+ */
+export const streamedRangeSize = (
+  fullSize: number,
+  range: ByteRange
+): number => {
+  if (range.start >= fullSize) {
+    throw unsatisfiableRange();
+  }
+
+  return rangedSize(fullSize, range);
+};
+
+/** Throw {@link unsatisfiableRange} for a `fetch` answered with a `416`. */
+export const assertRangeSatisfiable = (
+  status: number,
+  providerLabel: string
+): void => {
+  if (status === 416) {
+    throw unsatisfiableRange(
+      undefined,
+      `${providerLabel}: range starts past the end of the object`
+    );
+  }
+};
+
+/**
  * Confirm a response to a ranged request actually returned the slice
  * (`206 Partial Content`) rather than the whole object (`200`, what a server
  * sends when it ignores `Range`). Throws so a caller asking for a slice never
@@ -420,7 +469,7 @@ const classify = (
  *   re-wrapping)
  * - extracts code/status/message via `config.extract`
  * - classifies via the provider's code sets and the standard HTTP status
- *   buckets
+ *   buckets (a `416` is `Invalid`: see {@link unsatisfiableRange})
  * - preserves the original error as `cause`
  */
 export const makeErrorMapper = (
@@ -439,6 +488,11 @@ export const makeErrorMapper = (
     }
 
     const { code, status, message } = config.extract(cause);
+
+    if (isUnsatisfiableRange(code, status)) {
+      return unsatisfiableRange(cause, message);
+    }
+
     const errorCode = classify(config, code, status);
 
     return new FilesError(errorCode, message ?? fallback[errorCode], cause);

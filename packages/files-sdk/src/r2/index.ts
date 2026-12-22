@@ -24,6 +24,7 @@ import {
   deleteManyWithFallback,
   joinPublicUrl,
   rangedSize,
+  unsatisfiableRange,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import {
@@ -374,10 +375,8 @@ const mapR2Error = (cause: unknown): FilesError => {
     return new FilesError("Unauthorized", message, cause);
   }
 
-  // A provider answer, so still `Provider`, but reissuing the same range can
-  // only fail the same way, so `retries` must not.
   if (name.includes("InvalidRange") || code === R2_INVALID_RANGE_CODE) {
-    return new FilesError("Provider", message, cause, { permanent: true });
+    return unsatisfiableRange(cause, message);
   }
 
   return new FilesError("Provider", message, cause);

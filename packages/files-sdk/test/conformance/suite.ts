@@ -515,6 +515,31 @@ export const describeAdapter = (
       }
     });
 
+    check("refuses a range that starts past the end", async () => {
+      if (!files.capabilities.rangeRead) {
+        return;
+      }
+
+      await files.upload("digits.txt", "0123456789");
+      await files.upload("empty.txt", "");
+
+      const ranges = [
+        ["digits.txt", { start: 10 }],
+        ["digits.txt", { end: 60, start: 50 }],
+        ["empty.txt", { start: 0 }],
+      ] as const;
+
+      for (const [key, range] of ranges) {
+        for (const as of ["blob", "stream"] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one read at a time, so a failure names its range
+          const error = await failureOf(files.download(key, { as, range }));
+          expect(error).toMatchObject({ code: "Invalid" });
+        }
+      }
+
+      expect(await textOf(files, "digits.txt")).toBe("0123456789");
+    });
+
     check("stores the content type exactly as given", async () => {
       // The extensions match, for the adapters that infer the type from them.
       const types = [

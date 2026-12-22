@@ -333,7 +333,8 @@ afterAll(() => {
   googleAuthTokenSpy.mockRestore();
 });
 
-const { googleDrive } = await import("../src/google-drive/index.js");
+const { googleDrive, mapDriveError } =
+  await import("../src/google-drive/index.js");
 
 const baseOpts = {
   credentials: { client_email: "svc@example.iam", private_key: "k" },
@@ -798,6 +799,25 @@ describe("google-drive adapter", () => {
         files.download("a.txt", { as: "stream", range: { end: 1, start: 0 } })
       ).rejects.toThrow(/ignored the requested byte range/u);
       expect(whole.destroyed).toBe(true);
+    } finally {
+      filesGetMock.mockImplementation(fakeFilesGet);
+    }
+  });
+
+  test("a 416 is Invalid: the range starts past the end", async () => {
+    const files = new Files({ adapter: googleDrive(baseOpts), retries: 0 });
+    await files.upload("a.txt", "hi");
+
+    filesGetMock.mockImplementation(() => {
+      throw Object.assign(new Error("Request range not satisfiable"), {
+        code: 416,
+      });
+    });
+
+    try {
+      await expect(
+        files.download("a.txt", { range: { start: 2 } })
+      ).rejects.toMatchObject({ code: "Invalid" });
     } finally {
       filesGetMock.mockImplementation(fakeFilesGet);
     }
@@ -1692,6 +1712,13 @@ describe("google-drive adapter", () => {
     });
     const err = await files.head("a.txt").catch((error: unknown) => error);
     expect((err as FilesError).code).toBe("Unauthorized");
+  });
+
+  test("mapDriveError reports a thrown non-object as Provider", () => {
+    expect(mapDriveError("boom")).toMatchObject({
+      code: "Provider",
+      message: "Drive error",
+    });
   });
 
   test("mapDriveError maps a rejected OAuth grant to Unauthorized", async () => {

@@ -2008,6 +2008,11 @@ describe("onedrive adapter", () => {
     expect((err as FilesError).code).toBe("NotFound");
   });
 
+  test("mapGraphError reports a 416 as a range past the end", () => {
+    const err = mapGraphError(new GraphError(416, "InvalidRange"));
+    expect(err.code).toBe("Invalid");
+  });
+
   test("mapGraphError classifies plain error objects via statusCode", () => {
     const err = mapGraphError({ message: "missing", statusCode: 404 });
     expect(err).toBeInstanceOf(FilesError);

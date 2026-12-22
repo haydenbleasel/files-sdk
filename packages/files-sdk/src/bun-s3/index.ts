@@ -11,7 +11,7 @@ import {
   DEFAULT_URL_EXPIRES_IN,
   joinPublicUrl,
   makeErrorMapper,
-  rangedSize,
+  streamedRangeSize,
   resolveUrlStrategy,
 } from "../internal/core.js";
 import type { ErrorExtract } from "../internal/core.js";
@@ -22,7 +22,6 @@ import { createStoredFile } from "../internal/stored-file.js";
 import {
   SIGV4_MAX_EXPIRES_IN,
   assertHeaderSafeUploadOptions,
-  isUnsatisfiableRange,
   sigV4ExpiresInError,
 } from "../s3/shared.js";
 
@@ -268,7 +267,11 @@ const extractBunS3Error = (cause: unknown): ErrorExtract => {
   };
 };
 
-const mapBunS3ErrorByCode = makeErrorMapper({
+/**
+ * Map a Bun `S3Error` (or any S3-shaped rejection) to a {@link FilesError} —
+ * e.g. for errors from calls made on `files.raw`.
+ */
+export const mapBunS3Error = makeErrorMapper({
   codes: {
     conflict: new Set(["PreconditionFailed"]),
     notFound: new Set(["NoSuchKey", "NotFound"]),
@@ -290,27 +293,6 @@ const mapBunS3ErrorByCode = makeErrorMapper({
   extract: extractBunS3Error,
   providerLabel: PROVIDER_LABEL,
 });
-
-/**
- * Map a Bun `S3Error` (or any S3-shaped rejection) to a {@link FilesError} —
- * e.g. for errors from calls made on `files.raw`.
- */
-export const mapBunS3Error = (cause: unknown): FilesError => {
-  const mapped = mapBunS3ErrorByCode(cause);
-
-  if (cause instanceof FilesError || mapped.code !== "Provider") {
-    return mapped;
-  }
-
-  // `InvalidRange` (416): the range starts past the end of the object. A
-  // provider answer, so still `Provider`, but reissuing it can only fail the
-  // same way.
-  const { code, status } = extractBunS3Error(cause);
-
-  return isUnsatisfiableRange(code, status)
-    ? new FilesError("Provider", mapped.message, cause, { permanent: true })
-    : mapped;
-};
 
 // Bun's `S3Error` carries no HTTP status: Bun reads the failure's class from
 // the response body's XML `<Code>`, and a HEAD response has no body. So every
@@ -616,7 +598,9 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         if (downloadOpts?.as === "stream") {
           return storedFromStat(
             key,
-            range ? statWithSize(stat, rangedSize(stat.size, range)) : stat,
+            range
+              ? statWithSize(stat, streamedRangeSize(stat.size, range))
+              : stat,
             { factory: () => target.stream(), kind: "stream" }
           );
         }

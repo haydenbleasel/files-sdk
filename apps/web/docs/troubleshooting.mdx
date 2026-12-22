@@ -71,7 +71,7 @@ The call tried to write through a read-only `Files` instance created with `new F
 
 ### `Invalid`
 
-The call itself is wrong: an empty, null-byte, or `..` key, a malformed range, ETag, or condition, options that contradict each other, missing or bad constructor config, or a file a [`validation()`](/docs/plugins/validation) rule rejects. The message says which. Retrying can't help; fix the call.
+The call itself is wrong: an empty, null-byte, or `..` key, a malformed range, ETag, or condition, a range that starts past the end of the object, options that contradict each other, missing or bad constructor config, or a file a [`validation()`](/docs/plugins/validation) rule rejects. The message says which. Retrying can't help; fix the call.
 
 ### `Unsupported`
 

@@ -41,6 +41,7 @@ import {
   timeoutMs,
 } from "./internal/retry.js";
 import { buildSearchMatcher } from "./internal/search-matcher.js";
+import { requireRangedBytes } from "./internal/stored-file.js";
 
 export { rejectConditional } from "./internal/conditional.js";
 
@@ -354,6 +355,10 @@ export interface DownloadOptions extends OperationOptions {
    * — the building block for video seeking and resumable downloads. The
    * returned {@link StoredFile} carries just the requested bytes, and its
    * `size` reflects the range length (not the full object).
+   *
+   * A range that starts at or past the end of the object throws `Invalid`, as
+   * does any range of an empty one. An `end` past the last byte is fine: the
+   * result stops where the object does.
    *
    * **Supported** by most adapters: S3 and the S3-compatible adapters (R2,
    * MinIO, DigitalOcean Spaces, Wasabi, Tigris, Backblaze B2, Storj, Hetzner,
@@ -2627,7 +2632,10 @@ export class Files<A extends Adapter = Adapter> {
           return this.#run(
             op.options,
             async (attemptOpts) =>
-              this.#storedFile(await exactRead(path, op.etag, attemptOpts)),
+              this.#storedFile(
+                await exactRead(path, op.etag, attemptOpts),
+                op.options?.range
+              ),
             true,
             ctx
           );
@@ -2636,7 +2644,10 @@ export class Files<A extends Adapter = Adapter> {
         return this.#run(
           op.options,
           async (attemptOpts) =>
-            this.#storedFile(await this.#adapter.download(path, attemptOpts)),
+            this.#storedFile(
+              await this.#adapter.download(path, attemptOpts),
+              op.options?.range
+            ),
           true,
           ctx
         );
@@ -3878,7 +3889,8 @@ export class Files<A extends Adapter = Adapter> {
                 op.options,
                 (o) => this.#adapter.download(this.#path(op.key), o),
                 false
-              )
+              ),
+              op.options?.range
             );
           }
         ),
@@ -4790,7 +4802,12 @@ export class Files<A extends Adapter = Adapter> {
     }
   }
 
-  #storedFile(file: StoredFile): StoredFile {
+  async #storedFile(
+    downloaded: StoredFile,
+    range: ByteRange | undefined
+  ): Promise<StoredFile> {
+    const file = range ? await requireRangedBytes(downloaded) : downloaded;
+
     if (!this.#prefix) {
       return file;
     }

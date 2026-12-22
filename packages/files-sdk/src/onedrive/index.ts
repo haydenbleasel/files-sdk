@@ -36,6 +36,7 @@ import {
   existsByProbe,
   httpRangeHeader,
   rangedSize,
+  unsatisfiableRange,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
@@ -213,6 +214,8 @@ const DEFAULT_MESSAGES: Record<ProviderFilesErrorCode, string> = {
   Unauthorized: "Unauthorized",
 };
 
+const RANGE_NOT_SATISFIABLE = 416;
+
 const classifyGraphError = (
   status: number | undefined,
   code: string | null | undefined
@@ -253,6 +256,10 @@ export const mapGraphError = (cause: unknown): FilesError => {
   if (cause instanceof GraphError) {
     const code = classifyGraphError(cause.statusCode, cause.code);
     const innerMessage = graphBodyMessage(cause.body) ?? cause.message;
+
+    if (cause.statusCode === RANGE_NOT_SATISFIABLE) {
+      return unsatisfiableRange(cause, innerMessage || undefined);
+    }
 
     return new FilesError(code, innerMessage || DEFAULT_MESSAGES[code], cause);
   }

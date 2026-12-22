@@ -3102,7 +3102,7 @@ describe("s3 error classification", () => {
     }
   });
 
-  test("a range past the end of the object (416 InvalidRange) is a permanent Provider error", async () => {
+  test("a range past the end of the object (416 InvalidRange) is Invalid, and not retried", async () => {
     s3Mock.on(GetObjectCommand).rejects(
       Object.assign(new Error("The requested range is not satisfiable"), {
         $metadata: { httpStatusCode: 416 },
@@ -3118,17 +3118,16 @@ describe("s3 error classification", () => {
     await expect(
       files.download("small.txt", { range: { start: 10 } })
     ).rejects.toMatchObject({
-      code: "Provider",
+      code: "Invalid",
       message: "The requested range is not satisfiable",
       permanent: true,
     });
     expect(s3Mock.commandCalls(GetObjectCommand)).toHaveLength(1);
-    // The wrapper's relabeled mapper and mapS3Error's per-code messages keep
-    // the flag too.
+    // The wrapper's relabeled mapper and mapS3Error's per-code messages agree.
     const bare = { $metadata: { httpStatusCode: 416 } };
     expect(mapS3Error(bare, { Provider: "range" })).toMatchObject({
-      message: "range",
-      permanent: true,
+      code: "Invalid",
+      message: "range starts past the end of the object",
     });
     await expect(
       s3({
@@ -3136,7 +3135,7 @@ describe("s3 error classification", () => {
         defaultProviderMessage: "Wasabi error",
         region: "us-east-1",
       }).download("small.txt", { range: { start: 10 } })
-    ).rejects.toMatchObject({ code: "Provider", permanent: true });
+    ).rejects.toMatchObject({ code: "Invalid", permanent: true });
   });
 });
 

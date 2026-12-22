@@ -1448,7 +1448,7 @@ describe("r2 adapter — Workers binding path", () => {
     [10_024, "NotFound"],
     [10_008, "Conflict"],
     [10_031, "Conflict"],
-    [10_039, "Provider"],
+    [10_039, "Invalid"],
     [10_001, "Provider"],
   ] as const)(
     "mapR2Error classifies R2 binding error code %d as %s",
@@ -1491,7 +1491,7 @@ describe("r2 adapter — Workers binding path", () => {
     }
   );
 
-  test("a range past the end reported only in the message (10039) is permanent, not retried", async () => {
+  test("a range past the end reported only in the message (10039) is Invalid, not retried", async () => {
     const { bucket } = fakeBinding();
     let gets = 0;
     bucket.get = (() => {
@@ -1509,11 +1509,11 @@ describe("r2 adapter — Workers binding path", () => {
 
     await expect(
       files.download("small.txt", { range: { start: 20 } })
-    ).rejects.toMatchObject({ code: "Provider", permanent: true });
+    ).rejects.toMatchObject({ code: "Invalid", permanent: true });
     expect(gets).toBe(1);
   });
 
-  test("a range past the end of the object (10039 InvalidRange) is a permanent Provider error, not retried", async () => {
+  test("a range past the end of the object (10039 InvalidRange) is Invalid, not retried", async () => {
     const { bucket } = fakeBinding();
     let gets = 0;
     bucket.get = (() => {
@@ -1537,7 +1537,7 @@ describe("r2 adapter — Workers binding path", () => {
 
     await expect(
       files.download("small.txt", { range: { start: 20 } })
-    ).rejects.toMatchObject({ code: "Provider", permanent: true });
+    ).rejects.toMatchObject({ code: "Invalid", permanent: true });
     expect(gets).toBe(1);
     // Recognized by name too, and other Provider failures stay retryable.
     bucket.delete = (() =>
@@ -1545,7 +1545,7 @@ describe("r2 adapter — Workers binding path", () => {
         Object.assign(new Error("bad range"), { name: "InvalidRange" })
       )) as never;
     await expect(files.delete("a.txt")).rejects.toMatchObject({
-      permanent: true,
+      code: "Invalid",
     });
     bucket.delete = (() =>
       Promise.reject(

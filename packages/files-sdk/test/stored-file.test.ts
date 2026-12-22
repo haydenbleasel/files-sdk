@@ -5,6 +5,7 @@ import type { StoredFile } from "../src/index.js";
 import {
   bufferedReads,
   createStoredFile,
+  requireRangedBytes,
   withBufferedReads,
 } from "../src/internal/stored-file.js";
 
@@ -537,5 +538,67 @@ describe("createStoredFile on a byte-rejecting Blob runtime", () => {
 
     await sf.blob();
     await expect(sf.text()).rejects.toThrow(/FileReader failed/u);
+  });
+});
+
+describe("requireRangedBytes", () => {
+  // A ranged stream whose length the provider didn't say (size 0).
+  const unsized = (chunks: string[], cancel?: (reason: unknown) => void) => {
+    const queue = chunks.map((chunk) => new TextEncoder().encode(chunk));
+
+    return createStoredFile(
+      { contentType: "text/plain", key: "a.txt", size: 0 },
+      {
+        factory: () =>
+          new ReadableStream<Uint8Array>({
+            cancel,
+            pull(controller) {
+              const next = queue.shift();
+
+              if (next) {
+                controller.enqueue(next);
+              } else {
+                controller.close();
+              }
+            },
+          }),
+        kind: "stream",
+      }
+    );
+  };
+
+  test("returns a file of known size untouched", async () => {
+    const file = createStoredFile(
+      { contentType: "text/plain", key: "a.txt", size: 2 },
+      { data: new Uint8Array(2), kind: "buffer" }
+    );
+
+    expect(await requireRangedBytes(file)).toBe(file);
+  });
+
+  test("puts back the bytes it read from a stream of unknown size", async () => {
+    const file = await requireRangedBytes(
+      unsized(["", "one ", "two ", "three"])
+    );
+
+    expect(file.key).toBe("a.txt");
+    expect(await new Response(file.stream()).text()).toBe("one two three");
+  });
+
+  test("throws Invalid for a range that turns out to hold nothing", async () => {
+    await expect(requireRangedBytes(unsized(["", ""]))).rejects.toMatchObject({
+      code: "Invalid",
+    });
+  });
+
+  test("cancelling the returned stream cancels the source", async () => {
+    const reasons: unknown[] = [];
+
+    const file = await requireRangedBytes(
+      unsized(["one", "two", "three"], (reason) => reasons.push(reason))
+    );
+
+    await file.stream().cancel("enough");
+    expect(reasons).toEqual(["enough"]);
   });
 });

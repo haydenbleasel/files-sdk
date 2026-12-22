@@ -584,6 +584,13 @@ describe("gcs adapter", () => {
     expect(createReadStreamMock).toHaveBeenCalledWith({ start: 2 });
   });
 
+  test("a stream whose range starts past the end is Invalid", async () => {
+    const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+    await expect(
+      files.download("a.txt", { as: "stream", range: { start: 5 } })
+    ).rejects.toMatchObject({ code: "Invalid" });
+  });
+
   test("head returns metadata only and does not pre-fetch the body", async () => {
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
     const info = await files.head("a.txt");

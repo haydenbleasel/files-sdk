@@ -36,6 +36,7 @@ import {
   makeErrorMapper,
   normalizeBody,
   resolveUrlStrategy,
+  unsatisfiableRange,
 } from "../internal/core.js";
 import type { ErrorExtract } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
@@ -54,7 +55,6 @@ import {
   copyParts,
   isAwsEndpoint,
   isAwsHost,
-  isUnsatisfiableRange,
   mayBeCopySizeRefusal,
 } from "./shared.js";
 
@@ -951,17 +951,6 @@ const buildMapS3Error = (providerLabel = "S3 error") => {
       );
     }
 
-    // 416: the range starts past the end of the object. A provider answer,
-    // so still `Provider`, but reissuing it can only fail the same way.
-    if (isUnsatisfiableRange(extracted.code, extracted.status)) {
-      return new FilesError(
-        "Provider",
-        extracted.message ?? providerLabel,
-        cause,
-        { permanent: true }
-      );
-    }
-
     return mapDefault(cause);
   };
 };
@@ -1001,7 +990,11 @@ export const mapS3Error = (
     message: undefined,
   });
 
-  // SAFETY: `wrapped` was built by `makeErrorMapper` from a plain object (never
+  if (wrapped.code === "Invalid") {
+    return unsatisfiableRange(cause, ownS3Message(e));
+  }
+
+  // SAFETY: past the `Invalid` check, `wrapped` was built by `makeErrorMapper` from a plain object (never
   // a pass-through FilesError), and that mapper only ever assigns the four
   // provider-family codes.
   const code = wrapped.code as ProviderFilesErrorCode;

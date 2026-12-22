@@ -1,5 +1,5 @@
 import type { FileInfo, StoredFile } from "../index.js";
-import { collectStream } from "./core.js";
+import { collectStream, unsatisfiableRange } from "./core.js";
 import { FilesError } from "./errors.js";
 import { isFunction } from "./is.js";
 import { abortError, runWithSignal } from "./retry.js";
@@ -347,4 +347,53 @@ export const createStoredFile = (
   };
 
   return file;
+};
+
+/**
+ * `file`, the answer to a ranged download, once it's known to hold a byte. A
+ * range that can be satisfied always returns at least one, so none means it
+ * started past the end: some providers answer that with an empty body, others
+ * refuse it. A `size` of 0 isn't proof, since a stream reports 0 when the
+ * provider sends no length, so that case reads as far as the first bytes.
+ */
+export const requireRangedBytes = async (
+  file: StoredFile
+): Promise<StoredFile> => {
+  if (file.size > 0) {
+    return file;
+  }
+
+  const reader = file.stream().getReader();
+  let first = await reader.read();
+
+  while (!first.done && first.value.byteLength === 0) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- chunks are read in order
+    first = await reader.read();
+  }
+
+  if (first.done) {
+    throw unsatisfiableRange();
+  }
+
+  const { value } = first;
+
+  return createStoredFile(file, {
+    factory: () =>
+      new ReadableStream<Uint8Array>({
+        cancel: (reason) => reader.cancel(reason),
+        async pull(controller) {
+          const next = await reader.read();
+
+          if (next.done) {
+            controller.close();
+          } else {
+            controller.enqueue(next.value);
+          }
+        },
+        start(controller) {
+          controller.enqueue(value);
+        },
+      }),
+    kind: "stream",
+  });
 };
