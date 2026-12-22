@@ -413,13 +413,25 @@ const trackOne = (
 /** A keyed upload body, normalized where that can happen synchronously. */
 type Prepared =
   | { ref: NativeFileRef; norm?: undefined }
-  | { ref?: undefined; norm: NormalizedBody };
+  | {
+      ref?: undefined;
+      norm: NormalizedBody;
+      /** What the caller passed, for display: relabelling a `File` drops its name. */
+      source: Blob | Uint8Array;
+    };
 
-const prepare = (body: UploadBody, contentType?: string): Prepared =>
-  isNativeFileRef(body) ? { ref: body } : { norm: toBody(body, contentType) };
+const prepare = (body: UploadBody, contentType?: string): Prepared => {
+  if (isNativeFileRef(body)) {
+    return { ref: body };
+  }
+
+  const norm = toBody(body, contentType);
+
+  return { norm, source: body instanceof Blob ? body : norm.body };
+};
 
 const keyedState = (key: string, prepared: Prepared): FileUploadState => {
-  const state = initialState(prepared.ref ?? prepared.norm.body);
+  const state = initialState(prepared.ref ?? prepared.source);
   state.key = key;
 
   if (prepared.norm?.type) {

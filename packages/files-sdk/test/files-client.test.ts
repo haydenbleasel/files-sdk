@@ -775,3 +775,31 @@ test("the upload ledger keeps a cleared file out of its batch's later reports", 
     ["b.txt", 1],
   ]);
 });
+
+test("a contentType override keeps the File in the upload state", async () => {
+  const file = new File(["x"], "report.bin", { type: "text/plain" });
+  const seen: unknown[] = [];
+
+  const onProgress = (
+    _: unknown,
+    [state]: readonly { file: unknown; name: string; type: string }[]
+  ) => {
+    seen.push([state?.file === file, state?.name, state?.type]);
+  };
+
+  const client = clientFor(memory());
+
+  await client.upload("k", file, {
+    contentType: "application/pdf",
+    onProgress,
+  });
+  await client.upload(
+    [{ body: file, contentType: "application/pdf", key: "k" }],
+    { onProgress }
+  );
+
+  // Every report, whichever upload it came from, describes the same file.
+  expect(new Set(seen.map((entry) => JSON.stringify(entry)))).toEqual(
+    new Set([JSON.stringify([true, "report.bin", "application/pdf"])])
+  );
+});
