@@ -161,7 +161,8 @@ const makeFakeClient = () =>
         return Promise.reject(sftpError(2, "No such file"));
       }
 
-      return Promise.resolve(entry.bytes);
+      // The real client resolves an empty file to a bare array.
+      return Promise.resolve(entry.bytes.length === 0 ? [] : entry.bytes);
     },
     list(dir: string) {
       const prefix = normalizeDir(dir);
@@ -225,6 +226,13 @@ const makeFakeClient = () =>
 
       if (parent && !dirs.has(parent)) {
         throw sftpError(2, "No such file");
+      }
+
+      if (Array.isArray(input)) {
+        // The real client opens (and truncates) the target, then treats any
+        // non-Buffer as a stream.
+        store.set(remote, { bytes: Buffer.alloc(0) });
+        throw new TypeError("rdr.on is not a function");
       }
 
       store.set(remote, { bytes: await collect(input) });
@@ -385,6 +393,15 @@ describe("sftp adapter", () => {
     const copied = await files.download("dst/copy.txt");
     expect(await copied.text()).toBe("payload");
     expect(await files.exists("src.txt")).toBe(true);
+  });
+
+  test("copies and downloads an empty file", async () => {
+    const files = newFiles();
+    await files.upload("empty.txt", "");
+    await files.copy("empty.txt", "copy.txt");
+    const copied = await files.download("copy.txt");
+    expect(copied.size).toBe(0);
+    expect(await copied.text()).toBe("");
   });
 
   test("move renames natively into a new folder, no body round-trip", async () => {

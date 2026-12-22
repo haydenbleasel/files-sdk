@@ -176,6 +176,19 @@ export const mapSftpError = makeErrorMapper({
 const uint8ToBuffer = (u8: Uint8Array): Buffer =>
   Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
 
+// `get()` without a destination resolves to the file's bytes as a Buffer,
+// except for an empty file: ssh2-sftp-client then resolves to a bare `[]`,
+// which `put()` rejects after it has already truncated the target. (Its
+// string / WritableStream results only apply when a `dst` is passed.)
+const getBuffer = async (
+  client: SftpClient,
+  remote: string
+): Promise<Buffer> => {
+  const got = await client.get(remote);
+
+  return Buffer.isBuffer(got) ? got : Buffer.alloc(0);
+};
+
 const bufferToUint8 = (buf: Buffer): Uint8Array =>
   new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 
@@ -507,10 +520,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
       // the adapter docs for the large-file caveat.
       await run(opts2?.signal, async (client) => {
         assertNotDirectory(await client.stat(fromRemote), from);
-        // SAFETY: `get()` without a destination resolves to a Buffer; the
-        // string / WritableStream members of its return type only apply when
-        // a `dst` path or stream is passed.
-        const buf = (await client.get(fromRemote)) as Buffer;
+        const buf = await getBuffer(client, fromRemote);
         await ensureParentDir(client, toRemote);
         await client.put(buf, toRemote);
       });
@@ -642,10 +652,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
           const nodeStream = client.createReadStream(remote, readStreamOptions);
           bytes = await collectStream(toWebStream(nodeStream));
         } else {
-          // SAFETY: `get()` without a destination resolves to a Buffer (see
-          // `copy()`).
-          const buf = (await client.get(remote)) as Buffer;
-          bytes = bufferToUint8(buf);
+          bytes = bufferToUint8(await getBuffer(client, remote));
         }
 
         return createStoredFile(
