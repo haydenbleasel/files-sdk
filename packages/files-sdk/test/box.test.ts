@@ -2093,13 +2093,29 @@ describe("box adapter", () => {
     expect(mapBoxError(original)).toBe(original);
   });
 
-  test("upload with a trailing slash on the key trims it and uses the leaf", async () => {
-    // Drives trimSlashes' trailing-slash trim loop (the `end -= 1` branch).
+  test("a key ending in a slash is refused, not aliased to the file before it", async () => {
     const files = new Files({ adapter: box(baseOpts) });
-    const r = await files.upload("trailing.txt/", "hi");
-    expect(r.key).toBe("trailing.txt/");
-    const [call] = uploadFileMock.mock.calls;
-    expect(call?.[0]?.attributes?.name).toBe("trailing.txt");
+    await files.upload("docs/notes", "keep");
+    uploadFileMock.mockClear();
+
+    for (const call of [
+      () => files.upload("docs/notes/", "hi"),
+      () => files.delete("docs/notes/"),
+      () => files.head("docs/notes/"),
+      () => files.copy("docs/notes", "docs/copy/"),
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- each refusal is asserted in turn
+      await expect(call()).rejects.toMatchObject({
+        code: "Invalid",
+        message: expect.stringMatching(/not a folder/u),
+      });
+    }
+
+    expect(uploadFileMock).not.toHaveBeenCalled();
+    expect(await files.exists("docs/notes")).toBe(true);
+    // A list prefix may still end in one.
+    const listed = await files.list({ prefix: "docs/" });
+    expect(listed.items.map((item) => item.key)).toEqual(["docs/notes"]);
   });
 
   test("download of a file without an extension uses octet-stream", async () => {

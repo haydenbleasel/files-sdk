@@ -72,7 +72,8 @@ const DRIVE_LETTER = /^[A-Za-z]:/u;
  * the shapes that would let a key escape the adapter root or break the
  * underlying protocol command — and on a key with no segment left (`"/"`,
  * `"."`, `"./"`), which would address the root directory itself rather than
- * an object under it. Pure string math: no host filesystem is touched.
+ * an object under it, or that ends in "/", which names a folder. Pure string
+ * math: no host filesystem is touched.
  *
  * Servers on Windows hosts (OpenSSH, IIS FTP and WebDAV) also treat `\` as a
  * separator and a leading drive letter as an absolute path, so a key with a
@@ -118,6 +119,15 @@ const normalizeKeySegments = (key: string): string[] => {
     throw new FilesError(
       "Invalid",
       `key must name an object below the adapter root: ${JSON.stringify(key)}`
+    );
+  }
+
+  if (key.endsWith("/")) {
+    // Dropping the slash would alias `docs/` to the file `docs`, so deleting
+    // or overwriting a "folder" would hit an unrelated object.
+    throw new FilesError(
+      "Invalid",
+      `key must name a file, not a folder: ${JSON.stringify(key)}`
     );
   }
 

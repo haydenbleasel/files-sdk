@@ -1041,6 +1041,18 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
 });
 
 describe("sftp edge cases (injected client)", () => {
+  test("a key ending in a slash is refused, a list prefix ending in one is not", async () => {
+    const files = newFiles();
+    await files.upload("docs/a.txt", "a");
+    await files.upload("notes", "keep");
+    await expect(files.delete("notes/")).rejects.toMatchObject({
+      code: "Invalid",
+    });
+    expect(await files.exists("notes")).toBe(true);
+    const listed = await files.list({ prefix: "docs/" });
+    expect(listed.items.map((item) => item.key)).toEqual(["docs/a.txt"]);
+  });
+
   test("an absolute root resolves the list start directory", () => {
     // Exercises the remoteRoot computation for an absolute root.
     const adapter = sftp({ client: makeFakeClient(), root: "/" });

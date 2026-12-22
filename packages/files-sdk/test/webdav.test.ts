@@ -730,7 +730,9 @@ describe("webdav collections are not objects", () => {
     const { calls, files } = trackedClient();
     await files.upload("photos/a.jpg", "a");
     await files.delete("photos");
-    await files.delete("photos/");
+    await expect(files.delete("photos/")).rejects.toMatchObject({
+      code: "Invalid",
+    });
     expect(calls).toEqual([]);
     expect(await files.exists("photos/a.jpg")).toBe(true);
 

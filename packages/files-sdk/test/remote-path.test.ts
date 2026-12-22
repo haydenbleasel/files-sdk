@@ -44,6 +44,19 @@ describe("joinRemotePath", () => {
     }
   );
 
+  test.each([["docs/"], ["a/docs//"]])(
+    "rejects a key that names a folder: %j",
+    (key) => {
+      // Dropping the slash would alias it to the unrelated file `docs`.
+      expect(() => joinRemotePath("/uploads", key)).toThrow(
+        expect.objectContaining({
+          code: "Invalid",
+          message: expect.stringMatching(/must name a file, not a folder/u),
+        })
+      );
+    }
+  );
+
   test("validation failures are permanent, so they are never retried", () => {
     for (const key of ["../etc/passwd", `a${NULL_BYTE}b`, "."]) {
       try {

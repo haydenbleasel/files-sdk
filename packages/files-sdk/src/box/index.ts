@@ -307,39 +307,29 @@ export const mapBoxError = (cause: unknown): FilesError => {
   );
 };
 
-const trimSlashes = (s: string): string => {
-  let start = 0;
-  let end = s.length;
-
-  while (start < end && s[start] === "/") {
-    start += 1;
-  }
-
-  while (end > start && s[end - 1] === "/") {
-    end -= 1;
-  }
-
-  return start === 0 && end === s.length ? s : s.slice(start, end);
-};
-
 interface SplitKey {
   parents: readonly string[];
   leaf: string;
 }
 
 const splitKey = (key: string): SplitKey => {
-  const trimmed = trimSlashes(key);
+  const parents = key.split("/").filter((part) => part.length > 0);
+  const leaf = parents.pop();
 
-  if (!trimmed) {
+  if (leaf === undefined) {
     throw new FilesError("Invalid", "box: key must not be empty");
   }
 
-  const parts = trimmed.split("/").filter((p) => p.length > 0);
-  // `trimmed` is non-empty with no leading or trailing "/", so its last
-  // segment is always a non-empty file name.
-  const leaf = parts.pop() ?? "";
+  if (key.endsWith("/")) {
+    // Dropping the slash would alias `docs/` to the file `docs`, so deleting
+    // or overwriting a "folder" would hit an unrelated object.
+    throw new FilesError(
+      "Invalid",
+      `box: key must name a file, not a folder: ${JSON.stringify(key)}`
+    );
+  }
 
-  return { leaf, parents: parts };
+  return { leaf, parents };
 };
 
 const collectStream = async (

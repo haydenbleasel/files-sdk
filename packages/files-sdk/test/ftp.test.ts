@@ -1192,6 +1192,18 @@ describe("ftp injected client: one command at a time", () => {
 });
 
 describe("ftp edge cases (injected client)", () => {
+  test("a key ending in a slash is refused, a list prefix ending in one is not", async () => {
+    const files = newFiles();
+    await files.upload("docs/a.txt", "a");
+    await files.upload("notes", "keep");
+    await expect(files.delete("notes/")).rejects.toMatchObject({
+      code: "Invalid",
+    });
+    expect(await files.exists("notes")).toBe(true);
+    const listed = await files.list({ prefix: "docs/" });
+    expect(listed.items.map((item) => item.key)).toEqual(["docs/a.txt"]);
+  });
+
   test("url rejects responseContentDisposition when publicBaseUrl is set", async () => {
     const files = newFiles({ publicBaseUrl: "https://cdn.example.com" });
     await expect(

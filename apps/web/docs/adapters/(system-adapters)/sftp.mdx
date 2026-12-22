@@ -98,7 +98,7 @@ Resumable uploads (`upload({ control })`) append each chunk to a `<key>.fls-part
 | --- | :-: | --- |
 | `upload` | ⚠️ | User `metadata` and `cacheControl` throw - SFTP files have no arbitrary-metadata or cache-header field. `contentType` is accepted for the return value but not stored (it's inferred from the key's extension on read). Stream bodies upload directly. Node-only (raw sockets). |
 | `download` | ✅ | A directory key throws `NotFound` - keys name files. |
-| `delete` | ✅ | Idempotent: a key that doesn't exist is a no-op, and so is a directory key (a directory is not an object). |
+| `delete` | ✅ | Idempotent: a key that doesn't exist is a no-op, and so is a directory key (a directory is not an object). A key with a trailing slash throws `Invalid` (it names a folder), here and on every other method. |
 | `list` | ⚠️ | Walks the directory tree recursively on every call - SFTP has no native prefix scan or pagination - and skips symlinks. A subdirectory that disappears mid-walk is skipped; a missing root lists as empty. `prefix`/`limit`/`cursor` are applied client-side over the full walk, so they're accurate but a large tree means a full traversal per call. Content type is inferred from each key's extension; `size`/`lastModified` come from the listing. |
 | `search` | ⚠️ | Built on `listAll` — inherits this adapter's `list` behavior above. Client-side key match (glob, regex, substring, exact). |
 | `head` | ⚠️ | SFTP stores no content type, etag, or user metadata - `head()` infers the type from the key's extension (or `application/octet-stream`) and returns no etag. `size` and `lastModified` come from `stat`. |
