@@ -271,7 +271,7 @@ Pass the canonical bare strong ETag (no quotes, no `W/`), as printed by `head`, 
 
 ## Directories
 
-Upload a whole local tree, or download many keys into a directory. Each file is keyed by (or written to) its relative path; content types are inferred per file on upload.
+Upload a whole local tree, or download many keys into a directory. Each file is keyed by (or written to) its relative path; content types are inferred per file on upload. A key that can't be fetched or written is reported in `errors` and the rest still download, unless you pass `--stop-on-error`.
 
 ```bash lineNumbers
 # Upload every file under ./build, keyed by relative path (composes with --key-prefix)

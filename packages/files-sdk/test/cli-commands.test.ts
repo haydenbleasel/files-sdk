@@ -954,6 +954,55 @@ describe("cli/commands new surface", () => {
     expect(takeExitCode()).toBe(1);
   });
 
+  test("download many reports a local write failure and keeps going", async () => {
+    // Regression: the first key that couldn't be written threw, so the rest
+    // were never written and nothing was reported.
+    await writeObject("a.txt", "a");
+    await writeObject("dir/b.txt", "b");
+    await writeObject("c.txt", "c");
+    const outDir = await makeRoot();
+    await fsp.mkdir(path.join(outDir, "a.txt"));
+    await fsp.writeFile(path.join(outDir, "dir"), "a file in the way");
+
+    await runDownload({
+      ...baseOpts(),
+      keys: ["a.txt", "gone.txt", "dir/b.txt", "c.txt"],
+      outDir,
+    });
+
+    expect(lastJson(cap.stdout)).toMatchObject({
+      errors: [
+        { error: { code: "NotFound" }, key: "gone.txt" },
+        { error: { code: "Invalid" }, key: "a.txt" },
+        { error: { code: "Invalid" }, key: "dir/b.txt" },
+      ],
+      results: [{ key: "c.txt" }],
+    });
+    expect(await fsp.readFile(path.join(outDir, "c.txt"), "utf-8")).toBe("c");
+    expect(takeExitCode()).toBe(1);
+  });
+
+  test("download many --stop-on-error stops at a local write failure", async () => {
+    await writeObject("a.txt", "a");
+    await writeObject("b.txt", "b");
+    const outDir = await makeRoot();
+    await fsp.mkdir(path.join(outDir, "a.txt"));
+
+    await runDownload({
+      ...baseOpts(),
+      keys: ["a.txt", "b.txt"],
+      outDir,
+      stopOnError: true,
+    });
+
+    expect(lastJson(cap.stdout)).toMatchObject({
+      errors: [{ error: { code: "Invalid" }, key: "a.txt" }],
+      results: [],
+    });
+    expect(await fsp.readdir(outDir)).toEqual(["a.txt"]);
+    expect(takeExitCode()).toBe(2);
+  });
+
   test("sync --prune stays under a destination keyPrefix", async () => {
     // Regression: `keyPrefix` was dropped, so the mirror wrote to the
     // destination's root and pruned everything outside the prefix.

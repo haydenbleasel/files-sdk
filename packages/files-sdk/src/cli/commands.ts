@@ -16,6 +16,7 @@ import { FilesError } from "../internal/errors.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import { memory } from "../memory/index.js";
 import {
+  discardBody,
   emit,
   exitCode,
   fileBodyStream,
@@ -24,6 +25,7 @@ import {
   parseProviderOptions,
   parseRange,
   readBody,
+  toFilesError,
   walkDir,
   writeBody,
   writeBodyToDir,
@@ -364,26 +366,42 @@ const runDownloadMany = async (
   });
 
   const downloaded: { key: string; path: string }[] = [];
+  const errors = [...(result.errors ?? [])];
+  let stopped = false;
 
+  /* eslint-disable no-await-in-loop -- stream each downloaded body to disk sequentially to bound open fds/memory. */
   for (const file of result.results) {
-    // eslint-disable-next-line no-await-in-loop -- stream each downloaded body to disk sequentially to bound open fds/memory.
-    const dest = await writeBodyToDir(file, opts.outDir);
-    downloaded.push({ key: file.key, path: dest });
+    if (stopped) {
+      await discardBody(file);
+      continue;
+    }
+
+    // A key that can't be written is that key's failure, like one that can't
+    // be fetched: the rest are still written unless --stop-on-error.
+    try {
+      const dest = await writeBodyToDir(file, opts.outDir);
+      downloaded.push({ key: file.key, path: dest });
+    } catch (error) {
+      errors.push({ error: toFilesError(error), key: file.key });
+      stopped = opts.stopOnError === true;
+      await discardBody(file);
+    }
   }
+  /* eslint-enable no-await-in-loop */
 
   emit(
     {
       results: downloaded,
-      ...(result.errors && { errors: result.errors }),
+      ...(errors.length > 0 && { errors }),
     },
     opts
   );
 
-  if (result.errors?.length) {
+  if (errors.length > 0) {
     // Set the exit code rather than exiting: process.exit() right after a
     // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
     // are asynchronous). The process ends once stdout drains.
-    process.exitCode = exitCode(result.errors[0]?.error.code ?? "Provider");
+    process.exitCode = exitCode(errors[0]?.error.code ?? "Provider");
   }
 };
 

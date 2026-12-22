@@ -123,13 +123,21 @@ const isLocalPathError = (cause: unknown): boolean =>
   isString(cause.code) &&
   (cause.code === "EISDIR" || ("path" in cause && isString(cause.path)));
 
-const errorCode = (cause: unknown): string => {
+const errorCode = (cause: unknown): FilesError["code"] => {
   if (cause instanceof FilesError) {
     return cause.code;
   }
 
   return isLocalPathError(cause) ? "Invalid" : "Provider";
 };
+
+/**
+ * `cause` as a {@link FilesError}, with the code {@link fail} would report —
+ * for a failure that joins a bulk result's `errors` instead of ending the
+ * command.
+ */
+export const toFilesError = (cause: unknown): FilesError =>
+  FilesError.wrap(cause, errorCode(cause));
 
 export const fail = (cause: unknown, out: OutputOpts): never => {
   const code = errorCode(cause);
@@ -331,6 +339,19 @@ export const writeBodyToDir = async (
   await pipeline(toNodeReadable(file.stream()), createWriteStream(dest));
 
   return dest;
+};
+
+/**
+ * Release a downloaded body that won't be written, so its connection doesn't
+ * hold the process open. Best effort: a body already read (or part-read) is
+ * released by whoever read it.
+ */
+export const discardBody = async (file: StoredFile): Promise<void> => {
+  try {
+    await file.stream().cancel();
+  } catch {
+    // Nothing left to release.
+  }
 };
 
 export const parseKeyValuePairs = (
