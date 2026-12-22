@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Buffer } from "node:buffer";
 
-import { loadFiles } from "../src/cli/loader.js";
+import { describeProvider, loadFiles } from "../src/cli/loader.js";
 import type { GlobalCliOptions } from "../src/cli/loader.js";
 import { PROVIDER_NAMES, PROVIDERS } from "../src/cli/registry.js";
 
@@ -354,6 +354,46 @@ describe("cli/registry option merging", () => {
         process.env.VULTR_ACCESS_KEY_ID = prev;
       }
     }
+  });
+
+  test("--session-token is signed with where the adapter takes one", async () => {
+    for (const provider of ["s3", "s3-fetch"]) {
+      // eslint-disable-next-line no-await-in-loop -- independent constructions, kept in order for a readable failure
+      const { files } = await loadFiles({
+        ...baseS3,
+        endpoint: "https://s3.test",
+        provider,
+        sessionToken: "TOKEN",
+      });
+
+      // eslint-disable-next-line no-await-in-loop -- see above
+      expect(await files.url("k", { expiresIn: 60 })).toContain(
+        "X-Amz-Security-Token=TOKEN"
+      );
+    }
+  });
+
+  test("--session-token is Unsupported everywhere else", async () => {
+    // Regression: the token was dropped, so temporary credentials failed as
+    // if they were wrong.
+    for (const provider of PROVIDER_NAMES) {
+      if (provider === "s3" || provider === "s3-fetch") {
+        continue;
+      }
+
+      const opts = { ...cases[provider]?.opts, provider, sessionToken: "T" };
+
+      // eslint-disable-next-line no-await-in-loop -- independent probes, kept in order for a readable failure
+      await expect(loadFiles(opts)).rejects.toMatchObject({
+        code: "Unsupported",
+        message: expect.stringContaining(`"${provider}"`),
+      });
+    }
+
+    // A dry run only names the provider, but refuses it the same way.
+    expect(() =>
+      describeProvider({ provider: "minio", sessionToken: "T" })
+    ).toThrow(/s3, s3-fetch/u);
   });
 
   test("--root reaches ftp, sftp, and webdav", async () => {

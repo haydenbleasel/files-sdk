@@ -132,6 +132,17 @@ const pickProvider = (opts: GlobalCliOptions): PickedProvider => {
     );
   }
 
+  if (opts.sessionToken && !entry.sessionToken) {
+    const supported = PROVIDER_NAMES.filter(
+      (provider) => PROVIDERS[provider]?.sessionToken
+    );
+
+    throw new FilesError(
+      "Unsupported",
+      `the "${name}" provider doesn't take a session token (--session-token); only ${supported.join(", ")} do`
+    );
+  }
+
   return { entry, name };
 };
 

@@ -159,7 +159,10 @@ const buildGlobal = (program: Command): void => {
     .option("--force-path-style", `${G.S3} force path-style URLs`)
     .option("--access-key-id <id>", `${G.S3} access key id`)
     .option("--secret-access-key <secret>", `${G.S3} secret access key`)
-    .option("--session-token <token>", `${G.S3} STS session token`)
+    .option(
+      "--session-token <token>",
+      `${G.S3} STS session token (s3 and s3-fetch only)`
+    )
     .option(
       "--public-base-url <url>",
       `${G.SHARED} origin for a plain url(), which then returns a permanent link (S3 family, R2, GCS, Azure, Supabase, Firebase, Box, Dropbox, Bunny, FTP, SFTP, WebDAV, PocketBase); on adapters that can sign, --expires-in still signs`

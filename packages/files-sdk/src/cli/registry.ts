@@ -31,6 +31,12 @@ export interface ProviderRegistration {
    * must be passed whole.
    */
   notes?: string;
+  /**
+   * The adapter signs with `sessionToken` (temporary STS credentials). Unset,
+   * the loader refuses `--session-token`: dropping it would send a temporary
+   * key pair the provider can only reject.
+   */
+  sessionToken?: true;
   /** Construct the adapter from a flat opts object. */
   load: (opts: ProviderOpts) => Promise<Adapter>;
 }
@@ -564,6 +570,7 @@ export const PROVIDERS: ProviderRegistry = {
       return construct(s3, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket"],
+    sessionToken: true,
   },
   "s3-fetch": {
     load: async (opts) => {
@@ -572,6 +579,7 @@ export const PROVIDERS: ProviderRegistry = {
       return construct(s3Fetch, s3LikeOpts(opts), opts.extra);
     },
     required: ["--bucket", ENDPOINT_FLAG],
+    sessionToken: true,
   },
   scaleway: {
     load: async (opts) => {
