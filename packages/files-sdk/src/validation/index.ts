@@ -220,7 +220,8 @@ const capped = (
 const measure = async (
   body: Body,
   key: string,
-  maxSize: number | undefined
+  maxSize: number | undefined,
+  signal: AbortSignal | undefined
 ): Promise<{ size: number; buffered?: Uint8Array }> => {
   if (isString(body)) {
     return { size: utf8ByteLength(body) };
@@ -237,7 +238,8 @@ const measure = async (
   const stream = body instanceof Blob ? body.stream() : body;
 
   const buffered = await collectStream(
-    maxSize === undefined ? stream : capped(stream, maxSize, key)
+    maxSize === undefined ? stream : capped(stream, maxSize, key),
+    signal
   );
 
   return { buffered, size: buffered.byteLength };
@@ -428,7 +430,13 @@ export const validation = (options: ValidationOptions = {}): FilesPlugin => {
           return next(checked);
         }
 
-        const { buffered, size } = await measure(op.body, op.key, maxSize);
+        const { buffered, size } = await measure(
+          op.body,
+          op.key,
+          maxSize,
+          op.options?.signal
+        );
+
         assertSize(size, op.key);
 
         if (buffered === undefined) {

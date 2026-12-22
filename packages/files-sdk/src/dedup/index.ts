@@ -386,7 +386,7 @@ export const dedup = (options: DedupOptions = {}): FilesPlugin => {
     const bytes =
       normalized.data instanceof Uint8Array
         ? normalized.data
-        : await collectStream(normalized.data);
+        : await collectStream(normalized.data, op.options?.signal);
 
     const hash = await sha256Hex(bytes);
     const blobKey = blobKeyOf(hash);

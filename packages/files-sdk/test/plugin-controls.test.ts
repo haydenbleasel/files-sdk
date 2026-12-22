@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
+import { compression } from "../src/compression/index.js";
+import { contentType } from "../src/content-type/index.js";
 import { dedup } from "../src/dedup/index.js";
+import { encryption, generateEncryptionKey } from "../src/encryption/index.js";
 import { createFiles, FilesError } from "../src/index.js";
 import type { Adapter, Files, FilesPlugin } from "../src/index.js";
 import { tiering } from "../src/tiering/index.js";
+import { validation } from "../src/validation/index.js";
 import { versioning } from "../src/versioning/index.js";
 import { fakeAdapter } from "./fake-adapter.js";
 
@@ -118,4 +122,65 @@ describe("a plugin's own provider calls honor the caller's controls", () => {
     await failure(files.delete("a", { signal: AbortSignal.abort() }));
     expect(await files.versions("a")).toHaveLength(0);
   });
+});
+
+/** A body that sends three bytes and then stalls, recording its cancellation. */
+const stalledBody = () => {
+  const state = { cancelled: false };
+
+  const body = new ReadableStream<Uint8Array>({
+    cancel: () => {
+      state.cancelled = true;
+    },
+    start: (controller) => {
+      controller.enqueue(new Uint8Array([1, 2, 3]));
+    },
+  });
+
+  return { body, state };
+};
+
+const BODY_READERS: [string, () => FilesPlugin | Promise<FilesPlugin>][] = [
+  ["compression()", () => compression()],
+  ["contentType()", () => contentType()],
+  ["dedup()", () => dedup()],
+  ["encryption()", async () => encryption(await generateEncryptionKey())],
+  ["validation()", () => validation({ maxSize: 100 })],
+];
+
+describe("a plugin reading a stream body stops when the caller aborts", () => {
+  for (const [name, plugin] of BODY_READERS) {
+    test(`${name} rejects and cancels a stalled source`, async () => {
+      const files = createFiles({
+        adapter: fakeAdapter(),
+        plugins: [await plugin()],
+      });
+
+      const { body, state } = stalledBody();
+
+      const error = await failure(
+        files.upload("a.bin", body, { signal: AbortSignal.timeout(10) })
+      );
+
+      expect(error.aborted).toBe(true);
+      expect(state.cancelled).toBe(true);
+    }, 1000);
+  }
+
+  test("contentType() rejects an already-aborted upload whose source fails to cancel", async () => {
+    const files = createFiles({
+      adapter: fakeAdapter(),
+      plugins: [contentType()],
+    });
+
+    const body = new ReadableStream<Uint8Array>({
+      cancel: () => Promise.reject(new Error("cancel failed")),
+    });
+
+    const error = await failure(
+      files.upload("a.bin", body, { signal: AbortSignal.abort() })
+    );
+
+    expect(error.aborted).toBe(true);
+  }, 1000);
 });

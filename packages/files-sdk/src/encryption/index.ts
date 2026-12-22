@@ -401,7 +401,7 @@ export const encryption = (key: EncryptionKey): FilesPlugin => {
         const plaintext =
           normalized.data instanceof Uint8Array
             ? normalized.data
-            : await collectStream(normalized.data);
+            : await collectStream(normalized.data, op.options?.signal);
 
         const sealed = await seal(plaintext, await getKek());
 
