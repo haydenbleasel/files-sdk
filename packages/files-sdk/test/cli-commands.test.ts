@@ -954,6 +954,33 @@ describe("cli/commands new surface", () => {
     expect(takeExitCode()).toBe(1);
   });
 
+  test("sync --prune stays under a destination keyPrefix", async () => {
+    // Regression: `keyPrefix` was dropped, so the mirror wrote to the
+    // destination's root and pruned everything outside the prefix.
+    await writeObject("new.txt", "new");
+    const dest = await makeRoot();
+    await fsp.mkdir(path.join(dest, "backup"));
+    await fsp.writeFile(path.join(dest, "backup", "old.txt"), "old");
+    await fsp.writeFile(path.join(dest, "keep.txt"), "keep");
+
+    await runSync({
+      ...baseOpts(),
+      prune: true,
+      to: JSON.stringify({ keyPrefix: "backup", provider: "fs", root: dest }),
+    });
+
+    expect(lastJson(cap.stdout)).toMatchObject({
+      deleted: ["old.txt"],
+      uploaded: ["new.txt"],
+    });
+    expect(await fsp.readFile(path.join(dest, "keep.txt"), "utf-8")).toBe(
+      "keep"
+    );
+    expect(
+      await fsp.readFile(path.join(dest, "backup", "new.txt"), "utf-8")
+    ).toBe("new");
+  });
+
   test("download many dry-run echoes keys + outDir", async () => {
     await runDownload({
       ...baseOpts({ dryRun: true }),

@@ -66,6 +66,46 @@ export interface GlobalCliOptions {
   configJson?: Record<string, unknown>;
 }
 
+/**
+ * Every {@link GlobalCliOptions} key, for checking configuration that arrives
+ * as JSON (`--to`), where a misspelled key would otherwise be dropped. The
+ * `Record` type makes adding an option without listing it here a type error,
+ * and `cli-program.test.ts` checks the list against the global flags.
+ */
+export const PROVIDER_OPTION_KEYS: Record<keyof GlobalCliOptions, true> = {
+  access: true,
+  accessKeyId: true,
+  accountId: true,
+  accountKey: true,
+  accountName: true,
+  applicationKey: true,
+  applicationKeyId: true,
+  bucket: true,
+  configJson: true,
+  connectionString: true,
+  container: true,
+  defaultUrlExpiresIn: true,
+  endpoint: true,
+  forcePathStyle: true,
+  keyFilename: true,
+  prefix: true,
+  projectId: true,
+  provider: true,
+  publicBaseUrl: true,
+  region: true,
+  retries: true,
+  root: true,
+  secretAccessKey: true,
+  serviceRoleKey: true,
+  sessionToken: true,
+  siteId: true,
+  storeName: true,
+  timeout: true,
+  token: true,
+  url: true,
+  urlBaseUrl: true,
+};
+
 /** The `--provider` slug a call resolved to, and its registry entry. */
 interface PickedProvider {
   entry: ProviderRegistration;

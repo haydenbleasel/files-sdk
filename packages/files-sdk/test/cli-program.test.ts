@@ -3,6 +3,7 @@ import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
 
+import { PROVIDER_OPTION_KEYS } from "../src/cli/loader.js";
 import * as realMcp from "../src/cli/mcp.js";
 import { buildProgram } from "../src/cli/program.js";
 import { PROVIDER_NAMES } from "../src/cli/registry.js";
@@ -119,6 +120,21 @@ describe("cli/program help text", () => {
     expect(buildProgram(loadStubMcp).description()).toContain(
       `uniform interface over ${PROVIDER_NAMES.length} object storage providers`
     );
+  });
+});
+
+describe("cli/program global flags", () => {
+  test("every provider flag is a key `--to` accepts, and vice versa", () => {
+    // Not provider config: how the CLI prints, and commander's own --version.
+    const cliOnly = new Set(["dryRun", "json", "pretty", "verbose", "version"]);
+
+    const flags = buildProgram(loadStubMcp)
+      .options.map((option) => option.attributeName())
+      .filter((name) => !cliOnly.has(name));
+
+    expect(
+      flags.map((name) => (name === "keyPrefix" ? "prefix" : name)).toSorted()
+    ).toEqual(Object.keys(PROVIDER_OPTION_KEYS).toSorted());
   });
 });
 

@@ -463,4 +463,40 @@ describe("cli/io parseProviderOptions", () => {
       provider: "fs",
     });
   });
+
+  test("keyPrefix (the --key-prefix flag's name) is an alias for prefix", () => {
+    for (const json of [
+      '{"provider":"fs","prefix":"backup"}',
+      '{"provider":"fs","keyPrefix":"backup"}',
+      '{"provider":"fs","keyPrefix":"backup","prefix":"backup"}',
+    ]) {
+      expect(parseProviderOptions(json, "--to")).toEqual({
+        prefix: "backup",
+        provider: "fs",
+      });
+    }
+  });
+
+  test("a keyPrefix that contradicts prefix is Invalid", () => {
+    expect(() =>
+      parseProviderOptions('{"keyPrefix":"a","prefix":"b"}', "--to")
+    ).toThrow(/--to: "prefix" and "keyPrefix".*different/u);
+  });
+
+  test("unknown keys are Invalid and named, prototype names included", () => {
+    let caught: unknown;
+
+    try {
+      parseProviderOptions(
+        '{"provider":"fs","bukcet":"b","toString":"x"}',
+        "--to"
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toMatchObject({ code: "Invalid" });
+    expect((caught as Error).message).toContain('"bukcet", "toString"');
+    expect((caught as Error).message).toContain("configJson");
+  });
 });

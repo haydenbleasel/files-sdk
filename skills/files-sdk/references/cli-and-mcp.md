@@ -38,6 +38,8 @@ Each maps to a `Files` method:
 | `sync` | `sync` | `--to '<json>'`; `--prefix`, `--dest-prefix`, `--compare etag\|size`, `--prune` (destructive); global `--dry-run` prints the plan |
 | `events parse [file]` | `files.events.parse` (`files-sdk/events`) | prints the normalized events for a notification delivery (piped stdin when no file; a terminal with no file fails `Invalid`); a configured provider supplies the adapter, format, key prefix and bucket filter, `--format s3\|r2\|gcs\|azure\|b2\|…` overrides the format (no provider needed); repeatable `--header "name: value"` (e.g. `X-Appwrite-Webhook-Events` for `--format appwrite`). No MCP tool |
 
+`--to` JSON takes the global flags in camelCase (`keyPrefix` or `prefix` scopes the destination); adapter options without a flag go under `configJson`. An unknown key fails with `Invalid`.
+
 `files.abortUpload()` is SDK-only: there's no CLI command or MCP tool for it.
 
 ```sh

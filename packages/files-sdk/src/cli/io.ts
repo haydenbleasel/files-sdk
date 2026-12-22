@@ -9,6 +9,7 @@ import { isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonObject, JsonValue } from "../internal/json.js";
 import { toNodeReadable, toWebStream } from "../internal/node-stream";
+import { PROVIDER_OPTION_KEYS } from "./loader.js";
 import type { GlobalCliOptions } from "./loader.js";
 
 export interface OutputOpts {
@@ -438,7 +439,10 @@ export const parseJsonObject = (
 
 /**
  * Decode a flag carrying a whole provider configuration as JSON (`--to` on
- * transfer/sync/mcp) — the same flat shape as the global flags.
+ * transfer/sync/mcp) — the same flat shape as the global flags. `keyPrefix`,
+ * the `--key-prefix` flag's own name, is accepted for `prefix`. An unknown key
+ * is `Invalid`: dropping one can widen what the command touches (a lost prefix
+ * would let `sync --prune` delete across the whole bucket).
  */
 export const parseProviderOptions = (
   raw: string,
@@ -450,11 +454,37 @@ export const parseProviderOptions = (
     throw new FilesError("Invalid", `${flag} must be a JSON object`);
   }
 
+  const { keyPrefix, ...options } = decoded;
+
+  const unknown = Object.keys(options).filter(
+    (key) => !Object.hasOwn(PROVIDER_OPTION_KEYS, key)
+  );
+
+  if (unknown.length > 0) {
+    const names = unknown.map((key) => JSON.stringify(key)).join(", ");
+
+    throw new FilesError(
+      "Invalid",
+      `${flag}: unknown option ${names} — use the global flags' names in camelCase (keyPrefix, accessKeyId, …), and put any other adapter option under "configJson"`
+    );
+  }
+
+  if (keyPrefix !== undefined) {
+    if (options.prefix !== undefined && options.prefix !== keyPrefix) {
+      throw new FilesError(
+        "Invalid",
+        `${flag}: "prefix" and "keyPrefix" name the same option but have different values — pass one`
+      );
+    }
+
+    options.prefix = keyPrefix;
+  }
+
   // SAFETY: the operator's JSON is trusted to mirror the global flags — the
-  // same trust the flags themselves get. `loadFiles` rejects an unknown
-  // `provider` and each adapter validates its own options at construction, so
-  // a mis-shaped field surfaces as a FilesError rather than passing silently.
-  return decoded as GlobalCliOptions;
+  // same trust the flags themselves get. Its keys were checked above;
+  // `loadFiles` rejects an unknown `provider` and each adapter validates its
+  // own options at construction, so a mis-shaped field surfaces as a FilesError rather than passing silently.
+  return options as GlobalCliOptions;
 };
 
 /**
