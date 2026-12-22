@@ -172,7 +172,7 @@ describe("searchPatternProblem — choices", () => {
 
     expect(globProblem("+(ab|abab)")).toContain(REPEATS_A_CHOICE);
     expect(globProblem("*(a|a?)")).toContain(REPEATS_A_CHOICE);
-    expect(regexProblem(/^(?:ā|Ā)+!/iu)).toContain(REPEATS_A_CHOICE);
+    expect(regexProblem(/^(?:āb|Āc)+!/iu)).toContain(REPEATS_A_CHOICE);
     expect(regexProblem(/^(?:s|ſ)+!/iu)).toContain(REPEATS_A_CHOICE);
     expect(regexProblem(setsRegex("^(?:[[a]]|a)+!"))).toContain("unsupported");
     expect(regexProblem(setsRegex(String.raw`^[\q{a|aa}]+!`))).toContain(
@@ -210,7 +210,9 @@ describe("searchPatternProblem — choices", () => {
   });
 
   test("a developer's own pattern keeps the looser rules", () => {
-    expect(buildSearchMatcher("^(?:.|..)+$", "regex", false)("abc")).toBe(true);
+    expect(buildSearchMatcher("^(jpg|jpeg)+$", "regex", false)("jpgjpeg")).toBe(
+      true
+    );
   });
 });
 
