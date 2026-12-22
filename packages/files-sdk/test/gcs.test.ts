@@ -986,10 +986,6 @@ describe("gcs adapter", () => {
       () => files.url("a.txt", { expiresIn: tooLong }),
       () => files.signedUploadUrl("a.txt", { expiresIn: tooLong }),
       () => files.signedUploadUrl("a.txt", { expiresIn: tooLong, maxSize: 10 }),
-      () =>
-        new Files({
-          adapter: gcs({ bucket: "uploads", defaultUrlExpiresIn: tooLong }),
-        }).url("a.txt"),
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- each refusal is checked in turn.
       await expect(call()).rejects.toMatchObject({
@@ -1003,6 +999,21 @@ describe("gcs adapter", () => {
     // Exactly 7 days is still signed.
     await files.url("a.txt", { expiresIn: 604_800 });
     expect(getSignedUrlMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a defaultUrlExpiresIn V4 can't sign is refused at construction", () => {
+    for (const defaultUrlExpiresIn of [604_801, 0, -5, 1.5, Number.NaN]) {
+      expect(() => gcs({ bucket: "uploads", defaultUrlExpiresIn })).toThrow(
+        expect.objectContaining({
+          code: "Invalid",
+          message: expect.stringContaining(`expiresIn ${defaultUrlExpiresIn}`),
+        })
+      );
+    }
+
+    expect(gcs({ bucket: "uploads", defaultUrlExpiresIn: 604_800 }).name).toBe(
+      "gcs"
+    );
   });
 
   test("capabilities declare the rest of the GCS surface", () => {

@@ -90,15 +90,24 @@ const expiresAt = (seconds: number): number => Date.now() + seconds * 1000;
 const V4_MAX_EXPIRES_IN = 604_800;
 
 /**
- * Reject an expiry past V4's 7-day ceiling up front. The SDK's own refusal is
- * a plain `Error`, which would map to a retryable `Provider` — retrying a
- * request that can never be signed. Matches the S3 adapters' SigV4 check.
+ * Reject an expiry V4 can't sign up front: past its 7-day ceiling, or not a
+ * whole number of seconds from 1. The SDK's own refusal is a plain `Error`,
+ * which would map to a retryable `Provider` — retrying a request that can
+ * never be signed — and a zero can slip past it as a URL that is dead on
+ * arrival. Matches the S3 adapters' SigV4 check.
  */
 const assertV4ExpiresIn = (expiresIn: number): void => {
   if (expiresIn > V4_MAX_EXPIRES_IN) {
     throw new FilesError(
       "Invalid",
       `gcs: signed URLs must expire within ${V4_MAX_EXPIRES_IN} seconds (7 days), the V4 signing limit; got expiresIn ${expiresIn}.`
+    );
+  }
+
+  if (!(Number.isInteger(expiresIn) && expiresIn >= 1)) {
+    throw new FilesError(
+      "Invalid",
+      `gcs: a signed URL's expiry must be a whole number of seconds, at least 1; got expiresIn ${expiresIn}.`
     );
   }
 };
@@ -268,6 +277,9 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
 
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
+
+  // `Files` checks a per-call `expiresIn`; nothing else checks the default.
+  assertV4ExpiresIn(defaultUrlExpiresIn);
 
   return {
     bucket: bucketName,

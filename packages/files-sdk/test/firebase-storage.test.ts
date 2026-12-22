@@ -1063,13 +1063,6 @@ describe("firebase-storage adapter", () => {
       () => files.url("a.txt", { expiresIn: tooLong }),
       () => files.signedUploadUrl("a.txt", { expiresIn: tooLong }),
       () => files.signedUploadUrl("a.txt", { expiresIn: tooLong, maxSize: 10 }),
-      () =>
-        new Files({
-          adapter: firebaseStorage({
-            defaultUrlExpiresIn: tooLong,
-            projectId: "p",
-          }),
-        }).url("a.txt"),
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- each refusal is checked in turn.
       await expect(call()).rejects.toMatchObject({
@@ -1083,6 +1076,23 @@ describe("firebase-storage adapter", () => {
     // Exactly 7 days is still signed.
     await files.url("a.txt", { expiresIn: 604_800 });
     expect(getSignedUrlMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a defaultUrlExpiresIn V4 can't sign is refused at construction", () => {
+    for (const defaultUrlExpiresIn of [604_801, 0, -5, 1.5, Number.NaN]) {
+      expect(() =>
+        firebaseStorage({ projectId: "p", defaultUrlExpiresIn })
+      ).toThrow(
+        expect.objectContaining({
+          code: "Invalid",
+          message: expect.stringContaining(`expiresIn ${defaultUrlExpiresIn}`),
+        })
+      );
+    }
+
+    expect(
+      firebaseStorage({ projectId: "p", defaultUrlExpiresIn: 604_800 }).name
+    ).toBe("firebase-storage");
   });
 
   test("capabilities declare the rest of the storage surface", () => {
