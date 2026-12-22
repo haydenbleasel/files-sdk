@@ -828,7 +828,17 @@ const parseHeaders = (raw: readonly string[]): Headers => {
       );
     }
 
-    headers.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+    try {
+      headers.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+    } catch (error) {
+      // `Headers` throws a TypeError for a name or value HTTP doesn't allow,
+      // which would otherwise exit with the retryable Provider code.
+      throw new FilesError(
+        "Invalid",
+        `--header is not a valid HTTP header: ${line}`,
+        error
+      );
+    }
   }
 
   return headers;

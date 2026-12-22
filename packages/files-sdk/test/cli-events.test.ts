@@ -175,18 +175,25 @@ describe("files events parse", () => {
   });
 
   test("a malformed --header is Invalid", async () => {
-    await expect(
-      runEventsParse({
-        dryRun: false,
-        file: path.join(FIXTURES, "appwrite/file-create.body"),
-        format: "appwrite",
-        global: {},
-        header: ["no-colon"],
-        json: true,
-        pretty: false,
-        verbose: false,
-      })
-    ).rejects.toMatchObject({ code: "Invalid" });
+    // Without a colon, with a name or a value no header can have.
+    for (const header of ["no-colon", "bad name: x", "x-name: a\u0000b"]) {
+      // eslint-disable-next-line no-await-in-loop -- independent probes, kept in order for a readable failure
+      await expect(
+        runEventsParse({
+          dryRun: false,
+          file: path.join(FIXTURES, "appwrite/file-create.body"),
+          format: "appwrite",
+          global: {},
+          header: [header],
+          json: true,
+          pretty: false,
+          verbose: false,
+        })
+      ).rejects.toMatchObject({
+        code: "Invalid",
+        message: expect.stringContaining("--header"),
+      });
+    }
   });
 
   test("with no file and a pipe on stdin, it reads the delivery from stdin", async () => {
