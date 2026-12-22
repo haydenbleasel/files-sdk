@@ -41,7 +41,7 @@ The MCP SDK is an optional dependency of `files-sdk`, so npm installs it by defa
 | Tool | What it does | Registered |
 | --- | --- | --- |
 | `list` | One page of keys, multiple pages with `all`, or one folder level with `delimiter` | Always |
-| `search` | Glob, regex, substring, or exact match over every key, following the cursor | Always |
+| `search` | Glob, regex, substring, or exact match over keys, following the cursor for up to 10,000 scanned entries by default | Always |
 | `head` | Size, type, ETag, and metadata for one key, or an array of keys | Always |
 | `exists` | Whether one key, or each key in an array, exists | Always |
 | `download` | The body as base64, refused above 10 MiB, with an optional byte `range` | Always |
