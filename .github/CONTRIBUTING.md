@@ -120,7 +120,7 @@ If you're proposing a brand-new adapter, please open a discussion first — addi
 
 ## Plugins
 
-Plugins are opt-in extensions passed as `new Files({ plugins: [...] })`. They compose as an ordered onion (`plugins[0]` is outermost) and have two independent capabilities: `wrap` intercepts every operation (transform, veto, observe), and `extend` contributes namespaced methods like `files.versions()`. See `FilesPlugin` in `src/index.ts` and the [plugin docs](https://files-sdk.dev/docs/plugins/api).
+Plugins are opt-in extensions passed as `new Files({ plugins: [...] })`. They compose as an ordered onion (`plugins[0]` is outermost) and have four optional hooks: `wrap` intercepts every operation (transform, veto, observe), `extend` contributes namespaced methods like `files.versions()`, `capabilities` narrows what the instance advertises, and `event` maps storage events. See `FilesPlugin` in `src/index.ts` and the [plugin docs](https://files-sdk.dev/docs/plugins/api).
 
 Conventions:
 
