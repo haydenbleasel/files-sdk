@@ -1,7 +1,8 @@
 /**
  * How to open each adapter over an in-memory or on-disk store. The S3 family
  * runs its real client (the AWS SDK, aws4fetch, or Bun's own) against one local
- * HTTP server, so what's tested is what goes over the wire.
+ * HTTP server, so what's tested is what goes over the wire. The others get an
+ * injected client, and fetch any download URL it hands them from that server.
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -10,21 +11,34 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { box } from "../../src/box/index.js";
 import { bunS3 } from "../../src/bun-s3/index.js";
 import { PROVIDERS as CLI_PROVIDERS } from "../../src/cli/registry.js";
 import type { ProviderOpts } from "../../src/cli/registry.js";
+import { dropbox } from "../../src/dropbox/index.js";
 import { fs } from "../../src/fs/index.js";
 import { ftp } from "../../src/ftp/index.js";
+import { googleDrive } from "../../src/google-drive/index.js";
 import { Files } from "../../src/index.js";
 import type { Adapter } from "../../src/index.js";
 import { memory } from "../../src/memory/index.js";
 import { minio } from "../../src/minio/index.js";
+import { netlifyBlobs } from "../../src/netlify-blobs/index.js";
+import { onedrive } from "../../src/onedrive/index.js";
+import { pocketbase } from "../../src/pocketbase/index.js";
 import { r2 } from "../../src/r2/index.js";
 import { rustfs } from "../../src/rustfs/index.js";
 import { s3Fetch } from "../../src/s3-fetch/index.js";
 import { sftp } from "../../src/sftp/index.js";
+import { sharepoint } from "../../src/sharepoint/index.js";
 import { webdav } from "../../src/webdav/index.js";
+import { makeFakeBox } from "../fake-box.js";
+import { makeFakeDropbox } from "../fake-dropbox.js";
 import { makeFakeFtpServer } from "../fake-ftp-server.js";
+import { makeFakeGoogleDrive } from "../fake-google-drive.js";
+import { makeFakeGraph } from "../fake-graph.js";
+import { makeFakeNetlifyStore } from "../fake-netlify-blobs.js";
+import { makeFakePocketBase } from "../fake-pocketbase.js";
 import { fakeBinding } from "../fake-r2-binding.js";
 import { makeFakeS3 } from "../fake-s3-server.js";
 import { makeFakeSftpServer } from "../fake-sftp-server.js";
@@ -59,7 +73,10 @@ const over = (adapter: Adapter): Backend => ({
   files: new Files({ adapter, retries: 0 }),
 });
 
-let s3 = makeFakeS3(BUCKET);
+/** Answers the local server's requests. `path` is the path as sent. */
+type Serve = (request: Request, path?: string) => Promise<Response>;
+
+let serve: Serve = makeFakeS3(BUCKET).fetchImpl;
 
 const answer = async (
   request: IncomingMessage,
@@ -72,7 +89,7 @@ const answer = async (
     chunks.push(chunk as Buffer);
   }
 
-  const result = await s3.fetchImpl(
+  const result = await serve(
     new Request(new URL(url, "http://127.0.0.1"), {
       headers: Object.entries(headers).map(([name, value]) => [
         name,
@@ -90,13 +107,13 @@ const answer = async (
 };
 
 /**
- * The local S3 endpoint. One server answers for every S3 backend, over whichever
+ * The local server's origin. One server answers for every backend, over whichever
  * store was opened last. It is a `node:http` server because that hands over the
  * path as sent, where `Bun.serve` has already resolved its `..` segments.
  */
 let listening: Promise<string> | undefined;
 
-const s3Endpoint = (): Promise<string> => {
+const localOrigin = (): Promise<string> => {
   // oxlint-disable-next-line promise/avoid-new -- `listen` is callback-shaped
   listening ??= new Promise((resolve) => {
     const server = createServer((request, response) => {
@@ -119,12 +136,25 @@ const overS3 =
     build: (endpoint: string) => Adapter | Promise<Adapter>
   ): ConformanceTarget["open"] =>
   async () => {
-    const endpoint = await s3Endpoint();
+    const endpoint = await localOrigin();
     const adapter = await build(endpoint);
     await assertLocal(adapter, endpoint);
-    s3 = makeFakeS3(BUCKET);
+    serve = makeFakeS3(BUCKET).fetchImpl;
 
     return over(adapter);
+  };
+
+/** An adapter over an injected client whose download URLs need a host. */
+const overFake =
+  <Fake extends { fetchImpl: Serve }>(
+    make: (origin: string) => Fake,
+    build: (fake: Fake) => Adapter
+  ): ConformanceTarget["open"] =>
+  async () => {
+    const fake = make(await localOrigin());
+    serve = fake.fetchImpl;
+
+    return over(build(fake));
   };
 
 /** An S3-compatible provider, built the way the CLI builds it. */
@@ -179,14 +209,43 @@ const fetchOptions = (endpoint: string) => ({
   endpoint,
 });
 
+/**
+ * `netlifyBlobs()` takes no client, so every method of the store it built is
+ * replaced with the fake's.
+ */
+const netlifyOverFake = (): Adapter => {
+  const adapter = netlifyBlobs({
+    name: "store",
+    siteID: "site",
+    token: "token",
+  });
+
+  Object.assign(adapter.raw, makeFakeNetlifyStore().store);
+
+  return adapter;
+};
+
 const ONE_PATH = "both spellings are the same path";
 
 // Some layers tidy a path, so two keys name one file. The suite still checks
 // that moving a file between the two never loses it.
-const TIDIED_PATHS = {
+const LEADING_SLASH = {
   'never confuses "/a.txt" with "a.txt"': ONE_PATH,
-  'never confuses "a/./b.txt" with "a/b.txt"': ONE_PATH,
+};
+
+const EMPTY_SEGMENTS = {
+  ...LEADING_SLASH,
   'never confuses "a//b.txt" with "a/b.txt"': ONE_PATH,
+};
+
+const TIDIED_PATHS = {
+  ...EMPTY_SEGMENTS,
+  'never confuses "a/./b.txt" with "a/b.txt"': ONE_PATH,
+};
+
+const LISTS_ONE_FOLDER = {
+  "pages through a listing without gaps or repeats":
+    "list() reads one folder and doesn't recurse, as documented",
 };
 
 const NO_STORED_TYPE = {
@@ -281,13 +340,74 @@ export const TARGETS = new Map<string, ConformanceTarget>([
       open: () => over(webdav({ client: makeFakeWebdavServer().connect() })),
     },
   ],
+  [
+    "box",
+    {
+      knownGaps: {
+        ...EMPTY_SEGMENTS,
+        ...LISTS_ONE_FOLDER,
+        ...NO_STORED_TYPE,
+      },
+      limits: { listsOneFolder: true },
+      open: overFake(makeFakeBox, ({ client }) => box({ client })),
+    },
+  ],
+  [
+    "dropbox",
+    {
+      knownGaps: { ...LEADING_SLASH, ...NO_STORED_TYPE },
+      open: overFake(makeFakeDropbox, ({ client }) => dropbox({ client })),
+    },
+  ],
+  [
+    "google-drive",
+    {
+      open: () =>
+        over(
+          googleDrive({
+            client: makeFakeGoogleDrive().client as never,
+            rootFolderId: "root",
+          })
+        ),
+    },
+  ],
+  [
+    "netlify-blobs",
+    { limits: { noListSizes: true }, open: () => over(netlifyOverFake()) },
+  ],
+  [
+    "onedrive",
+    {
+      knownGaps: { ...EMPTY_SEGMENTS, ...LISTS_ONE_FOLDER },
+      limits: { listsOneFolder: true },
+      open: overFake(makeFakeGraph, ({ client }) => onedrive({ client })),
+    },
+  ],
+  [
+    "pocketbase",
+    {
+      limits: { noHeadDetails: true, noListSizes: true },
+      open: overFake(makeFakePocketBase, ({ clientOver, handlers }) => {
+        const Client = clientOver(handlers);
+
+        return pocketbase({ client: new Client(), collection: "files" });
+      }),
+    },
+  ],
+  [
+    "sharepoint",
+    {
+      knownGaps: { ...EMPTY_SEGMENTS, ...LISTS_ONE_FOLDER },
+      limits: { listsOneFolder: true },
+      open: overFake(makeFakeGraph, ({ client }) =>
+        sharepoint({ client, driveId: "drive" })
+      ),
+    },
+  ],
 ]);
 
 const CANNED =
   "its tests mock single SDK calls; the suite needs a fake that stores objects";
-
-const MODULE_FAKE =
-  "its fake stores objects but is wired into its test file; move it to test/fake-*.ts";
 
 /** Adapters the suite doesn't cover yet, and what it would take. */
 export const PENDING = new Map<string, string>([
@@ -297,18 +417,11 @@ export const PENDING = new Map<string, string>([
     "it has no endpoint option, so it can't be pointed at a local server",
   ],
   ["azure", CANNED],
-  ["box", MODULE_FAKE],
   ["bunny-storage", CANNED],
   ["cloudinary", CANNED],
   ["convex", "keys are ids that storage assigns, so most checks don't apply"],
-  ["dropbox", MODULE_FAKE],
   ["firebase-storage", CANNED],
   ["gcs", CANNED],
-  ["google-drive", MODULE_FAKE],
-  ["netlify-blobs", MODULE_FAKE],
-  ["onedrive", MODULE_FAKE],
-  ["pocketbase", MODULE_FAKE],
-  ["sharepoint", MODULE_FAKE],
   ["supabase", CANNED],
   ["uploadthing", CANNED],
   ["vercel-blob", CANNED],

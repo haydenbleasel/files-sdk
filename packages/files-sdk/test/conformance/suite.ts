@@ -18,7 +18,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { FilesError } from "../../src/index.js";
-import type { Body, Files, StoredFile } from "../../src/index.js";
+import type { Body, Files } from "../../src/index.js";
 
 export interface Backend {
   files: Files;
@@ -33,6 +33,15 @@ export interface ConformanceTarget {
    * as `test.failing`, so it reports as soon as the adapter is fixed.
    */
   knownGaps?: Record<string, string>;
+  /** Documented limits that would otherwise hide a check's other findings. */
+  limits?: {
+    /** `list()` reads one folder, so the suite walks the tree by delimiter. */
+    listsOneFolder?: boolean;
+    /** `head()` reports neither size nor type; only a download does. */
+    noHeadDetails?: boolean;
+    /** `list()` reports no sizes. */
+    noListSizes?: boolean;
+  };
 }
 
 const encoder = new TextEncoder();
@@ -55,7 +64,33 @@ const textOf = async (files: Files, key: string): Promise<string> => {
   return await file.text();
 };
 
-const keysOf = async (files: Files, prefix?: string): Promise<string[]> => {
+/** Every key, for an adapter whose `list()` reads one folder at a time. */
+const walkFolders = async (files: Files, prefix = ""): Promise<string[]> => {
+  const keys: string[] = [];
+  const folders: string[] = [];
+  let cursor: string | undefined;
+
+  do {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each page's cursor comes from the one before
+    const page = await files.list({
+      delimiter: "/",
+      prefix,
+      ...(cursor && { cursor }),
+    });
+
+    keys.push(...page.items.map((item) => item.key));
+    folders.push(...(page.prefixes ?? []));
+    ({ cursor } = page);
+  } while (cursor);
+
+  const nested = await Promise.all(
+    folders.map((folder) => walkFolders(files, folder))
+  );
+
+  return [...keys, ...nested.flat()].toSorted();
+};
+
+const listKeys = async (files: Files, prefix?: string): Promise<string[]> => {
   const keys: string[] = [];
 
   for await (const item of files.listAll(
@@ -124,13 +159,18 @@ const PLAIN_KEYS = [
 /** Runs the checks every adapter has to pass against one backend. */
 export const describeAdapter = (
   name: string,
-  { open, knownGaps = {} }: ConformanceTarget
+  { open, knownGaps = {}, limits = {} }: ConformanceTarget
 ): void => {
   // oxlint-disable-next-line max-statements -- one flat list of checks reads better than nesting them by verb
   describe(`${name} conformance`, () => {
     let backend: Backend;
     let files: Files;
     const unused = new Set(Object.keys(knownGaps));
+    const keysOf = limits.listsOneFolder ? walkFolders : listKeys;
+
+    /** What `head()` should report, less what the backend never tells it. */
+    const headDetails = (details: { contentType?: string; size?: number }) =>
+      limits.noHeadDetails ? {} : details;
 
     beforeEach(async () => {
       backend = await open();
@@ -172,9 +212,10 @@ export const describeAdapter = (
 
       const file = await files.download("body.txt");
       expect(await file.text()).toBe("héllo");
+      expect(file.size).toBe(6);
       expect(await files.head("body.txt")).toMatchObject({
         key: "body.txt",
-        size: 6,
+        ...headDetails({ size: 6 }),
       });
     };
 
@@ -199,9 +240,9 @@ export const describeAdapter = (
 
       const file = await files.download("a.gz");
       expect(new Uint8Array(await file.arrayBuffer())).toEqual(gzipped);
-      expect(await files.head("a.gz")).toMatchObject({
-        size: gzipped.byteLength,
-      });
+      expect(await files.head("a.gz")).toMatchObject(
+        headDetails({ size: gzipped.byteLength })
+      );
     });
 
     check("stores, reads, and copies an empty file", async () => {
@@ -235,11 +276,13 @@ export const describeAdapter = (
       });
       await files.upload("a.json", "{}", { contentType: "application/json" });
 
+      const file = await files.download("a.json");
+      expect(file.type).toStartWith("application/json");
+      expect(await file.text()).toBe("{}");
+
       const info = await files.head("a.json");
-      expect(info.contentType).toStartWith("application/json");
-      expect(info.size).toBe(2);
+      expect(info).toMatchObject(headDetails({ size: 2 }));
       expect(info.metadata?.stale).toBeUndefined();
-      expect(await textOf(files, "a.json")).toBe("{}");
     });
 
     // --- Missing objects ---
@@ -348,9 +391,9 @@ export const describeAdapter = (
       await settle(files.copy(neighbour, key));
       await settle(files.move(neighbour, key));
 
-      const survivors = await keysOf(files);
-      expect(survivors.length).toBeGreaterThan(0);
-      expect(await textOf(files, survivors[0] ?? "")).toBe("keep");
+      const [survivor] = await keysOf(files);
+      expect(survivor).toBeDefined();
+      expect(await textOf(files, survivor ?? "")).toBe("keep");
     };
 
     for (const [key, neighbour] of EASILY_CONFUSED) {
@@ -420,9 +463,14 @@ export const describeAdapter = (
         "docs/b/c.txt",
       ]);
       expect(await keysOf(files, "nothing/here/")).toEqual([]);
+    });
 
+    check("lists each object's size", async () => {
+      await seed(["docs/a.txt"]);
       const { items } = await files.list({ prefix: "docs/a" });
-      expect(items).toMatchObject([{ key: "docs/a.txt", size: 10 }]);
+      expect(items).toMatchObject([
+        { key: "docs/a.txt", ...(!limits.noListSizes && { size: 10 }) },
+      ]);
     });
 
     check("pages through a listing without gaps or repeats", async () => {
@@ -501,18 +549,6 @@ export const describeAdapter = (
           expect(await file.text()).toBe(expected);
         }
       }
-
-      // Past the end there is nothing to return. Some providers refuse such a
-      // range and some answer with an empty slice; none may return data.
-      const past = await files
-        .download("digits.txt", { range: { start: 10 } })
-        .catch((error: unknown) => error);
-
-      if (past instanceof FilesError) {
-        expect(past.code).not.toBe("NotFound");
-      } else {
-        expect(await (past as StoredFile).text()).toBe("");
-      }
     });
 
     check("refuses a range that starts past the end", async () => {
@@ -552,7 +588,9 @@ export const describeAdapter = (
         // oxlint-disable-next-line eslint/no-await-in-loop -- one type at a time, so a failure names it
         await files.upload(key, "x", { contentType });
         // oxlint-disable-next-line eslint/no-await-in-loop -- see above
-        expect(await files.head(key)).toMatchObject({ contentType });
+        expect(await files.head(key)).toMatchObject(
+          headDetails({ contentType })
+        );
         // oxlint-disable-next-line eslint/no-await-in-loop -- see above
         const file = await files.download(key);
         expect(file.type).toBe(contentType);
@@ -686,7 +724,9 @@ export const describeAdapter = (
 
       const text = await textOf(files, "a.txt");
       expect(versions).toContain(text);
-      expect(await files.head("a.txt")).toMatchObject({ size: text.length });
+      expect(await files.head("a.txt")).toMatchObject(
+        headDetails({ size: text.length })
+      );
     });
 
     check("leaves a whole object or none when a delete races", async () => {
