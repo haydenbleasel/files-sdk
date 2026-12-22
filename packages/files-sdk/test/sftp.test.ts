@@ -273,6 +273,9 @@ let sftpEndCount = 0;
 // When set, connect() rejects with this error.
 let sftpConnectError: Error | undefined;
 
+// When set, connect() waits for it before settling.
+let sftpConnectGate: Promise<unknown> | undefined;
+
 // When set, end() (closing the connection) rejects with this error.
 let sftpEndError: Error | undefined;
 
@@ -280,12 +283,13 @@ let sftpEndError: Error | undefined;
 class MockSftpClient {
   constructor() {
     Object.assign(this, makeFakeClient(), {
-      connect: (config: unknown) => {
+      connect: async (config: unknown) => {
         sftpConnectConfigs.push(config);
+        await sftpConnectGate;
 
-        return sftpConnectError
-          ? Promise.reject(sftpConnectError)
-          : Promise.resolve();
+        if (sftpConnectError) {
+          throw sftpConnectError;
+        }
       },
       end: () => {
         sftpEndCount += 1;
@@ -755,6 +759,7 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
     sftpConnectConfigs = [];
     sftpEndCount = 0;
     sftpConnectError = undefined;
+    sftpConnectGate = undefined;
     sftpEndError = undefined;
   });
 
@@ -951,6 +956,70 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
     await expect(pending).rejects.toBeDefined();
     await sleep(0);
     expect(sftpEndCount).toBe(1);
+  });
+
+  test("a call aborted while connecting closes the connection without running", async () => {
+    const files = new Files({
+      adapter: sftp({ hostFingerprint: trustedPin, host: "h", username: "u" }),
+    });
+
+    store.set("a.txt", { bytes: Buffer.from("newer") });
+    const connected = Promise.withResolvers<null>();
+    sftpConnectGate = connected.promise;
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+
+    const calls = Promise.allSettled([
+      files.upload("a.txt", "stale", options),
+      files.download("a.txt", { as: "stream", ...options }),
+    ]);
+
+    await sleep(0);
+    controller.abort();
+
+    for (const call of await calls) {
+      expect(call).toMatchObject({
+        reason: { aborted: true },
+        status: "rejected",
+      });
+    }
+
+    connected.resolve(null);
+    await sleep(5);
+    expect(store.get("a.txt")?.bytes.toString()).toBe("newer");
+    expect(sftpEndCount).toBe(2);
+  });
+
+  test("a stream download aborted during its stat opens no stream", async () => {
+    const statAsked = Promise.withResolvers<null>();
+    const answerStat = Promise.withResolvers<null>();
+    const fake = makeFakeClient();
+    const createReadStream = mock(fake.createReadStream);
+
+    const client = {
+      ...fake,
+      createReadStream,
+      async stat(path: string) {
+        statAsked.resolve(null);
+        await answerStat.promise;
+
+        return fake.stat(path);
+      },
+    } as unknown as SftpClient;
+
+    store.set("a.txt", { bytes: Buffer.from("hello") });
+    const controller = new AbortController();
+
+    const download = sftp({ client }).download("a.txt", {
+      as: "stream",
+      signal: controller.signal,
+    });
+
+    await statAsked.promise;
+    controller.abort();
+    answerStat.resolve(null);
+    await expect(download).rejects.toMatchObject({ aborted: true });
+    expect(createReadStream).not.toHaveBeenCalled();
   });
 });
 

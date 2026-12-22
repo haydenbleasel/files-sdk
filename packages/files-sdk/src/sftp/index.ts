@@ -40,7 +40,7 @@ import {
   joinRemotePath,
   trimSlashes,
 } from "../internal/remote-path.js";
-import { throwIfAborted } from "../internal/retry.js";
+import { abortError, throwIfAborted } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
 import { compareKeys, pageKeyList } from "../internal/walk-paginate.js";
 
@@ -432,23 +432,37 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
   };
 
   // Connect/auth failures go through the same mapper as operation errors, so a
-  // rejected login is Unauthorized rather than a retryable Provider.
-  const acquireMapped = async (): Promise<{
+  // rejected login is Unauthorized rather than a retryable Provider. A call
+  // whose signal fired during the handshake closes the connection straight
+  // away: the caller has already been rejected, so the operation must not run
+  // behind their back (they may have retried it since).
+  const acquireMapped = async (
+    signal: AbortSignal | undefined
+  ): Promise<{
     client: SftpClient;
     release: () => Promise<void>;
   }> => {
+    let lease: Awaited<ReturnType<typeof acquire>>;
+
     try {
-      return await acquire();
+      lease = await acquire();
     } catch (error) {
       throw mapSftpError(error);
     }
+
+    if (signal?.aborted) {
+      await lease.release();
+      throw abortError(signal.reason);
+    }
+
+    return lease;
   };
 
   const run = async <T>(
     signal: AbortSignal | undefined,
     fn: (client: SftpClient) => Promise<T>
   ): Promise<T> => {
-    const { client, release } = await acquireMapped();
+    const { client, release } = await acquireMapped(signal);
 
     // On abort, tear the socket down so the in-flight op stops promptly. The
     // core (`runWithSignal`) has already rejected the caller's promise; this
@@ -566,13 +580,17 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
         // Streaming holds the connection open until the stream is consumed, so
         // we bypass `run`'s finally-close and instead release when the stream
         // ends, errors, or closes.
-        const { client, release } = await acquireMapped();
+        const { signal } = downloadOpts;
+        const { client, release } = await acquireMapped(signal);
 
         try {
           const stat = await client.stat(remote);
+          // Aborted during the stat: the caller will never see a stream, so
+          // opening one would leave the connection open with nobody to read
+          // or cancel it.
+          throwIfAborted(signal);
           assertNotDirectory(stat, key);
           const nodeStream = client.createReadStream(remote, readStreamOptions);
-          const { signal } = downloadOpts;
 
           const onAbort = (): void => {
             nodeStream.destroy();
