@@ -1701,8 +1701,11 @@ describe("bunS3 keys Bun would rewrite", () => {
   test("a trailing slash is refused only by a client that drops it", async () => {
     // Bun before 1.5 sends `folder/` as `folder`; later versions keep it.
     class TrimmingClient extends FakeBunS3Client {
-      override readonly presign = (path: string): string =>
-        `${this.signingOrigin}/${path.replace(/\/+$/u, "")}?X-Amz-Expires=60`;
+      override readonly presign = (path: string): string => {
+        const end = [...path].findLastIndex((char) => char !== "/") + 1;
+
+        return `${this.signingOrigin}/${path.slice(0, end)}?X-Amz-Expires=60`;
+      };
     }
 
     const trimming = new TrimmingClient();
