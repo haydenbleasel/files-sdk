@@ -720,6 +720,27 @@ describe("firebase-storage adapter", () => {
     expect(got.size).toBe(3);
   });
 
+  test("a streamed gzip object doesn't claim its compressed size", async () => {
+    const files = new Files({ adapter: firebaseStorage({ projectId: "p" }) });
+
+    for (const options of [{}, { range: { start: 2 } }]) {
+      getMetadataMock.mockImplementationOnce(() =>
+        Promise.resolve([
+          { ...baseMetadata("a.txt"), contentEncoding: "gzip" },
+        ] as const)
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each read consumes its own one-shot metadata mock
+      const got = await files.download("a.txt", { as: "stream", ...options });
+      expect(got.size).toBe(0);
+      expect(got.type).toBe("text/plain");
+    }
+
+    // head() still reports what's stored.
+    const info = await files.head("a.txt");
+    expect(info.size).toBe(5);
+  });
+
   test("open-ended range streams from start and sizes via metadata", async () => {
     const files = new Files({ adapter: firebaseStorage({ projectId: "p" }) });
 

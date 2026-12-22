@@ -12,6 +12,7 @@ import { Storage } from "@google-cloud/storage";
 
 import type {
   Adapter,
+  ByteRange,
   FileInfo,
   SignedUpload,
   UploadProgress,
@@ -208,6 +209,23 @@ interface StoredObjectMeta {
   size: number;
 }
 
+/**
+ * How many bytes a streamed read yields, or 0 when that can't be known: the
+ * SDK gunzips an object stored with `Content-Encoding: gzip` on the way out,
+ * and `size` counts the compressed bytes.
+ */
+const streamedSize = (
+  meta: FileMetadata,
+  size: number,
+  range: ByteRange | undefined
+): number => {
+  if (meta.contentEncoding === "gzip") {
+    return 0;
+  }
+
+  return range ? rangedSize(size, range) : size;
+};
+
 const metaToStored = (meta: FileMetadata | undefined): StoredObjectMeta => {
   // SAFETY: GCS stores custom metadata as strings on the wire; the SDK's
   // `metadata` type admits numbers, booleans and `null` only on the write
@@ -323,7 +341,7 @@ export const gcs = (opts: GCSAdapterOptions): GCSAdapter => {
           const m = metaToStored(meta);
 
           return createStoredFile(
-            { key, ...m, ...(range && { size: rangedSize(m.size, range) }) },
+            { key, ...m, size: streamedSize(meta, m.size, range) },
             {
               factory: () => toWebStream(file.createReadStream(rangeOpts)),
               kind: "stream",

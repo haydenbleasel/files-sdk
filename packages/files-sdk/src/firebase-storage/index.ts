@@ -12,6 +12,7 @@ import type { App } from "firebase-admin/app";
 
 import type {
   Adapter,
+  ByteRange,
   FileInfo,
   SignedUpload,
   UploadProgress,
@@ -242,6 +243,23 @@ interface StoredObjectMeta {
   metadata?: Record<string, string>;
   size: number;
 }
+
+/**
+ * How many bytes a streamed read yields, or 0 when that can't be known: the
+ * SDK gunzips an object stored with `Content-Encoding: gzip` on the way out,
+ * and `size` counts the compressed bytes.
+ */
+const streamedSize = (
+  meta: FileMetadata,
+  size: number,
+  range: ByteRange | undefined
+): number => {
+  if (meta.contentEncoding === "gzip") {
+    return 0;
+  }
+
+  return range ? rangedSize(size, range) : size;
+};
 
 const metaToStored = (meta: FileMetadata | undefined): StoredObjectMeta => {
   // SAFETY: GCS stores custom metadata as strings on the wire; the SDK's
@@ -486,7 +504,7 @@ export const firebaseStorage = (
           const m = metaToStored(meta);
 
           return createStoredFile(
-            { key, ...m, ...(range && { size: rangedSize(m.size, range) }) },
+            { key, ...m, size: streamedSize(meta, m.size, range) },
             {
               factory: () => toWebStream(file.createReadStream(rangeOpts)),
               kind: "stream",

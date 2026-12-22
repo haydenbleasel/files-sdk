@@ -55,7 +55,7 @@ Firebase's `?alt=media&token=...` download-token URL form is out of scope for v1
 | Method | Status | Notes |
 | --- | :-: | --- |
 | `upload` | ✅ |  |
-| `download` | ✅ |  |
+| `download` | ✅ | An object stored with `Content-Encoding: gzip` comes back decompressed. A streamed download of one reports `size: 0`, since the decompressed size isn't known up front. |
 | `delete` | ✅ |  |
 | `list` | ✅ |  |
 | `search` | ✅ |  |
