@@ -52,7 +52,7 @@ export interface ProviderOpts {
   publicBaseUrl?: string;
   defaultUrlExpiresIn?: number;
 
-  // Filesystem
+  // Filesystem (root also: FTP, SFTP, WebDAV)
   root?: string;
   urlBaseUrl?: string;
 
@@ -375,7 +375,11 @@ export const PROVIDERS: ProviderRegistry = {
     load: async (opts) => {
       const { ftp } = await import("../ftp/index.js");
 
-      return construct(ftp, { publicBaseUrl: opts.publicBaseUrl }, opts.extra);
+      return construct(
+        ftp,
+        { publicBaseUrl: opts.publicBaseUrl, root: opts.root },
+        opts.extra
+      );
     },
     notes:
       "connection via --config-json (host, port, user, password, secure, root) or FTP_* env vars",
@@ -581,7 +585,11 @@ export const PROVIDERS: ProviderRegistry = {
     load: async (opts) => {
       const { sftp } = await import("../sftp/index.js");
 
-      return construct(sftp, { publicBaseUrl: opts.publicBaseUrl }, opts.extra);
+      return construct(
+        sftp,
+        { publicBaseUrl: opts.publicBaseUrl, root: opts.root },
+        opts.extra
+      );
     },
     notes:
       "connection via --config-json (host, hostFingerprint, port, username, password, privateKey, root) or SFTP_* env vars",
@@ -690,7 +698,7 @@ export const PROVIDERS: ProviderRegistry = {
 
       return construct(
         webdav,
-        { publicBaseUrl: opts.publicBaseUrl },
+        { publicBaseUrl: opts.publicBaseUrl, root: opts.root },
         opts.extra
       );
     },

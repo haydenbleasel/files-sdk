@@ -356,6 +356,24 @@ describe("cli/registry option merging", () => {
     }
   });
 
+  test("--root reaches ftp, sftp, and webdav", async () => {
+    // Regression: the flag was dropped, so writes landed outside the root.
+    for (const [provider, configJson] of [
+      ["ftp", { host: "localhost" }],
+      ["sftp", cases.sftp?.opts.configJson],
+      ["webdav", { baseUrl: "https://dav.test" }],
+    ] as const) {
+      // eslint-disable-next-line no-await-in-loop -- independent constructions, kept in order for a readable failure
+      const { files } = await loadFiles({
+        configJson: { ...configJson, root: "/config" },
+        provider,
+        root: "/scoped",
+      });
+
+      expect(files.adapter).toMatchObject({ name: provider, root: "/scoped" });
+    }
+  });
+
   test("--application-key-id/--application-key reach backblaze-b2", async () => {
     // Regression: the b2 loader went through s3LikeOpts, which only reads
     // accessKeyId/secretAccessKey, so the documented native B2 flags were

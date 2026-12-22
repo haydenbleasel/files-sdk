@@ -170,7 +170,10 @@ const buildGlobal = (program: Command): void => {
       intArg
     )
     // Filesystem
-    .option("--root <dir>", `${G.FS} filesystem adapter root directory`)
+    .option(
+      "--root <dir>",
+      `${G.SHARED} root directory (fs, FTP, SFTP, WebDAV)`
+    )
     .option("--url-base-url <url>", `${G.FS} url() prefix`)
     // Token-based providers
     .option(
