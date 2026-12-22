@@ -245,7 +245,13 @@ export const MultipartUploader = ({
                 )}
               </div>
               {(item.status === "uploading" || item.status === "success") && (
-                <Progress value={item.progress * 100} />
+                // `aria-valuenow` is passed explicitly because shadcn's
+                // Radix-based Progress never hands `value` to the element.
+                <Progress
+                  aria-label={item.file.name}
+                  aria-valuenow={Math.round(item.progress * 100)}
+                  value={item.progress * 100}
+                />
               )}
               {item.error && (
                 <p className="text-destructive text-xs">{item.error}</p>
