@@ -402,8 +402,15 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
   // scopes would key both by whichever bound last — refused in `extend`.
   let bound: { adapter: Adapter; prefix: string } | undefined;
   let scope = scopeOf(namespace ?? "", "");
-  /** The store key for a caller-facing key, scoped to the bound instance. */
-  const keyOf = (key: string): string => `${scope}${key}`;
+
+  /**
+   * The store key for a caller-facing key, scoped to the bound instance. Under
+   * an instance `prefix` a leading slash is ignored, so `"/a"` and `"a"` are
+   * one object and must share one record, or a write through one spelling would
+   * leave the other serving stale data. Without a prefix they're two objects.
+   */
+  const keyOf = (key: string): string =>
+    `${scope}${bound?.prefix ? key.replace(/^\/+/u, "") : key}`;
 
   /** Compute an absolute expiry, optionally capped by a verb-specific window. */
   const expiryFrom = (now: number, capMs?: number): number => {

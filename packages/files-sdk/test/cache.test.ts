@@ -1345,3 +1345,33 @@ describe("cache plugin — reads racing an out-of-band invalidation", () => {
     expect(await sizeOf(files, "k")).toBe(5);
   });
 });
+
+const withSlashes = (prefix?: string) =>
+  createFiles({
+    adapter: memoryAdapter(),
+    plugins: [cache({ operations: ["head", "download"] })],
+    ...(prefix !== undefined && { prefix }),
+  });
+
+describe("cache plugin — leading slashes", () => {
+  test("under a prefix, both spellings of a key share one record", async () => {
+    const files = withSlashes("team");
+    await files.upload("a", "1");
+    await files.download("a");
+    await files.upload("/a", "22");
+    const file = await files.download("a");
+    expect(await file.text()).toBe("22");
+
+    await files.head("a");
+    await files.delete("//a");
+    await expect(files.head("a")).rejects.toThrow(/not found/iu);
+  });
+
+  test("without a prefix they stay two objects", async () => {
+    const files = withSlashes();
+    await files.upload("a", "1");
+    await files.upload("/a", "22");
+    const [bare, slashed] = [await files.head("a"), await files.head("/a")];
+    expect([bare.size, slashed.size]).toEqual([1, 2]);
+  });
+});
