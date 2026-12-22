@@ -72,7 +72,7 @@ export interface SftpAdapterOptions {
   username?: string;
   /**
    * Password authentication. Falls back to `SFTP_PASSWORD`. When both this and
-   * `privateKey` are set, ssh2 tries the key first, then the password.
+   * `privateKey` are set, ssh2 tries the password first, then the key.
    */
   password?: string;
   /** Private key (PEM) for key-based auth. Falls back to `SFTP_PRIVATE_KEY`. */

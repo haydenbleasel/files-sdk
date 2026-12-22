@@ -34,7 +34,7 @@ const files = new Files({
     host: "files.example.com",
     hostFingerprint: process.env.SFTP_HOST_FINGERPRINT!,
     username: process.env.SFTP_USERNAME!,
-    // Password or private-key auth (privateKey takes precedence):
+    // Password or private-key auth (with both set, the password is tried first):
     privateKey: process.env.SFTP_PRIVATE_KEY!,
     // passphrase: process.env.SFTP_PASSPHRASE,
     root: "/uploads", // virtual keys resolve under here; defaults to "."
