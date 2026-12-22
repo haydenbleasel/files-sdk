@@ -34,7 +34,7 @@ const watermark: FilesPlugin = {
   // A presigned URL would skip the watermark, so don't advertise one.
   capabilities: (caps) => ({
     ...caps,
-    signedUrl: { expiry: "none", supported: false },
+    signedUrl: { disposition: false, expiry: "none", supported: false },
   }),
   wrap: handlers({
     download: async (op, next) => addWatermark(await next(op)),
