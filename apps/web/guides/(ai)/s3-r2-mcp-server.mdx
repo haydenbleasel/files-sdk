@@ -110,8 +110,8 @@ R2 tokens can be scoped to buckets but not to prefixes. Within the bucket, `--ke
 The policy was tested against MinIO, which accepts the same policy syntax, not against AWS IAM. Attached to a MinIO user:
 
 - With `--key-prefix team/`, `list`, `head`, and `download` worked.
-- Without the prefix, `list` returned `Unauthorized` with `Access Denied.`, because a listing from the bucket root doesn't match `team/*`.
-- With `--allow-writes`, `upload` and `delete` both returned `Unauthorized` `Access Denied.` from the bucket.
+- Without the prefix, `list` returned `Unauthorized` with `storage access denied`, because a listing from the bucket root doesn't match `team/*`.
+- With `--allow-writes`, `upload` and `delete` were both refused by the bucket and returned `Unauthorized` with `storage access denied`.
 
 Attach the policy to a role you assume, or to an IAM user. The `s3` provider uses the AWS credential chain, so `AWS_PROFILE` pointing at an SSO or assume-role profile works, and it gives you short-lived credentials instead of a long-lived access key.
 
@@ -314,7 +314,7 @@ On S3, keep `--key-prefix` and the policy's `s3:prefix` condition in step, so a 
 | `the "s3" provider needs its SDK — install it with npm install @aws-sdk/client-s3 @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner` at startup | The `s3` provider imports the AWS SDK, and it isn't installed where the CLI can find it. | Install those packages globally next to `files-sdk`, or run `npx -y -p files-sdk@3 -p @aws-sdk/client-s3 -p @aws-sdk/s3-presigned-post -p @aws-sdk/s3-request-presigner files …`. |
 | `r2-http adapter: client "aws-sdk" requires the optional peer dependencies …` on the first tool call | R2 is on its default AWS SDK engine without the AWS packages. | Add `--config-json '{"client":"fetch"}'`, or install the packages. |
 | `the mcp subcommand requires @modelcontextprotocol/sdk and zod` although both are installed | In files-sdk 3.0.0, the bundled MCP module resolves the package's own `package.json` one directory too high and reports the failure as a missing dependency. | Upgrade to files-sdk 3.0.1 or later. If `npx` keeps running a cached 3.0.0, pin `files-sdk@3.0.1` in the client's arguments. |
-| `Unauthorized` with `Access Denied.` on `list` | The listing's prefix is outside the policy's `s3:prefix` condition, often because `--key-prefix` is missing. | Start the server with the prefix the policy allows. |
+| `Unauthorized` with `storage access denied` on `list` | The listing's prefix is outside the policy's `s3:prefix` condition, often because `--key-prefix` is missing. | Start the server with the prefix the policy allows. |
 | `Unauthorized` on `head` or `download` of a key that doesn't exist | AWS answers a missing key with `403` instead of `404` when the caller lacks `s3:ListBucket` for it. | Check the key with `search`, or grant `s3:ListBucket` for that prefix. |
 | `MCP error -32602: Tool delete not found` | The server was started without `--allow-writes`. | Intended for a read-only server. Use a separate write server if you need one. |
 | `exceeds maxBytes=10485760` | The object is over the 10 MiB cap. | Ask for a `range`, or download it with the CLI. |

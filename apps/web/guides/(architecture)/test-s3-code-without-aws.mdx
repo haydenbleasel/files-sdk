@@ -188,7 +188,7 @@ describe("the files gateway", () => {
 });
 ```
 
-The client rebuilds a `FilesError` from the gateway's error response, so the assertions read like SDK code: `code: "NotFound"`, `"ReadOnly"`, `"Unauthorized"`. Check `code` rather than `message`. The messages come from the adapter, and memory's (`memory: not found: missing.txt`) and S3's (`The specified key does not exist.`) differ.
+The client rebuilds a `FilesError` from the gateway's error response, so the assertions read like SDK code: `code: "NotFound"`, `"ReadOnly"`, `"Unauthorized"`. Check `code` rather than `message`. The gateway replaces storage messages with fixed ones (`not found`), while direct SDK calls carry the adapter's own: memory's (`memory: not found: missing.txt`) and S3's (`The specified key does not exist.`) differ.
 
 The keyless upload test passes against memory, but it doesn't take the path production takes. See [Where memory differs from S3](#where-memory-differs-from-s3).
 
