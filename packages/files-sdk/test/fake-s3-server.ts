@@ -1,7 +1,7 @@
 // An in-memory, path-style S3 endpoint exposed as an injectable `fetch`
 // implementation. Backs the s3-fetch core and r2 `client: "fetch"` tests —
 // enough of the REST surface (PutObject, GetObject + Range, HeadObject,
-// DeleteObject, CopyObject, ListObjectsV2) to exercise every code path
+// DeleteObject(s), CopyObject, ListObjectsV2) to exercise every code path
 // without a network.
 
 export interface FakeS3Object {
@@ -14,7 +14,11 @@ export interface FakeS3Object {
 }
 
 export interface FakeS3 {
-  fetchImpl: (request: Request) => Promise<Response>;
+  /**
+   * Answers one request. `path` is the path as sent, for a caller that has it:
+   * a `Request` resolves `.` and `..` segments, which S3 itself doesn't.
+   */
+  fetchImpl: (request: Request, path?: string) => Promise<Response>;
   requests: Request[];
   store: Map<string, FakeS3Object>;
   /** When set, the next CopyObject returns 200 with an `<Error>` body. */
@@ -48,6 +52,7 @@ const errorResponse = (
 const objectHeaders = (obj: FakeS3Object): Record<string, string> => ({
   "content-length": String(obj.bytes.byteLength),
   "content-type": obj.type,
+  ...(obj.cacheControl && { "cache-control": obj.cacheControl }),
   etag: `"${obj.etag}"`,
   "last-modified": obj.lastModified,
   ...Object.fromEntries(
@@ -75,6 +80,39 @@ const parseRange = (
     : size - 1;
 
   return { end, start };
+};
+
+const unescapeXml = (text: string): string =>
+  text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll(/&#x(?<hex>[\da-f]+);/giu, (_, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16))
+    )
+    .replaceAll("&amp;", "&");
+
+const deleteObjects = (
+  store: Map<string, FakeS3Object>,
+  xml: string
+): Response => {
+  const keys = [...xml.matchAll(/<Key>(?<key>[^<]*)<\/Key>/gu)].map((match) =>
+    unescapeXml(match.groups?.key ?? "")
+  );
+
+  for (const key of keys) {
+    store.delete(key);
+  }
+
+  const deleted = keys.map(
+    (key) => `<Deleted><Key>${escapeXml(key)}</Key></Deleted>`
+  );
+
+  return new Response(
+    `<?xml version="1.0" encoding="UTF-8"?><DeleteResult>${deleted.join("")}</DeleteResult>`,
+    { headers: { "content-type": "application/xml" }, status: 200 }
+  );
 };
 
 const listResponse = (
@@ -150,29 +188,30 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
     denyAll: false,
     failNextCopyWith200: false,
     // oxlint-disable-next-line sonarjs/cognitive-complexity -- a flat method+path dispatch table; splitting it hides the request routing this fake exists to model
-    fetchImpl: (request: Request): Promise<Response> => {
+    fetchImpl: (request: Request, path?: string): Promise<Response> => {
       requests.push(request);
 
+      // oxlint-disable-next-line eslint/complexity -- the dispatch table above
       const respond = async (): Promise<Response> => {
         if (fake.denyAll) {
           return errorResponse(403, "AccessDenied", "Access Denied");
         }
 
         const url = new URL(request.url);
+        const pathname = path ?? url.pathname;
 
-        if (
-          url.pathname !== `/${bucket}` &&
-          !url.pathname.startsWith(`/${bucket}/`)
-        ) {
+        if (pathname !== `/${bucket}` && !pathname.startsWith(`/${bucket}/`)) {
           return errorResponse(404, "NoSuchBucket", "No such bucket");
         }
 
-        const key = decodeURIComponent(
-          url.pathname.slice(`/${bucket}/`.length)
-        );
+        const key = decodeURIComponent(pathname.slice(`/${bucket}/`.length));
 
         if (request.method === "GET" && url.searchParams.has("list-type")) {
           return listResponse(store, url.searchParams);
+        }
+
+        if (request.method === "POST" && url.searchParams.has("delete")) {
+          return deleteObjects(store, await request.text());
         }
 
         if (request.method === "PUT") {
@@ -188,8 +227,9 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
               );
             }
 
+            // S3 takes the source with or without its leading slash.
             const sourceKey = decodeURIComponent(
-              copySource.replace(`/${bucket}/`, "")
+              copySource.replace(/^\//u, "").slice(`${bucket}/`.length)
             );
 
             const source = store.get(sourceKey);
@@ -260,6 +300,14 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
 
         if (rangeHeader) {
           const range = parseRange(rangeHeader, obj.bytes.byteLength);
+
+          if (range && range.start >= obj.bytes.byteLength) {
+            return errorResponse(
+              416,
+              "InvalidRange",
+              "The requested range is not satisfiable"
+            );
+          }
 
           if (range) {
             const slice = obj.bytes.slice(range.start, range.end + 1);

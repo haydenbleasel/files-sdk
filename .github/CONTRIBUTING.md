@@ -45,7 +45,7 @@ The repo is a Bun + Turbo monorepo:
     - `env.ts` — environment-variable lookup (`readEnv`)
     - `s3-engine.ts` / `s3-fetch.ts` — the engine switch (with a lazily loaded `@aws-sdk/client-s3` adapter) and the aws4fetch engine behind the `client: "aws-sdk" | "fetch"` option on `r2`, `minio`, and `rustfs`, and behind `files-sdk/s3-fetch`
     - `retry.ts`, `is.ts`, `json.ts`, `node-stream.ts`, `router-core/`, `files-router/` — retries, type predicates, JSON types, stream helpers, and the shared gateway router
-  - `test/` — Bun tests, including `fake-adapter.ts` and `fake-s3-server.ts` for exercising the `Files` class and the fetch engine without a real backend
+  - `test/` — Bun tests, including the in-memory `fake-*.ts` backends and `conformance/`, the checks every adapter has to pass
   - `scripts/build.ts` — the build (Bun bundler for JS, TypeScript 7's native compiler for `.d.ts`, then a docs copy)
 - `apps/web` — the Blume docs/marketing site at [files-sdk.dev](https://files-sdk.dev). **`apps/web/docs/` is the source of truth for all documentation**; `packages/files-sdk/docs/` is a gitignored copy made at build time so the published package ships version-matched docs.
 - `skills/files-sdk` — the agent skill (`SKILL.md` + `references/`) that teaches AI coding tools how to use the SDK. Keep it in step with user-facing changes.
@@ -137,6 +137,7 @@ Conventions:
 - **Coverage is gated per file at 100% lines and 100% functions** (`packages/files-sdk/bunfig.toml`). New code needs tests that meet it; the pre-commit hook enforces it (CI runs plain `bun test` without the threshold, so don't skip the hook). Every Validate job is a required check on `main`, so a PR can't merge until the build, test, lint, typecheck, and docs-build jobs are green.
 - The S3 tests and the aws-sdk path of every S3-compatible wrapper use [`aws-sdk-client-mock`](https://github.com/m-radzikowski/aws-sdk-client-mock). The fetch engine is tested against `test/fake-s3-server.ts`. Other adapters mock at the `fetch` or SDK-client boundary as appropriate.
 - Don't use `mock.module` — it leaks across test files and can't be reverted. Inject the dependency instead.
+- `test/conformance/suite.ts` holds the behaviour every adapter shares: odd keys, empty files, copy and move, paging, ranges, aborts, races. `conformance.test.ts` runs it against each backend in `test/conformance/backends.ts`. Add a new adapter there, over a fake that stores objects, and put a check in the suite whenever a bug could exist in more than one adapter.
 - For tests that exercise the `Files` class itself (not a specific provider), use `fake-adapter.ts` or the `memory` adapter rather than mocking a real provider.
 - Shared helpers in `src/internal/` are tested directly — see `errors.test.ts` and `stored-file.test.ts`. Behavior added to `internal/core.ts` should ship with coverage there too.
 - New behavior in the core API needs coverage in `files.test.ts` / `core.test.ts` and in every adapter test that's affected.
