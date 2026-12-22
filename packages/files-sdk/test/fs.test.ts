@@ -1915,16 +1915,16 @@ describe("fs resumable uploads", () => {
     const root = await makeRoot();
     const writer = new Files({ adapter: fsAdapter({ root }) });
     const control = new UploadControl();
-    let paused = false;
+    const paused = Promise.withResolvers<undefined>();
 
     const pending = writer
       .upload("r.bin", "abcdefghijkl", {
         control,
         multipart: { concurrency: 1, partSize: 4 },
         onProgress: ({ loaded }) => {
-          if (loaded === 4 && !paused) {
-            paused = true;
+          if (loaded === 4) {
             control.pause();
+            paused.resolve();
           }
         },
       })
@@ -1932,8 +1932,8 @@ describe("fs resumable uploads", () => {
         // Abandoned — a "new process" resumes below.
       });
 
-    await delay(0);
-    await delay(0);
+    // The first part is real disk I/O, so wait for it rather than for a tick.
+    await paused.promise;
     const token = structuredClone(control.toJSON()) as ResumableUploadSession;
     expect(token.provider).toBe("fs");
 
@@ -1956,16 +1956,16 @@ describe("fs resumable uploads", () => {
     const root = await makeRoot();
     const files = new Files({ adapter: fsAdapter({ root }) });
     const control = new UploadControl();
-    let paused = false;
+    const paused = Promise.withResolvers<undefined>();
 
     const pending = files
       .upload("hidden.bin", "abcdefghijkl", {
         control,
         multipart: { concurrency: 1, partSize: 4 },
         onProgress: ({ loaded }) => {
-          if (loaded === 4 && !paused) {
-            paused = true;
+          if (loaded === 4) {
             control.pause();
+            paused.resolve();
           }
         },
       })
@@ -1973,8 +1973,8 @@ describe("fs resumable uploads", () => {
         // Abandoned below.
       });
 
-    await delay(0);
-    await delay(0);
+    // The first part is real disk I/O, so wait for it rather than for a tick.
+    await paused.promise;
     const { items } = await files.list();
     expect(items.map((item) => item.key)).not.toContain("hidden.bin.fls-part");
     await control.abort();
