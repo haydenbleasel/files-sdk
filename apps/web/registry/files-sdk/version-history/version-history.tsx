@@ -77,6 +77,11 @@ export const VersionHistory = ({
     }
   }, [fileKey]);
 
+  // A restore can settle after `fileKey` has changed, so it reloads through
+  // this ref: the versions of the key on screen, not of the one it restored.
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+
   // A new key starts from a clean slate: the previous key's versions must
   // never be listed (or restorable) under this one, even if its load fails.
   useEffect(() => {
@@ -90,7 +95,7 @@ export const VersionHistory = ({
 
       try {
         const file = await filesRef.current.restoreVersion(fileKey, versionId);
-        await refresh();
+        await refreshRef.current();
         onRestored?.(file);
       } catch {
         // Mirrored to `files.error`.
@@ -98,7 +103,7 @@ export const VersionHistory = ({
         setRestoring(undefined);
       }
     },
-    [fileKey, refresh, onRestored]
+    [fileKey, onRestored]
   );
 
   if (isLoading && !versions.length) {
