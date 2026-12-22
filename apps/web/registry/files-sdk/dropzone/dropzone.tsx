@@ -36,6 +36,12 @@ interface PendingFile {
   path: string;
 }
 
+/** A dropped file or folder the browser couldn't read. */
+interface UnreadableEntry {
+  name: string;
+  error: Error;
+}
+
 interface DropzoneContextValue {
   accept?: string;
   directory: boolean;
@@ -108,13 +114,22 @@ const useDropzoneContext = (): DropzoneContextValue => {
   return ctx;
 };
 
-/** Drain a directory reader — `readEntries` returns results in batches of ≤100. */
+/**
+ * Drain a directory reader — `readEntries` returns results in batches of ≤100.
+ * A read that fails partway is passed to `onError` and keeps what came before.
+ */
 const readAllEntries = (
-  reader: FileSystemDirectoryReader
+  reader: FileSystemDirectoryReader,
+  onError: (error: Error) => void
 ): Promise<FileSystemEntry[]> =>
   // oxlint-disable-next-line promise/avoid-new -- readEntries is callback-only; there is no promise API to reuse
-  new Promise((resolve, reject) => {
+  new Promise((resolve) => {
     const entries: FileSystemEntry[] = [];
+
+    const stop = (cause: DOMException): void => {
+      onError(cause);
+      resolve(entries);
+    };
 
     const drain = (): void => {
       reader.readEntries((batch) => {
@@ -126,7 +141,7 @@ const readAllEntries = (
 
         entries.push(...batch);
         drain();
-      }, reject);
+      }, stop);
     };
 
     drain();
@@ -147,20 +162,35 @@ const isDirectoryEntry = (
   entry: FileSystemEntry
 ): entry is FileSystemDirectoryEntry => entry.isDirectory;
 
+/** Flatten an entry into files, collecting what can't be read in `unreadable`. */
 const traverseEntry = async (
-  entry: FileSystemEntry
+  entry: FileSystemEntry,
+  unreadable: UnreadableEntry[]
 ): Promise<PendingFile[]> => {
-  if (isFileEntry(entry)) {
-    const file = await entryFile(entry);
+  // fullPath is absolute (`/folder/sub/file.txt`) — strip the leading slash so
+  // keys mirror webkitRelativePath and include the dropped folder's name.
+  const path = entry.fullPath.slice(1);
 
-    // fullPath is absolute (`/folder/sub/file.txt`) — strip the leading slash so
-    // keys mirror webkitRelativePath and include the dropped folder's name.
-    return [{ file, path: entry.fullPath.slice(1) }];
+  const skip = (error: Error): void => {
+    unreadable.push({ error, name: path });
+  };
+
+  if (isFileEntry(entry)) {
+    try {
+      return [{ file: await entryFile(entry), path }];
+    } catch (error) {
+      skip(error instanceof Error ? error : new Error(String(error)));
+
+      return [];
+    }
   }
 
   if (isDirectoryEntry(entry)) {
-    const children = await readAllEntries(entry.createReader());
-    const nested = await Promise.all(children.map(traverseEntry));
+    const children = await readAllEntries(entry.createReader(), skip);
+
+    const nested = await Promise.all(
+      children.map((child) => traverseEntry(child, unreadable))
+    );
 
     return nested.flat();
   }
@@ -176,7 +206,8 @@ const traverseEntry = async (
  */
 const collectDropped = async (
   dataTransfer: DataTransfer
-): Promise<PendingFile[]> => {
+): Promise<{ pending: PendingFile[]; unreadable: UnreadableEntry[] }> => {
+  const unreadable: UnreadableEntry[] = [];
   const flat: PendingFile[] = [];
   const directories: FileSystemEntry[] = [];
 
@@ -200,13 +231,22 @@ const collectDropped = async (
   }
 
   if (flat.length === 0 && directories.length === 0) {
-    return [...dataTransfer.files].map((file) => ({ file, path: "" }));
+    const pending = [...dataTransfer.files].map((file) => ({ file, path: "" }));
+
+    return { pending, unreadable };
   }
 
-  const nested = await Promise.all(directories.map(traverseEntry));
+  const nested = await Promise.all(
+    directories.map((entry) => traverseEntry(entry, unreadable))
+  );
 
-  return [...flat, ...nested.flat()];
+  return { pending: [...flat, ...nested.flat()], unreadable };
 };
+
+const failureMessage = (failures: string[]): string =>
+  failures.length === 1
+    ? `Upload failed: ${failures[0]}`
+    : `${failures.length} uploads failed: ${failures.join(", ")}`;
 
 export interface DropzoneProps {
   /** A `useFiles()` instance — the dropzone uploads through it. */
@@ -231,7 +271,11 @@ export interface DropzoneProps {
   maxSize?: number;
   /** Called after each successful upload. */
   onUploaded?: (entry: UploadedEntry) => void;
-  /** Called for each file that fails to upload or is rejected client-side. */
+  /**
+   * Called for each file that fails to upload or is rejected client-side. For a
+   * dropped file or folder the browser couldn't read, `file` is an empty
+   * stand-in carrying its name.
+   */
   onError?: (error: Error, file: File) => void;
   className?: string;
   children?: ReactNode;
@@ -290,8 +334,8 @@ export const Dropzone = ({
   }, [files.isUploading]);
 
   const upload = useCallback(
-    async (pending: PendingFile[]) => {
-      if (!pending.length) {
+    async (pending: PendingFile[], unreadable: UnreadableEntry[] = []) => {
+      if (!pending.length && !unreadable.length) {
         return;
       }
 
@@ -304,6 +348,10 @@ export const Dropzone = ({
         failures.push(`${name} (${cause.message})`);
         onError?.(cause, file);
       };
+
+      for (const { error, name } of unreadable) {
+        fail(name, new File([], name), error);
+      }
 
       const batch = pending.slice(0, maxFiles);
 
@@ -360,13 +408,7 @@ export const Dropzone = ({
       }
 
       if (failures.length) {
-        setFailure({
-          attempt,
-          message:
-            failures.length === 1
-              ? `Upload failed: ${failures[0]}`
-              : `${failures.length} uploads failed: ${failures.join(", ")}`,
-        });
+        setFailure({ attempt, message: failureMessage(failures) });
       }
     },
     [accept, files, maxFiles, maxSize, onError, onUploaded, prefix]
@@ -376,7 +418,8 @@ export const Dropzone = ({
   // DataTransfer entries before the handler yields.
   const handleDrop = useCallback(
     async (dataTransfer: DataTransfer) => {
-      await upload(await collectDropped(dataTransfer));
+      const { pending, unreadable } = await collectDropped(dataTransfer);
+      await upload(pending, unreadable);
     },
     [upload]
   );
