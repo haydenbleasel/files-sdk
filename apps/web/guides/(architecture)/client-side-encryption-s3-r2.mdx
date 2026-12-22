@@ -284,7 +284,7 @@ The same error covers tampered ciphertext, so the plugin can't tell you which ke
 ```ts title="lib/files.ts" lineNumbers
 import { createFiles, type Files } from "files-sdk";
 import { encryption } from "files-sdk/encryption";
-import { s3 } from "files-sdk/s3";
+import { s3, type S3Adapter } from "files-sdk/s3";
 
 const adapter = s3({ bucket: "records", region: "us-east-1" });
 
@@ -300,7 +300,7 @@ export const byKid = Object.fromEntries(
     kid,
     createFiles({ adapter, plugins: [encryption(key)] }),
   ])
-) as Record<Kid, Files>;
+) as Record<Kid, Files<S3Adapter>>;
 
 export const files = byKid[CURRENT];
 
