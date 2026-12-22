@@ -38,6 +38,29 @@ const PROVIDER_LABEL = "Bun S3 error";
 const expiresInError = (expiresIn: number): FilesError | undefined =>
   sigV4ExpiresInError(PROVIDER_LABEL, expiresIn);
 
+// Bun's S3 client strips every leading slash from a key and turns `\` into
+// `/` before it builds the request, so `/a` would read, overwrite, or delete
+// the object `a`. No spelling of those keys gets through, so refuse them.
+const REWRITTEN_KEY = /^\/|\\/u;
+
+/** The refusal for a key Bun would send as a different one, or `undefined`. */
+const keyError = (key: string): FilesError | undefined =>
+  REWRITTEN_KEY.test(key)
+    ? new FilesError(
+        "Invalid",
+        `bun-s3: Bun's S3 client can't address key ${JSON.stringify(key)}. It drops leading slashes and turns "\\" into "/", so the request would name a different object. Rename the key, or use the \`s3()\` or \`s3Fetch()\` adapter.`
+      )
+    : undefined;
+
+/** {@link keyError}, thrown. */
+const assertKey = (key: string): void => {
+  const error = keyError(key);
+
+  if (error) {
+    throw error;
+  }
+};
+
 export interface BunS3OperationOptions {
   bucket?: string;
   region?: string;
@@ -505,6 +528,9 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
      * server-side copy on the same bucket, reach for the `s3()` adapter.
      */
     async copy(from, to) {
+      assertKey(from);
+      assertKey(to);
+
       try {
         const source = client.file(from);
         const stat = await statOrThrow(from, () => source.stat());
@@ -516,6 +542,8 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       }
     },
     async delete(key) {
+      assertKey(key);
+
       try {
         await client.delete(key);
       } catch (error) {
@@ -523,6 +551,8 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       }
     },
     async download(key, downloadOpts) {
+      assertKey(key);
+
       try {
         const file = client.file(key);
         const stat = await statOrThrow(key, () => file.stat());
@@ -554,6 +584,8 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       }
     },
     async exists(key) {
+      assertKey(key);
+
       try {
         return await client.exists(key);
       } catch (error) {
@@ -567,6 +599,8 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       }
     },
     async head(key) {
+      assertKey(key);
+
       try {
         return infoFromStat(
           key,
@@ -620,6 +654,8 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
     name: "bun-s3",
     raw: client,
     resumableUpload(key, resumableOpts): OffsetResumableDriver {
+      assertKey(key);
+
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // before a resumable upload reaches here — Bun.s3 exposes neither.
       let uploadId: string | undefined;
@@ -776,10 +812,10 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         );
       }
 
-      const tooLong = expiresInError(signOpts.expiresIn);
+      const refusal = keyError(key) ?? expiresInError(signOpts.expiresIn);
 
-      if (tooLong) {
-        return Promise.reject(tooLong);
+      if (refusal) {
+        return Promise.reject(refusal);
       }
 
       try {
@@ -794,6 +830,8 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       }
     },
     async upload(key, body, options) {
+      assertKey(key);
+
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — Bun.s3 exposes no API for either.
       // The type travels as the Content-Type request header.
@@ -850,10 +888,10 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       }
 
       const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
-      const tooLong = expiresInError(expiresIn);
+      const refusal = keyError(key) ?? expiresInError(expiresIn);
 
-      if (tooLong) {
-        return Promise.reject(tooLong);
+      if (refusal) {
+        return Promise.reject(refusal);
       }
 
       try {

@@ -1645,3 +1645,84 @@ describe("bun-s3 status-less HEAD failures", () => {
     }
   });
 });
+
+describe("bunS3 keys Bun would rewrite", () => {
+  test("every key-taking call refuses a leading slash or a backslash", async () => {
+    const client = new FakeBunS3Client();
+    const adapter = bunS3({ client });
+    await adapter.upload("a", "keep");
+    await adapter.upload("a/b", "keep");
+
+    for (const key of ["/a", "//a", String.raw`a\b`, String.raw`\a`]) {
+      const calls = [
+        () => adapter.upload(key, "x"),
+        () => adapter.download(key),
+        () => adapter.head(key),
+        () => adapter.exists(key),
+        () => adapter.delete(key),
+        () => adapter.copy(key, "z"),
+        () => adapter.copy("a", key),
+        () => adapter.url(key),
+        () => adapter.signedUploadUrl(key, { expiresIn: 60 }),
+      ];
+
+      for (const call of calls) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one refusal checked at a time
+        await expect(call()).rejects.toMatchObject({ code: "Invalid" });
+      }
+
+      expect(() => adapter.resumableUpload?.(key, {})).toThrow(
+        /can't address key/u
+      );
+    }
+
+    expect([...client.entries.keys()]).toEqual(["a", "a/b"]);
+  });
+
+  test("a publicBaseUrl link never goes through Bun, so it still takes any key", async () => {
+    const adapter = bunS3({
+      client: new FakeBunS3Client(),
+      publicBaseUrl: "https://cdn.example.com",
+    });
+
+    expect(await adapter.url(String.raw`a\b`)).toBe(
+      "https://cdn.example.com/a%5Cb"
+    );
+  });
+
+  test("Bun's own client does rewrite them, and leaves the other keys alone", async () => {
+    const paths: string[] = [];
+
+    const server = Bun.serve({
+      fetch(request) {
+        paths.push(new URL(request.url).pathname);
+
+        return new Response("");
+      },
+      port: 0,
+    });
+
+    try {
+      const options = {
+        accessKeyId: "a",
+        bucket: "b",
+        endpoint: `http://localhost:${server.port}`,
+        region: "us-east-1",
+        secretAccessKey: "s",
+      };
+
+      const raw = new Bun.S3Client(options);
+      await raw.delete("/a");
+      await raw.delete(String.raw`a\b`);
+      expect(paths).toEqual(["/b/a", "/b/a/b"]);
+
+      paths.length = 0;
+      const adapter = bunS3(options);
+      await adapter.delete("folder/");
+      await adapter.delete("a//b");
+      expect(paths).toEqual(["/b/folder/", "/b/a//b"]);
+    } finally {
+      server.stop(true);
+    }
+  });
+});
