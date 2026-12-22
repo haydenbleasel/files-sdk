@@ -652,14 +652,29 @@ export const cloudinaryAdapter = (
     },
     cloudName,
     async copy(from, to) {
+      if (type !== "upload") {
+        assertCanSignUrls();
+      }
+
       try {
         // Cloudinary has no native copy — `rename` is move-only. Re-upload
         // by URL: Cloudinary fetches `secure_url` and ingests it as a new
         // asset under `to`. Document: copies produce a new asset_id and a
         // new etag, not a byte-identical reference. `invalidate` purges the
         // CDN's copy of a destination it overwrites, as `upload()` does.
-        const sourceUrl = buildDeliveryUrl(from);
-        await sdk.uploader.upload(sourceUrl, {
+        let format: string | undefined;
+
+        if (type !== "upload") {
+          // The signed URL Cloudinary fetches needs the source's format.
+          const source: CloudinaryResource = await sdk.api.resource(from, {
+            resource_type: resourceType,
+            type,
+          });
+
+          ({ format } = source);
+        }
+
+        await sdk.uploader.upload(readUrl(from, format), {
           invalidate: true,
           overwrite: true,
           public_id: to,

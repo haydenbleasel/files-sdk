@@ -423,6 +423,44 @@ describe("cloudinary adapter", () => {
     );
   });
 
+  test("copy > a private or authenticated source goes through a signed URL", async () => {
+    for (const type of ["private", "authenticated"] as const) {
+      uploadMock.mockClear();
+      urlMock.mockClear();
+
+      const files = new Files({
+        adapter: cloudinary({
+          apiKey: API_KEY,
+          apiSecret: API_SECRET,
+          cloudName: CLOUD_NAME,
+          type,
+        }),
+      });
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one delivery type checked at a time
+      await files.copy("source", "destination");
+      expect(uploadMock).toHaveBeenCalledWith(
+        expect.stringMatching(/\/source\.txt\?expires=\d+&signed=1$/u),
+        expect.objectContaining({ public_id: "destination", type })
+      );
+      // The unsigned delivery URL answers 401 for these types.
+      expect(urlMock).not.toHaveBeenCalled();
+    }
+  });
+
+  test("copy > a private source without signing credentials is Unsupported", async () => {
+    uploadMock.mockClear();
+
+    const files = new Files({
+      adapter: cloudinary({ cloudName: CLOUD_NAME, type: "private" }),
+    });
+
+    await expect(files.copy("source", "destination")).rejects.toMatchObject({
+      code: "Unsupported",
+    });
+    expect(uploadMock).not.toHaveBeenCalled();
+  });
+
   test("move > delegates to native uploader.rename, not copy+delete", async () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
