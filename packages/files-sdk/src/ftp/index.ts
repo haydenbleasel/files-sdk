@@ -122,6 +122,27 @@ const ftpReplyCode = (cause: unknown): number | undefined =>
     ? cause.code
     : undefined;
 
+const REFUSED = /permission|denied/iu;
+
+// Run a command that creates something on the server. 550 is FTP's catch-all
+// "file unavailable", which reads as `NotFound`; when a write is what failed
+// and the reply says so in words, it is a permission problem.
+const createRemote = async <T>(command: () => Promise<T>): Promise<T> => {
+  try {
+    return await command();
+  } catch (error) {
+    if (
+      ftpReplyCode(error) === 550 &&
+      error instanceof Error &&
+      REFUSED.test(error.message)
+    ) {
+      throw new FilesError("Unauthorized", error.message, error);
+    }
+
+    throw error;
+  }
+};
+
 const uint8ToBuffer = (u8: Uint8Array): Buffer =>
   Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
 
@@ -169,7 +190,7 @@ const uploadInto = async (
   const { dir, base } = splitRemote(remote);
 
   if (!dir) {
-    await client.uploadFrom(source, remote);
+    await createRemote(() => client.uploadFrom(source, remote));
 
     return;
   }
@@ -180,8 +201,8 @@ const uploadInto = async (
   // partway through leaves the cwd somewhere inside it — it has to sit inside
   // the try so the restore still runs.
   try {
-    await client.ensureDir(dir);
-    await client.uploadFrom(source, base);
+    await createRemote(() => client.ensureDir(dir));
+    await createRemote(() => client.uploadFrom(source, base));
   } finally {
     await client.cd(savedCwd);
   }
@@ -197,7 +218,7 @@ const ensureDirRestoringCwd = async (
   const savedCwd = await client.pwd();
 
   try {
-    await client.ensureDir(dir);
+    await createRemote(() => client.ensureDir(dir));
   } finally {
     await client.cd(savedCwd);
   }
@@ -1059,9 +1080,8 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
               return { nextOffset: current };
             }
 
-            await client.appendFrom(
-              Readable.from(uint8ToBuffer(data)),
-              staging
+            await createRemote(() =>
+              client.appendFrom(Readable.from(uint8ToBuffer(data)), staging)
             );
 
             return { nextOffset: offset + data.byteLength };

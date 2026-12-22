@@ -1192,6 +1192,36 @@ describe("ftp injected client: one command at a time", () => {
 });
 
 describe("ftp edge cases (injected client)", () => {
+  test("a write the server refuses for lack of permission is Unauthorized", async () => {
+    const fake = makeFakeClient();
+
+    const refuse = (message: string) => {
+      const reject = () => Promise.reject(ftpError(550, message));
+      const client = { ...fake, appendFrom: reject, uploadFrom: reject };
+
+      return new Files({
+        adapter: ftp({ client: client as unknown as Client }),
+        retries: 0,
+      });
+    };
+
+    const files = refuse("550 Permission denied.");
+
+    for (const upload of [
+      () => files.upload("a.txt", "x"),
+      () => files.upload("dir/a.txt", "x"),
+      () => files.upload("a.txt", "x", { control: new UploadControl() }),
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one FTP connection, asserted in turn
+      await expect(upload()).rejects.toMatchObject({ code: "Unauthorized" });
+    }
+
+    // Any other 550 keeps its usual meaning.
+    await expect(
+      refuse("550 No such directory.").upload("a.txt", "x")
+    ).rejects.toMatchObject({ code: "NotFound" });
+  });
+
   test("a key ending in a slash is refused, a list prefix ending in one is not", async () => {
     const files = newFiles();
     await files.upload("docs/a.txt", "a");
