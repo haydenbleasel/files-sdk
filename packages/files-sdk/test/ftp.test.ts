@@ -1112,6 +1112,32 @@ describe("ftp edge cases (injected client)", () => {
     expect(store.has("c.txt")).toBe(true);
   });
 
+  test("aborting a stalled stream upload frees an injected client", async () => {
+    const files = newFiles();
+    const controller = new AbortController();
+    const cancelled = Promise.withResolvers<unknown>();
+
+    const body = new ReadableStream<Uint8Array>({
+      // A source that fails to cancel must not surface as an unhandled rejection.
+      cancel(reason) {
+        cancelled.resolve(reason);
+        throw new Error("cancel failed");
+      },
+      // Sends one chunk, then nothing more until the abort.
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode("partial"));
+      },
+    });
+
+    const upload = files.upload("a.txt", body, { signal: controller.signal });
+    setTimeout(() => controller.abort("stop"), 5);
+    await expect(upload).rejects.toMatchObject({ aborted: true });
+    expect(await cancelled.promise).toBe("stop");
+
+    await files.upload("b.txt", "after");
+    expect(await files.exists("b.txt")).toBe(true);
+  });
+
   test("uploading a ReadableStream looks up the size after transfer", async () => {
     const files = newFiles();
 

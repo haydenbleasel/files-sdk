@@ -404,11 +404,61 @@ const createLock = (): (() => Promise<() => void>) => {
   };
 };
 
+/**
+ * `body`, ending early once `signal` aborts. An injected client can't have its
+ * command cut short, and an upload whose source has stalled would keep it (and
+ * every call queued behind it) waiting forever. Ending the transfer, rather
+ * than breaking it, keeps the server's replies in step for the next command.
+ *
+ * @yields {Uint8Array} each chunk of `body`, up to the abort.
+ */
+const untilAborted = async function* untilAborted(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal
+): AsyncGenerator<Uint8Array> {
+  const reader = body.getReader();
+  const aborted = Promise.withResolvers<null>();
+  const onAbort = (): void => aborted.resolve(null);
+
+  signal.addEventListener("abort", onAbort, { once: true });
+
+  try {
+    while (!signal.aborted) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- chunks are read in order
+      const next = await Promise.race([reader.read(), aborted.promise]);
+
+      if (!next || next.done) {
+        break;
+      }
+
+      yield next.value;
+    }
+  } finally {
+    // The signal can be long-lived (a constructor-level one, say).
+    signal.removeEventListener("abort", onAbort);
+    // Not awaited: a source that stalled may never finish cancelling either.
+    reader.cancel(signal.reason).catch(() => null);
+  }
+};
+
+const toUploadSource = (
+  data: Uint8Array | ReadableStream<Uint8Array>,
+  signal: AbortSignal | undefined
+): Readable => {
+  if (!(data instanceof ReadableStream)) {
+    return Readable.from(uint8ToBuffer(data));
+  }
+
+  return signal
+    ? Readable.from(untilAborted(data, signal))
+    : toNodeReadable(data);
+};
+
 // One borrowed connection. `release` hands it back once it's idle: it closes an
 // owned connection and unlocks an injected one. `interrupt` cuts an in-flight
 // command short on abort: it closes an owned connection; an injected client
 // can't be interrupted without killing the caller's socket, so it stays locked
-// until its command settles.
+// until its command settles (which `untilAborted` hurries along for an upload).
 interface Lease {
   client: Client;
   interrupt: () => void;
@@ -1115,10 +1165,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
           options?.contentType
         );
 
-        const source =
-          data instanceof ReadableStream
-            ? toNodeReadable(data)
-            : Readable.from(uint8ToBuffer(data));
+        const source = toUploadSource(data, options?.signal);
 
         const report = options?.onProgress;
 
