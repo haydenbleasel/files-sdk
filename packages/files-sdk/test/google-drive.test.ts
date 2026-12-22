@@ -165,6 +165,15 @@ const createdMedia = () => {
   };
 };
 
+// Deletes the file just as the upload's `files.update` reaches Drive.
+const deleteDuringUpdate = () => {
+  filesUpdateMock.mockImplementationOnce(() => {
+    store.clear();
+
+    throw Object.assign(new Error("Not Found"), { code: 404 });
+  });
+};
+
 describe("google-drive adapter", () => {
   test("missing auth throws at construction", () => {
     expect(() => googleDrive({} as never)).toThrow(
@@ -785,6 +794,25 @@ describe("google-drive adapter", () => {
     const err = await files.head("a.txt").catch((error: unknown) => error);
     expect(err).toBeInstanceOf(FilesError);
     expect((err as FilesError).code).toBe("NotFound");
+  });
+
+  test("upload creates the file when it is deleted between the lookup and the write", async () => {
+    const files = new Files({ adapter: googleDrive(baseOpts), retries: 0 });
+    await files.upload("a.txt", "v1");
+    deleteDuringUpdate();
+    await files.upload("a.txt", "v2");
+    const file = await files.download("a.txt");
+    expect(await file.text()).toBe("v2");
+  });
+
+  test("upload can't resend a stream when the file is deleted under it", async () => {
+    const files = new Files({ adapter: googleDrive(baseOpts), retries: 0 });
+    await files.upload("a.txt", "v1");
+    deleteDuringUpdate();
+    await expect(
+      files.upload("a.txt", new Blob(["v2"]).stream())
+    ).rejects.toMatchObject({ code: "NotFound" });
+    expect(store.size).toBe(0);
   });
 
   test("a cached fileId another instance replaced is evicted and re-resolved", async () => {

@@ -14,6 +14,7 @@ import type {
   ResumableDriverOptions,
   ResumableUploadSession,
   SignedUpload,
+  UploadOptions,
   UploadResult,
 } from "../index.js";
 import {
@@ -569,6 +570,10 @@ const fileToMeta = (file: drive_v3.Schema$File): FileMeta => {
 
 type AuthHandle = JWT | GoogleAuth | OAuth2Client;
 
+interface DriveWriteResponse {
+  data: drive_v3.Schema$File;
+}
+
 // Query params every Drive call carries so Shared Drive items are visible.
 interface SharedDriveParams {
   supportsAllDrives: true;
@@ -813,6 +818,53 @@ export const googleDrive = (
     }
 
     return await fn(id);
+  };
+
+  // Create the file for `key`, or replace the one already carrying it.
+  const writeFile = async (
+    key: string,
+    content: Awaited<ReturnType<typeof normalizeBody>>,
+    appProperties: Record<string, string>,
+    existing: Awaited<ReturnType<typeof lookupFile>>,
+    options: UploadOptions | undefined
+  ): Promise<DriveWriteResponse> => {
+    const params = {
+      ...sharedDriveParams,
+      fields: "id, size, mimeType, md5Checksum, modifiedTime",
+      media: { body: content.stream, mimeType: content.contentType },
+    };
+
+    const requestBody = {
+      mimeType: content.contentType,
+      name: basename(key),
+    };
+
+    return existing === undefined
+      ? await driveClient.files.create(
+          {
+            ...params,
+            requestBody: {
+              ...requestBody,
+              appProperties,
+              parents: [rootFolderId],
+            },
+          },
+          signalOpts(options?.signal)
+        )
+      : await driveClient.files.update(
+          {
+            ...params,
+            fileId: existing.id,
+            requestBody: {
+              ...requestBody,
+              appProperties: overwriteProps(
+                appProperties,
+                existing.appProperties
+              ),
+            },
+          },
+          signalOpts(options?.signal)
+        );
   };
 
   // The adapter-wide `anyone, reader` grant behind `publicByDefault`. Drive
@@ -1436,44 +1488,35 @@ export const googleDrive = (
         // existing file in place (`parents` is create-only).
         const existing = await lookupFile(key, options?.signal);
 
-        const media = {
-          body: normalized.stream,
-          mimeType: normalized.contentType,
-        };
+        let res: DriveWriteResponse;
 
-        const res =
-          existing === undefined
-            ? await driveClient.files.create(
-                {
-                  ...sharedDriveParams,
-                  fields: "id, size, mimeType, md5Checksum, modifiedTime",
-                  media,
-                  requestBody: {
-                    appProperties,
-                    mimeType: normalized.contentType,
-                    name: basename(key),
-                    parents: [rootFolderId],
-                  },
-                },
-                signalOpts(options?.signal)
-              )
-            : await driveClient.files.update(
-                {
-                  ...sharedDriveParams,
-                  fields: "id, size, mimeType, md5Checksum, modifiedTime",
-                  fileId: existing.id,
-                  media,
-                  requestBody: {
-                    appProperties: overwriteProps(
-                      appProperties,
-                      existing.appProperties
-                    ),
-                    mimeType: normalized.contentType,
-                    name: basename(key),
-                  },
-                },
-                signalOpts(options?.signal)
-              );
+        try {
+          res = await writeFile(
+            key,
+            normalized,
+            appProperties,
+            existing,
+            options
+          );
+        } catch (error) {
+          // The file was deleted between the lookup and the write, so it has to
+          // be created instead. A stream is already spent and can't be resent.
+          if (
+            existing === undefined ||
+            body instanceof ReadableStream ||
+            mapDriveError(error).code !== "NotFound"
+          ) {
+            throw error;
+          }
+
+          res = await writeFile(
+            key,
+            await normalizeBody(body, options?.contentType),
+            appProperties,
+            await lookupFile(key, options?.signal),
+            options
+          );
+        }
 
         const { data } = res;
         const fileId = data.id;
