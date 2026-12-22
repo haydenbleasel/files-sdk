@@ -8,7 +8,7 @@ import type { SearchMatch } from "../index.js";
 import { FilesError } from "./errors.js";
 import { globMatcher, globSource } from "./glob.js";
 import { isString } from "./is.js";
-import { isSafeSearchRegex } from "./search-regex.js";
+import { hasLookbehind, isSafeSearchRegex } from "./search-regex.js";
 
 export const SEARCH_MATCHES: readonly SearchMatch[] = [
   "glob",
@@ -276,7 +276,12 @@ export const buildSearchMatcher = (
   }
 
   if (!isSafeSearchRegex(regexp)) {
-    throw new FilesError("Invalid", "search pattern is too complex");
+    throw new FilesError(
+      "Invalid",
+      hasLookbehind(regexp.source)
+        ? "search patterns can't use lookbehind ((?<=…) or (?<!…)); match the text itself, or filter the results"
+        : "search pattern is too complex"
+    );
   }
 
   return (key) => {

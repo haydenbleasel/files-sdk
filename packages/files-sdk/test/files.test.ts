@@ -2393,6 +2393,17 @@ describe("Files.search", () => {
     expect(prefixes).toEqual([]);
   });
 
+  test("a lookbehind is refused by name, not as too complex", async () => {
+    const files = new Files({ adapter: fakeAdapter() });
+
+    for (const pattern of [/(?<=a)b/u, /(?<!a)b/u]) {
+      // eslint-disable-next-line no-await-in-loop -- each refusal is inspected on its own
+      await expect(files.search(pattern).next()).rejects.toThrow(
+        /can't use lookbehind/u
+      );
+    }
+  });
+
   test("match: substring matches anywhere in the key", async () => {
     const files = new Files({ adapter: fakeAdapter() });
     await searchSeed(files, ["q1-report-final.pdf", "summary.txt"]);
