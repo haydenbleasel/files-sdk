@@ -829,3 +829,35 @@ test("a keyed upload sends contentType exactly as given", async () => {
 
   expect(sent).toEqual([contentType, contentType, contentType]);
 });
+
+test("bulk delete, exists and head send the client's concurrency", async () => {
+  const bodies: { concurrency?: number; op: string }[] = [];
+
+  const fetchImpl = ((_url: string, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+
+    return Promise.resolve(
+      Response.json({ existing: [], missing: [], results: [] })
+    );
+  }) as typeof fetch;
+
+  const configured = createFilesClient({
+    concurrency: 2,
+    endpoint: ENDPOINT,
+    fetchImpl,
+  });
+
+  await configured.delete(["a"]);
+  await configured.exists(["a"]);
+  await configured.head(["a"]);
+  await configured.head(["a"], { concurrency: 3 });
+  await createFilesClient({ endpoint: ENDPOINT, fetchImpl }).head(["a"]);
+
+  expect(bodies.map(({ concurrency, op }) => [op, concurrency])).toEqual([
+    ["delete-many", 2],
+    ["exists-many", 2],
+    ["head-many", 2],
+    ["head-many", 3],
+    ["head-many", 4],
+  ]);
+});

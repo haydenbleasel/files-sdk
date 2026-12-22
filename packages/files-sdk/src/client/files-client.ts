@@ -870,7 +870,7 @@ export const createFilesClient = <TData = unknown>(
       if (Array.isArray(keyOrKeys)) {
         const r = await post<{ results: string[]; errors?: WireBulkError[] }>(
           {
-            concurrency: opts?.concurrency,
+            concurrency: opts?.concurrency ?? concurrency,
             keys: keyOrKeys,
             op: "delete-many",
             stopOnError: opts?.stopOnError,
@@ -901,7 +901,7 @@ export const createFilesClient = <TData = unknown>(
           errors?: WireBulkError[];
         }>(
           {
-            concurrency: opts?.concurrency,
+            concurrency: opts?.concurrency ?? concurrency,
             keys: keyOrKeys,
             op: "exists-many",
             stopOnError: opts?.stopOnError,
@@ -930,7 +930,7 @@ export const createFilesClient = <TData = unknown>(
           errors?: WireBulkError[];
         }>(
           {
-            concurrency: opts?.concurrency,
+            concurrency: opts?.concurrency ?? concurrency,
             keys: keyOrKeys,
             op: "head-many",
             stopOnError: opts?.stopOnError,
