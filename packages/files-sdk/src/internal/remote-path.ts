@@ -142,6 +142,25 @@ const normalizeKeySegments = (key: string): string[] => {
 };
 
 /**
+ * Read a port from the environment variable `name`. A value that isn't a port
+ * (`"21a"`, a whole URL) throws `Invalid` here: turned into `NaN` it would
+ * only fail on every connection attempt, as a retryable network error that
+ * doesn't name the setting.
+ */
+export const parsePort = (name: string, value: string): number => {
+  const port = Number(value);
+
+  if (!(Number.isInteger(port) && port >= 1 && port <= 65_535)) {
+    throw new FilesError(
+      "Invalid",
+      `${name} must be a port number from 1 to 65535, got ${JSON.stringify(value)}`
+    );
+  }
+
+  return port;
+};
+
+/**
  * Join a configured remote `root` with a virtual `key`, returning the path the
  * adapter hands to its client. The traversal guard runs on `key` here, so
  * every method that maps a key to a path gets the check for free.

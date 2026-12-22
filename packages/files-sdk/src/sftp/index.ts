@@ -38,6 +38,7 @@ import {
   assertNotStagingPath,
   isStagingPath,
   joinRemotePath,
+  parsePort,
   trimSlashes,
 } from "../internal/remote-path.js";
 import { abortError, throwIfAborted } from "../internal/retry.js";
@@ -351,7 +352,8 @@ const resolveConnection = (opts: SftpAdapterOptions): Resolved => {
 
   const connectConfig: SftpConnectOptions = {
     host,
-    port: opts.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
+    port:
+      opts.port ?? (envPort ? parsePort("SFTP_PORT", envPort) : DEFAULT_PORT),
     username,
     ...(password && { password }),
     ...(privateKey && { privateKey }),

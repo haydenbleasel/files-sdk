@@ -925,6 +925,18 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
     }
   });
 
+  test("an SFTP_PORT that isn't a port is refused unless port is passed", () => {
+    process.env.SFTP_PORT = "22x";
+    const opts = { host: "h", hostFingerprint: trustedPin, username: "u" };
+
+    try {
+      expect(() => sftp(opts)).toThrow("SFTP_PORT");
+      expect(() => sftp({ ...opts, port: 22 })).not.toThrow();
+    } finally {
+      delete process.env.SFTP_PORT;
+    }
+  });
+
   test("raw exposes a connect() factory and root when not injected", async () => {
     const adapter = sftp({
       hostFingerprint: trustedPin,

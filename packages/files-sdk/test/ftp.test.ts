@@ -809,6 +809,17 @@ describe("ftp connect-per-op (mocked basic-ftp)", () => {
     expect(ftpCloseCount).toBe(2);
   });
 
+  test("an FTP_PORT that isn't a port is refused unless port is passed", () => {
+    process.env.FTP_PORT = "21a";
+
+    try {
+      expect(() => ftp({ host: "h" })).toThrow("FTP_PORT");
+      expect(() => ftp({ host: "h", port: 21 })).not.toThrow();
+    } finally {
+      delete process.env.FTP_PORT;
+    }
+  });
+
   test("a refused connection is a retryable Provider error", async () => {
     ftpAccessError = Object.assign(new Error("connect ECONNREFUSED"), {
       code: "ECONNREFUSED",

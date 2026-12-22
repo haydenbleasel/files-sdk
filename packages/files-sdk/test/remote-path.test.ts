@@ -5,6 +5,7 @@ import {
   assertNotStagingPath,
   isStagingPath,
   joinRemotePath,
+  parsePort,
   trimSlashes,
 } from "../src/internal/remote-path.js";
 
@@ -149,4 +150,23 @@ describe("resumable staging paths", () => {
     );
     expect(() => assertNotStagingPath("sftp", "up/x.bin", "x")).not.toThrow();
   });
+});
+
+describe("parsePort", () => {
+  test("reads a port number", () => {
+    expect(parsePort("FTP_PORT", "2121")).toBe(2121);
+    expect(parsePort("FTP_PORT", "65535")).toBe(65_535);
+  });
+
+  test.each([["21a"], ["tcp://10.0.0.1:21"], ["0"], ["65536"], ["22.5"]])(
+    "refuses %j",
+    (value) => {
+      expect(() => parsePort("FTP_PORT", value)).toThrow(
+        expect.objectContaining({
+          code: "Invalid",
+          message: expect.stringContaining("FTP_PORT"),
+        })
+      );
+    }
+  );
 });

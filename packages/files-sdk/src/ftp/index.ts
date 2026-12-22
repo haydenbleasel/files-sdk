@@ -38,6 +38,7 @@ import {
   assertNotStagingPath,
   isStagingPath,
   joinRemotePath,
+  parsePort,
   trimSlashes,
 } from "../internal/remote-path.js";
 import { abortError, throwIfAborted } from "../internal/retry.js";
@@ -464,7 +465,8 @@ const resolveConnection = (opts: FtpAdapterOptions): Resolved => {
 
   const accessConfig = {
     host,
-    port: opts.port ?? (envPort ? Number(envPort) : DEFAULT_PORT),
+    port:
+      opts.port ?? (envPort ? parsePort("FTP_PORT", envPort) : DEFAULT_PORT),
     ...(user && { user }),
     ...(password && { password }),
     secure,
