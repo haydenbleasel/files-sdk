@@ -103,7 +103,7 @@ createFilesRouter({
 - **A `FilesError`** keeps its code (`Conflict` → `409`, …).
 - **Anything else** (from the hook, from `authorize`, or from the `completions` store) gets a generic `500` ("internal server error"), so its message (a SQL error, a connection string) never reaches the browser. The original goes to the router's [`onError(error, req)`](/docs/ui/server/gateway#options), which logs only the error category by default.
 
-Set `onRejected: "keep"` to leave rejected objects in place instead, for example to quarantine them for review. The same policy applies when the object fails the complete-time `maxUploadSize` check, which answers `Validation` with reason `size`.
+Set `onRejected: "keep"` to leave rejected objects in place instead, for example to quarantine them for review. An object that fails the complete-time `maxUploadSize` check answers `Validation` with reason `size`. The same policy applies if it also exceeds the limit its token was issued with; otherwise it's kept.
 
 For a keyless upload, the error comes back per file in the `complete` response, so one rejected file doesn't fail the others in a batch. For a keyed upload, it's the response error.
 
