@@ -729,6 +729,13 @@ export interface SearchCmdOpts extends CommonRunOpts {
 }
 
 export const runSearch = async (opts: SearchCmdOpts): Promise<void> => {
+  if (opts.regex && opts.match !== undefined && opts.match !== "regex") {
+    throw new FilesError(
+      "Invalid",
+      `--regex is shorthand for --match regex and contradicts --match ${opts.match} — pass one`
+    );
+  }
+
   // `--regex` is shorthand for `--match regex`; otherwise honor `--match`
   // (default glob). Patterns over the CLI/MCP are always strings.
   const match: SearchMatch = opts.regex ? "regex" : (opts.match ?? "glob");

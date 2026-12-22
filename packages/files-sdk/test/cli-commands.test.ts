@@ -542,6 +542,33 @@ describe("cli/commands real (fs adapter)", () => {
     ]);
   });
 
+  test("search refuses --regex with a different --match", async () => {
+    // Regression: --regex silently won.
+    for (const dry of [true, false]) {
+      // eslint-disable-next-line no-await-in-loop -- both runs share the captured stdout
+      await expect(
+        runSearch({
+          ...baseOpts({ dryRun: dry }),
+          match: "exact",
+          pattern: "a.txt",
+          regex: true,
+        })
+      ).rejects.toMatchObject({
+        code: "Invalid",
+        message: expect.stringContaining("--match exact"),
+      });
+    }
+
+    // Saying the same thing twice is fine.
+    await runSearch({
+      ...baseOpts({ dryRun: true }),
+      match: "regex",
+      pattern: "a",
+      regex: true,
+    });
+    expect(lastJson(cap.stdout)).toMatchObject({ match: "regex" });
+  });
+
   test("search --regex matches by regular expression", async () => {
     const local = path.join(root, "in.txt");
     await uploadFile("r/one.log", "1", local);
