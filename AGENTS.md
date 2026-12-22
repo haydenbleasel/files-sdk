@@ -118,7 +118,7 @@ Notes:
 ## Changesets
 
 - Any change to the published package (bug fix, feature, adapter, plugin, behaviour change) needs a `.changeset/*.md`. `patch` for fixes, `minor` for new adapters/methods/options, `major` for signature or behaviour breaks.
-- Skip it for `apps/web` (in the changeset `ignore` list), videos, CI, tests, refactors, and this file.
+- Skip it for `apps/web` (in the changeset `ignore` list), CI, tests, refactors, and this file.
 - Write the entry as user-facing prose, in full sentences, naming the subpath and the behaviour. `.changeset/rustfs-adapter.md` in history is a good template.
 
 ## Commits and PRs
@@ -132,9 +132,9 @@ Notes:
 
 ### New adapter (`files-sdk/<slug>`)
 
-Model it on the most recent one (`git show --stat` the "Add a … adapter" commit; `2b8c962` for RustFS). Touch, in order:
+Model it on the most recent one (`git show --stat` the "Add a … adapter" commit). Touch, in order:
 
-1. `src/<slug>/index.ts`. S3-compatible: wrap the engine like `minio/`. Otherwise implement `Adapter`, using `makeErrorMapper`, `readEnv`, `normalizeBody`, `resolveUrlStrategy`, and declare the `capabilities` object (`rangeRead`, `delimiter`, `metadata`, `cacheControl`, `uploadProgress`, `serverSideCopy`, `signedUrl`, `signedUpload`) honestly, per instance.
+1. `src/<slug>/index.ts`. S3-compatible: wrap `s3()` like `railway/`, or go through `internal/s3-engine.ts` like `minio/` if it also needs `client: "fetch"`. Otherwise implement `Adapter`, using `makeErrorMapper`, `readEnv`, `normalizeBody`, `resolveUrlStrategy`, and declare the `capabilities` object (`rangeRead`, `delimiter`, `metadata`, `cacheControl`, `uploadProgress`, `serverSideCopy`, `signedUrl`, `signedUpload`) honestly, per instance.
 2. `package.json` `exports["./<slug>"]` (+ optional peer if it needs an SDK).
 3. `src/providers/index.ts` catalog entry with every env var the adapter reads (the drift test checks both directions).
 4. `src/cli/registry.ts` entry + a case in `test/cli-registry.test.ts`.

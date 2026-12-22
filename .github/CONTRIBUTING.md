@@ -167,7 +167,7 @@ We use [Changesets](https://github.com/changesets/changesets) to manage versions
 
 **Add a changeset for:** bug fixes, new features, new adapters, new plugins, behavior changes, performance improvements that users will notice.
 
-**Skip the changeset for:** internal refactors, test-only changes, docs site changes (`apps/web` is in the changeset ignore list), videos, CI/build tweaks, README or contributing-guide updates.
+**Skip the changeset for:** internal refactors, test-only changes, docs site changes (`apps/web` is in the changeset ignore list), CI/build tweaks, README or contributing-guide updates.
 
 Releases are automated: a push to `main` opens or updates a "Version Packages" PR, and merging it publishes to npm and redeploys the docs site. Don't edit `CHANGELOG.md` or bump the version by hand.
 
