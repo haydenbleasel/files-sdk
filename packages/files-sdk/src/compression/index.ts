@@ -262,8 +262,9 @@ const download = async (
  * - Objects without this plugin's marker (pre-existing or written elsewhere)
  *   **pass through** on read, so it's safe to enable on a mixed bucket.
  *
- * @param options optional `{ format }` — `"gzip"` (default), `"deflate"`, or
- *   `"deflate-raw"`.
+ * @param options optional `{ format, maxDecompressedSize }` — `"gzip"`
+ *   (default), `"deflate"`, or `"deflate-raw"`, and the byte limit on original
+ *   uploads and inflated downloads (512 MiB by default).
  * @example
  * ```ts
  * import { createFiles } from "files-sdk";

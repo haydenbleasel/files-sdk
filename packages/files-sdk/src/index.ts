@@ -205,10 +205,10 @@ export interface UploadOptions extends OperationOptions {
    * this key.
    *
    * **Throws** a {@link FilesError} on adapters with no cache-control field
-   * (FTP, SFTP, WebDAV, Dropbox, Box, OneDrive, SharePoint, Cloudinary,
-   * Appwrite, PocketBase, Bunny Storage, Convex, UploadThing, Bun's S3) rather
-   * than silently dropping it — check {@link AdapterCapabilities.cacheControl} to
-   * branch at runtime.
+   * (FTP, SFTP, WebDAV, Dropbox, Box, Google Drive, OneDrive, SharePoint,
+   * Cloudinary, Appwrite, PocketBase, Bunny Storage, Convex, UploadThing, Bun's
+   * S3) rather than silently dropping it — check
+   * {@link AdapterCapabilities.cacheControl} to branch at runtime.
    */
   cacheControl?: string;
   /**
@@ -1972,11 +1972,6 @@ const assertNoRelativeSegments = (key: string, label = "key"): void => {
   }
 };
 
-// Normalize the prefix the same way the rest of the SDK treats keys: no
-// leading slash (S3/R2 store `/users/x` under a literal empty-named folder,
-// which is never what callers want), and no trailing slash so we control the
-// single separator when joining. `"/users/"`, `"users/"`, and `"users"` all
-// collapse to `"users"`.
 /**
  * Why an `expiresIn` is refused on an adapter that can't sign: its `url()`
  * would hand back a permanent link that silently ignores the request.
@@ -2059,6 +2054,11 @@ const normalizeSignedUpload = (
   };
 };
 
+// Normalize the prefix the same way the rest of the SDK treats keys: no
+// leading slash (S3/R2 store `/users/x` under a literal empty-named folder,
+// which is never what callers want), and no trailing slash so we control the
+// single separator when joining. `"/users/"`, `"users/"`, and `"users"` all
+// collapse to `"users"`.
 const normalizePrefix = (prefix: string | undefined): string => {
   if (prefix === undefined) {
     return "";
