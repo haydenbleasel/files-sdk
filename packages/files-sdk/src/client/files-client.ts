@@ -11,7 +11,7 @@ import type {
   FileInfo,
   StoredFile,
 } from "../index.js";
-import { assertRangeHonored, mapMany } from "../internal/core.js";
+import { assertResponseRangeHonored, mapMany } from "../internal/core.js";
 import type { FilesErrorCode } from "../internal/errors.js";
 import { FilesError } from "../internal/errors.js";
 import type {
@@ -567,7 +567,7 @@ export const createFilesClient = <TData = unknown>(
       if (opts?.range) {
         // A gateway or storage host that ignores `Range` answers 200 with the
         // whole object; never hand that back as if it were the slice.
-        assertRangeHonored(res.status, "files-sdk/client");
+        await assertResponseRangeHonored(res, "files-sdk/client");
       }
 
       return decodeDownload(res, key);

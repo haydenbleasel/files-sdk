@@ -20,7 +20,7 @@ import type {
   UrlOptions,
 } from "../index.js";
 import {
-  assertRangeHonored,
+  assertResponseRangeHonored,
   collectStream,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
@@ -428,7 +428,7 @@ export const cloudinaryAdapter = (
     }
 
     if (range) {
-      assertRangeHonored(res.status, "cloudinary");
+      await assertResponseRangeHonored(res, "cloudinary");
     }
 
     return new Uint8Array(await res.arrayBuffer());

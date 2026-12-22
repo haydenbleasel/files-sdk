@@ -12,6 +12,7 @@ import {
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { unrangedResponse } from "./unranged-response.js";
 
 // The real error classes, captured before the module is mocked and
 // re-exported from the double below. Real `@vercel/blob` errors have
@@ -732,6 +733,18 @@ describe("vercel-blob adapter", () => {
     });
 
     expect(got.size).toBe(3);
+  });
+
+  test("a download whose range is ignored cancels the response body", async () => {
+    const { response, state } = unrangedResponse();
+    globalThis.fetch = (() =>
+      Promise.resolve(response)) as unknown as typeof fetch;
+    const files = new Files({ adapter: vercelBlob() });
+
+    await expect(
+      files.download("a.txt", { range: { end: 1, start: 0 } })
+    ).rejects.toThrow(/ignored the requested byte range/u);
+    expect(state.cancelled).toBe(true);
   });
 
   test("public adapter advertises range support; private does not", () => {

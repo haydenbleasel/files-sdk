@@ -17,6 +17,7 @@ import { memory } from "../src/memory/index.js";
 import { softDelete } from "../src/soft-delete/index.js";
 import { versioning } from "../src/versioning/index.js";
 import { fakeAdapter, withCapabilities } from "./fake-adapter.js";
+import { unrangedResponse } from "./unranged-response.js";
 
 const ENDPOINT = "https://app.test/api/files";
 
@@ -154,6 +155,20 @@ describe("createFilesClient — round-trip", () => {
     });
 
     expect(await file.text()).toBe("hello");
+  });
+
+  test("a download whose range is ignored cancels the response body", async () => {
+    const { response, state } = unrangedResponse();
+
+    const files = createFilesClient({
+      endpoint: "https://app.test/api/files",
+      fetchImpl: (() => Promise.resolve(response)) as unknown as typeof fetch,
+    });
+
+    await expect(
+      files.download("a.txt", { range: { end: 1, start: 0 } })
+    ).rejects.toThrow(/ignored the requested byte range/u);
+    expect(state.cancelled).toBe(true);
   });
 
   test("list / listAll / search", async () => {

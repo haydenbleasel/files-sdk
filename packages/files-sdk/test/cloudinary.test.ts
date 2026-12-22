@@ -6,6 +6,7 @@ import { cloudinary, mapCloudinaryError } from "../src/cloudinary/index.js";
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { unrangedResponse } from "./unranged-response.js";
 
 const CLOUD_NAME = "test-cloud";
 const API_KEY = "test-key";
@@ -326,6 +327,21 @@ describe("cloudinary adapter", () => {
     expect(await file.text()).toBe("ell");
     // The full asset is larger; a ranged read reports the slice length.
     expect(file.size).toBe(3);
+  });
+
+  test("a download whose range is ignored cancels the response body", async () => {
+    const { response, state } = unrangedResponse();
+    globalThis.fetch = (() =>
+      Promise.resolve(response)) as unknown as typeof fetch;
+
+    const files = new Files({
+      adapter: cloudinary({ cloudName: CLOUD_NAME }),
+    });
+
+    await expect(
+      files.download("test-file", { range: { end: 1, start: 0 } })
+    ).rejects.toThrow(/ignored the requested byte range/u);
+    expect(state.cancelled).toBe(true);
   });
 
   test("head > returns metadata only, without fetching the body", async () => {

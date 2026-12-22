@@ -13,7 +13,7 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
-  assertRangeHonored,
+  assertResponseRangeHonored,
   assertSlashDelimiter,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
@@ -802,7 +802,7 @@ export const vercelBlob = (
         }
 
         if (range) {
-          assertRangeHonored(res.status, PROVIDER);
+          await assertResponseRangeHonored(res, PROVIDER);
         }
 
         if (downloadOpts?.as === "stream" && res.body) {

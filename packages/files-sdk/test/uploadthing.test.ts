@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Files, FilesError } from "../src/index.js";
 import type { Body } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { unrangedResponse } from "./unranged-response.js";
 
 // `appId: "myapp"`, `apiKey: "sk_test"`, `regions: ["sea1"]`
 const TEST_TOKEN = btoa(
@@ -412,6 +413,18 @@ describe("uploadthing adapter", () => {
     await expect(
       files.download("a.txt", { range: { end: 4, start: 2 } })
     ).rejects.toThrow(/ignored the requested byte range/u);
+  });
+
+  test("a download whose range is ignored cancels the response body", async () => {
+    const { response, state } = unrangedResponse();
+    globalThis.fetch = (() =>
+      Promise.resolve(response)) as unknown as typeof fetch;
+    const files = new Files({ adapter: uploadthing() });
+
+    await expect(
+      files.download("a.txt", { range: { end: 1, start: 0 } })
+    ).rejects.toThrow(/ignored the requested byte range/u);
+    expect(state.cancelled).toBe(true);
   });
 
   test("download maps 404 to NotFound", async () => {

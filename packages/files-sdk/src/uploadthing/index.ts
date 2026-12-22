@@ -9,7 +9,7 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
-  assertRangeHonored,
+  assertResponseRangeHonored,
   DEFAULT_URL_EXPIRES_IN,
   deleteManyWithFallback,
   existsByProbe,
@@ -577,7 +577,7 @@ export const uploadthing = (
       if (range) {
         // 206 means the CDN honored the slice; a 200 here would be the whole
         // object masquerading as a range.
-        assertRangeHonored(res.status, "uploadthing");
+        await assertResponseRangeHonored(res, "uploadthing");
       }
 
       // On a 206 the content-length header is the slice length, so the stream
