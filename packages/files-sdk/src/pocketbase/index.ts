@@ -15,7 +15,7 @@ import type {
   UrlOptions,
 } from "../index.js";
 import {
-  assertRangeHonored,
+  assertResponseRangeHonored,
   collectStream,
   existsByProbe,
   joinPublicUrl,
@@ -397,7 +397,7 @@ export const pocketbase = (
     }
 
     if (range) {
-      assertRangeHonored(res.status, "pocketbase");
+      await assertResponseRangeHonored(res, "pocketbase");
     }
 
     // The record carries no content type; the file server's response does.

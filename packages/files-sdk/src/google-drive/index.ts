@@ -1108,7 +1108,13 @@ export const googleDrive = (
             }
 
             if (range) {
-              assertRangeHonored(mediaRes.status, PROVIDER);
+              try {
+                assertRangeHonored(mediaRes.status, PROVIDER);
+              } catch (error) {
+                // Don't leave the whole object's transfer open behind it.
+                node.destroy();
+                throw error;
+              }
             }
 
             const m = fileToMeta(metaRes.data);

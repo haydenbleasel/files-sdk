@@ -783,6 +783,26 @@ describe("google-drive adapter", () => {
     expect(f.size).toBe(4);
   });
 
+  test("a stream download whose range is ignored drops the transfer", async () => {
+    const files = new Files({ adapter: googleDrive(baseOpts), retries: 0 });
+    await files.upload("a.txt", "0123456789");
+    const whole = Readable.from([Buffer.from("0123456789")]);
+    filesGetMock.mockImplementation((params, opts) =>
+      (params as { alt?: string }).alt === "media"
+        ? Promise.resolve({ data: whole, status: 200 })
+        : fakeFilesGet(params, opts)
+    );
+
+    try {
+      await expect(
+        files.download("a.txt", { as: "stream", range: { end: 1, start: 0 } })
+      ).rejects.toThrow(/ignored the requested byte range/u);
+      expect(whole.destroyed).toBe(true);
+    } finally {
+      filesGetMock.mockImplementation(fakeFilesGet);
+    }
+  });
+
   test("download (stream) with a range reports the slice length from metadata", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
     await files.upload("a.txt", "0123456789");

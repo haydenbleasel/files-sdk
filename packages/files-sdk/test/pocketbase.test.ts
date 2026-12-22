@@ -4,6 +4,7 @@ import type PocketBaseClient from "pocketbase";
 
 import { Files, FilesError } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { unrangedResponse } from "./unranged-response.js";
 
 const lastArgOf = (m: { mock: { calls: unknown[][] } }, index: number) =>
   m.mock.calls.at(-1)?.[index] as { signal?: AbortSignal } | undefined;
@@ -656,6 +657,23 @@ describe("pocketbase adapter", () => {
     expect(seenRange).toBe("bytes=2-4");
     expect(await file.text()).toBe("234");
     expect(file.size).toBe(3);
+  });
+
+  test("a download whose range is ignored cancels the response body", async () => {
+    const adapter = pocketbase({
+      collection: "files",
+      url: "http://pb.test",
+    });
+
+    await adapter.upload("a.txt", "0123456789");
+    const { response, state } = unrangedResponse();
+    globalThis.fetch = (() =>
+      Promise.resolve(response)) as unknown as typeof fetch;
+
+    await expect(
+      adapter.download("a.txt", { range: { end: 1, start: 0 } })
+    ).rejects.toThrow(/ignored the requested byte range/u);
+    expect(state.cancelled).toBe(true);
   });
 
   test("download includes a file token when auth store is valid", async () => {

@@ -22,7 +22,7 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
-  assertRangeHonored,
+  assertResponseRangeHonored,
   assertSlashDelimiter,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
@@ -1447,7 +1447,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
           }
 
           if (range) {
-            assertRangeHonored(linkRes.status, "dropbox");
+            await assertResponseRangeHonored(linkRes, "dropbox");
           }
 
           if (downloadOpts?.as === "stream") {

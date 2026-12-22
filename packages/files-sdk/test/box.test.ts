@@ -16,6 +16,7 @@ import type {
   ResumableUploadSession,
 } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { unrangedResponse } from "./unranged-response.js";
 
 // Read helpers (an `await` result is never dereferenced inline).
 const sizeOf = async (
@@ -1025,6 +1026,19 @@ describe("box adapter", () => {
     });
 
     expect(f.size).toBe(3);
+  });
+
+  test("a download whose range is ignored cancels the response body", async () => {
+    const files = new Files({ adapter: box(baseOpts) });
+    await files.upload("r.txt", "0123456789");
+    const { response, state } = unrangedResponse();
+    globalThis.fetch = (() =>
+      Promise.resolve(response)) as unknown as typeof fetch;
+
+    await expect(
+      files.download("r.txt", { range: { end: 1, start: 0 } })
+    ).rejects.toThrow(/ignored the requested byte range/u);
+    expect(state.cancelled).toBe(true);
   });
 
   test("head returns plain metadata without touching the body", async () => {

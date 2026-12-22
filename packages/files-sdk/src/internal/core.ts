@@ -207,6 +207,24 @@ export const assertRangeHonored = (
 };
 
 /**
+ * {@link assertRangeHonored} for a `fetch` response. When the range was ignored
+ * the whole object is still on its way, so the body is cancelled before the
+ * error surfaces: nobody will read it, and left open it would keep its
+ * connection (and buffered bytes) until garbage collection.
+ */
+export const assertResponseRangeHonored = async (
+  res: Response,
+  providerLabel: string
+): Promise<void> => {
+  try {
+    assertRangeHonored(res.status, providerLabel);
+  } catch (error) {
+    await res.body?.cancel();
+    throw error;
+  }
+};
+
+/**
  * Guard for folder-based providers that only understand `/` as a path
  * separator (the SaaS stores: Vercel Blob, Netlify Blobs, Supabase, Dropbox,
  * Box, OneDrive). They declare `delimiter: "slash"`, which the `Files` wrapper

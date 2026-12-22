@@ -25,7 +25,7 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
-  assertRangeHonored,
+  assertResponseRangeHonored,
   assertSlashDelimiter,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
@@ -1264,7 +1264,7 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
         }
 
         if (range) {
-          assertRangeHonored(res.status, "box");
+          await assertResponseRangeHonored(res, "box");
         }
 
         if (downloadOpts?.as === "stream") {
