@@ -61,6 +61,7 @@ The fetch client covers `upload`, `download` (including [ranges](/docs/api/downl
 - `multipart` and resumable (`control`) uploads throw instead of engaging the S3 multipart API.
 - Bulk deletes fan out as per-key `delete()` calls instead of batched `DeleteObjects` requests. On Workers each call is a subrequest, so chunk large bulk deletes to stay under the per-invocation subrequest cap.
 - `signedUploadUrl()` returns a presigned PUT; `maxSize` and a positive `minSize` throw because enforcing either needs a presigned POST policy this engine doesn't implement.
+- Objects stored with a `Content-Encoding` (`gzip`, `br`, ...) come back decoded, because `fetch` decodes them on its own; the `aws-sdk` client returns the stored bytes. A streamed download reports `size: 0` for them, since the decoded size isn't known up front, and a [byte range](/docs/api/download#byte-ranges) throws `Unsupported`.
 - Keys containing `.` or `..` path segments are rejected - URL normalization would silently sign a request for a different key.
 - Byte-level `onProgress` reporting falls back to the SDK's generic reporting.
 - `files.raw` is the aws4fetch `AwsClient`, not an `S3Client`.

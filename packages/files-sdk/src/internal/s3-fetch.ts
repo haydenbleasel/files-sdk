@@ -206,6 +206,36 @@ const drainText = async (res: Response): Promise<string> => {
   }
 };
 
+// The codings a runtime's `fetch` undoes before the caller sees a byte. Which
+// of them it knows varies (zstd is recent), so all count as decoded.
+const DECODED_CODINGS: ReadonlySet<string> = new Set([
+  "br",
+  "deflate",
+  "gzip",
+  "x-gzip",
+  "zstd",
+]);
+
+/** The `Content-Encoding` `fetch` decodes this response from, if any. */
+const decodedEncoding = (headers: Headers): string | undefined => {
+  const encoding = headers.get("content-encoding") ?? "";
+
+  return encoding
+    .split(",")
+    .some((coding) => DECODED_CODINGS.has(coding.trim().toLowerCase()))
+    ? encoding
+    : undefined;
+};
+
+/** Let go of a body nobody will read. One that fails to decode rejects here. */
+const discardBody = async (res: Response): Promise<void> => {
+  try {
+    await res.body?.cancel();
+  } catch {
+    // The caller is already failing with a better error.
+  }
+};
+
 const encodeKey = (key: string): string =>
   key
     .split("/")
@@ -757,7 +787,25 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         throw await errorFromResponse(res);
       }
 
-      const meta = responseMeta(key, res.headers);
+      const encoding = decodedEncoding(res.headers);
+
+      // The range selects stored (compressed) bytes, but `fetch` decodes the
+      // slice on its own: garbage, an error, or silently nothing.
+      if (encoding !== undefined && downloadOpts?.range) {
+        await discardBody(res);
+
+        throw new FilesError(
+          "Unsupported",
+          `the fetch client can't read a byte range of ${JSON.stringify(key)}: it is stored with Content-Encoding "${encoding}", which fetch() decodes on its own, and a slice of it can't be decoded. Download the whole object, or use the aws-sdk client, which returns the stored bytes.`
+        );
+      }
+
+      const meta = {
+        ...responseMeta(key, res.headers),
+        // `Content-Length` counts the stored bytes, not the decoded ones the
+        // caller gets, whose number isn't known until they are read.
+        ...(encoding !== undefined && { size: 0 }),
+      };
 
       if (downloadOpts?.as === "stream") {
         const stream = res.body;

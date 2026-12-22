@@ -264,6 +264,94 @@ describe("s3-fetch core — download/head/exists/delete", () => {
   });
 });
 
+describe("s3-fetch core — objects stored with a Content-Encoding", () => {
+  const text = "hello world ".repeat(20);
+  const stored = Bun.gzipSync(text);
+
+  // A real server: only a runtime's own `fetch` decodes the body.
+  const withServer = async (
+    run: (
+      adapter: ReturnType<typeof s3FetchAdapter>,
+      bucket: { encoding: string }
+    ) => Promise<void>
+  ): Promise<void> => {
+    const bucket = { encoding: "gzip" };
+
+    const server = Bun.serve({
+      fetch(request) {
+        const range = /^bytes=(?<from>\d+)-(?<to>\d+)$/u.exec(
+          request.headers.get("range") ?? ""
+        )?.groups;
+
+        const headers = { "content-encoding": bucket.encoding };
+
+        return range
+          ? new Response(
+              stored.subarray(Number(range.from), Number(range.to) + 1),
+              { headers, status: 206 }
+            )
+          : new Response(stored, { headers });
+      },
+      port: 0,
+    });
+
+    try {
+      await run(
+        makeAdapter({ endpoint: `http://localhost:${server.port}` }),
+        bucket
+      );
+    } finally {
+      await server.stop(true);
+    }
+  };
+
+  test("a whole read is decoded, and only a buffered one knows its size", async () => {
+    await withServer(async (adapter) => {
+      const buffered = await adapter.download("k");
+      expect(await buffered.text()).toBe(text);
+      expect(buffered.size).toBe(text.length);
+
+      const streamed = await adapter.download("k", { as: "stream" });
+      expect(await new Response(streamed.stream()).text()).toBe(text);
+      // Not the 30-odd stored bytes `Content-Length` counts.
+      expect(streamed.size).toBe(0);
+    });
+  });
+
+  test("a ranged read is Unsupported, buffered or streamed", async () => {
+    await withServer(async (adapter) => {
+      for (const range of [
+        { end: 9, start: 0 },
+        { end: 20, start: 12 },
+      ]) {
+        for (const as of [undefined, "stream"] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one refusal checked at a time
+          const error = await expectCode(
+            adapter.download("k", { ...(as && { as }), range }),
+            "Unsupported"
+          );
+
+          expect(error.message).toContain('Content-Encoding "gzip"');
+        }
+      }
+    });
+  });
+
+  test("a coding fetch doesn't decode changes nothing", async () => {
+    await withServer(async (adapter, bucket) => {
+      bucket.encoding = "aws-chunked";
+
+      const slice = await adapter.download("k", {
+        range: { end: 9, start: 0 },
+      });
+
+      expect(slice.size).toBe(10);
+      const streamed = await adapter.download("k", { as: "stream" });
+      expect(streamed.size).toBe(stored.byteLength);
+    });
+  });
+});
+
 describe("s3-fetch core — copy", () => {
   test("copies server-side with an encoded x-amz-copy-source", async () => {
     const { adapter, fake } = withFake();
