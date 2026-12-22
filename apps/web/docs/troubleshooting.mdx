@@ -133,7 +133,7 @@ For these, enforce upload caps at your application gateway, or set the bucket / 
 
 ### S3-compatible adapters are S3 wrappers
 
-R2 (HTTP), MinIO, RustFS, DigitalOcean Spaces, Backblaze B2, Wasabi, Scaleway, OVH, Hetzner, Tigris, Storj, Filebase, Akamai, IDrive E2, Vultr, IBM COS, Oracle Cloud, Exoscale, Alibaba OSS, Tencent COS, Yandex, Archil, and Neon all wrap the `s3()` adapter with provider-specific defaults (endpoint, path-style, region quirks). If you hit an obscure failure on one of them, reproduce against `s3()` with the same options - if it repros, it's an S3 wire issue; if it doesn't, the wrapper's defaults are the culprit. R2, MinIO, and RustFS can also run on the `fetch` engine (`client: "fetch"`, which R2 picks by default inside Cloudflare Workers); reproduce those against [`s3Fetch()`](/docs/adapters/s3-fetch) instead.
+R2 (HTTP), MinIO, RustFS, DigitalOcean Spaces, Backblaze B2, Wasabi, Scaleway, OVH, Hetzner, Tigris, Storj, Filebase, Akamai, IDrive E2, Vultr, IBM COS, Oracle Cloud, Exoscale, Alibaba OSS, Tencent COS, Yandex, Archil, Neon, and Railway all wrap the `s3()` adapter with provider-specific defaults (endpoint, path-style, region quirks). If you hit an obscure failure on one of them, reproduce against `s3()` with the same options - if it repros, it's an S3 wire issue; if it doesn't, the wrapper's defaults are the culprit. R2, MinIO, and RustFS can also run on the `fetch` engine (`client: "fetch"`, which R2 picks by default inside Cloudflare Workers); reproduce those against [`s3Fetch()`](/docs/adapters/s3-fetch) instead.
 
 ### `copy` falls back to read+write
 
