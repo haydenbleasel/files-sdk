@@ -313,6 +313,25 @@ const normalizeBody = async (
   };
 };
 
+// One `; name=value` parameter. A quoted value is matched whole, so a `;` or
+// a `filename=` inside it isn't taken for the next parameter.
+const DISPOSITION_PARAM =
+  /;\s*(?<name>[^\s=;"]+)\s*=\s*(?:"(?<quoted>(?:[^"\\]|\\.)*)"|(?<token>[^;]*))/gu;
+
+// RFC 8187 `UTF-8'<language>'<percent-encoded>`.
+const UTF8_EXT_VALUE = /^utf-8'[^']*'(?<encoded>.*)$/iu;
+
+/** The name in a `filename*=` value, or `undefined` if it isn't valid UTF-8. */
+const decodeExtValue = (value: string): string | undefined => {
+  const encoded = UTF8_EXT_VALUE.exec(value)?.groups?.encoded;
+
+  try {
+    return encoded === undefined ? undefined : decodeURIComponent(encoded);
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * Map a full `Content-Disposition` header value (the SDK-wide
  * `responseContentDisposition` contract) onto Supabase's `download` option.
@@ -320,36 +339,40 @@ const normalizeBody = async (
  * header — passing the header value through verbatim served a file literally
  * named `attachment` (or a garbled name embedding the whole header). Bare
  * `attachment` maps to `download: true` (server-chosen filename), a
- * `filename=` parameter maps to that name, and anything else (e.g. `inline`)
- * throws — Supabase cannot express it, and silently dropping a disposition
+ * `filename*=` or `filename=` parameter maps to that name (the extended,
+ * UTF-8 one wins, per RFC 6266), and anything else (e.g. `inline`) throws — Supabase cannot express it, and silently dropping a disposition
  * override would be a stored-XSS hazard on user-uploaded content.
  */
 const downloadOptionFor = (disposition: string): true | string => {
-  const [typePart, ...params] = disposition.split(";");
+  const [typePart = ""] = disposition.split(";", 1);
 
-  if ((typePart ?? "").trim().toLowerCase() !== "attachment") {
+  if (typePart.trim().toLowerCase() !== "attachment") {
     throw dispositionUnsupported(
       `supabase: responseContentDisposition "${disposition}" is not supported — Supabase signed URLs can only force an attachment ("attachment" or 'attachment; filename="…"').`
     );
   }
 
-  for (const param of params) {
-    const eq = param.indexOf("=");
+  let filename: string | undefined;
 
-    if (eq === -1) {
-      continue;
-    }
+  for (const { groups } of disposition.matchAll(DISPOSITION_PARAM)) {
+    const name = groups?.name?.toLowerCase();
 
-    if (param.slice(0, eq).trim().toLowerCase() === "filename") {
-      const raw = param.slice(eq + 1).trim();
+    const value =
+      groups?.quoted?.replaceAll(/\\(?<char>.)/gu, "$<char>") ??
+      (groups?.token ?? "").trim();
 
-      return raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2
-        ? raw.slice(1, -1)
-        : raw;
+    if (name === "filename*") {
+      const decoded = decodeExtValue(value);
+
+      if (decoded !== undefined) {
+        return decoded;
+      }
+    } else if (name === "filename") {
+      filename ??= value;
     }
   }
 
-  return true;
+  return filename ?? true;
 };
 
 const MAX_AGE_DIRECTIVE = /^max-age=(?<seconds>\d+)$/u;

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { encryption, generateEncryptionKey } from "../src/encryption/index.js";
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
+import { attachmentDisposition } from "../src/internal/content-disposition.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
 
 const sigOf = (m: { mock: { calls: unknown[][] } }, index: number) =>
@@ -1070,6 +1071,27 @@ describe("supabase adapter", () => {
 
       expect(signCall[2]?.download).toBe("report.pdf");
     });
+
+    test.each([
+      ['attachment; filename="a;b.txt"', "a;b.txt"],
+      [String.raw`attachment; filename="a\"b\\c.txt"`, String.raw`a"b\c.txt`],
+      [`attachment; filename="r_.pdf"; filename*=UTF-8''r%C3%A9.pdf`, "ré.pdf"],
+      ["attachment; filename*=utf-8'en'%E2%82%AC.txt", "€.txt"],
+      // Undecodable or non-UTF-8 extended names fall back to `filename`.
+      [`attachment; filename="r.pdf"; filename*=UTF-8''%E9.pdf`, "r.pdf"],
+      [`attachment; filename="r.pdf"; filename*=ISO-8859-1''%E9.pdf`, "r.pdf"],
+      ["attachment; filename*=UTF-8''%E9.pdf", true],
+      // A `;` or `filename=` inside another quoted value isn't a parameter.
+      ['attachment; x="; filename=evil"; FILENAME = ok.txt ', "ok.txt"],
+      [attachmentDisposition('é;"x".txt'), 'é;"x".txt'],
+    ])(
+      "responseContentDisposition %s names the file %p",
+      async (header, name) => {
+        const adapter = makeAdapter();
+        await adapter.url("a.txt", { responseContentDisposition: header });
+        expect(createSignedUrlMock.mock.calls[0]?.[2]?.download).toBe(name);
+      }
+    );
 
     test("responseContentDisposition skips parameters without a value", async () => {
       const adapter = makeAdapter();
