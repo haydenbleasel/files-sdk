@@ -410,15 +410,6 @@ export const pocketbase = (
     };
   };
 
-  const downloadBytes = async (
-    record: FileRecord,
-    signal?: AbortSignal
-  ): Promise<Uint8Array> => {
-    const { bytes } = await downloadBody(record, signal);
-
-    return bytes;
-  };
-
   const recordToInfo = (record: FileRecord, key: string): FileInfo => {
     const filename = filenameOf(record);
 
@@ -519,12 +510,17 @@ export const pocketbase = (
     async copy(from, to, operationOpts) {
       try {
         const source = await findRecord(from, operationOpts?.signal);
-        const bytes = await downloadBytes(source, operationOpts?.signal);
+
+        const { bytes, type } = await downloadBody(
+          source,
+          operationOpts?.signal
+        );
+
         const filename = filenameOf(source);
         // SAFETY: `bytes` was just read from PocketBase into a fresh
         // `Uint8Array` over its own `ArrayBuffer`, so the view satisfies
         // `BlobPart`'s `ArrayBuffer`-backing requirement.
-        const copy = new Blob([bytes as BlobPart], { type: OCTET_STREAM });
+        const copy = new Blob([bytes as BlobPart], { type });
         await ensureAuth();
         await putRecord(to, copy, filename, operationOpts?.signal);
       } catch (error) {

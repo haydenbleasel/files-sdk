@@ -393,9 +393,9 @@ describe("pocketbase adapter", () => {
       url: "http://pb.test",
     });
 
-    await adapter.upload("a.txt", "hello");
+    await adapter.upload("a.txt", "hello", { contentType: "text/x-note" });
     await adapter.copy("a.txt", "b.txt");
-    expect(backing.has("b.txt")).toBe(true);
+    expect(backing.get("b.txt")?.contentType).toBe("text/x-note");
     const copied = backing.get("b.txt");
 
     if (!copied) {
