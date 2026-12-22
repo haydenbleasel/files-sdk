@@ -1,5 +1,6 @@
 import type {
   Adapter,
+  Body,
   FileInfo,
   OffsetResumableDriver,
   ResumableUploadSession,
@@ -109,10 +110,15 @@ export interface BunS3ListObjectsResponse {
   nextContinuationToken?: string;
 }
 
+/**
+ * What the adapter hands a client's `write()`. Other `ArrayBufferView`s arrive
+ * as a `Uint8Array` over the same bytes: Bun types its views as a closed list,
+ * so naming the open-ended interface here would reject `Bun.s3` itself.
+ */
 export type BunS3WritableBody =
   | string
   | ArrayBuffer
-  | ArrayBufferView
+  | Uint8Array
   | Blob
   | Request
   | Response;
@@ -351,6 +357,17 @@ const CLIENT_CONSTRUCTION_OPTS = [
   "secretAccessKey",
   "sessionToken",
 ] as const satisfies readonly (keyof BunS3AdapterOptions)[];
+
+/** A `Body` in the shapes {@link BunS3WritableBody} allows. */
+const toWritableBody = (body: Body): BunS3WritableBody => {
+  if (body instanceof ReadableStream) {
+    return new Response(body);
+  }
+
+  return ArrayBuffer.isView(body)
+    ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+    : body;
+};
 
 export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
   if (opts.client) {
@@ -852,11 +869,9 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       }
 
       try {
-        const size = await client.write(
-          key,
-          body instanceof ReadableStream ? new Response(body) : body,
-          { type: contentType }
-        );
+        const size = await client.write(key, toWritableBody(body), {
+          type: contentType,
+        });
 
         try {
           const stat = await client.stat(key);

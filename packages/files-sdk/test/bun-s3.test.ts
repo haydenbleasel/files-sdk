@@ -1646,6 +1646,25 @@ describe("bun-s3 status-less HEAD failures", () => {
   });
 });
 
+describe("bunS3 accepts Bun's own client type", () => {
+  test("Bun.s3 and a Bun.S3Client type-check as `client` without a cast", () => {
+    // `bun check` is what pins this: the docs pass `Bun.s3` directly.
+    const shared = new Files({ adapter: bunS3({ client: Bun.s3 }) });
+    expect(shared.raw).toBe(Bun.s3);
+
+    const client = new Bun.S3Client({ bucket: "b" });
+    expect(bunS3({ client }).raw).toBe(client);
+  });
+
+  test("a view that isn't a Uint8Array uploads exactly the bytes it covers", async () => {
+    const client = new FakeBunS3Client();
+    const { buffer } = encoder.encode("abcdef");
+    const adapter = bunS3({ client });
+    await adapter.upload("view", new DataView(buffer, 1, 3));
+    expect(client.mustGet("view").bytes).toEqual(encoder.encode("bcd"));
+  });
+});
+
 describe("bunS3 keys Bun would rewrite", () => {
   test("every key-taking call refuses a leading slash or a backslash", async () => {
     const client = new FakeBunS3Client();
