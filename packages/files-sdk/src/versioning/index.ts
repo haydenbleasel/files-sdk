@@ -13,7 +13,7 @@ import type {
 import { callControls } from "../internal/call-controls.js";
 import { FilesError } from "../internal/errors.js";
 import { reserveKeyPrefix } from "../internal/files-router/reserved.js";
-import { resolvesUnder } from "../internal/key-prefix.js";
+import { normalizeDir, resolvesUnder } from "../internal/key-prefix.js";
 
 /**
  * A saved snapshot of a key, as returned by {@link VersioningApi.versions}.
@@ -99,24 +99,6 @@ const TIME_WIDTH = 16;
 /** Cap the etag portion of a version id; full content etags are far shorter. */
 const ETAG_WIDTH = 32;
 const RADIX = 10;
-
-/**
- * Collapse leading/trailing slashes the way the SDK treats keys. The negative
- * lookbehind anchors the trailing run to its first slash so the match can't
- * backtrack across `"a////"` (the ReDoS shape a bare `\/+$` has).
- */
-const normalizeDir = (prefix: string): string => {
-  const normalized = prefix.replaceAll(/^\/+|(?<!\/)\/+$/gu, "");
-
-  if (normalized.length === 0) {
-    throw new FilesError(
-      "Invalid",
-      "versioning: prefix must not be empty or all slashes"
-    );
-  }
-
-  return normalized;
-};
 
 /** Zero-pad a ms-epoch time so a lexical sort is chronological. */
 const padTime = (ms: number): string => ms.toString().padStart(TIME_WIDTH, "0");
@@ -256,8 +238,12 @@ const timeOf = (id: string): number => {
 export const versioning = (
   options: VersioningOptions = {}
 ): FilesPlugin<VersioningApi> => {
-  const versionDir = normalizeDir(options.prefix ?? ".versions");
-  const ignoreDirs = (options.ignore ?? []).map(normalizeDir);
+  const versionDir = normalizeDir("versioning", options.prefix ?? ".versions");
+
+  const ignoreDirs = (options.ignore ?? []).map((dir) =>
+    normalizeDir("versioning", dir)
+  );
+
   const { limit } = options;
 
   if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {

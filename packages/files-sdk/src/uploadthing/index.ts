@@ -9,11 +9,15 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
+  assertRangeSatisfiable,
   assertResponseRangeHonored,
+  basename,
+  byteLengthOf,
+  DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   deleteManyWithFallback,
   rangeRequestHeaders,
-  assertRangeSatisfiable,
+  withTimeoutSignal,
 } from "../internal/core.js";
 import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
@@ -95,21 +99,8 @@ const assertSignedUrlExpiresIn = (expiresIn: number): void => {
 };
 
 const DEFAULT_REGION = "sea1";
-const DEFAULT_CONTENT_TYPE = "application/octet-stream";
+
 const ACL_PUBLIC_READ = "public-read" as const;
-
-const withTimeoutSignal = (
-  signal: AbortSignal | undefined,
-  timeoutMs: number
-): AbortSignal | undefined => {
-  if (timeoutMs <= 0) {
-    return signal;
-  }
-
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-
-  return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-};
 
 const fetchWithTimeout = (
   url: string,
@@ -180,30 +171,6 @@ const decodeToken = (token: string): DecodedToken => {
   };
 };
 
-const sizeOf = (body: Body): number | undefined => {
-  if (isString(body)) {
-    return new TextEncoder().encode(body).byteLength;
-  }
-
-  if (body instanceof Uint8Array) {
-    return body.byteLength;
-  }
-
-  if (body instanceof ArrayBuffer) {
-    return body.byteLength;
-  }
-
-  if (ArrayBuffer.isView(body)) {
-    return body.byteLength;
-  }
-
-  if (body instanceof Blob) {
-    return body.size;
-  }
-
-  return undefined;
-};
-
 const bodyToBlob = async (
   body: Body,
   contentType: string | undefined
@@ -250,12 +217,6 @@ const bodyToBlob = async (
   // SAFETY: `Response#arrayBuffer` always allocates a plain `ArrayBuffer`, so
   // the view over it satisfies `BlobPart`.
   return new Blob([collected as BlobPart], { type });
-};
-
-const basename = (key: string): string => {
-  const idx = key.lastIndexOf("/");
-
-  return idx === -1 ? key : key.slice(idx + 1);
 };
 
 // HTTP status takes precedence over message substrings — the status is the
@@ -752,8 +713,8 @@ export const uploadthing = (
       // Prefer the locally-known size when available — saves us from
       // trusting an unverified value back from the API for known-size
       // bodies. Stream uploads were already buffered in bodyToBlob, so
-      // sizeOf() finds them too.
-      const localSize = sizeOf(body);
+      // byteLengthOf() finds them too.
+      const localSize = byteLengthOf(body);
 
       return {
         contentType: data.type || contentType || DEFAULT_CONTENT_TYPE,

@@ -25,14 +25,15 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
+  assertRangeSatisfiable,
   assertResponseRangeHonored,
   assertSlashDelimiter,
+  DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
   joinPublicUrl,
-  rangeRequestHeaders,
   rangedResponseSize,
-  assertRangeSatisfiable,
+  rangeRequestHeaders,
 } from "../internal/core.js";
 import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
@@ -170,7 +171,7 @@ export type BoxAdapter = Adapter<BoxClient> & {
 };
 
 const DEFAULT_ROOT_FOLDER_ID = "0";
-const OCTET_STREAM = "application/octet-stream";
+
 const SIMPLE_UPLOAD_LIMIT_BYTES = 50 * 1024 * 1024;
 
 const NOT_FOUND_CODES = new Set([
@@ -384,34 +385,34 @@ const normalizeBody = async (
 
   if (body instanceof Uint8Array) {
     return {
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
     };
   }
 
   if (body instanceof ArrayBuffer) {
     return {
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: Buffer.from(body),
     };
   }
 
   if (ArrayBuffer.isView(body)) {
     return {
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
     };
   }
 
   if (body instanceof Blob) {
     return {
-      contentType: contentTypeHint ?? (body.type || OCTET_STREAM),
+      contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
       data: Buffer.from(await body.arrayBuffer()),
     };
   }
 
   return {
-    contentType: contentTypeHint ?? OCTET_STREAM,
+    contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
     data: await collectStream(body),
   };
 };
@@ -1423,7 +1424,7 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
     raw: client,
     resumableUpload(key, resumableOpts): OffsetResumableDriver {
       let uploadId: string | undefined;
-      let contentType = OCTET_STREAM;
+      let contentType = DEFAULT_CONTENT_TYPE;
 
       const requirePending = () => {
         const entry =

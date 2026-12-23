@@ -15,13 +15,14 @@ import type {
   UrlOptions,
 } from "../index.js";
 import {
+  assertRangeSatisfiable,
   assertResponseRangeHonored,
   collectStream,
+  DEFAULT_CONTENT_TYPE,
   joinPublicUrl,
   makeErrorMapper,
   normalizeBody as coreNormalizeBody,
   rangeRequestHeaders,
-  assertRangeSatisfiable,
 } from "../internal/core.js";
 import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
@@ -93,7 +94,6 @@ export type PocketBaseAdapter = Adapter<PocketBaseClient> & {
   readonly collection: string;
 };
 
-const OCTET_STREAM = "application/octet-stream";
 const DEFAULT_KEY_FIELD = "key";
 const DEFAULT_FILE_FIELD = "file";
 const DEFAULT_LIST_PER_PAGE = 30;
@@ -406,7 +406,7 @@ export const pocketbase = (
     // The record carries no content type; the file server's response does.
     return {
       bytes: new Uint8Array(await res.arrayBuffer()),
-      type: res.headers.get("content-type") || OCTET_STREAM,
+      type: res.headers.get("content-type") || DEFAULT_CONTENT_TYPE,
     };
   };
 
@@ -421,7 +421,7 @@ export const pocketbase = (
       // PocketBase doesn't expose file size/type in the record JSON; surface
       // 0/octet-stream as the documented unknown values. Callers that need
       // the exact size or type `download()` the key.
-      contentType: OCTET_STREAM,
+      contentType: DEFAULT_CONTENT_TYPE,
       key,
       ...(lastModified !== undefined &&
         Number.isFinite(lastModified) && { lastModified }),

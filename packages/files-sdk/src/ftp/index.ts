@@ -32,7 +32,11 @@ import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
-import { toNodeReadable, toWebStream } from "../internal/node-stream";
+import {
+  toNodeReadable,
+  toWebStream,
+  uint8ToBuffer,
+} from "../internal/node-stream";
 import {
   RESUMABLE_STAGING_SUFFIX,
   assertNotStagingPath,
@@ -143,9 +147,6 @@ const createRemote = async <T>(command: () => Promise<T>): Promise<T> => {
     throw error;
   }
 };
-
-const uint8ToBuffer = (u8: Uint8Array): Buffer =>
-  Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
 
 // Split a remote path into its directory and basename. dir is "" for a bare
 // filename, "/" for a root-level file; base is the trailing segment.

@@ -5,6 +5,8 @@
 // drive (`.TRASH/x`), a Windows host that treats `\` as a separator
 // (`.trash\x`), or dot segments and doubled slashes (`a/../.trash//x`).
 
+import { FilesError } from "./errors.js";
+
 /**
  * The segments `key` resolves to on the most lenient backend: case-folded, with
  * `\` read as a separator, and empty, `.`, and `..` segments resolved.
@@ -39,4 +41,22 @@ export const resolvesUnder = (key: string, dir: string): boolean => {
   const segments = resolvedKeySegments(key);
 
   return dirSegments.every((segment, index) => segments[index] === segment);
+};
+
+/**
+ * A plugin's own folder, without outer slashes. It can't be the whole store.
+ * The lookbehind anchors the trailing run to its first slash, so the match
+ * can't backtrack across `"a////"` (the ReDoS shape a bare `\/+$` has).
+ */
+export const normalizeDir = (plugin: string, prefix: string): string => {
+  const normalized = prefix.replaceAll(/^\/+|(?<!\/)\/+$/gu, "");
+
+  if (normalized.length === 0) {
+    throw new FilesError(
+      "Invalid",
+      `${plugin}: prefix must not be empty or all slashes`
+    );
+  }
+
+  return normalized;
 };

@@ -3,7 +3,6 @@ import * as blob from "@vercel/blob";
 
 import type {
   Adapter,
-  Body,
   FileInfo,
   ListResult,
   PartMeta,
@@ -13,15 +12,18 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
+  assertRangeSatisfiable,
   assertResponseRangeHonored,
   assertSlashDelimiter,
+  byteLengthOf,
+  DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
-  joinPublicUrl,
-  rangeRequestHeaders,
-  rangedResponseSize,
   hasDotSegment,
+  joinPublicUrl,
+  rangedResponseSize,
+  rangeRequestHeaders,
   survivesRawUrlPath,
-  assertRangeSatisfiable,
+  withTimeoutSignal,
 } from "../internal/core.js";
 import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
@@ -137,21 +139,8 @@ export interface VercelBlobAdapterOptions {
 }
 
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 300_000;
-const DEFAULT_CONTENT_TYPE = "application/octet-stream";
+
 const PROVIDER = "vercel-blob" as const;
-
-const withTimeoutSignal = (
-  signal: AbortSignal | undefined,
-  timeoutMs: number
-): AbortSignal | undefined => {
-  if (timeoutMs <= 0) {
-    return signal;
-  }
-
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-
-  return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-};
 
 const fetchWithTimeout = (
   url: string,
@@ -187,30 +176,6 @@ const versionedUrl = (url: string, etag: string): string => {
 export type VercelBlobClient = typeof blob;
 
 export type VercelBlobAdapter = Adapter<VercelBlobClient>;
-
-const sizeOf = (body: Body): number | undefined => {
-  if (isString(body)) {
-    return new TextEncoder().encode(body).byteLength;
-  }
-
-  if (body instanceof Uint8Array) {
-    return body.byteLength;
-  }
-
-  if (body instanceof ArrayBuffer) {
-    return body.byteLength;
-  }
-
-  if (ArrayBuffer.isView(body)) {
-    return body.byteLength;
-  }
-
-  if (body instanceof Blob) {
-    return body.size;
-  }
-
-  return undefined;
-};
 
 const parseCacheControlMaxAge = (header: string): number | undefined => {
   const match = /max-age=(?<maxAge>\d+)/u.exec(header);
@@ -1136,7 +1101,7 @@ export const vercelBlob = (
       // size (and lastModified). For known-size bodies, skip the extra round trip.
       // The lookup is best effort: the blob is already written, so a failed
       // head() reports size 0 rather than failing the upload.
-      let size = sizeOf(body);
+      let size = byteLengthOf(body);
       let lastModified = Date.now();
 
       if (size === undefined) {

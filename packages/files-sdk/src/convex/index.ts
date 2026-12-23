@@ -7,7 +7,11 @@ import type {
   UploadResult,
   UrlOptions,
 } from "../index.js";
-import { collectStream, normalizeBody } from "../internal/core.js";
+import {
+  collectStream,
+  DEFAULT_CONTENT_TYPE,
+  normalizeBody,
+} from "../internal/core.js";
 import { defineAdapter } from "../internal/define-adapter.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import { isFunction } from "../internal/is.js";
@@ -119,8 +123,6 @@ export interface ConvexAdapterOptions {
 
 export type ConvexAdapter = Adapter<ConvexCtx>;
 
-const OCTET_STREAM = "application/octet-stream";
-
 // Convex surfaces "missing" mostly as `null` returns (handled inline), so the
 // mapper just classifies thrown errors: not-found phrasing → NotFound, every
 // other failure → Provider with the original preserved as `cause`.
@@ -171,7 +173,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
 
       return doc
         ? {
-            contentType: doc.contentType ?? OCTET_STREAM,
+            contentType: doc.contentType ?? DEFAULT_CONTENT_TYPE,
             lastModified: doc._creationTime,
             sha256: doc.sha256,
             size: doc.size,
@@ -184,7 +186,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
 
       return meta
         ? {
-            contentType: meta.contentType ?? OCTET_STREAM,
+            contentType: meta.contentType ?? DEFAULT_CONTENT_TYPE,
             sha256: meta.sha256,
             size: meta.size,
           }
@@ -255,7 +257,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
 
       return createStoredFile(
         {
-          contentType: meta?.contentType ?? (blob.type || OCTET_STREAM),
+          contentType: meta?.contentType ?? (blob.type || DEFAULT_CONTENT_TYPE),
           ...(meta?.sha256 && { etag: meta.sha256 }),
           key,
           ...(meta?.lastModified !== undefined && {
@@ -283,7 +285,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
           throw new FilesError("NotFound", `convex: not found: ${key}`);
         }
 
-        meta = { contentType: OCTET_STREAM, sha256: "", size: 0 };
+        meta = { contentType: DEFAULT_CONTENT_TYPE, sha256: "", size: 0 };
       }
 
       return {
@@ -319,7 +321,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
           ? []
           : [
               {
-                contentType: doc.contentType ?? OCTET_STREAM,
+                contentType: doc.contentType ?? DEFAULT_CONTENT_TYPE,
                 etag: doc.sha256,
                 key: doc._id,
                 lastModified: doc._creationTime,

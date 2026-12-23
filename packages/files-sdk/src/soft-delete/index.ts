@@ -11,7 +11,7 @@ import type {
 } from "../index.js";
 import { FilesError } from "../internal/errors.js";
 import { reserveKeyPrefix } from "../internal/files-router/reserved.js";
-import { resolvesUnder } from "../internal/key-prefix.js";
+import { normalizeDir, resolvesUnder } from "../internal/key-prefix.js";
 
 /**
  * A trashed object, as returned by {@link SoftDeleteApi.trashed}. Pass its
@@ -93,24 +93,6 @@ const isNotFound = (cause: unknown): boolean =>
   cause instanceof FilesError && cause.code === "NotFound";
 
 /**
- * Collapse leading/trailing slashes the way the SDK treats keys. The negative
- * lookbehind anchors the trailing run to its first slash so the match can't
- * backtrack across `"a////"` (the ReDoS shape a bare `\/+$` has).
- */
-const normalizeDir = (prefix: string): string => {
-  const normalized = prefix.replaceAll(/^\/+|(?<!\/)\/+$/gu, "");
-
-  if (normalized.length === 0) {
-    throw new FilesError(
-      "Invalid",
-      "softDelete: prefix must not be empty or all slashes"
-    );
-  }
-
-  return normalized;
-};
-
-/**
  * Turn `delete` into a recoverable move into a trash prefix, and add `trashed()`
  * / `restoreTrashed()` / `purge()` so you can list, recover, and permanently remove
  * what's been deleted. Instead of destroying an object, a `delete` server-side
@@ -170,7 +152,7 @@ const normalizeDir = (prefix: string): string => {
 export const softDelete = (
   options: SoftDeleteOptions = {}
 ): FilesPlugin<SoftDeleteApi> => {
-  const trashDir = normalizeDir(options.prefix ?? ".trash");
+  const trashDir = normalizeDir("softDelete", options.prefix ?? ".trash");
 
   const trashKeyFor = (key: string): string => `${trashDir}/${key}`;
 

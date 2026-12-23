@@ -32,7 +32,11 @@ import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import { isFunction, isNumber, isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
-import { toNodeReadable, toWebStream } from "../internal/node-stream";
+import {
+  toNodeReadable,
+  toWebStream,
+  uint8ToBuffer,
+} from "../internal/node-stream";
 import {
   RESUMABLE_STAGING_SUFFIX,
   assertNotStagingPath,
@@ -173,9 +177,6 @@ export const mapSftpError = makeErrorMapper({
   },
   providerLabel: "SFTP error",
 });
-
-const uint8ToBuffer = (u8: Uint8Array): Buffer =>
-  Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
 
 // `get()` without a destination resolves to the file's bytes as a Buffer,
 // except for an empty file: ssh2-sftp-client then resolves to a bare `[]`,

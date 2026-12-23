@@ -17,12 +17,14 @@ import type {
 } from "../index.js";
 import {
   assertSlashDelimiter,
+  DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   deleteManyWithFallback,
   existsByProbe,
   hasDotSegment,
   joinPublicUrl,
   makeErrorMapper,
+  stripEtag,
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
@@ -99,7 +101,7 @@ export type SupabaseAdapter = Adapter<StorageClient> & {
 };
 
 const DEFAULT_LIST_LIMIT = 100;
-const DEFAULT_CONTENT_TYPE = "application/octet-stream";
+
 const TUS_CHUNK_SIZE = 6 * 1024 * 1024;
 
 // storage-js's default `cacheControl` (seconds) when an upload names none.
@@ -213,14 +215,6 @@ const _supabaseErrorMapper = makeErrorMapper({
 // the optional-arg signature.
 export const mapSupabaseError = (cause?: unknown): FilesError =>
   _supabaseErrorMapper(cause);
-
-const stripEtag = (etag: string | undefined): string | undefined => {
-  if (!etag) {
-    return;
-  }
-
-  return etag.replaceAll(/^"+|"+$/gu, "");
-};
 
 // `@supabase/storage-js` accepts a trailing `FetchParameters` (which carries
 // `signal`) on `download` and `list` — and only those. Forward the

@@ -19,9 +19,11 @@ import type {
 } from "../index.js";
 import {
   assertRangeHonored,
+  basename,
+  DEFAULT_CONTENT_TYPE,
   existsByProbe,
-  rangeRequestHeaders,
   rangedSize,
+  rangeRequestHeaders,
   resumableChunkSize,
   unsatisfiableRange,
 } from "../internal/core.js";
@@ -113,7 +115,6 @@ export type GoogleDriveAdapter = Adapter<GoogleDriveClient> & {
 };
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
-const OCTET_STREAM = "application/octet-stream";
 const PROVIDER = "google-drive";
 const DEFAULT_CACHE_SIZE = 1024;
 
@@ -306,12 +307,6 @@ const initiationError = async (res: Response): Promise<FilesError> => {
 const escapeQueryValue = (value: string): string =>
   value.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
 
-const basename = (key: string): string => {
-  const idx = key.lastIndexOf("/");
-
-  return idx === -1 ? key : key.slice(idx + 1);
-};
-
 const assertNoReservedMetadata = (
   metadata: Record<string, string> | undefined
 ): void => {
@@ -414,7 +409,7 @@ const normalizeBody = async (
 
     return {
       contentLength: buf.byteLength,
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       stream: Readable.from(buf),
     };
   }
@@ -424,7 +419,7 @@ const normalizeBody = async (
 
     return {
       contentLength: buf.byteLength,
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       stream: Readable.from(buf),
     };
   }
@@ -434,7 +429,7 @@ const normalizeBody = async (
 
     return {
       contentLength: buf.byteLength,
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       stream: Readable.from(buf),
     };
   }
@@ -444,13 +439,13 @@ const normalizeBody = async (
 
     return {
       contentLength: buf.byteLength,
-      contentType: contentTypeHint ?? (body.type || OCTET_STREAM),
+      contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
       stream: Readable.from(buf),
     };
   }
 
   return {
-    contentType: contentTypeHint ?? OCTET_STREAM,
+    contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
     stream: toNodeReadable(body),
   };
 };
@@ -556,7 +551,7 @@ const fileToMeta = (file: drive_v3.Schema$File): FileMeta => {
     }
   }
 
-  const ct = props[CONTENT_TYPE_PROP] ?? file.mimeType ?? OCTET_STREAM;
+  const ct = props[CONTENT_TYPE_PROP] ?? file.mimeType ?? DEFAULT_CONTENT_TYPE;
 
   return {
     contentType: ct,
@@ -898,7 +893,7 @@ export const googleDrive = (
       key: string,
       resumableOpts: ResumableDriverOptions
     ): OffsetResumableDriver => {
-      let contentType = OCTET_STREAM;
+      let contentType = DEFAULT_CONTENT_TYPE;
       let total = 0;
 
       return createOffsetHttpDriver({

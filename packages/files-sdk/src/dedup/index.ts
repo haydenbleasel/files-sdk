@@ -17,7 +17,7 @@ import { collectStream, normalizeBody } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
 import { reserveKeyPrefix } from "../internal/files-router/reserved.js";
 import { isNumber } from "../internal/is.js";
-import { resolvesUnder } from "../internal/key-prefix.js";
+import { normalizeDir, resolvesUnder } from "../internal/key-prefix.js";
 import { createStoredFile } from "../internal/stored-file.js";
 
 export interface DedupOptions {
@@ -50,24 +50,6 @@ const HEX_WIDTH = 2;
 
 /** A pointer carries no bytes of its own — the content lives in the blob. */
 const EMPTY = new Uint8Array(0);
-
-/**
- * Collapse leading/trailing slashes the way the SDK treats keys. The negative
- * lookbehind anchors the trailing run to its first slash so the match can't
- * backtrack across `"a////"` (the ReDoS shape a bare `\/+$` has).
- */
-const normalizeDir = (prefix: string): string => {
-  const normalized = prefix.replaceAll(/^\/+|(?<!\/)\/+$/gu, "");
-
-  if (normalized.length === 0) {
-    throw new FilesError(
-      "Invalid",
-      "dedup: prefix must not be empty or all slashes"
-    );
-  }
-
-  return normalized;
-};
 
 /** Lowercase-hex SHA-256 of `bytes` — the content address. */
 const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
@@ -278,7 +260,7 @@ const rewrap = (
  * ```
  */
 export const dedup = (options: DedupOptions = {}): FilesPlugin => {
-  const store = normalizeDir(options.prefix ?? ".dedup");
+  const store = normalizeDir("dedup", options.prefix ?? ".dedup");
   const blobKeyOf = (hash: string): string => `${store}/${hash}`;
 
   /** Whether a key lives in the blob store — those bypass de-duplication. */

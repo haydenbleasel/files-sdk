@@ -22,14 +22,15 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
+  assertRangeSatisfiable,
   assertResponseRangeHonored,
   assertSlashDelimiter,
+  DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
   joinPublicUrl,
-  rangeRequestHeaders,
   rangedResponseSize,
-  assertRangeSatisfiable,
+  rangeRequestHeaders,
 } from "../internal/core.js";
 import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
@@ -39,6 +40,8 @@ import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonValue } from "../internal/json.js";
 import { inferTypeFromName } from "../internal/mime.js";
+import { uint8ToBuffer } from "../internal/node-stream.js";
+import { trimSlashes } from "../internal/remote-path.js";
 import { createStoredFile } from "../internal/stored-file.js";
 
 export interface DropboxAdapterOptions {
@@ -112,7 +115,7 @@ export type DropboxAdapter = Adapter<DropboxClient> & {
 };
 
 const MAX_TEMPORARY_LINK_DURATION = 14_400;
-const OCTET_STREAM = "application/octet-stream";
+
 const REFRESH_LEEWAY_MS = 60_000;
 const SIMPLE_UPLOAD_LIMIT_BYTES = 150 * 1024 * 1024;
 
@@ -420,26 +423,6 @@ const sessionCorrectOffset = (
   }
 };
 
-// View a Uint8Array as a Node Buffer without copying — the Dropbox session
-// helpers take `Buffer` contents.
-const toBuffer = (data: Uint8Array): Buffer =>
-  Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-
-const trimSlashes = (s: string): string => {
-  let start = 0;
-  let end = s.length;
-
-  while (start < end && s[start] === "/") {
-    start += 1;
-  }
-
-  while (end > start && s[end - 1] === "/") {
-    end -= 1;
-  }
-
-  return start === 0 && end === s.length ? s : s.slice(start, end);
-};
-
 const collectStream = async (
   stream: ReadableStream<Uint8Array>
 ): Promise<Buffer> => {
@@ -490,34 +473,34 @@ const normalizeBody = async (
 
   if (body instanceof Uint8Array) {
     return {
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
     };
   }
 
   if (body instanceof ArrayBuffer) {
     return {
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: Buffer.from(body),
     };
   }
 
   if (ArrayBuffer.isView(body)) {
     return {
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
     };
   }
 
   if (body instanceof Blob) {
     return {
-      contentType: contentTypeHint ?? (body.type || OCTET_STREAM),
+      contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
       data: Buffer.from(await body.arrayBuffer()),
     };
   }
 
   return {
-    contentType: contentTypeHint ?? OCTET_STREAM,
+    contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
     data: await collectStream(body),
   };
 };
@@ -1199,7 +1182,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
       | undefined;
 
     let finalItem: files.FileMetadata | undefined;
-    let contentType = OCTET_STREAM;
+    let contentType = DEFAULT_CONTENT_TYPE;
 
     // Calling the driver out of order is a caller bug, not a provider
     // failure — it fails the same way on every attempt.
@@ -1290,7 +1273,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
 
         try {
           await authHandle.ensureAccessToken();
-          const buffer = toBuffer(data);
+          const buffer = uint8ToBuffer(data);
 
           if (isLast) {
             finalItem = await sessionFinish(
@@ -1655,7 +1638,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
       let contentType: string;
 
       if (body instanceof ReadableStream) {
-        contentType = options?.contentType ?? OCTET_STREAM;
+        contentType = options?.contentType ?? DEFAULT_CONTENT_TYPE;
         ({ item, size } = await uploadSessionFromStream(
           path,
           body,

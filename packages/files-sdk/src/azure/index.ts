@@ -37,6 +37,7 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
+  DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   deleteManyWithFallback,
   hasDotSegment,
@@ -44,16 +45,19 @@ import {
   makeErrorMapper,
   normalizeBody,
   resolveUrlStrategy,
+  stripEtag,
 } from "../internal/core.js";
 import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
 import { isObject, isString } from "../internal/is.js";
-import { toNodeReadable, toWebStream } from "../internal/node-stream";
+import {
+  toNodeReadable,
+  toWebStream,
+  uint8ToBuffer,
+} from "../internal/node-stream";
 import { sleep, throwIfAborted } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
-
-const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
 export interface AzureAdapterOptions {
   /**
@@ -243,14 +247,6 @@ export const mapAzureError = makeErrorMapper({
   providerLabel: "Azure error",
 });
 
-const stripEtag = (etag: string | undefined): string | undefined => {
-  if (!etag) {
-    return;
-  }
-
-  return etag.replaceAll(/^"+|"+$/gu, "");
-};
-
 // Forward the operation's AbortSignal to the Azure SDK. The SDK types this as
 // `AbortSignalLike` (from @azure/abort-controller); a web `AbortSignal`
 // satisfies that interface, so it passes through unchanged. Returns `undefined`
@@ -317,9 +313,6 @@ const assertDistinct = (from: string, to: string): void => {
     );
   }
 };
-
-const uint8ToBuffer = (u8: Uint8Array): Buffer =>
-  Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
 
 const bufferToUint8 = (buf: Buffer): Uint8Array =>
   new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);

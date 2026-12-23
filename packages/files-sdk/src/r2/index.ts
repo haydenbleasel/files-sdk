@@ -20,6 +20,7 @@ import type {
   UrlOptions,
 } from "../index.js";
 import {
+  DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   deleteManyWithFallback,
   joinPublicUrl,
@@ -42,8 +43,6 @@ import { createStoredFile } from "../internal/stored-file.js";
 // Note: the s3 engine is *not* imported here. The aws-sdk HTTP path loads it
 // via `lazyS3Adapter` on first use so that a Worker bundle on the binding or
 // fetch paths never pulls in @aws-sdk/client-s3 (~500KB+).
-
-const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
 // The Workers binding's `delete()` accepts at most 1000 keys per call.
 const DELETE_BATCH_SIZE = 1000;

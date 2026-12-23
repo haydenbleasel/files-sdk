@@ -33,6 +33,8 @@ import type {
 } from "../index.js";
 import {
   assertSlashDelimiter,
+  basename,
+  DEFAULT_CONTENT_TYPE,
   existsByProbe,
   httpRangeHeader,
   rangedSize,
@@ -46,6 +48,7 @@ import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonValue } from "../internal/json.js";
 import { toWebStream } from "../internal/node-stream";
+import { trimSlashes } from "../internal/remote-path.js";
 import {
   assertSessionDiscarded,
   statusError,
@@ -148,7 +151,6 @@ export type OneDriveAdapter = Omit<
 };
 
 const GRAPH_DEFAULT_SCOPE = "https://graph.microsoft.com/.default";
-const OCTET_STREAM = "application/octet-stream";
 
 const MISSING_UPLOAD_URL_MESSAGE =
   "onedrive: createUploadSession response missing uploadUrl";
@@ -329,25 +331,6 @@ const sessionError = (status: number, message: string): FilesError => {
   return new FilesError(code, message, undefined, { permanent });
 };
 
-// Every caller passes a key `itemApiPath` already accepted, so it never ends
-// in "/".
-const basename = (key: string): string => key.slice(key.lastIndexOf("/") + 1);
-
-const trimSlashes = (s: string): string => {
-  let start = 0;
-  let end = s.length;
-
-  while (start < end && s[start] === "/") {
-    start += 1;
-  }
-
-  while (end > start && s[end - 1] === "/") {
-    end -= 1;
-  }
-
-  return start === 0 && end === s.length ? s : s.slice(start, end);
-};
-
 const assertNoRelativeSegments = (path: string, label: string): void => {
   if (
     trimSlashes(path)
@@ -499,34 +482,34 @@ const normalizeBody = async (
 
   if (body instanceof Uint8Array) {
     return {
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
     };
   }
 
   if (body instanceof ArrayBuffer) {
     return {
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: Buffer.from(body),
     };
   }
 
   if (ArrayBuffer.isView(body)) {
     return {
-      contentType: contentTypeHint ?? OCTET_STREAM,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
     };
   }
 
   if (body instanceof Blob) {
     return {
-      contentType: contentTypeHint ?? (body.type || OCTET_STREAM),
+      contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
       data: Buffer.from(await body.arrayBuffer()),
     };
   }
 
   return {
-    contentType: contentTypeHint ?? OCTET_STREAM,
+    contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
     data: await collectStream(body),
   };
 };
@@ -619,7 +602,7 @@ const assertNotFolder = (key: string, item: DriveItem): void => {
 };
 
 const itemToMeta = (item: DriveItem): ItemMeta => ({
-  contentType: item.file?.mimeType ?? OCTET_STREAM,
+  contentType: item.file?.mimeType ?? DEFAULT_CONTENT_TYPE,
   ...(item.eTag && { etag: item.eTag.replaceAll('"', "") }),
   ...(item.lastModifiedDateTime && {
     lastModified: new Date(item.lastModifiedDateTime).getTime(),
@@ -1263,7 +1246,7 @@ export const onedrive = (
     };
 
     const result = (item: DriveItem): UploadResult => ({
-      contentType: item.file?.mimeType ?? OCTET_STREAM,
+      contentType: item.file?.mimeType ?? DEFAULT_CONTENT_TYPE,
       ...(item.eTag && { etag: item.eTag.replaceAll('"', "") }),
       key,
       ...(item.lastModifiedDateTime && {

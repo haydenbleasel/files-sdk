@@ -326,7 +326,8 @@ export interface NormalizedBody {
 }
 
 /** Fallback MIME type for binary bodies with no caller-supplied hint. */
-const DEFAULT_BINARY_CONTENT_TYPE = "application/octet-stream";
+/** What an object is served as when nobody said. */
+export const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
 /**
  * Convert a {@link Body} into a uniform shape adapters can hand to their
@@ -354,7 +355,7 @@ export const normalizeBody = async (
   if (body instanceof Uint8Array) {
     return {
       contentLength: body.byteLength,
-      contentType: contentTypeHint ?? DEFAULT_BINARY_CONTENT_TYPE,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data: body,
     };
   }
@@ -364,7 +365,7 @@ export const normalizeBody = async (
 
     return {
       contentLength: data.byteLength,
-      contentType: contentTypeHint ?? DEFAULT_BINARY_CONTENT_TYPE,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data,
     };
   }
@@ -374,7 +375,7 @@ export const normalizeBody = async (
 
     return {
       contentLength: data.byteLength,
-      contentType: contentTypeHint ?? DEFAULT_BINARY_CONTENT_TYPE,
+      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
       data,
     };
   }
@@ -384,14 +385,13 @@ export const normalizeBody = async (
 
     return {
       contentLength: buf.byteLength,
-      contentType:
-        contentTypeHint ?? (body.type || DEFAULT_BINARY_CONTENT_TYPE),
+      contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
       data: buf,
     };
   }
 
   return {
-    contentType: contentTypeHint ?? DEFAULT_BINARY_CONTENT_TYPE,
+    contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
     data: body,
   };
 };
@@ -902,4 +902,31 @@ export const mapMany = async <Item, Out>(
   }
 
   return { errors, results };
+};
+
+/** An ETag without the quotes HTTP puts around it. */
+export const stripEtag = (etag: string | undefined): string | undefined => {
+  if (!etag) {
+    return;
+  }
+
+  return etag.replaceAll(/^"+|"+$/gu, "");
+};
+
+/** The last segment of a key. */
+export const basename = (key: string): string =>
+  key.slice(key.lastIndexOf("/") + 1);
+
+/** `signal`, also aborted after `timeoutMs`; 0 or less sets no timeout. */
+export const withTimeoutSignal = (
+  signal: AbortSignal | undefined,
+  timeoutMs: number
+): AbortSignal | undefined => {
+  if (timeoutMs <= 0) {
+    return signal;
+  }
+
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+
+  return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 };

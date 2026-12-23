@@ -18,6 +18,7 @@ import type {
 } from "../index.js";
 import {
   collectStream,
+  DEFAULT_CONTENT_TYPE,
   existsByProbe,
   joinPublicUrl,
   rangedSize,
@@ -50,7 +51,6 @@ export interface FsAdapterOptions {
 
 export type FsAdapter = Adapter<{ root: string }> & { readonly root: string };
 
-const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 const SIDECAR_SUFFIX = ".meta.json";
 
 // Partial body of an in-progress resumable upload. Reserved like the sidecar:

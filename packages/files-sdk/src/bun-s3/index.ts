@@ -8,11 +8,13 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
+  DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   joinPublicUrl,
   makeErrorMapper,
-  streamedRangeSize,
   resolveUrlStrategy,
+  streamedRangeSize,
+  stripEtag,
 } from "../internal/core.js";
 import type { ErrorExtract } from "../internal/core.js";
 import { defineAdapter } from "../internal/define-adapter.js";
@@ -25,8 +27,6 @@ import {
   assertHeaderSafeUploadOptions,
   sigV4ExpiresInError,
 } from "../s3/shared.js";
-
-const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
 const PROVIDER_LABEL = "Bun S3 error";
 
@@ -321,9 +321,6 @@ const isUnclassifiedBunError = (error: unknown): boolean => {
     e.$metadata?.httpStatusCode === undefined
   );
 };
-
-const stripEtag = (etag: string | undefined): string | undefined =>
-  etag?.replaceAll(/^"+|"+$/gu, "");
 
 const bytesFromFile = async (file: BunS3FileLike): Promise<Uint8Array> =>
   file.bytes ? file.bytes() : new Uint8Array(await file.arrayBuffer());

@@ -28,6 +28,7 @@ import type {
   UrlOptions,
 } from "../index.js";
 import {
+  DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
   httpRangeHeader,
@@ -36,6 +37,7 @@ import {
   makeErrorMapper,
   normalizeBody,
   resolveUrlStrategy,
+  stripEtag,
   unsatisfiableRange,
 } from "../internal/core.js";
 import type { ErrorExtract } from "../internal/core.js";
@@ -185,14 +187,6 @@ export interface S3AdapterOptions {
 
 export type S3Adapter = Adapter<ClientS3.S3Client> & {
   readonly bucket: string;
-};
-
-const stripEtag = (etag: string | undefined): string | undefined => {
-  if (!etag) {
-    return;
-  }
-
-  return etag.replaceAll(/^"+|"+$/gu, "");
 };
 
 // Conditional requests accept one strong entity tag, not an HTTP list or
@@ -440,8 +434,6 @@ export const loadLibStorage = async (
 
 // Default parts in flight, mirroring lib-storage's own `queueSize` default.
 const MULTIPART_DEFAULT_CONCURRENCY = 4;
-
-const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
 type MultipartInput = boolean | MultipartOptions | undefined;
 

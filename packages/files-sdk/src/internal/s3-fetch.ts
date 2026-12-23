@@ -37,8 +37,9 @@ import {
   mayBeCopySizeRefusal,
 } from "../s3/shared.js";
 import {
-  DEFAULT_URL_EXPIRES_IN,
   collectStream,
+  DEFAULT_CONTENT_TYPE,
+  DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
   httpRangeHeader,
   isMultipartRequested,
@@ -46,6 +47,7 @@ import {
   makeErrorMapper,
   normalizeBody,
   resolveUrlStrategy,
+  stripEtag,
 } from "./core.js";
 import { FilesError } from "./errors.js";
 import type { EventCapability } from "./events.js";
@@ -94,7 +96,6 @@ export interface S3FetchAdapterOptions {
 
 export type S3FetchAdapter = Adapter<AwsClient> & { readonly bucket: string };
 
-const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 const METADATA_HEADER_PREFIX = "x-amz-meta-";
 
 // The object headers CopyObject carries to the copy, besides user metadata,
@@ -127,14 +128,6 @@ const S3_CONFLICT_CODES: ReadonlySet<string> = new Set(["PreconditionFailed"]);
 
 // S3's GetObject `NoSuchKey` text, reused for a bodyless 404.
 const S3_KEY_NOT_FOUND_MESSAGE = "The specified key does not exist.";
-
-const stripEtag = (etag: string | undefined): string | undefined => {
-  if (!etag) {
-    return;
-  }
-
-  return etag.replaceAll(/^"+|"+$/gu, "");
-};
 
 // S3 XML is flat and predictable, so a handful of literal regexes stand in
 // for a real XML parser (which edge runtimes don't ship anyway).

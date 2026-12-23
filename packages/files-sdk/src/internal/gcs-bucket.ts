@@ -3,7 +3,7 @@
  * differ in how they find a bucket and its credentials, and in what they call
  * themselves; everything they do with it is here.
  */
-import { Buffer } from "node:buffer";
+import type { Buffer } from "node:buffer";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -37,7 +37,7 @@ import { FilesError } from "./errors.js";
 import { createGcsResumableDriver } from "./gcs-resumable.js";
 import { isNumber, isObject, isString } from "./is.js";
 import { isJsonArray, isJsonObject } from "./json.js";
-import { toNodeReadable, toWebStream } from "./node-stream";
+import { toNodeReadable, toWebStream, uint8ToBuffer } from "./node-stream";
 import { createStoredFile } from "./stored-file.js";
 
 type BucketAdapter<Raw> = Adapter<Raw> & { readonly bucket: string };
@@ -114,9 +114,6 @@ export const gcsErrorMapper = (providerLabel: string) =>
     },
     providerLabel,
   });
-
-const uint8ToBuffer = (u8: Uint8Array): Buffer =>
-  Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
 
 const bufferToUint8 = (buf: Buffer): Uint8Array =>
   new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);

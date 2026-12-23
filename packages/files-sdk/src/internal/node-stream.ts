@@ -41,3 +41,7 @@ export const toNodeReadable = (web: ReadableStream<Uint8Array>): Readable => {
   // consumes (see above); only its declared type differs.
   return Readable.fromWeb(stream as NodeReadableStream<Uint8Array>);
 };
+
+/** View bytes as a `Buffer` without copying them. */
+export const uint8ToBuffer = (u8: Uint8Array): Buffer =>
+  Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);

@@ -15,7 +15,12 @@ import type {
   UploadResult,
   UrlOptions,
 } from "../index.js";
-import { assertSlashDelimiter, survivesRawUrlPath } from "../internal/core.js";
+import {
+  assertSlashDelimiter,
+  byteLengthOf,
+  DEFAULT_CONTENT_TYPE,
+  survivesRawUrlPath,
+} from "../internal/core.js";
 import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
@@ -85,7 +90,6 @@ const META_SIZE = "__size";
 const META_LAST_MODIFIED = "__lastModified";
 const META_CACHE_CONTROL = "__cacheControl";
 const META_USER = "__user";
-const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
 // Same inference as `normalizeBody` in `internal/core.ts`: an explicit
 // `contentType` wins, strings are UTF-8 text, and a Blob/File keeps its own
@@ -121,30 +125,6 @@ interface PackedMetadata extends JsonObject {
 // dictionary — blobs written outside this adapter can carry anything — so
 // every field is checked as it is read.
 type NetlifyMetadata = GetWithMetadataResult["metadata"];
-
-const sizeOf = (body: Body): number | undefined => {
-  if (isString(body)) {
-    return new TextEncoder().encode(body).byteLength;
-  }
-
-  if (body instanceof Uint8Array) {
-    return body.byteLength;
-  }
-
-  if (body instanceof ArrayBuffer) {
-    return body.byteLength;
-  }
-
-  if (ArrayBuffer.isView(body)) {
-    return body.byteLength;
-  }
-
-  if (body instanceof Blob) {
-    return body.size;
-  }
-
-  return undefined;
-};
 
 interface StorableBody {
   data: string | ArrayBuffer | Blob;
@@ -689,7 +669,7 @@ export const netlifyBlobs = (
 
       // Prefer the locally-known size for known-size bodies; fall back to
       // the buffered length for streams/views.
-      const size = sizeOf(body) ?? storable.size;
+      const size = byteLengthOf(body) ?? storable.size;
       const packed = packMetadata(contentType, size, options);
 
       const result = await store.set(key, storable.data, {
