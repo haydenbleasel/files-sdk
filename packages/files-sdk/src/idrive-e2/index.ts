@@ -1,8 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 export interface IdriveE2AdapterOptions {
@@ -55,11 +55,6 @@ export interface IdriveE2AdapterOptions {
 export type IdriveE2Adapter = Adapter<S3Client>;
 
 export const idriveE2 = (opts: IdriveE2AdapterOptions): IdriveE2Adapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("IDRIVE_E2_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("IDRIVE_E2_SECRET_ACCESS_KEY");
-
   if (!opts.endpoint) {
     throw new FilesError(
       "Invalid",
@@ -67,12 +62,10 @@ export const idriveE2 = (opts: IdriveE2AdapterOptions): IdriveE2Adapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "idrive-e2 adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set IDRIVE_E2_ACCESS_KEY_ID + IDRIVE_E2_SECRET_ACCESS_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "idrive-e2",
+    env: [["IDRIVE_E2_ACCESS_KEY_ID", "IDRIVE_E2_SECRET_ACCESS_KEY"]],
+  });
 
   const inner = s3({
     bucket: opts.bucket,

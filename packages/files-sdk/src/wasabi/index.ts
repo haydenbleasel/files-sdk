@@ -1,8 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 export interface WasabiAdapterOptions {
@@ -62,11 +62,6 @@ export interface WasabiAdapterOptions {
 export type WasabiAdapter = Adapter<S3Client>;
 
 export const wasabi = (opts: WasabiAdapterOptions): WasabiAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("WASABI_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("WASABI_SECRET_ACCESS_KEY");
-
   if (!opts.region) {
     throw new FilesError(
       "Invalid",
@@ -74,12 +69,10 @@ export const wasabi = (opts: WasabiAdapterOptions): WasabiAdapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "wasabi adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set WASABI_ACCESS_KEY_ID + WASABI_SECRET_ACCESS_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "wasabi",
+    env: [["WASABI_ACCESS_KEY_ID", "WASABI_SECRET_ACCESS_KEY"]],
+  });
 
   const endpoint = opts.endpoint ?? `https://s3.${opts.region}.wasabisys.com`;
 

@@ -92,14 +92,21 @@ const adapterSource = (slug: string): string => {
     .join("\n");
 };
 
-const readEnvKeys = (slug: string): Set<string> =>
-  new Set(
-    [
-      ...adapterSource(slug).matchAll(
-        /readEnv\(\s*["'](?<env>[^"']+)["']\s*\)/gu
+/** Env vars read by a `readEnv("X")` call, or named in a `["KEY", "SECRET"]` pair. */
+const readEnvKeys = (slug: string): Set<string> => {
+  const source = adapterSource(slug);
+
+  return new Set([
+    ...[...source.matchAll(/readEnv\(\s*["'](?<env>[^"']+)["']\s*\)/gu)].map(
+      (match) => match[1] as string
+    ),
+    ...[
+      ...source.matchAll(
+        /\[\s*"(?<key>[A-Z][\dA-Z_]+)",\s*"(?<secret>[A-Z][\dA-Z_]+)",?\s*\]/gu
       ),
-    ].map((match) => match[1] as string)
-  );
+    ].flatMap((match) => [match[1] as string, match[2] as string]),
+  ]);
+};
 
 describe("providers catalog", () => {
   test("each entry's slug matches its key", () => {

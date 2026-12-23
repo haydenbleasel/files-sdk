@@ -1,8 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 export interface ExoscaleAdapterOptions {
@@ -57,11 +57,6 @@ export interface ExoscaleAdapterOptions {
 export type ExoscaleAdapter = Adapter<S3Client>;
 
 export const exoscale = (opts: ExoscaleAdapterOptions): ExoscaleAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("EXOSCALE_API_KEY");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("EXOSCALE_API_SECRET");
-
   if (!opts.region) {
     throw new FilesError(
       "Invalid",
@@ -69,12 +64,10 @@ export const exoscale = (opts: ExoscaleAdapterOptions): ExoscaleAdapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "exoscale adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set EXOSCALE_API_KEY + EXOSCALE_API_SECRET."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "exoscale",
+    env: [["EXOSCALE_API_KEY", "EXOSCALE_API_SECRET"]],
+  });
 
   const endpoint = opts.endpoint ?? `https://sos-${opts.region}.exo.io`;
 

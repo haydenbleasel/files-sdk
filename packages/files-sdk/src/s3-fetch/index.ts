@@ -3,6 +3,7 @@ import type { AwsClient } from "aws4fetch";
 import type { Adapter } from "../index.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3FetchAdapter } from "../internal/s3-fetch.js";
 
 // The public home of the aws4fetch-signed S3 engine that also powers r2()'s
@@ -79,11 +80,6 @@ export interface S3FetchAdapterOptions {
 export type S3FetchAdapter = Adapter<AwsClient> & { readonly bucket: string };
 
 export const s3Fetch = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("AWS_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("AWS_SECRET_ACCESS_KEY");
-
   // `AWS_SESSION_TOKEN` belongs to the env key pair. Pairing it with keys
   // passed explicitly (static R2 / MinIO keys on a Lambda or SSO shell, say)
   // would sign with an unrelated token and every request would 403.
@@ -104,12 +100,11 @@ export const s3Fetch = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "s3-fetch adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY (there is no credential chain on this client)."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "s3-fetch",
+    env: [["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]],
+    note: " (there is no credential chain on this client)",
+  });
 
   return s3FetchAdapter({
     accessKeyId,

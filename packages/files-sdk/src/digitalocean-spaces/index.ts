@@ -1,8 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 export interface DigitalOceanSpacesAdapterOptions {
@@ -55,9 +55,6 @@ export type DigitalOceanSpacesAdapter = Adapter<S3Client>;
 export const digitaloceanSpaces = (
   opts: DigitalOceanSpacesAdapterOptions
 ): DigitalOceanSpacesAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("DO_SPACES_KEY");
-  const secretAccessKey = opts.secretAccessKey ?? readEnv("DO_SPACES_SECRET");
-
   if (!opts.region) {
     throw new FilesError(
       "Invalid",
@@ -65,12 +62,10 @@ export const digitaloceanSpaces = (
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "digitalocean-spaces adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set DO_SPACES_KEY + DO_SPACES_SECRET."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "digitalocean-spaces",
+    env: [["DO_SPACES_KEY", "DO_SPACES_SECRET"]],
+  });
 
   const endpoint =
     opts.endpoint ?? `https://${opts.region}.digitaloceanspaces.com`;

@@ -1,8 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 export interface AkamaiAdapterOptions {
@@ -56,11 +56,6 @@ export interface AkamaiAdapterOptions {
 export type AkamaiAdapter = Adapter<S3Client>;
 
 export const akamai = (opts: AkamaiAdapterOptions): AkamaiAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("AKAMAI_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("AKAMAI_SECRET_ACCESS_KEY");
-
   if (!opts.region) {
     throw new FilesError(
       "Invalid",
@@ -68,12 +63,10 @@ export const akamai = (opts: AkamaiAdapterOptions): AkamaiAdapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "akamai adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set AKAMAI_ACCESS_KEY_ID + AKAMAI_SECRET_ACCESS_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "akamai",
+    env: [["AKAMAI_ACCESS_KEY_ID", "AKAMAI_SECRET_ACCESS_KEY"]],
+  });
 
   const endpoint = opts.endpoint ?? `https://${opts.region}.linodeobjects.com`;
 

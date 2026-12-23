@@ -4,6 +4,7 @@ import type { Disk } from "disk";
 import type { Adapter } from "../index.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 /**
@@ -121,10 +122,6 @@ interface ResolvedConfig {
 const resolveConfig = (opts: ArchilAdapterOptions): ResolvedConfig => {
   const diskId = opts.bucket ?? opts.disk?.id;
   const region = opts.region ?? opts.disk?.region ?? readEnv("ARCHIL_REGION");
-  const accessKeyId = opts.accessKeyId ?? readEnv("ARCHIL_S3_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("ARCHIL_S3_SECRET_ACCESS_KEY");
 
   if (!diskId) {
     throw new FilesError(
@@ -149,12 +146,10 @@ const resolveConfig = (opts: ArchilAdapterOptions): ResolvedConfig => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "archil adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set ARCHIL_S3_ACCESS_KEY_ID + ARCHIL_S3_SECRET_ACCESS_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "archil",
+    env: [["ARCHIL_S3_ACCESS_KEY_ID", "ARCHIL_S3_SECRET_ACCESS_KEY"]],
+  });
 
   const { branch } = opts;
 

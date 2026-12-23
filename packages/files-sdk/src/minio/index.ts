@@ -2,8 +2,8 @@ import type { S3Client } from "@aws-sdk/client-s3";
 import type { AwsClient } from "aws4fetch";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { lazyS3Adapter, resolveS3Engine } from "../internal/s3-engine.js";
 import { s3FetchAdapter } from "../internal/s3-fetch.js";
 // Note: the s3 engine is *not* imported here. The aws-sdk path loads it via
@@ -95,11 +95,6 @@ export interface MinioAdapterOptions {
 export type MinioAdapter = Adapter<S3Client | AwsClient>;
 
 export const minio = (opts: MinioAdapterOptions): MinioAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("MINIO_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("MINIO_SECRET_ACCESS_KEY");
-
   if (!opts.endpoint) {
     throw new FilesError(
       "Invalid",
@@ -107,12 +102,10 @@ export const minio = (opts: MinioAdapterOptions): MinioAdapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "minio adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set MINIO_ACCESS_KEY_ID + MINIO_SECRET_ACCESS_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "minio",
+    env: [["MINIO_ACCESS_KEY_ID", "MINIO_SECRET_ACCESS_KEY"]],
+  });
 
   // MinIO routes via path style by default (virtual-hosted style requires
   // per-bucket DNS setup). Allow override for users who've configured it.

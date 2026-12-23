@@ -1,8 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 export interface OvhcloudAdapterOptions {
@@ -63,11 +63,6 @@ export interface OvhcloudAdapterOptions {
 export type OvhcloudAdapter = Adapter<S3Client>;
 
 export const ovhcloud = (opts: OvhcloudAdapterOptions): OvhcloudAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("OVH_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("OVH_SECRET_ACCESS_KEY");
-
   if (!opts.region) {
     throw new FilesError(
       "Invalid",
@@ -75,12 +70,10 @@ export const ovhcloud = (opts: OvhcloudAdapterOptions): OvhcloudAdapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "ovhcloud adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set OVH_ACCESS_KEY_ID + OVH_SECRET_ACCESS_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "ovhcloud",
+    env: [["OVH_ACCESS_KEY_ID", "OVH_SECRET_ACCESS_KEY"]],
+  });
 
   const endpoint =
     opts.endpoint ?? `https://s3.${opts.region}.io.cloud.ovh.net`;

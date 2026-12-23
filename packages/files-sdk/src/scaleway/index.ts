@@ -1,8 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 export interface ScalewayAdapterOptions {
@@ -55,9 +55,6 @@ export interface ScalewayAdapterOptions {
 export type ScalewayAdapter = Adapter<S3Client>;
 
 export const scaleway = (opts: ScalewayAdapterOptions): ScalewayAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("SCW_ACCESS_KEY");
-  const secretAccessKey = opts.secretAccessKey ?? readEnv("SCW_SECRET_KEY");
-
   if (!opts.region) {
     throw new FilesError(
       "Invalid",
@@ -65,12 +62,10 @@ export const scaleway = (opts: ScalewayAdapterOptions): ScalewayAdapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "scaleway adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set SCW_ACCESS_KEY + SCW_SECRET_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "scaleway",
+    env: [["SCW_ACCESS_KEY", "SCW_SECRET_KEY"]],
+  });
 
   const endpoint = opts.endpoint ?? `https://s3.${opts.region}.scw.cloud`;
 

@@ -2,8 +2,8 @@ import type { S3Client } from "@aws-sdk/client-s3";
 import type { AwsClient } from "aws4fetch";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { lazyS3Adapter, resolveS3Engine } from "../internal/s3-engine.js";
 import { s3FetchAdapter } from "../internal/s3-fetch.js";
 // Note: the s3 engine is *not* imported here. The aws-sdk path loads it via
@@ -100,18 +100,6 @@ export interface RustfsAdapterOptions {
 export type RustfsAdapter = Adapter<S3Client | AwsClient>;
 
 export const rustfs = (opts: RustfsAdapterOptions): RustfsAdapter => {
-  // Prefer the SDK-wide `<PROVIDER>_ACCESS_KEY_ID` convention, then accept
-  // the names the RustFS server reads so one `.env` configures both sides.
-  const accessKeyId =
-    opts.accessKeyId ??
-    readEnv("RUSTFS_ACCESS_KEY_ID") ??
-    readEnv("RUSTFS_ACCESS_KEY");
-
-  const secretAccessKey =
-    opts.secretAccessKey ??
-    readEnv("RUSTFS_SECRET_ACCESS_KEY") ??
-    readEnv("RUSTFS_SECRET_KEY");
-
   if (!opts.endpoint) {
     throw new FilesError(
       "Invalid",
@@ -119,12 +107,16 @@ export const rustfs = (opts: RustfsAdapterOptions): RustfsAdapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "rustfs adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set RUSTFS_ACCESS_KEY_ID + RUSTFS_SECRET_ACCESS_KEY (or the server's RUSTFS_ACCESS_KEY + RUSTFS_SECRET_KEY)."
-    );
-  }
+  // Prefer the SDK-wide `<PROVIDER>_ACCESS_KEY_ID` convention, then accept
+  // the names the RustFS server reads so one `.env` configures both sides.
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "rustfs",
+    env: [
+      ["RUSTFS_ACCESS_KEY_ID", "RUSTFS_SECRET_ACCESS_KEY"],
+      ["RUSTFS_ACCESS_KEY", "RUSTFS_SECRET_KEY"],
+    ],
+    note: " (or the server's RUSTFS_ACCESS_KEY + RUSTFS_SECRET_KEY)",
+  });
 
   // RustFS routes via path style by default; virtual-hosted style needs
   // RUSTFS_SERVER_DOMAINS plus wildcard DNS. Allow override for users who

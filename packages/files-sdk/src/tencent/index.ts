@@ -1,8 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 export interface TencentAdapterOptions {
@@ -59,9 +59,6 @@ export interface TencentAdapterOptions {
 export type TencentAdapter = Adapter<S3Client>;
 
 export const tencent = (opts: TencentAdapterOptions): TencentAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("TENCENT_SECRET_ID");
-  const secretAccessKey = opts.secretAccessKey ?? readEnv("TENCENT_SECRET_KEY");
-
   if (!opts.region) {
     throw new FilesError(
       "Invalid",
@@ -69,12 +66,10 @@ export const tencent = (opts: TencentAdapterOptions): TencentAdapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "tencent adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set TENCENT_SECRET_ID + TENCENT_SECRET_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "tencent",
+    env: [["TENCENT_SECRET_ID", "TENCENT_SECRET_KEY"]],
+  });
 
   const endpoint = opts.endpoint ?? `https://cos.${opts.region}.myqcloud.com`;
 

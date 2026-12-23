@@ -1,8 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 import { assertNoPostPolicy, withoutPostPolicy } from "../s3/shared.js";
 
@@ -61,9 +61,6 @@ export type BackblazeB2Adapter = Adapter<S3Client>;
 export const backblazeB2 = (
   opts: BackblazeB2AdapterOptions
 ): BackblazeB2Adapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("B2_APPLICATION_KEY_ID");
-  const secretAccessKey = opts.secretAccessKey ?? readEnv("B2_APPLICATION_KEY");
-
   if (!opts.region) {
     throw new FilesError(
       "Invalid",
@@ -71,12 +68,10 @@ export const backblazeB2 = (
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "backblaze-b2 adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set B2_APPLICATION_KEY_ID + B2_APPLICATION_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "backblaze-b2",
+    env: [["B2_APPLICATION_KEY_ID", "B2_APPLICATION_KEY"]],
+  });
 
   const endpoint = opts.endpoint ?? `https://s3.${opts.region}.backblazeb2.com`;
 

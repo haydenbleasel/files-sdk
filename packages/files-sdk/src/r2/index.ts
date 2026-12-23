@@ -33,6 +33,7 @@ import {
   dispositionUnsupported,
 } from "../internal/errors.js";
 import { isNumber, isString } from "../internal/is.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { lazyS3Adapter, resolveS3Engine } from "../internal/s3-engine.js";
 import type { S3FetchAdapter } from "../internal/s3-fetch.js";
 import { s3FetchAdapter } from "../internal/s3-fetch.js";
@@ -770,10 +771,6 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
 
 const r2FromHttp = (opts: R2HttpOptions): R2Adapter => {
   const accountId = opts.accountId ?? readEnv("R2_ACCOUNT_ID");
-  const accessKeyId = opts.accessKeyId ?? readEnv("R2_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("R2_SECRET_ACCESS_KEY");
 
   // `accountId` only ever feeds the default endpoint, so an explicit
   // `endpoint` makes it unnecessary (e.g. MinIO/LocalStack stand-ins).
@@ -788,12 +785,10 @@ const r2FromHttp = (opts: R2HttpOptions): R2Adapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "r2 adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "r2",
+    env: [["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"]],
+  });
 
   const client = resolveS3Engine(opts.client);
 

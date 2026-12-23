@@ -1,8 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 export interface AlibabaAdapterOptions {
@@ -56,11 +56,6 @@ export interface AlibabaAdapterOptions {
 export type AlibabaAdapter = Adapter<S3Client>;
 
 export const alibaba = (opts: AlibabaAdapterOptions): AlibabaAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("ALIBABA_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("ALIBABA_ACCESS_KEY_SECRET");
-
   if (!opts.region) {
     throw new FilesError(
       "Invalid",
@@ -68,12 +63,10 @@ export const alibaba = (opts: AlibabaAdapterOptions): AlibabaAdapter => {
     );
   }
 
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "alibaba adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set ALIBABA_ACCESS_KEY_ID + ALIBABA_ACCESS_KEY_SECRET."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "alibaba",
+    env: [["ALIBABA_ACCESS_KEY_ID", "ALIBABA_ACCESS_KEY_SECRET"]],
+  });
 
   const endpoint = opts.endpoint ?? `https://oss-${opts.region}.aliyuncs.com`;
 

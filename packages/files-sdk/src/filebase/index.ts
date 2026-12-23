@@ -1,8 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
-import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 const FILEBASE_ENDPOINT = "https://s3.filebase.com";
@@ -57,17 +56,10 @@ export interface FilebaseAdapterOptions {
 export type FilebaseAdapter = Adapter<S3Client>;
 
 export const filebase = (opts: FilebaseAdapterOptions): FilebaseAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("FILEBASE_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("FILEBASE_SECRET_ACCESS_KEY");
-
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "filebase adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set FILEBASE_ACCESS_KEY_ID + FILEBASE_SECRET_ACCESS_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "filebase",
+    env: [["FILEBASE_ACCESS_KEY_ID", "FILEBASE_SECRET_ACCESS_KEY"]],
+  });
 
   const inner = s3({
     bucket: opts.bucket,

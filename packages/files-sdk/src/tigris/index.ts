@@ -1,8 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { readEnv } from "../internal/env.js";
-import { FilesError } from "../internal/errors.js";
+import { resolveKeyPair } from "../internal/key-pair.js";
 import { s3 } from "../s3/index.js";
 
 const TIGRIS_DEFAULT_ENDPOINT = "https://fly.storage.tigris.dev";
@@ -57,17 +56,10 @@ export interface TigrisAdapterOptions {
 export type TigrisAdapter = Adapter<S3Client>;
 
 export const tigris = (opts: TigrisAdapterOptions): TigrisAdapter => {
-  const accessKeyId = opts.accessKeyId ?? readEnv("TIGRIS_ACCESS_KEY_ID");
-
-  const secretAccessKey =
-    opts.secretAccessKey ?? readEnv("TIGRIS_SECRET_ACCESS_KEY");
-
-  if (!(accessKeyId && secretAccessKey)) {
-    throw new FilesError(
-      "Invalid",
-      "tigris adapter: missing credentials. Pass `accessKeyId` + `secretAccessKey` or set TIGRIS_ACCESS_KEY_ID + TIGRIS_SECRET_ACCESS_KEY."
-    );
-  }
+  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
+    adapter: "tigris",
+    env: [["TIGRIS_ACCESS_KEY_ID", "TIGRIS_SECRET_ACCESS_KEY"]],
+  });
 
   const inner = s3({
     bucket: opts.bucket,
