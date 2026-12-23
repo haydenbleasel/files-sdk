@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface ScalewayAdapterOptions {
   /** Scaleway bucket name. The adapter scopes all operations to it. */
@@ -54,40 +52,13 @@ export interface ScalewayAdapterOptions {
 
 export type ScalewayAdapter = Adapter<S3Client>;
 
-export const scaleway = (opts: ScalewayAdapterOptions): ScalewayAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'scaleway adapter: missing region. Pass `region` (e.g. "fr-par").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "scaleway",
-    env: [["SCW_ACCESS_KEY", "SCW_SECRET_KEY"]],
-  });
-
-  const endpoint = opts.endpoint ?? `https://s3.${opts.region}.scw.cloud`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Scaleway Object Storage is wire-compatible with S3; relabel the default
-    // provider message so users don't see "S3 error" from their Scaleway adapter.
-    defaultProviderMessage: "Scaleway error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
+export const scaleway: (opts: ScalewayAdapterOptions) => ScalewayAdapter =
+  s3Compatible({
     name: "scaleway",
-  };
-};
+    label: "Scaleway",
+    env: ["SCW_ACCESS_KEY", "SCW_SECRET_KEY"],
+    endpoint: ({ region }) => `https://s3.${region}.scw.cloud`,
+    required: {
+      region: 'Pass `region` (e.g. "fr-par").',
+    },
+  });

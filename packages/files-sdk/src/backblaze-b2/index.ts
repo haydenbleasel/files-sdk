@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 import { assertNoPostPolicy, withoutPostPolicy } from "../s3/shared.js";
 
 export interface BackblazeB2AdapterOptions {
@@ -58,46 +56,27 @@ export interface BackblazeB2AdapterOptions {
 
 export type BackblazeB2Adapter = Adapter<S3Client>;
 
+const s3Api = s3Compatible<BackblazeB2AdapterOptions>({
+  name: "backblaze-b2",
+  label: "Backblaze B2",
+  env: ["B2_APPLICATION_KEY_ID", "B2_APPLICATION_KEY"],
+  endpoint: ({ region }) => `https://s3.${region}.backblazeb2.com`,
+  required: {
+    region: 'Pass `region` (e.g. "us-west-002").',
+  },
+  // B2 Event Notifications (its own webhook format, not S3's).
+  events: { format: "b2" },
+});
+
 export const backblazeB2 = (
   opts: BackblazeB2AdapterOptions
 ): BackblazeB2Adapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'backblaze-b2 adapter: missing region. Pass `region` (e.g. "us-west-002").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "backblaze-b2",
-    env: [["B2_APPLICATION_KEY_ID", "B2_APPLICATION_KEY"]],
-  });
-
-  const endpoint = opts.endpoint ?? `https://s3.${opts.region}.backblazeb2.com`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // B2's S3-compatible API is wire-compatible with S3; relabel the default
-    // provider message so users don't see "S3 error" from their B2 adapter.
-    defaultProviderMessage: "Backblaze B2 error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
+  const inner = s3Api(opts);
 
   return {
     ...inner,
     capabilities: {
       ...inner.capabilities,
-      // B2 Event Notifications (its own webhook format, not S3's).
-      events: { format: "b2" },
       // B2's S3-compatible API lists "browser-based uploads to pre-signed
       // URLs using POST" as unsupported, so the presigned POST the s3 engine
       // would use for `maxSize` fails at upload time; `signedUploadUrl()`
@@ -105,7 +84,6 @@ export const backblazeB2 = (
       // https://www.backblaze.com/docs/cloud-storage-s3-compatible-api.
       signedUpload: withoutPostPolicy(inner.capabilities?.signedUpload),
     },
-    name: "backblaze-b2",
     // `async` so the rejection is a rejected promise, like every other method.
     async signedUploadUrl(key, signOpts) {
       assertNoPostPolicy("backblaze-b2", "Backblaze B2", signOpts);

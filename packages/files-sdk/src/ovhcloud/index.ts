@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface OvhcloudAdapterOptions {
   /** OVHcloud bucket name. The adapter scopes all operations to it. */
@@ -62,41 +60,13 @@ export interface OvhcloudAdapterOptions {
 
 export type OvhcloudAdapter = Adapter<S3Client>;
 
-export const ovhcloud = (opts: OvhcloudAdapterOptions): OvhcloudAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'ovhcloud adapter: missing region. Pass `region` (e.g. "gra").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "ovhcloud",
-    env: [["OVH_ACCESS_KEY_ID", "OVH_SECRET_ACCESS_KEY"]],
-  });
-
-  const endpoint =
-    opts.endpoint ?? `https://s3.${opts.region}.io.cloud.ovh.net`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // OVHcloud Object Storage is wire-compatible with S3; relabel the default
-    // provider message so users don't see "S3 error" from their OVHcloud adapter.
-    defaultProviderMessage: "OVHcloud error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
+export const ovhcloud: (opts: OvhcloudAdapterOptions) => OvhcloudAdapter =
+  s3Compatible({
     name: "ovhcloud",
-  };
-};
+    label: "OVHcloud",
+    env: ["OVH_ACCESS_KEY_ID", "OVH_SECRET_ACCESS_KEY"],
+    endpoint: ({ region }) => `https://s3.${region}.io.cloud.ovh.net`,
+    required: {
+      region: 'Pass `region` (e.g. "gra").',
+    },
+  });

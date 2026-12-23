@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface TencentAdapterOptions {
   /**
@@ -58,40 +56,13 @@ export interface TencentAdapterOptions {
 
 export type TencentAdapter = Adapter<S3Client>;
 
-export const tencent = (opts: TencentAdapterOptions): TencentAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'tencent adapter: missing region. Pass `region` (e.g. "ap-guangzhou").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "tencent",
-    env: [["TENCENT_SECRET_ID", "TENCENT_SECRET_KEY"]],
-  });
-
-  const endpoint = opts.endpoint ?? `https://cos.${opts.region}.myqcloud.com`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Tencent COS is wire-compatible with S3; relabel the default provider
-    // message so users don't see "S3 error" from their Tencent adapter.
-    defaultProviderMessage: "Tencent Cloud error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
+export const tencent: (opts: TencentAdapterOptions) => TencentAdapter =
+  s3Compatible({
     name: "tencent",
-  };
-};
+    label: "Tencent Cloud",
+    env: ["TENCENT_SECRET_ID", "TENCENT_SECRET_KEY"],
+    endpoint: ({ region }) => `https://cos.${region}.myqcloud.com`,
+    required: {
+      region: 'Pass `region` (e.g. "ap-guangzhou").',
+    },
+  });

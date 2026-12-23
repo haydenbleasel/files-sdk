@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface AlibabaAdapterOptions {
   /** Alibaba OSS bucket name. The adapter scopes all operations to it. */
@@ -55,40 +53,13 @@ export interface AlibabaAdapterOptions {
 
 export type AlibabaAdapter = Adapter<S3Client>;
 
-export const alibaba = (opts: AlibabaAdapterOptions): AlibabaAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'alibaba adapter: missing region. Pass `region` (e.g. "cn-hangzhou").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "alibaba",
-    env: [["ALIBABA_ACCESS_KEY_ID", "ALIBABA_ACCESS_KEY_SECRET"]],
-  });
-
-  const endpoint = opts.endpoint ?? `https://oss-${opts.region}.aliyuncs.com`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Alibaba OSS is wire-compatible with S3; relabel the default provider
-    // message so users don't see "S3 error" from their Alibaba adapter.
-    defaultProviderMessage: "Alibaba Cloud error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
+export const alibaba: (opts: AlibabaAdapterOptions) => AlibabaAdapter =
+  s3Compatible({
     name: "alibaba",
-  };
-};
+    label: "Alibaba Cloud",
+    env: ["ALIBABA_ACCESS_KEY_ID", "ALIBABA_ACCESS_KEY_SECRET"],
+    endpoint: ({ region }) => `https://oss-${region}.aliyuncs.com`,
+    required: {
+      region: 'Pass `region` (e.g. "cn-hangzhou").',
+    },
+  });

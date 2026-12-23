@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface AkamaiAdapterOptions {
   /** Akamai bucket name. The adapter scopes all operations to it. */
@@ -55,40 +53,13 @@ export interface AkamaiAdapterOptions {
 
 export type AkamaiAdapter = Adapter<S3Client>;
 
-export const akamai = (opts: AkamaiAdapterOptions): AkamaiAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'akamai adapter: missing region. Pass `region` (e.g. "us-iad-1").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "akamai",
-    env: [["AKAMAI_ACCESS_KEY_ID", "AKAMAI_SECRET_ACCESS_KEY"]],
-  });
-
-  const endpoint = opts.endpoint ?? `https://${opts.region}.linodeobjects.com`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Akamai Cloud Object Storage is wire-compatible with S3; relabel the
-    // default provider message so users don't see "S3 error" from theirs.
-    defaultProviderMessage: "Akamai error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
+export const akamai: (opts: AkamaiAdapterOptions) => AkamaiAdapter =
+  s3Compatible({
     name: "akamai",
-  };
-};
+    label: "Akamai",
+    env: ["AKAMAI_ACCESS_KEY_ID", "AKAMAI_SECRET_ACCESS_KEY"],
+    endpoint: ({ region }) => `https://${region}.linodeobjects.com`,
+    required: {
+      region: 'Pass `region` (e.g. "us-iad-1").',
+    },
+  });

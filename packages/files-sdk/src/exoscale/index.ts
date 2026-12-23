@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface ExoscaleAdapterOptions {
   /** Exoscale bucket name. The adapter scopes all operations to it. */
@@ -56,40 +54,13 @@ export interface ExoscaleAdapterOptions {
 
 export type ExoscaleAdapter = Adapter<S3Client>;
 
-export const exoscale = (opts: ExoscaleAdapterOptions): ExoscaleAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'exoscale adapter: missing region. Pass `region` (e.g. "ch-gva-2"). Exoscale calls these "zones".'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "exoscale",
-    env: [["EXOSCALE_API_KEY", "EXOSCALE_API_SECRET"]],
-  });
-
-  const endpoint = opts.endpoint ?? `https://sos-${opts.region}.exo.io`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Exoscale SOS is wire-compatible with S3; relabel the default provider
-    // message so users don't see "S3 error" from their Exoscale adapter.
-    defaultProviderMessage: "Exoscale error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
+export const exoscale: (opts: ExoscaleAdapterOptions) => ExoscaleAdapter =
+  s3Compatible({
     name: "exoscale",
-  };
-};
+    label: "Exoscale",
+    env: ["EXOSCALE_API_KEY", "EXOSCALE_API_SECRET"],
+    endpoint: ({ region }) => `https://sos-${region}.exo.io`,
+    required: {
+      region: 'Pass `region` (e.g. "ch-gva-2"). Exoscale calls these "zones".',
+    },
+  });

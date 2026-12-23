@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface WasabiAdapterOptions {
   /** Wasabi bucket name. The adapter scopes all operations to it. */
@@ -61,45 +59,15 @@ export interface WasabiAdapterOptions {
 
 export type WasabiAdapter = Adapter<S3Client>;
 
-export const wasabi = (opts: WasabiAdapterOptions): WasabiAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'wasabi adapter: missing region. Pass `region` (e.g. "us-east-1").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "wasabi",
-    env: [["WASABI_ACCESS_KEY_ID", "WASABI_SECRET_ACCESS_KEY"]],
-  });
-
-  const endpoint = opts.endpoint ?? `https://s3.${opts.region}.wasabisys.com`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Wasabi is wire-compatible with S3; relabel the default provider message
-    // so users don't see "S3 error" from their Wasabi adapter.
-    defaultProviderMessage: "Wasabi error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
-    capabilities: {
-      ...inner.capabilities,
-      // S3 `Records[]` notifications, published to your AWS SNS topic.
-      events: { format: "s3" },
-    },
+export const wasabi: (opts: WasabiAdapterOptions) => WasabiAdapter =
+  s3Compatible({
     name: "wasabi",
-  };
-};
+    label: "Wasabi",
+    env: ["WASABI_ACCESS_KEY_ID", "WASABI_SECRET_ACCESS_KEY"],
+    endpoint: ({ region }) => `https://s3.${region}.wasabisys.com`,
+    required: {
+      region: 'Pass `region` (e.g. "us-east-1").',
+    },
+    // S3 `Records[]` notifications, published to your AWS SNS topic.
+    events: { format: "s3" },
+  });

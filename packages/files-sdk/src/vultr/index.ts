@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface VultrAdapterOptions {
   /** Vultr bucket name. The adapter scopes all operations to it. */
@@ -55,40 +53,12 @@ export interface VultrAdapterOptions {
 
 export type VultrAdapter = Adapter<S3Client>;
 
-export const vultr = (opts: VultrAdapterOptions): VultrAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'vultr adapter: missing region. Pass `region` (e.g. "ewr1").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "vultr",
-    env: [["VULTR_ACCESS_KEY_ID", "VULTR_SECRET_ACCESS_KEY"]],
-  });
-
-  const endpoint = opts.endpoint ?? `https://${opts.region}.vultrobjects.com`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Vultr Object Storage is wire-compatible with S3; relabel the default
-    // provider message so users don't see "S3 error" from their Vultr adapter.
-    defaultProviderMessage: "Vultr error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
-    name: "vultr",
-  };
-};
+export const vultr: (opts: VultrAdapterOptions) => VultrAdapter = s3Compatible({
+  name: "vultr",
+  label: "Vultr",
+  env: ["VULTR_ACCESS_KEY_ID", "VULTR_SECRET_ACCESS_KEY"],
+  endpoint: ({ region }) => `https://${region}.vultrobjects.com`,
+  required: {
+    region: 'Pass `region` (e.g. "ewr1").',
+  },
+});

@@ -1,8 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 const STORJ_GATEWAY_MT_ENDPOINT = "https://gateway.storjshare.io";
 
@@ -56,36 +55,15 @@ export interface StorjAdapterOptions {
 
 export type StorjAdapter = Adapter<S3Client>;
 
-export const storj = (opts: StorjAdapterOptions): StorjAdapter => {
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "storj",
-    env: [["STORJ_ACCESS_KEY_ID", "STORJ_SECRET_ACCESS_KEY"]],
-  });
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Storj's gateway is wire-compatible with S3 but a separate product;
-    // relabel the default provider message so users don't see "S3 error".
-    defaultProviderMessage: "Storj error",
-    endpoint: opts.endpoint || STORJ_GATEWAY_MT_ENDPOINT,
-    // Storj's gateway routes via path style.
-    forcePathStyle: opts.forcePathStyle ?? true,
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    // SigV4 requires *some* region; the Storj gateway ignores it for routing.
-    region: opts.region ?? "us-east-1",
-  });
-
-  return {
-    ...inner,
-    capabilities: {
-      ...inner.capabilities,
-      // S3 `Records[]` bucket events, published to your Google Pub/Sub topic.
-      events: { format: "s3" },
-    },
-    name: "storj",
-  };
-};
+export const storj: (opts: StorjAdapterOptions) => StorjAdapter = s3Compatible({
+  name: "storj",
+  label: "Storj",
+  env: ["STORJ_ACCESS_KEY_ID", "STORJ_SECRET_ACCESS_KEY"],
+  endpoint: STORJ_GATEWAY_MT_ENDPOINT,
+  // SigV4 requires *some* region; the Storj gateway ignores it for routing.
+  region: "us-east-1",
+  // Storj's gateway routes via path style.
+  forcePathStyle: true,
+  // S3 `Records[]` bucket events, published to your Google Pub/Sub topic.
+  events: { format: "s3" },
+});

@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface HetznerAdapterOptions {
   /** Hetzner bucket name. The adapter scopes all operations to it. */
@@ -54,41 +52,13 @@ export interface HetznerAdapterOptions {
 
 export type HetznerAdapter = Adapter<S3Client>;
 
-export const hetzner = (opts: HetznerAdapterOptions): HetznerAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'hetzner adapter: missing region. Pass `region` (e.g. "fsn1").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "hetzner",
-    env: [["HCLOUD_ACCESS_KEY_ID", "HCLOUD_SECRET_ACCESS_KEY"]],
-  });
-
-  const endpoint =
-    opts.endpoint ?? `https://${opts.region}.your-objectstorage.com`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Hetzner Object Storage is wire-compatible with S3; relabel the default
-    // provider message so users don't see "S3 error" from their Hetzner adapter.
-    defaultProviderMessage: "Hetzner error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
+export const hetzner: (opts: HetznerAdapterOptions) => HetznerAdapter =
+  s3Compatible({
     name: "hetzner",
-  };
-};
+    label: "Hetzner",
+    env: ["HCLOUD_ACCESS_KEY_ID", "HCLOUD_SECRET_ACCESS_KEY"],
+    endpoint: ({ region }) => `https://${region}.your-objectstorage.com`,
+    required: {
+      region: 'Pass `region` (e.g. "fsn1").',
+    },
+  });

@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface DigitalOceanSpacesAdapterOptions {
   /** Spaces name. The adapter scopes all operations to it. */
@@ -52,43 +50,14 @@ export interface DigitalOceanSpacesAdapterOptions {
 
 export type DigitalOceanSpacesAdapter = Adapter<S3Client>;
 
-export const digitaloceanSpaces = (
+export const digitaloceanSpaces: (
   opts: DigitalOceanSpacesAdapterOptions
-): DigitalOceanSpacesAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'digitalocean-spaces adapter: missing region. Pass `region` (e.g. "nyc3").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "digitalocean-spaces",
-    env: [["DO_SPACES_KEY", "DO_SPACES_SECRET"]],
-  });
-
-  const endpoint =
-    opts.endpoint ?? `https://${opts.region}.digitaloceanspaces.com`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Spaces is wire-compatible with S3; relabel the default provider message
-    // so users don't see "S3 error" from their DigitalOcean Spaces adapter.
-    defaultProviderMessage: "Spaces error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
-    name: "digitalocean-spaces",
-  };
-};
+) => DigitalOceanSpacesAdapter = s3Compatible({
+  name: "digitalocean-spaces",
+  label: "Spaces",
+  env: ["DO_SPACES_KEY", "DO_SPACES_SECRET"],
+  endpoint: ({ region }) => `https://${region}.digitaloceanspaces.com`,
+  required: {
+    region: 'Pass `region` (e.g. "nyc3").',
+  },
+});

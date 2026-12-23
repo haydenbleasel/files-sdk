@@ -1,8 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 const FILEBASE_ENDPOINT = "https://s3.filebase.com";
 
@@ -55,31 +54,11 @@ export interface FilebaseAdapterOptions {
 
 export type FilebaseAdapter = Adapter<S3Client>;
 
-export const filebase = (opts: FilebaseAdapterOptions): FilebaseAdapter => {
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "filebase",
-    env: [["FILEBASE_ACCESS_KEY_ID", "FILEBASE_SECRET_ACCESS_KEY"]],
-  });
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Filebase is wire-compatible with S3 but a separate product; relabel the
-    // default provider message so users don't see "S3 error".
-    defaultProviderMessage: "Filebase error",
-    endpoint: opts.endpoint || FILEBASE_ENDPOINT,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region ?? "us-east-1",
-  });
-
-  return {
-    ...inner,
+export const filebase: (opts: FilebaseAdapterOptions) => FilebaseAdapter =
+  s3Compatible({
     name: "filebase",
-  };
-};
+    label: "Filebase",
+    env: ["FILEBASE_ACCESS_KEY_ID", "FILEBASE_SECRET_ACCESS_KEY"],
+    endpoint: FILEBASE_ENDPOINT,
+    region: "us-east-1",
+  });

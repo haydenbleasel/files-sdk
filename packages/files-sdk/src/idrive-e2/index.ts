@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface IdriveE2AdapterOptions {
   /** iDrive e2 bucket name. The adapter scopes all operations to it. */
@@ -54,38 +52,14 @@ export interface IdriveE2AdapterOptions {
 
 export type IdriveE2Adapter = Adapter<S3Client>;
 
-export const idriveE2 = (opts: IdriveE2AdapterOptions): IdriveE2Adapter => {
-  if (!opts.endpoint) {
-    throw new FilesError(
-      "Invalid",
-      "idrive-e2 adapter: missing endpoint. Pass `endpoint` (copy it from the iDrive e2 dashboard under Access Keys → Endpoint)."
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "idrive-e2",
-    env: [["IDRIVE_E2_ACCESS_KEY_ID", "IDRIVE_E2_SECRET_ACCESS_KEY"]],
-  });
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // iDrive e2 is wire-compatible with S3; relabel the default provider
-    // message so users don't see "S3 error" from their iDrive e2 adapter.
-    defaultProviderMessage: "iDrive e2 error",
-    endpoint: opts.endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region ?? "us-east-1",
-  });
-
-  return {
-    ...inner,
+export const idriveE2: (opts: IdriveE2AdapterOptions) => IdriveE2Adapter =
+  s3Compatible({
     name: "idrive-e2",
-  };
-};
+    label: "iDrive e2",
+    env: ["IDRIVE_E2_ACCESS_KEY_ID", "IDRIVE_E2_SECRET_ACCESS_KEY"],
+    region: "us-east-1",
+    required: {
+      endpoint:
+        "Pass `endpoint` (copy it from the iDrive e2 dashboard under Access Keys → Endpoint).",
+    },
+  });

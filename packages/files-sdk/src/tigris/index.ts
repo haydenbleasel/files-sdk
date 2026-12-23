@@ -1,8 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 const TIGRIS_DEFAULT_ENDPOINT = "https://fly.storage.tigris.dev";
 
@@ -55,37 +54,14 @@ export interface TigrisAdapterOptions {
 
 export type TigrisAdapter = Adapter<S3Client>;
 
-export const tigris = (opts: TigrisAdapterOptions): TigrisAdapter => {
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "tigris",
-    env: [["TIGRIS_ACCESS_KEY_ID", "TIGRIS_SECRET_ACCESS_KEY"]],
-  });
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Tigris is wire-compatible with S3; relabel the default provider message
-    // so users don't see "S3 error" from their Tigris adapter.
-    defaultProviderMessage: "Tigris error",
-    endpoint: opts.endpoint || TIGRIS_DEFAULT_ENDPOINT,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    // SigV4 requires *some* region; Tigris routes globally and ignores it.
-    region: opts.region ?? "auto",
-  });
-
-  return {
-    ...inner,
-    capabilities: {
-      ...inner.capabilities,
-      // Tigris object notifications (its own webhook format, not S3's).
-      events: { format: "tigris" },
-    },
+export const tigris: (opts: TigrisAdapterOptions) => TigrisAdapter =
+  s3Compatible({
     name: "tigris",
-  };
-};
+    label: "Tigris",
+    env: ["TIGRIS_ACCESS_KEY_ID", "TIGRIS_SECRET_ACCESS_KEY"],
+    endpoint: TIGRIS_DEFAULT_ENDPOINT,
+    // SigV4 requires *some* region; Tigris routes globally and ignores it.
+    region: "auto",
+    // Tigris object notifications (its own webhook format, not S3's).
+    events: { format: "tigris" },
+  });

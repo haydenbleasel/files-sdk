@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface IbmCosAdapterOptions {
   /** IBM COS bucket name. The adapter scopes all operations to it. */
@@ -59,42 +57,14 @@ export interface IbmCosAdapterOptions {
 
 export type IbmCosAdapter = Adapter<S3Client>;
 
-export const ibmCos = (opts: IbmCosAdapterOptions): IbmCosAdapter => {
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'ibm-cos adapter: missing region. Pass `region` (e.g. "us-south").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "ibm-cos",
-    env: [["IBM_COS_ACCESS_KEY_ID", "IBM_COS_SECRET_ACCESS_KEY"]],
-  });
-
-  const endpoint =
-    opts.endpoint ??
-    `https://s3.${opts.region}.cloud-object-storage.appdomain.cloud`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // IBM Cloud Object Storage's S3 compat layer is wire-compatible with S3;
-    // relabel the default provider message so users don't see "S3 error".
-    defaultProviderMessage: "IBM Cloud Object Storage error",
-    endpoint,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
+export const ibmCos: (opts: IbmCosAdapterOptions) => IbmCosAdapter =
+  s3Compatible({
     name: "ibm-cos",
-  };
-};
+    label: "IBM Cloud Object Storage",
+    env: ["IBM_COS_ACCESS_KEY_ID", "IBM_COS_SECRET_ACCESS_KEY"],
+    endpoint: ({ region }) =>
+      `https://s3.${region}.cloud-object-storage.appdomain.cloud`,
+    required: {
+      region: 'Pass `region` (e.g. "us-south").',
+    },
+  });

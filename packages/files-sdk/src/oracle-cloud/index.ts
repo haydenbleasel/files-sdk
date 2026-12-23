@@ -1,9 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 export interface OracleCloudAdapterOptions {
   /** OCI bucket name. The adapter scopes all operations to it. */
@@ -66,49 +64,18 @@ export interface OracleCloudAdapterOptions {
 
 export type OracleCloudAdapter = Adapter<S3Client>;
 
-export const oracleCloud = (
+export const oracleCloud: (
   opts: OracleCloudAdapterOptions
-): OracleCloudAdapter => {
-  if (!opts.namespace) {
-    throw new FilesError(
-      "Invalid",
-      "oracle-cloud adapter: missing namespace. Pass `namespace` (find it under Profile → Tenancy → Object Storage Namespace, or via `oci os ns get`)."
-    );
-  }
-
-  if (!opts.region) {
-    throw new FilesError(
-      "Invalid",
-      'oracle-cloud adapter: missing region. Pass `region` (e.g. "us-ashburn-1").'
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "oracle-cloud",
-    env: [["OCI_ACCESS_KEY_ID", "OCI_SECRET_ACCESS_KEY"]],
-  });
-
-  const endpoint =
-    opts.endpoint ??
-    `https://${opts.namespace}.compat.objectstorage.${opts.region}.oraclecloud.com`;
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // OCI Object Storage's S3 compat layer is wire-compatible with S3;
-    // relabel the default provider message so users don't see "S3 error".
-    defaultProviderMessage: "Oracle Cloud error",
-    endpoint,
-    forcePathStyle: opts.forcePathStyle ?? true,
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region,
-  });
-
-  return {
-    ...inner,
-    name: "oracle-cloud",
-  };
-};
+) => OracleCloudAdapter = s3Compatible({
+  name: "oracle-cloud",
+  label: "Oracle Cloud",
+  env: ["OCI_ACCESS_KEY_ID", "OCI_SECRET_ACCESS_KEY"],
+  endpoint: ({ namespace, region }) =>
+    `https://${namespace}.compat.objectstorage.${region}.oraclecloud.com`,
+  forcePathStyle: true,
+  required: {
+    namespace:
+      "Pass `namespace` (find it under Profile → Tenancy → Object Storage Namespace, or via `oci os ns get`).",
+    region: 'Pass `region` (e.g. "us-ashburn-1").',
+  },
+});

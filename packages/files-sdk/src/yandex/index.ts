@@ -1,8 +1,7 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { s3 } from "../s3/index.js";
+import { s3Compatible } from "../internal/s3-compatible.js";
 
 const YANDEX_DEFAULT_ENDPOINT = "https://storage.yandexcloud.net";
 
@@ -56,31 +55,11 @@ export interface YandexAdapterOptions {
 
 export type YandexAdapter = Adapter<S3Client>;
 
-export const yandex = (opts: YandexAdapterOptions): YandexAdapter => {
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "yandex",
-    env: [["YANDEX_ACCESS_KEY_ID", "YANDEX_SECRET_ACCESS_KEY"]],
-  });
-
-  const inner = s3({
-    bucket: opts.bucket,
-    credentials: { accessKeyId, secretAccessKey },
-    ...(opts.defaultUrlExpiresIn !== undefined && {
-      defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-    }),
-    // Yandex Object Storage is wire-compatible with S3; relabel the default
-    // provider message so users don't see "S3 error" from their Yandex adapter.
-    defaultProviderMessage: "Yandex Cloud error",
-    endpoint: opts.endpoint || YANDEX_DEFAULT_ENDPOINT,
-    ...(opts.forcePathStyle !== undefined && {
-      forcePathStyle: opts.forcePathStyle,
-    }),
-    ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-    region: opts.region ?? "ru-central1",
-  });
-
-  return {
-    ...inner,
+export const yandex: (opts: YandexAdapterOptions) => YandexAdapter =
+  s3Compatible({
     name: "yandex",
-  };
-};
+    label: "Yandex Cloud",
+    env: ["YANDEX_ACCESS_KEY_ID", "YANDEX_SECRET_ACCESS_KEY"],
+    endpoint: YANDEX_DEFAULT_ENDPOINT,
+    region: "ru-central1",
+  });
