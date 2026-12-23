@@ -2,6 +2,7 @@ import type { S3Client } from "@aws-sdk/client-s3";
 import type { AwsClient } from "aws4fetch";
 
 import type { Adapter } from "../index.js";
+import { hasDotSegment } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
 import { resolveKeyPair } from "../internal/key-pair.js";
 import { lazyS3Adapter, resolveS3Engine } from "../internal/s3-engine.js";
@@ -94,6 +95,16 @@ export interface MinioAdapterOptions {
 
 export type MinioAdapter = Adapter<S3Client | AwsClient>;
 
+/**
+ * MinIO resolves dot segments in a batch delete's body, where a URL can't
+ * carry them, so deleting `a/../b.txt` that way deleted `b.txt`.
+ */
+const dotSegmentRefused = (key: string): FilesError =>
+  new FilesError(
+    "Invalid",
+    `minio: key ${JSON.stringify(key)} has a "." or ".." path segment. MinIO stores no such key and resolves it to a different object. Rename the key.`
+  );
+
 export const minio = (opts: MinioAdapterOptions): MinioAdapter => {
   if (!opts.endpoint) {
     throw new FilesError(
@@ -134,7 +145,7 @@ export const minio = (opts: MinioAdapterOptions): MinioAdapter => {
     });
   }
 
-  return lazyS3Adapter(
+  const adapter = lazyS3Adapter(
     {
       bucket: opts.bucket,
       credentials: { accessKeyId, secretAccessKey },
@@ -152,4 +163,31 @@ export const minio = (opts: MinioAdapterOptions): MinioAdapter => {
     "minio",
     { format: "s3" }
   );
+
+  const { deleteMany } = adapter;
+
+  // Assigned rather than spread, which would freeze the lazy `raw` getter.
+  adapter.deleteMany = async (keys, deleteOpts) => {
+    // MinIO refuses such a key in a URL, so one at a time is safe.
+    if (deleteOpts?.stopOnError || !keys.some(hasDotSegment)) {
+      return await deleteMany(keys, deleteOpts);
+    }
+
+    const { errors = [], results } = await deleteMany(
+      keys.filter((key) => !hasDotSegment(key)),
+      deleteOpts
+    );
+
+    return {
+      errors: [
+        ...errors,
+        ...keys.flatMap((key) =>
+          hasDotSegment(key) ? [{ error: dotSegmentRefused(key), key }] : []
+        ),
+      ],
+      results,
+    };
+  };
+
+  return adapter;
 };

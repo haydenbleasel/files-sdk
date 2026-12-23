@@ -171,7 +171,8 @@ export const lazyS3Adapter = (
   config: S3AdapterOptions,
   name: string,
   events: EventCapability | false = false
-): Adapter<S3Client> & { readonly bucket: string } => {
+): Adapter<S3Client> &
+  Required<Pick<Adapter, "deleteMany">> & { readonly bucket: string } => {
   const getInner = lazyS3(config, name);
 
   let cachedRaw: S3Client | undefined;

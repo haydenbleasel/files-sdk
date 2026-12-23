@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
-import { S3Client } from "@aws-sdk/client-s3";
+import {
+  DeleteObjectCommand,
+  DeleteObjectsCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { mockClient } from "aws-sdk-client-mock";
 import { AwsClient } from "aws4fetch";
 
@@ -422,5 +426,55 @@ describe("minio adapter — engine default on Cloudflare Workers", () => {
     } finally {
       restore();
     }
+  });
+});
+
+const deleteKeys = async (keys: string[], stopOnError = false) => {
+  const mock = mockClient(S3Client);
+
+  try {
+    mock.on(DeleteObjectsCommand).callsFake((input) => ({
+      Deleted: input.Delete.Objects,
+    }));
+    mock.on(DeleteObjectCommand).resolves({});
+
+    const adapter = minio({
+      ...creds,
+      bucket: "uploads",
+      client: "aws-sdk",
+      endpoint: "http://localhost:9000",
+    });
+
+    const result = await adapter.deleteMany?.(keys, { stopOnError });
+    const [batch] = mock.commandCalls(DeleteObjectsCommand);
+
+    return {
+      result,
+      sent: batch?.args[0].input.Delete?.Objects?.map(({ Key }) => Key),
+    };
+  } finally {
+    mock.restore();
+  }
+};
+
+describe("minio bulk delete", () => {
+  test("never sends a key whose dot segments MinIO would resolve", async () => {
+    const { result, sent } = await deleteKeys(["a.txt", "x/../b.txt"]);
+    expect(sent).toEqual(["a.txt"]);
+    expect(result).toMatchObject({
+      errors: [{ error: { code: "Invalid" }, key: "x/../b.txt" }],
+      results: ["a.txt"],
+    });
+  });
+
+  test("passes ordinary keys, and one-at-a-time deletes, straight through", async () => {
+    expect(await deleteKeys(["a.txt"])).toEqual({
+      result: { results: ["a.txt"] },
+      sent: ["a.txt"],
+    });
+    expect(await deleteKeys(["a.txt", "x/../b.txt"], true)).toEqual({
+      result: { results: ["a.txt", "x/../b.txt"] },
+      sent: undefined,
+    });
   });
 });
