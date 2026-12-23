@@ -3,13 +3,9 @@ import type { AwsClient } from "aws4fetch";
 
 import type { Adapter } from "../index.js";
 import { hasDotSegment } from "../internal/core.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { lazyS3Adapter, resolveS3Engine } from "../internal/s3-engine.js";
-import { s3FetchAdapter } from "../internal/s3-fetch.js";
-// Note: the s3 engine is *not* imported here. The aws-sdk path loads it via
-// `lazyS3Adapter` on first use so that a Worker bundle on the fetch path
-// never pulls in @aws-sdk/client-s3 (~500KB+) — see #155.
+import { refusedKey, refuseInBulk } from "../internal/key-guard.js";
+import type { RefuseKey } from "../internal/key-guard.js";
+import { s3Server } from "../internal/s3-server.js";
 
 export interface MinioAdapterOptions {
   /** MinIO bucket name. The adapter scopes all operations to it. */
@@ -99,95 +95,42 @@ export type MinioAdapter = Adapter<S3Client | AwsClient>;
  * MinIO resolves dot segments in a batch delete's body, where a URL can't
  * carry them, so deleting `a/../b.txt` that way deleted `b.txt`.
  */
-const dotSegmentRefused = (key: string): FilesError =>
-  new FilesError(
-    "Invalid",
-    `minio: key ${JSON.stringify(key)} has a "." or ".." path segment. MinIO stores no such key and resolves it to a different object. Rename the key.`
-  );
+const refuseDotSegments: RefuseKey = (key) =>
+  hasDotSegment(key)
+    ? refusedKey(
+        "minio",
+        key,
+        'has a "." or ".." path segment. MinIO stores no such key and resolves it to a different object.'
+      )
+    : undefined;
+
+const server = s3Server({
+  env: [["MINIO_ACCESS_KEY_ID", "MINIO_SECRET_ACCESS_KEY"]],
+  // S3-shaped bucket notifications (webhook, Kafka, NATS, …).
+  events: { format: "s3" },
+  exampleEndpoint: "http://localhost:9000",
+  label: "MinIO",
+  name: "minio",
+  region: "us-east-1",
+});
 
 export const minio = (opts: MinioAdapterOptions): MinioAdapter => {
-  if (!opts.endpoint) {
-    throw new FilesError(
-      "Invalid",
-      "minio adapter: missing endpoint. Pass `endpoint` (e.g. http://localhost:9000)."
-    );
-  }
-
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "minio",
-    env: [["MINIO_ACCESS_KEY_ID", "MINIO_SECRET_ACCESS_KEY"]],
-  });
-
-  // MinIO routes via path style by default (virtual-hosted style requires
-  // per-bucket DNS setup). Allow override for users who've configured it.
-  const forcePathStyle = opts.forcePathStyle ?? true;
-  // SigV4 requires *some* region; MinIO ignores it for routing.
-  const region = opts.region ?? "us-east-1";
-
-  // The lightweight engine: aws4fetch-signed fetch, no @aws-sdk/* anywhere.
-  if (resolveS3Engine(opts.client) === "fetch") {
-    return s3FetchAdapter({
-      accessKeyId,
-      bucket: opts.bucket,
-      ...(opts.defaultUrlExpiresIn !== undefined && {
-        defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-      }),
-      endpoint: opts.endpoint,
-      // S3-shaped bucket notifications (webhook, Kafka, NATS, …).
-      events: { format: "s3" },
-      ...(opts.fetch && { fetch: opts.fetch }),
-      forcePathStyle,
-      name: "minio-fetch",
-      providerLabel: "MinIO error",
-      ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-      region,
-      secretAccessKey,
-    });
-  }
-
-  const adapter = lazyS3Adapter(
-    {
-      bucket: opts.bucket,
-      credentials: { accessKeyId, secretAccessKey },
-      ...(opts.defaultUrlExpiresIn !== undefined && {
-        defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-      }),
-      // MinIO is wire-compatible with S3 but self-hosted; relabel the default
-      // provider message so users don't see "S3 error" from their MinIO adapter.
-      defaultProviderMessage: "MinIO error",
-      endpoint: opts.endpoint,
-      forcePathStyle,
-      ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-      region,
-    },
-    "minio",
-    { format: "s3" }
-  );
-
+  const adapter = server(opts);
   const { deleteMany } = adapter;
 
+  // The fetch engine deletes one key at a time, and refuses these itself.
+  if (!deleteMany) {
+    return adapter;
+  }
+
   // Assigned rather than spread, which would freeze the lazy `raw` getter.
-  adapter.deleteMany = async (keys, deleteOpts) => {
-    // MinIO refuses such a key in a URL, so one at a time is safe.
-    if (deleteOpts?.stopOnError || !keys.some(hasDotSegment)) {
-      return await deleteMany(keys, deleteOpts);
-    }
+  // MinIO itself refuses such a key in a URL, so only a batch needs this.
+  const deleteBatch = refuseInBulk(deleteMany, refuseDotSegments);
 
-    const { errors = [], results } = await deleteMany(
-      keys.filter((key) => !hasDotSegment(key)),
-      deleteOpts
-    );
-
-    return {
-      errors: [
-        ...errors,
-        ...keys.flatMap((key) =>
-          hasDotSegment(key) ? [{ error: dotSegmentRefused(key), key }] : []
-        ),
-      ],
-      results,
-    };
-  };
+  adapter.deleteMany = (keys, options) =>
+    options?.stopOnError
+      ? deleteMany(keys, options)
+      : deleteBatch(keys, options);
 
   return adapter;
 };

@@ -2,13 +2,7 @@ import type { S3Client } from "@aws-sdk/client-s3";
 import type { AwsClient } from "aws4fetch";
 
 import type { Adapter } from "../index.js";
-import { FilesError } from "../internal/errors.js";
-import { resolveKeyPair } from "../internal/key-pair.js";
-import { lazyS3Adapter, resolveS3Engine } from "../internal/s3-engine.js";
-import { s3FetchAdapter } from "../internal/s3-fetch.js";
-// Note: the s3 engine is *not* imported here. The aws-sdk path loads it via
-// `lazyS3Adapter` on first use so that a Worker bundle on the fetch path
-// never pulls in @aws-sdk/client-s3 (~500KB+) — see #155.
+import { s3Server } from "../internal/s3-server.js";
 
 export interface RustfsAdapterOptions {
   /** RustFS bucket name. The adapter scopes all operations to it. */
@@ -99,69 +93,18 @@ export interface RustfsAdapterOptions {
 
 export type RustfsAdapter = Adapter<S3Client | AwsClient>;
 
-export const rustfs = (opts: RustfsAdapterOptions): RustfsAdapter => {
-  if (!opts.endpoint) {
-    throw new FilesError(
-      "Invalid",
-      "rustfs adapter: missing endpoint. Pass `endpoint` (e.g. http://localhost:9000)."
-    );
-  }
-
+export const rustfs: (opts: RustfsAdapterOptions) => RustfsAdapter = s3Server({
   // Prefer the SDK-wide `<PROVIDER>_ACCESS_KEY_ID` convention, then accept
   // the names the RustFS server reads so one `.env` configures both sides.
-  const { accessKeyId, secretAccessKey } = resolveKeyPair(opts, {
-    adapter: "rustfs",
-    env: [
-      ["RUSTFS_ACCESS_KEY_ID", "RUSTFS_SECRET_ACCESS_KEY"],
-      ["RUSTFS_ACCESS_KEY", "RUSTFS_SECRET_KEY"],
-    ],
-    note: " (or the server's RUSTFS_ACCESS_KEY + RUSTFS_SECRET_KEY)",
-  });
-
-  // RustFS routes via path style by default; virtual-hosted style needs
-  // RUSTFS_SERVER_DOMAINS plus wildcard DNS. Allow override for users who
-  // have configured it.
-  const forcePathStyle = opts.forcePathStyle ?? true;
-  // SigV4 requires *some* region; RustFS defaults its own to us-east-1.
-  const region = opts.region ?? "us-east-1";
-
-  // The lightweight engine: aws4fetch-signed fetch, no @aws-sdk/* anywhere.
-  if (resolveS3Engine(opts.client) === "fetch") {
-    return s3FetchAdapter({
-      accessKeyId,
-      bucket: opts.bucket,
-      ...(opts.defaultUrlExpiresIn !== undefined && {
-        defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-      }),
-      endpoint: opts.endpoint,
-      // S3-shaped bucket notifications (webhook, Kafka, NATS, …).
-      events: { format: "s3" },
-      ...(opts.fetch && { fetch: opts.fetch }),
-      forcePathStyle,
-      name: "rustfs-fetch",
-      providerLabel: "RustFS error",
-      ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-      region,
-      secretAccessKey,
-    });
-  }
-
-  return lazyS3Adapter(
-    {
-      bucket: opts.bucket,
-      credentials: { accessKeyId, secretAccessKey },
-      ...(opts.defaultUrlExpiresIn !== undefined && {
-        defaultUrlExpiresIn: opts.defaultUrlExpiresIn,
-      }),
-      // RustFS is wire-compatible with S3 but self-hosted; relabel the default
-      // provider message so users don't see "S3 error" from their RustFS adapter.
-      defaultProviderMessage: "RustFS error",
-      endpoint: opts.endpoint,
-      forcePathStyle,
-      ...(opts.publicBaseUrl && { publicBaseUrl: opts.publicBaseUrl }),
-      region,
-    },
-    "rustfs",
-    { format: "s3" }
-  );
-};
+  env: [
+    ["RUSTFS_ACCESS_KEY_ID", "RUSTFS_SECRET_ACCESS_KEY"],
+    ["RUSTFS_ACCESS_KEY", "RUSTFS_SECRET_KEY"],
+  ],
+  envNote: " (or the server's RUSTFS_ACCESS_KEY + RUSTFS_SECRET_KEY)",
+  // S3-shaped bucket notifications (webhook, Kafka, NATS, …).
+  events: { format: "s3" },
+  exampleEndpoint: "http://localhost:9000",
+  label: "RustFS",
+  name: "rustfs",
+  region: "us-east-1",
+});
