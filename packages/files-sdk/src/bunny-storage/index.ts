@@ -12,15 +12,14 @@ import type {
   UrlOptions,
 } from "../index.js";
 import {
-  existsByProbe,
   joinPublicUrl,
   makeErrorMapper,
   normalizeBody,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
-import { abortError } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
 
 export type BunnyStorageRegion = `${BunnyStorageSDK.regions.StorageRegion}`;
@@ -432,7 +431,7 @@ export const bunnyStorage = (
   const zone = BunnyStorageSDK.zone.name(client);
   const { publicBaseUrl } = opts;
 
-  return {
+  return defineAdapter<BunnyStorageAdapter>(mapBunnyStorageError, {
     capabilities: {
       // With `publicBaseUrl`, `url()` returns a permanent Pull Zone / CDN link.
       publicUrl: Boolean(publicBaseUrl),
@@ -446,24 +445,18 @@ export const bunnyStorage = (
     async copy(from, to, copyOpts) {
       const signal = copyOpts?.signal;
 
-      try {
-        const sourceEntry = await BunnyStorageSDK.file.get(
-          client,
-          toBunnyFilePath(from)
-        );
+      const sourceEntry = await BunnyStorageSDK.file.get(
+        client,
+        toBunnyFilePath(from)
+      );
 
-        const source = await sourceEntry.data();
-        await BunnyStorageSDK.file.upload(
-          client,
-          toBunnyFilePath(to),
-          streamFromBytes(fromSdkStream(source.stream), signal),
-          { contentType: sourceEntry.contentType || "application/octet-stream" }
-        );
-      } catch (error) {
-        throw signal?.aborted
-          ? abortError(signal.reason)
-          : mapBunnyStorageError(error);
-      }
+      const source = await sourceEntry.data();
+      await BunnyStorageSDK.file.upload(
+        client,
+        toBunnyFilePath(to),
+        streamFromBytes(fromSdkStream(source.stream), signal),
+        { contentType: sourceEntry.contentType || "application/octet-stream" }
+      );
     },
     async delete(key) {
       const path = toBunnyFilePath(key);
@@ -517,86 +510,65 @@ export const bunnyStorage = (
     async download(key, downloadOpts) {
       const signal = downloadOpts?.signal;
 
-      try {
-        const entry = await BunnyStorageSDK.file.get(
-          client,
-          toBunnyFilePath(key)
-        );
-
-        const result = await entry.data();
-        const stream = abortable(fromSdkStream(result.stream), signal);
-
-        if (downloadOpts?.as === "stream") {
-          return toStoredFile(entry, { kind: "stream", stream });
-        }
-
-        return toStoredFile(entry, {
-          data: await bytesFromStream(stream),
-          kind: "buffer",
-        });
-      } catch (error) {
-        throw signal?.aborted
-          ? abortError(signal.reason)
-          : mapBunnyStorageError(error);
-      }
-    },
-    exists(key) {
-      return existsByProbe(
-        () => BunnyStorageSDK.file.get(client, toBunnyFilePath(key)),
-        mapBunnyStorageError
+      const entry = await BunnyStorageSDK.file.get(
+        client,
+        toBunnyFilePath(key)
       );
+
+      const result = await entry.data();
+      const stream = abortable(fromSdkStream(result.stream), signal);
+
+      if (downloadOpts?.as === "stream") {
+        return toStoredFile(entry, { kind: "stream", stream });
+      }
+
+      return toStoredFile(entry, {
+        data: await bytesFromStream(stream),
+        kind: "buffer",
+      });
     },
     async head(key) {
-      try {
-        return toFileInfo(
-          await BunnyStorageSDK.file.get(client, toBunnyFilePath(key))
-        );
-      } catch (error) {
-        throw mapBunnyStorageError(error);
-      }
+      return toFileInfo(
+        await BunnyStorageSDK.file.get(client, toBunnyFilePath(key))
+      );
     },
     async list(options): Promise<ListResult> {
-      try {
-        const prefix = options?.prefix?.replace(/^\/+/u, "") ?? "";
+      const prefix = options?.prefix?.replace(/^\/+/u, "") ?? "";
 
-        const offset = options?.cursor
-          ? // oxlint-disable-next-line unicorn/prefer-number-coercion -- explicit radix-10 parse of a numeric cursor is clearer than Math.trunc(Number(...)).
-            Number.parseInt(options.cursor, 10)
-          : 0;
+      const offset = options?.cursor
+        ? // oxlint-disable-next-line unicorn/prefer-number-coercion -- explicit radix-10 parse of a numeric cursor is clearer than Math.trunc(Number(...)).
+          Number.parseInt(options.cursor, 10)
+        : 0;
 
-        const limit = options?.limit;
+      const limit = options?.limit;
 
-        const entries = await BunnyStorageSDK.file.list(
-          client,
-          listDirectoryForPrefix(prefix)
-        );
+      const entries = await BunnyStorageSDK.file.list(
+        client,
+        listDirectoryForPrefix(prefix)
+      );
 
-        const files: FileInfo[] = [];
+      const files: FileInfo[] = [];
 
-        for (const entry of entries) {
-          if (entry.isDirectory) {
-            continue;
-          }
-
-          const info = toFileInfo(entry);
-
-          if (!prefix || info.key.startsWith(prefix)) {
-            files.push(info);
-          }
+      for (const entry of entries) {
+        if (entry.isDirectory) {
+          continue;
         }
 
-        const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
-        const end = limit === undefined ? undefined : start + limit;
-        const items = files.slice(start, end);
+        const info = toFileInfo(entry);
 
-        return {
-          ...(end !== undefined &&
-            end < files.length && { cursor: String(end) }),
-          items,
-        };
-      } catch (error) {
-        throw mapBunnyStorageError(error);
+        if (!prefix || info.key.startsWith(prefix)) {
+          files.push(info);
+        }
       }
+
+      const start = Number.isFinite(offset) && offset > 0 ? offset : 0;
+      const end = limit === undefined ? undefined : start + limit;
+      const items = files.slice(start, end);
+
+      return {
+        ...(end !== undefined && end < files.length && { cursor: String(end) }),
+        items,
+      };
     },
     async move(from, to, moveOpts) {
       const source = toBunnyFilePath(from);
@@ -632,46 +604,38 @@ export const bunnyStorage = (
       // arbitrary-metadata or cache-header field.
       const signal = options?.signal;
 
+      const normalized = await normalizeBody(body, options?.contentType);
+      const path = toBunnyFilePath(key);
+
+      await BunnyStorageSDK.file.upload(
+        client,
+        path,
+        streamFromBytes(normalized.data, signal),
+        { contentType: normalized.contentType }
+      );
+
+      // Bunny's PUT response carries no body or metadata. Round-trip via
+      // `file.get` so `etag`, `lastModified`, and the authoritative size
+      // (important for streamed uploads where `contentLength` is unknown
+      // up front) match what other adapters return.
       try {
-        const normalized = await normalizeBody(body, options?.contentType);
-        const path = toBunnyFilePath(key);
+        const meta = await BunnyStorageSDK.file.get(client, path);
 
-        try {
-          await BunnyStorageSDK.file.upload(
-            client,
-            path,
-            streamFromBytes(normalized.data, signal),
-            { contentType: normalized.contentType }
-          );
-        } catch (error) {
-          throw signal?.aborted ? abortError(signal.reason) : error;
-        }
-
-        // Bunny's PUT response carries no body or metadata. Round-trip via
-        // `file.get` so `etag`, `lastModified`, and the authoritative size
-        // (important for streamed uploads where `contentLength` is unknown
-        // up front) match what other adapters return.
-        try {
-          const meta = await BunnyStorageSDK.file.get(client, path);
-
-          return {
-            contentType: meta.contentType || normalized.contentType,
-            ...(meta.checksum && { etag: meta.checksum }),
-            key,
-            ...(meta.lastChanged && {
-              lastModified: meta.lastChanged.getTime(),
-            }),
-            size: meta.length,
-          };
-        } catch {
-          return {
-            contentType: normalized.contentType,
-            key,
-            size: normalized.contentLength ?? 0,
-          };
-        }
-      } catch (error) {
-        throw mapBunnyStorageError(error);
+        return {
+          contentType: meta.contentType || normalized.contentType,
+          ...(meta.checksum && { etag: meta.checksum }),
+          key,
+          ...(meta.lastChanged && {
+            lastModified: meta.lastChanged.getTime(),
+          }),
+          size: meta.length,
+        };
+      } catch {
+        return {
+          contentType: normalized.contentType,
+          key,
+          size: normalized.contentLength ?? 0,
+        };
       }
     },
     url(key, urlOpts?: UrlOptions): Promise<string> {
@@ -691,5 +655,5 @@ export const bunnyStorage = (
       return Promise.resolve(joinPublicUrl(publicBaseUrl, key));
     },
     zone,
-  };
+  });
 };
