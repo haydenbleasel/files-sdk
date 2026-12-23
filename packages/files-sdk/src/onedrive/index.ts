@@ -38,6 +38,7 @@ import {
   rangedSize,
   unsatisfiableRange,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
@@ -1480,7 +1481,7 @@ export const onedrive = (
     return url;
   };
 
-  return {
+  return defineAdapter<OneDriveAdapter>(mapGraphError, {
     basePath,
     capabilities: {
       delimiter: "slash",
@@ -1498,135 +1499,130 @@ export const onedrive = (
       signedUrl: { supported: false },
     },
     async copy(from, to) {
+      // Validates `to` before its folder is looked up.
+      const destinationPath = itemApiPath(to);
+
+      // Resolve destination parent folder. For nested keys we copy to the
+      // root and let `requestBody.parentReference.path` handle the rest.
+      const destDir = (() => {
+        const trimmedTo = trimSlashes(to);
+        const idx = trimmedTo.lastIndexOf("/");
+
+        return idx === -1 ? "" : trimmedTo.slice(0, idx);
+      })();
+
+      const fullDestDir = ((): string => {
+        if (!rootFolderPath) {
+          return destDir;
+        }
+
+        if (!destDir) {
+          return rootFolderPath;
+        }
+
+        return `${rootFolderPath}/${destDir}`;
+      })();
+
+      const [source, destination, destParent] = await Promise.all([
+        findItem(from),
+        findAt(destinationPath),
+        fullDestDir ? findAt(drivePathApi(fullDestDir)) : undefined,
+      ]);
+
+      // Graph copies a folder's whole tree; a folder is not an object here
+      // (`head` reports it as NotFound), so neither is its copy.
+      if (!source || source.folder) {
+        throw new FilesError(
+          "NotFound",
+          `onedrive: no file at ${JSON.stringify(from)}`
+        );
+      }
+
+      // `replace` onto a folder would swap the whole folder for one file.
+      if (destination?.folder) {
+        throw new FilesError(
+          "Conflict",
+          `onedrive: ${JSON.stringify(to)} is a folder; refusing to replace it with a file`
+        );
+      }
+
+      // Graph paths are case-insensitive: replacing "the destination" here
+      // would replace the source itself.
+      if (destination?.id !== undefined && destination.id === source.id) {
+        throw new FilesError(
+          "Conflict",
+          `onedrive: ${JSON.stringify(from)} and ${JSON.stringify(to)} are the same item`
+        );
+      }
+
+      // Graph's copy needs the destination folder to exist (upload creates
+      // it on the way), so create the missing chain first — like the other
+      // adapters' copy into a new folder.
+      if (fullDestDir && !destParent) {
+        await ensureFolderChain(fullDestDir);
+      }
+
+      const parentRef = fullDestDir
+        ? { path: `/drive/root:/${encodePathSegments(fullDestDir)}` }
+        : { path: "/drive/root:" };
+
+      const runCopy = async (): Promise<void> => {
+        // SAFETY: with `ResponseType.RAW` the Graph client resolves with the
+        // underlying fetch `Response` itself instead of a parsed body.
+        const res = (await client
+          .api(`${itemApiPath(from)}/copy`)
+          // Overwrite an existing destination file, like every other
+          // adapter's copy (Graph's default is to fail on a name clash).
+          .query({ "@microsoft.graph.conflictBehavior": "replace" })
+          .responseType(ResponseType.RAW)
+          .post({
+            name: basename(to),
+            parentReference: parentRef,
+          })) as Response;
+
+        // `ResponseType.RAW` hands back the fetch Response as-is — the Graph
+        // client only turns non-2xx responses into GraphErrors for the
+        // parsed response types — so classify the failure here (404 →
+        // NotFound, 409 → Conflict, …) instead of a generic provider error.
+        if (!res.ok) {
+          const errorBody = await readGraphErrorBody(res);
+          const code = classifyGraphError(res.status, errorBody?.error?.code);
+          throw new FilesError(
+            code,
+            errorBody?.error?.message ?? `onedrive: copy returned ${res.status}`
+          );
+        }
+
+        // Graph returns 202 + Location header pointing to a monitor URL.
+        // Some configurations return 200 with the new item directly — treat
+        // a 2xx without one as success.
+        const monitorUrl =
+          res.headers.get("location") ?? res.headers.get("Location");
+
+        if (!monitorUrl) {
+          return;
+        }
+
+        await pollCopyMonitor(monitorUrl);
+      };
+
       try {
-        // Validates `to` before its folder is looked up.
-        const destinationPath = itemApiPath(to);
-
-        // Resolve destination parent folder. For nested keys we copy to the
-        // root and let `requestBody.parentReference.path` handle the rest.
-        const destDir = (() => {
-          const trimmedTo = trimSlashes(to);
-          const idx = trimmedTo.lastIndexOf("/");
-
-          return idx === -1 ? "" : trimmedTo.slice(0, idx);
-        })();
-
-        const fullDestDir = ((): string => {
-          if (!rootFolderPath) {
-            return destDir;
-          }
-
-          if (!destDir) {
-            return rootFolderPath;
-          }
-
-          return `${rootFolderPath}/${destDir}`;
-        })();
-
-        const [source, destination, destParent] = await Promise.all([
-          findItem(from),
-          findAt(destinationPath),
-          fullDestDir ? findAt(drivePathApi(fullDestDir)) : undefined,
-        ]);
-
-        // Graph copies a folder's whole tree; a folder is not an object here
-        // (`head` reports it as NotFound), so neither is its copy.
-        if (!source || source.folder) {
-          throw new FilesError(
-            "NotFound",
-            `onedrive: no file at ${JSON.stringify(from)}`
-          );
-        }
-
-        // `replace` onto a folder would swap the whole folder for one file.
-        if (destination?.folder) {
-          throw new FilesError(
-            "Conflict",
-            `onedrive: ${JSON.stringify(to)} is a folder; refusing to replace it with a file`
-          );
-        }
-
-        // Graph paths are case-insensitive: replacing "the destination" here
-        // would replace the source itself.
-        if (destination?.id !== undefined && destination.id === source.id) {
-          throw new FilesError(
-            "Conflict",
-            `onedrive: ${JSON.stringify(from)} and ${JSON.stringify(to)} are the same item`
-          );
-        }
-
-        // Graph's copy needs the destination folder to exist (upload creates
-        // it on the way), so create the missing chain first — like the other
-        // adapters' copy into a new folder.
-        if (fullDestDir && !destParent) {
-          await ensureFolderChain(fullDestDir);
-        }
-
-        const parentRef = fullDestDir
-          ? { path: `/drive/root:/${encodePathSegments(fullDestDir)}` }
-          : { path: "/drive/root:" };
-
-        const runCopy = async (): Promise<void> => {
-          // SAFETY: with `ResponseType.RAW` the Graph client resolves with the
-          // underlying fetch `Response` itself instead of a parsed body.
-          const res = (await client
-            .api(`${itemApiPath(from)}/copy`)
-            // Overwrite an existing destination file, like every other
-            // adapter's copy (Graph's default is to fail on a name clash).
-            .query({ "@microsoft.graph.conflictBehavior": "replace" })
-            .responseType(ResponseType.RAW)
-            .post({
-              name: basename(to),
-              parentReference: parentRef,
-            })) as Response;
-
-          // `ResponseType.RAW` hands back the fetch Response as-is — the Graph
-          // client only turns non-2xx responses into GraphErrors for the
-          // parsed response types — so classify the failure here (404 →
-          // NotFound, 409 → Conflict, …) instead of a generic provider error.
-          if (!res.ok) {
-            const errorBody = await readGraphErrorBody(res);
-            const code = classifyGraphError(res.status, errorBody?.error?.code);
-            throw new FilesError(
-              code,
-              errorBody?.error?.message ??
-                `onedrive: copy returned ${res.status}`
-            );
-          }
-
-          // Graph returns 202 + Location header pointing to a monitor URL.
-          // Some configurations return 200 with the new item directly — treat
-          // a 2xx without one as success.
-          const monitorUrl =
-            res.headers.get("location") ?? res.headers.get("Location");
-
-          if (!monitorUrl) {
-            return;
-          }
-
-          await pollCopyMonitor(monitorUrl);
-        };
-
-        try {
-          await runCopy();
-        } catch (error) {
-          // OneDrive personal ignores `conflictBehavior` on copy, so a file
-          // at the destination still fails it with a name clash there.
-          // Replace it the way the business service does: delete it (to the
-          // recycle bin, by id — never by a path that could be the source's
-          // other casing), then copy again.
-          if (
-            destination?.id === undefined ||
-            mapGraphError(error).code !== "Conflict"
-          ) {
-            throw error;
-          }
-
-          await client.api(itemByIdPath(to, destination)).delete();
-          await runCopy();
-        }
+        await runCopy();
       } catch (error) {
-        throw mapGraphError(error);
+        // OneDrive personal ignores `conflictBehavior` on copy, so a file
+        // at the destination still fails it with a name clash there.
+        // Replace it the way the business service does: delete it (to the
+        // recycle bin, by id — never by a path that could be the source's
+        // other casing), then copy again.
+        if (
+          destination?.id === undefined ||
+          mapGraphError(error).code !== "Conflict"
+        ) {
+          throw error;
+        }
+
+        await client.api(itemByIdPath(to, destination)).delete();
+        await runCopy();
       }
     },
     async delete(key) {
@@ -1653,67 +1649,63 @@ export const onedrive = (
       }
     },
     async download(key, downloadOpts) {
-      try {
-        const range = downloadOpts?.range;
+      const range = downloadOpts?.range;
 
-        // Graph's /content endpoint honors a Range header; add it when asked.
-        const contentReq = () => {
-          const req = client.api(`${itemApiPath(key)}/content`);
+      // Graph's /content endpoint honors a Range header; add it when asked.
+      const contentReq = () => {
+        const req = client.api(`${itemApiPath(key)}/content`);
 
-          return range ? req.header("Range", httpRangeHeader(range)) : req;
-        };
+        return range ? req.header("Range", httpRangeHeader(range)) : req;
+      };
 
-        if (downloadOpts?.as === "stream") {
-          // SAFETY: the Graph client types every response as `any`. A GET on
-          // the item path returns a `driveItem`; `ResponseType.STREAM` yields
-          // the fetch Response body — a web ReadableStream in every runtime the
-          // Graph client runs on — or a Node Readable from a custom client.
-          const [meta, stream] = await Promise.all([
-            client.api(itemApiPath(key)).get() as Promise<DriveItem>,
-            contentReq().responseType(ResponseType.STREAM).get() as Promise<
-              Readable | ReadableStream<Uint8Array>
-            >,
-          ]);
-
-          const m = itemToMeta(meta);
-
-          return createStoredFile(
-            { key, ...m, ...(range && { size: rangedSize(m.size, range) }) },
-            {
-              // Only a custom client that hands back a Node Readable needs
-              // converting; `Readable.toWeb` throws on a web stream.
-              factory: () => {
-                if (stream instanceof Readable) {
-                  return toWebStream(stream);
-                }
-
-                return stream;
-              },
-              kind: "stream",
-            }
-          );
-        }
-
-        // SAFETY: the Graph client types every response as `any`. A GET on the
-        // item path returns a `driveItem`; `ResponseType.ARRAYBUFFER` yields a
-        // binary payload that `toUint8` checks at runtime.
-        const [meta, bytes] = await Promise.all([
+      if (downloadOpts?.as === "stream") {
+        // SAFETY: the Graph client types every response as `any`. A GET on
+        // the item path returns a `driveItem`; `ResponseType.STREAM` yields
+        // the fetch Response body — a web ReadableStream in every runtime the
+        // Graph client runs on — or a Node Readable from a custom client.
+        const [meta, stream] = await Promise.all([
           client.api(itemApiPath(key)).get() as Promise<DriveItem>,
-          contentReq()
-            .responseType(ResponseType.ARRAYBUFFER)
-            .get() as Promise<GraphContentPayload>,
+          contentReq().responseType(ResponseType.STREAM).get() as Promise<
+            Readable | ReadableStream<Uint8Array>
+          >,
         ]);
 
         const m = itemToMeta(meta);
-        const u8 = toUint8(bytes);
 
         return createStoredFile(
-          { key, ...m, size: u8.byteLength },
-          { data: u8, kind: "buffer" }
+          { key, ...m, ...(range && { size: rangedSize(m.size, range) }) },
+          {
+            // Only a custom client that hands back a Node Readable needs
+            // converting; `Readable.toWeb` throws on a web stream.
+            factory: () => {
+              if (stream instanceof Readable) {
+                return toWebStream(stream);
+              }
+
+              return stream;
+            },
+            kind: "stream",
+          }
         );
-      } catch (error) {
-        throw mapGraphError(error);
       }
+
+      // SAFETY: the Graph client types every response as `any`. A GET on the
+      // item path returns a `driveItem`; `ResponseType.ARRAYBUFFER` yields a
+      // binary payload that `toUint8` checks at runtime.
+      const [meta, bytes] = await Promise.all([
+        client.api(itemApiPath(key)).get() as Promise<DriveItem>,
+        contentReq()
+          .responseType(ResponseType.ARRAYBUFFER)
+          .get() as Promise<GraphContentPayload>,
+      ]);
+
+      const m = itemToMeta(meta);
+      const u8 = toUint8(bytes);
+
+      return createStoredFile(
+        { key, ...m, size: u8.byteLength },
+        { data: u8, kind: "buffer" }
+      );
     },
     exists(key) {
       return existsByProbe(async () => {
@@ -1724,16 +1716,12 @@ export const onedrive = (
       }, mapGraphError);
     },
     async head(key) {
-      try {
-        // SAFETY: the Graph client types every parsed response as `any`; a
-        // GET on the item path returns a `driveItem`.
-        const meta = (await client.api(itemApiPath(key)).get()) as DriveItem;
-        assertNotFolder(key, meta);
+      // SAFETY: the Graph client types every parsed response as `any`; a
+      // GET on the item path returns a `driveItem`.
+      const meta = (await client.api(itemApiPath(key)).get()) as DriveItem;
+      assertNotFolder(key, meta);
 
-        return { key, ...itemToMeta(meta) };
-      } catch (error) {
-        throw mapGraphError(error);
-      }
+      return { key, ...itemToMeta(meta) };
     },
     async list(options): Promise<ListResult> {
       const folded = options?.delimiter !== undefined;
@@ -1832,84 +1820,76 @@ export const onedrive = (
         );
       }
 
-      try {
-        // SAFETY: the Graph client types every parsed response as `any`;
-        // `createUploadSession` returns an `uploadSession` resource whose
-        // `uploadUrl` is checked below before use.
-        const res = (await client
-          .api(`${itemApiPath(key)}/createUploadSession`)
-          .post({
-            item: {
-              "@microsoft.graph.conflictBehavior": "replace",
-              name: basename(key),
-            },
-          })) as UploadSessionResponse;
+      // SAFETY: the Graph client types every parsed response as `any`;
+      // `createUploadSession` returns an `uploadSession` resource whose
+      // `uploadUrl` is checked below before use.
+      const res = (await client
+        .api(`${itemApiPath(key)}/createUploadSession`)
+        .post({
+          item: {
+            "@microsoft.graph.conflictBehavior": "replace",
+            name: basename(key),
+          },
+        })) as UploadSessionResponse;
 
-        const { uploadUrl } = res;
+      const { uploadUrl } = res;
 
-        if (!uploadUrl) {
-          throw new FilesError("Provider", MISSING_UPLOAD_URL_MESSAGE);
-        }
-
-        // The session URL is a Graph upload session, not a plain presigned
-        // PUT: every PUT must carry `Content-Range: bytes 0-{n-1}/{n}` (the
-        // client knows `n`; we don't, so no header is minted here), and one
-        // request tops out below 60 MiB — larger files need the client to
-        // PUT 320 KiB-multiple fragments against the same URL.
-        return { method: "PUT", url: uploadUrl };
-      } catch (error) {
-        throw mapGraphError(error);
+      if (!uploadUrl) {
+        throw new FilesError("Provider", MISSING_UPLOAD_URL_MESSAGE);
       }
+
+      // The session URL is a Graph upload session, not a plain presigned
+      // PUT: every PUT must carry `Content-Range: bytes 0-{n-1}/{n}` (the
+      // client knows `n`; we don't, so no header is minted here), and one
+      // request tops out below 60 MiB — larger files need the client to
+      // PUT 320 KiB-multiple fragments against the same URL.
+      return { method: "PUT", url: uploadUrl };
     },
     async upload(key, body, options): Promise<UploadResult> {
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — Graph drive items have no native
       // arbitrary-metadata or cache-header field.
-      try {
-        const normalized = await normalizeBody(body, options?.contentType);
-        const total = normalized.data.byteLength;
+      const normalized = await normalizeBody(body, options?.contentType);
+      const total = normalized.data.byteLength;
 
-        const wantsMultipart =
-          options?.multipart !== undefined && options.multipart !== false;
+      const wantsMultipart =
+        options?.multipart !== undefined && options.multipart !== false;
 
-        // Use a chunked upload session above Graph's simple-upload limit, or
-        // whenever the caller forces multipart on a non-empty body. A 0-byte
-        // body always takes the simple PUT (sessions need at least one chunk).
-        const useSession =
-          total > SIMPLE_UPLOAD_LIMIT_BYTES || (wantsMultipart && total > 0);
+      // Use a chunked upload session above Graph's simple-upload limit, or
+      // whenever the caller forces multipart on a non-empty body. A 0-byte
+      // body always takes the simple PUT (sessions need at least one chunk).
+      const useSession =
+        total > SIMPLE_UPLOAD_LIMIT_BYTES || (wantsMultipart && total > 0);
 
-        // SAFETY: the Graph client types every parsed response as `any`; a
-        // PUT to `/content` returns the created or updated `driveItem`.
-        const item: DriveItem = useSession
-          ? await uploadViaSession(
-              key,
-              normalized.data,
-              resolveRangeSize(options?.multipart),
-              options?.signal
-            )
-          : ((await client
-              .api(`${itemApiPath(key)}/content`)
-              .header("Content-Type", normalized.contentType)
-              .put(normalized.data)) as DriveItem);
+      // SAFETY: the Graph client types every parsed response as `any`; a
+      // PUT to `/content` returns the created or updated `driveItem`.
+      const item: DriveItem = useSession
+        ? await uploadViaSession(
+            key,
+            normalized.data,
+            resolveRangeSize(options?.multipart),
+            options?.signal
+          )
+        : ((await client
+            .api(`${itemApiPath(key)}/content`)
+            .header("Content-Type", normalized.contentType)
+            .put(normalized.data)) as DriveItem);
 
-        if (publicByDefault) {
-          // createLink is idempotent for the same scope+type — repeat calls
-          // return the existing link rather than creating duplicates.
-          await createAnonymousLink(key);
-        }
-
-        return {
-          contentType: normalized.contentType,
-          ...(item.eTag && { etag: item.eTag.replaceAll('"', "") }),
-          key,
-          ...(item.lastModifiedDateTime && {
-            lastModified: new Date(item.lastModifiedDateTime).getTime(),
-          }),
-          size: total,
-        };
-      } catch (error) {
-        throw mapGraphError(error);
+      if (publicByDefault) {
+        // createLink is idempotent for the same scope+type — repeat calls
+        // return the existing link rather than creating duplicates.
+        await createAnonymousLink(key);
       }
+
+      return {
+        contentType: normalized.contentType,
+        ...(item.eTag && { etag: item.eTag.replaceAll('"', "") }),
+        key,
+        ...(item.lastModifiedDateTime && {
+          lastModified: new Date(item.lastModifiedDateTime).getTime(),
+        }),
+        size: total,
+      };
     },
     async url(key, urlOpts) {
       if (urlOpts?.responseContentDisposition) {
@@ -1925,11 +1905,7 @@ export const onedrive = (
         );
       }
 
-      try {
-        return await createAnonymousLink(key);
-      } catch (error) {
-        throw mapGraphError(error);
-      }
+      return await createAnonymousLink(key);
     },
-  };
+  });
 };

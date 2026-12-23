@@ -12,10 +12,10 @@ import {
   assertResponseRangeHonored,
   DEFAULT_URL_EXPIRES_IN,
   deleteManyWithFallback,
-  existsByProbe,
   rangeRequestHeaders,
   assertRangeSatisfiable,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { FilesErrorCode } from "../internal/errors.js";
@@ -463,7 +463,7 @@ export const uploadthing = (
     };
   };
 
-  const adapter: UploadThingAdapter = {
+  const adapter: UploadThingAdapter = defineAdapter(mapUploadThingError, {
     capabilities: {
       // Public-read files' `url()` is their permanent CDN URL.
       publicUrl: acl === ACL_PUBLIC_READ,
@@ -511,13 +511,9 @@ export const uploadthing = (
       });
     },
     async delete(key) {
-      try {
-        // UploadThing's deleteFiles is idempotent — `success: true` is
-        // returned whether or not the file existed.
-        await utapi.deleteFiles(key);
-      } catch (error) {
-        throw mapUploadThingError(error);
-      }
+      // UploadThing's deleteFiles is idempotent — `success: true` is
+      // returned whether or not the file existed.
+      await utapi.deleteFiles(key);
     },
     async deleteMany(keys, deleteOpts) {
       if (keys.length === 0) {
@@ -552,20 +548,15 @@ export const uploadthing = (
     async download(key, downloadOpts) {
       const url = await resolveFetchUrl(key);
       const range = downloadOpts?.range;
-      let res: Response;
 
-      try {
-        res = await fetchWithTimeout(
-          url,
-          {
-            ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
-            ...(range && { headers: rangeRequestHeaders(range) }),
-          },
-          downloadTimeoutMs
-        );
-      } catch (error) {
-        throw mapUploadThingError(error);
-      }
+      const res = await fetchWithTimeout(
+        url,
+        {
+          ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
+          ...(range && { headers: rangeRequestHeaders(range) }),
+        },
+        downloadTimeoutMs
+      );
 
       assertRangeSatisfiable(res.status, "uploadthing");
 
@@ -614,21 +605,9 @@ export const uploadthing = (
         { data: bytes, kind: "buffer" }
       );
     },
-    exists(key, opts) {
-      return existsByProbe(async () => {
-        const url = await resolveFetchUrl(key);
-        await headViaFetch(url, key, opts?.signal);
-      }, mapUploadThingError);
-    },
     async head(key, opts) {
       const url = await resolveFetchUrl(key);
-      let info: Awaited<ReturnType<typeof headViaFetch>>;
-
-      try {
-        info = await headViaFetch(url, key, opts?.signal);
-      } catch (error) {
-        throw mapUploadThingError(error);
-      }
+      const info = await headViaFetch(url, key, opts?.signal);
 
       return {
         contentType: info.contentType,
@@ -641,16 +620,11 @@ export const uploadthing = (
     async list(options): Promise<ListResult> {
       const limit = options?.limit;
       const offset = options?.cursor ? Number(options.cursor) : 0;
-      let result: Awaited<ReturnType<typeof utapi.listFiles>>;
 
-      try {
-        result = await utapi.listFiles({
-          ...(limit !== undefined && { limit }),
-          offset,
-        });
-      } catch (error) {
-        throw mapUploadThingError(error);
-      }
+      const result = await utapi.listFiles({
+        ...(limit !== undefined && { limit }),
+        offset,
+      });
 
       // UploadThing's listFiles has no server-side prefix filter. Apply
       // the prefix client-side over the returned page if the caller asked
@@ -765,16 +739,10 @@ export const uploadthing = (
       // the inferred return type is `UploadFileResult`, not
       // `UploadFileResult[]` — TypeScript otherwise picks the last
       // overload via `ReturnType<typeof utapi.uploadFiles>`.
-      let result;
-
-      try {
-        result = await utapi.uploadFiles(file, {
-          acl,
-          ...(options?.signal && { signal: options.signal }),
-        });
-      } catch (error) {
-        throw mapUploadThingError(error);
-      }
+      const result = await utapi.uploadFiles(file, {
+        acl,
+        ...(options?.signal && { signal: options.signal }),
+      });
 
       if (result.error) {
         throw mapUploadThingError(result.error);
@@ -812,7 +780,7 @@ export const uploadthing = (
 
       return await signedUrl(key, urlOpts?.expiresIn ?? defaultExpiresIn);
     },
-  };
+  });
 
   return adapter;
 };

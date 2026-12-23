@@ -22,6 +22,7 @@ import {
   joinPublicUrl,
   rangedSize,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
@@ -721,7 +722,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
   const root = path.resolve(opts.root);
   const { urlBaseUrl } = opts;
 
-  return {
+  return defineAdapter<FsAdapter>(mapFsError, {
     capabilities: {
       cacheControl: true,
       delimiter: "any",
@@ -741,140 +742,124 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       const fromPath = resolveKeyPath(root, from);
       const toKeyPath = resolveKeyPath(root, to);
 
-      try {
-        const realFromPath = await realpathUnderRoot(root, fromPath, from);
-        await statFile(realFromPath, from);
-        const toPath = await writePathUnderRoot(root, toKeyPath, to);
-        await ensureDirFor(toPath);
-        const sidecar = await readSidecar(fromPath);
-        // Copy into a staging file and rename it into place, like `upload()`.
-        // Writing to `toPath` directly would follow a symlink already sitting
-        // at the destination (or at its sidecar path) and overwrite whatever
-        // it points at — outside the root included; `rename` replaces the
-        // link itself.
-        const stagedBodyPath = tempPathFor(toPath);
+      const realFromPath = await realpathUnderRoot(root, fromPath, from);
+      await statFile(realFromPath, from);
+      const toPath = await writePathUnderRoot(root, toKeyPath, to);
+      await ensureDirFor(toPath);
+      const sidecar = await readSidecar(fromPath);
+      // Copy into a staging file and rename it into place, like `upload()`.
+      // Writing to `toPath` directly would follow a symlink already sitting
+      // at the destination (or at its sidecar path) and overwrite whatever
+      // it points at — outside the root included; `rename` replaces the
+      // link itself.
+      const stagedBodyPath = tempPathFor(toPath);
 
-        try {
-          await fsp.copyFile(realFromPath, stagedBodyPath);
-          // If the source had a sidecar, copy it (refreshing
-          // `lastModified`). If not, mirror that by removing any stale
-          // destination sidecar from a prior upload at the same key —
-          // synthesizing one would require re-reading the body to hash it.
-          await (sidecar
-            ? commitStaged(toPath, stagedBodyPath, {
-                ...sidecar,
-                lastModified: Date.now(),
-              })
-            : withCommitLock(toPath, async () => {
-                await fsp.rename(stagedBodyPath, toPath);
-                await bestEffortRm(sidecarPathOf(toPath));
-              }));
-        } catch (error) {
-          await bestEffortRm(stagedBodyPath);
-          throw error;
-        }
+      try {
+        await fsp.copyFile(realFromPath, stagedBodyPath);
+        // If the source had a sidecar, copy it (refreshing
+        // `lastModified`). If not, mirror that by removing any stale
+        // destination sidecar from a prior upload at the same key —
+        // synthesizing one would require re-reading the body to hash it.
+        await (sidecar
+          ? commitStaged(toPath, stagedBodyPath, {
+              ...sidecar,
+              lastModified: Date.now(),
+            })
+          : withCommitLock(toPath, async () => {
+              await fsp.rename(stagedBodyPath, toPath);
+              await bestEffortRm(sidecarPathOf(toPath));
+            }));
       } catch (error) {
-        throw mapFsError(error);
+        await bestEffortRm(stagedBodyPath);
+        throw error;
       }
     },
     async delete(key) {
-      try {
-        const bodyPath = await writePathUnderRoot(
-          root,
-          resolveKeyPath(root, key),
-          key
-        );
+      const bodyPath = await writePathUnderRoot(
+        root,
+        resolveKeyPath(root, key),
+        key
+      );
 
-        await withCommitLock(bodyPath, async () => {
-          // A directory at the key is not an object (`head` reports it as
-          // `NotFound`), so deleting it is the same no-op as deleting a
-          // missing key — never a recursive removal of everything under it.
-          if (!(await hasDeletableBody(root, bodyPath))) {
-            return;
-          }
+      await withCommitLock(bodyPath, async () => {
+        // A directory at the key is not an object (`head` reports it as
+        // `NotFound`), so deleting it is the same no-op as deleting a
+        // missing key — never a recursive removal of everything under it.
+        if (!(await hasDeletableBody(root, bodyPath))) {
+          return;
+        }
 
-          // `force: true` makes both unlinks idempotent — matches the
-          // silent-on-missing behavior of S3/Azure.
-          await fsp.rm(bodyPath, { force: true });
-          const sidecarPath = sidecarPathOf(bodyPath);
+        // `force: true` makes both unlinks idempotent — matches the
+        // silent-on-missing behavior of S3/Azure.
+        await fsp.rm(bodyPath, { force: true });
+        const sidecarPath = sidecarPathOf(bodyPath);
 
-          if ((await sidecarEntry(sidecarPath)) !== "folder") {
-            await fsp.rm(sidecarPath, { force: true });
-          }
-        });
-      } catch (error) {
-        throw mapFsError(error);
-      }
+        if ((await sidecarEntry(sidecarPath)) !== "folder") {
+          await fsp.rm(sidecarPath, { force: true });
+        }
+      });
     },
     async download(key, downloadOpts) {
       const bodyPath = resolveKeyPath(root, key);
 
-      try {
-        const realBodyPath = await realpathUnderRoot(root, bodyPath, key);
-        const stat = await statFile(realBodyPath, key);
-        const sidecar = await readSidecar(bodyPath);
+      const realBodyPath = await realpathUnderRoot(root, bodyPath, key);
+      const stat = await statFile(realBodyPath, key);
+      const sidecar = await readSidecar(bodyPath);
 
-        const baseMeta = {
-          contentType: sidecar?.contentType ?? DEFAULT_CONTENT_TYPE,
-          ...(sidecar?.etag && { etag: sidecar.etag }),
-          key,
-          lastModified: sidecar?.lastModified ?? stat.mtimeMs,
-          ...(sidecar?.metadata && { metadata: sidecar.metadata }),
-        };
+      const baseMeta = {
+        contentType: sidecar?.contentType ?? DEFAULT_CONTENT_TYPE,
+        ...(sidecar?.etag && { etag: sidecar.etag }),
+        key,
+        lastModified: sidecar?.lastModified ?? stat.mtimeMs,
+        ...(sidecar?.metadata && { metadata: sidecar.metadata }),
+      };
 
-        const range = downloadOpts?.range;
+      const range = downloadOpts?.range;
 
-        // Node's createReadStream takes inclusive `start`/`end` byte offsets,
-        // matching ByteRange; an omitted `end` reads to EOF.
-        const streamRange = range
-          ? {
-              start: range.start,
-              ...(range.end !== undefined && { end: range.end }),
-            }
-          : undefined;
+      // Node's createReadStream takes inclusive `start`/`end` byte offsets,
+      // matching ByteRange; an omitted `end` reads to EOF.
+      const streamRange = range
+        ? {
+            start: range.start,
+            ...(range.end !== undefined && { end: range.end }),
+          }
+        : undefined;
 
-        if (downloadOpts?.as === "stream") {
-          return createStoredFile(
-            {
-              ...baseMeta,
-              size: range ? rangedSize(stat.size, range) : stat.size,
-            },
-            {
-              factory: () =>
-                toWebStream(createReadStream(realBodyPath, streamRange)),
-              kind: "stream",
-            }
-          );
-        }
+      if (downloadOpts?.as === "stream") {
+        return createStoredFile(
+          {
+            ...baseMeta,
+            size: range ? rangedSize(stat.size, range) : stat.size,
+          },
+          {
+            factory: () =>
+              toWebStream(createReadStream(realBodyPath, streamRange)),
+            kind: "stream",
+          }
+        );
+      }
 
-        if (range) {
-          // Read just the slice off disk rather than buffering the whole file
-          // and trimming — the point of a range request is to touch less data.
-          const bytes = await collectStream(
-            toWebStream(createReadStream(realBodyPath, streamRange))
-          );
-
-          return createStoredFile(
-            { ...baseMeta, size: bytes.byteLength },
-            { data: bytes, kind: "buffer" }
-          );
-        }
-
-        const buf = await fsp.readFile(realBodyPath);
-
-        const bytes = new Uint8Array(
-          buf.buffer,
-          buf.byteOffset,
-          buf.byteLength
+      if (range) {
+        // Read just the slice off disk rather than buffering the whole file
+        // and trimming — the point of a range request is to touch less data.
+        const bytes = await collectStream(
+          toWebStream(createReadStream(realBodyPath, streamRange))
         );
 
         return createStoredFile(
           { ...baseMeta, size: bytes.byteLength },
           { data: bytes, kind: "buffer" }
         );
-      } catch (error) {
-        throw mapFsError(error);
       }
+
+      const buf = await fsp.readFile(realBodyPath);
+
+      const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+
+      return createStoredFile(
+        { ...baseMeta, size: bytes.byteLength },
+        { data: bytes, kind: "buffer" }
+      );
     },
     exists(key) {
       // File-only, like head(): a directory at the key reads as absent.
@@ -888,15 +873,11 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
     async head(key) {
       const bodyPath = resolveKeyPath(root, key);
 
-      try {
-        const realBodyPath = await realpathUnderRoot(root, bodyPath, key);
-        const stat = await statFile(realBodyPath, key);
-        const sidecar = await readSidecar(bodyPath);
+      const realBodyPath = await realpathUnderRoot(root, bodyPath, key);
+      const stat = await statFile(realBodyPath, key);
+      const sidecar = await readSidecar(bodyPath);
 
-        return infoFromSidecar(key, sidecar, stat.size, stat.mtimeMs);
-      } catch (error) {
-        throw mapFsError(error);
-      }
+      return infoFromSidecar(key, sidecar, stat.size, stat.mtimeMs);
     },
     async list(options): Promise<ListResult> {
       const prefix = options?.prefix ?? "";
@@ -904,14 +885,10 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       const cursor = options?.cursor;
       const keys: string[] = [];
 
-      try {
-        for await (const key of walk(root)) {
-          if (key.startsWith(prefix)) {
-            keys.push(key);
-          }
+      for await (const key of walk(root)) {
+        if (key.startsWith(prefix)) {
+          keys.push(key);
         }
-      } catch (error) {
-        throw mapFsError(error);
       }
 
       keys.sort(compareKeys);
@@ -957,42 +934,38 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       };
     },
     async move(from, to) {
-      try {
-        const [fromPath, toPath] = await Promise.all([
-          writePathUnderRoot(root, resolveKeyPath(root, from), from),
-          writePathUnderRoot(root, resolveKeyPath(root, to), to),
-        ]);
+      const [fromPath, toPath] = await Promise.all([
+        writePathUnderRoot(root, resolveKeyPath(root, from), from),
+        writePathUnderRoot(root, resolveKeyPath(root, to), to),
+      ]);
 
-        await withMoveLocks(fromPath, toPath, async () => {
-          // Only a file moves: `rename` on a directory would carry the whole
-          // tree under it, which no other adapter's `move(key)` does.
-          await statFile(fromPath, from);
-          await ensureDirFor(toPath);
-          const fromSidecarPath = sidecarPathOf(fromPath);
-          const toSidecarPath = sidecarPathOf(toPath);
+      await withMoveLocks(fromPath, toPath, async () => {
+        // Only a file moves: `rename` on a directory would carry the whole
+        // tree under it, which no other adapter's `move(key)` does.
+        await statFile(fromPath, from);
+        await ensureDirFor(toPath);
+        const fromSidecarPath = sidecarPathOf(fromPath);
+        const toSidecarPath = sidecarPathOf(toPath);
 
-          // A folder at the source's sidecar path holds other keys: it is not
-          // this key's sidecar, and stays where it is.
-          const hasSidecar = (await sidecarEntry(fromSidecarPath)) === "file";
+        // A folder at the source's sidecar path holds other keys: it is not
+        // this key's sidecar, and stays where it is.
+        const hasSidecar = (await sidecarEntry(fromSidecarPath)) === "file";
 
-          if (hasSidecar) {
-            await assertSidecarCanLand(toSidecarPath);
-          }
+        if (hasSidecar) {
+          await assertSidecarCanLand(toSidecarPath);
+        }
 
-          // Atomic per-file rename — no byte round-trip, unlike
-          // copy()+delete().
-          await fsp.rename(fromPath, toPath);
+        // Atomic per-file rename — no byte round-trip, unlike
+        // copy()+delete().
+        await fsp.rename(fromPath, toPath);
 
-          // Move the sidecar alongside the body. If the source had none,
-          // mirror that by clearing any stale destination sidecar from a prior
-          // upload at the same key (same stance as copy()).
-          await (hasSidecar
-            ? fsp.rename(fromSidecarPath, toSidecarPath)
-            : bestEffortRm(toSidecarPath));
-        });
-      } catch (error) {
-        throw mapFsError(error);
-      }
+        // Move the sidecar alongside the body. If the source had none,
+        // mirror that by clearing any stale destination sidecar from a prior
+        // upload at the same key (same stance as copy()).
+        await (hasSidecar
+          ? fsp.rename(fromSidecarPath, toSidecarPath)
+          : bestEffortRm(toSidecarPath));
+      });
     },
     name: "fs",
     raw: { root },
@@ -1191,53 +1164,49 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
     async upload(key, body, options) {
       const contentType = defaultContentType(body, options?.contentType);
 
-      try {
-        const bodyPath = await writePathUnderRoot(
-          root,
-          resolveKeyPath(root, key),
-          key
-        );
+      const bodyPath = await writePathUnderRoot(
+        root,
+        resolveKeyPath(root, key),
+        key
+      );
 
-        await ensureDirFor(bodyPath);
+      await ensureDirFor(bodyPath);
 
-        // We need both the bytes (for hashing + size) and a written file, so
-        // a stream is drained into a Uint8Array first. The sole alternative —
-        // pipe to disk while hashing in parallel — needs a tee, which doubles
-        // memory anyway for any source that isn't back-pressured (and the
-        // typical caller passes a small dev body).
-        //
-        // The drain runs under the caller's signal, so an abort or timeout
-        // cancels the stream instead of reading it to the end.
-        const bytes =
-          body instanceof ReadableStream
-            ? await collectStream(body, options?.signal)
-            : await bodyToBytes(body);
+      // We need both the bytes (for hashing + size) and a written file, so
+      // a stream is drained into a Uint8Array first. The sole alternative —
+      // pipe to disk while hashing in parallel — needs a tee, which doubles
+      // memory anyway for any source that isn't back-pressured (and the
+      // typical caller passes a small dev body).
+      //
+      // The drain runs under the caller's signal, so an abort or timeout
+      // cancels the stream instead of reading it to the end.
+      const bytes =
+        body instanceof ReadableStream
+          ? await collectStream(body, options?.signal)
+          : await bodyToBytes(body);
 
-        // No request carries the signal here, so check it before the write:
-        // an upload the caller was told had been aborted must not land.
-        throwIfAborted(options?.signal);
-        const lastModified = Date.now();
+      // No request carries the signal here, so check it before the write:
+      // an upload the caller was told had been aborted must not land.
+      throwIfAborted(options?.signal);
+      const lastModified = Date.now();
 
-        const sidecar: Sidecar = {
-          contentType,
-          etag: sha1Etag(bytes),
-          lastModified,
-          ...(options?.cacheControl && { cacheControl: options.cacheControl }),
-          ...(options?.metadata && { metadata: options.metadata }),
-        };
+      const sidecar: Sidecar = {
+        contentType,
+        etag: sha1Etag(bytes),
+        lastModified,
+        ...(options?.cacheControl && { cacheControl: options.cacheControl }),
+        ...(options?.metadata && { metadata: options.metadata }),
+      };
 
-        await writeStagedThenCommit(bodyPath, bytes, sidecar);
+      await writeStagedThenCommit(bodyPath, bytes, sidecar);
 
-        return {
-          contentType,
-          etag: sidecar.etag,
-          key,
-          lastModified,
-          size: bytes.byteLength,
-        } satisfies UploadResult;
-      } catch (error) {
-        throw mapFsError(error);
-      }
+      return {
+        contentType,
+        etag: sidecar.etag,
+        key,
+        lastModified,
+        size: bytes.byteLength,
+      } satisfies UploadResult;
     },
     url(key, urlOpts): Promise<string> {
       const bodyPath = resolveKeyPath(root, key);
@@ -1259,5 +1228,5 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       // 404s when used. Skipping the stat keeps url() cheap.
       return Promise.resolve(pathToFileURL(bodyPath).href);
     },
-  };
+  });
 };

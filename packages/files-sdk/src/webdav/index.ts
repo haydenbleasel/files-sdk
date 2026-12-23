@@ -26,6 +26,7 @@ import {
   normalizeBody,
   rangedSize,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import { isFunction, isNumber, isObject, isString } from "../internal/is.js";
@@ -437,7 +438,7 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
     return range ? rangedSize(stat.size, range) : stat.size;
   };
 
-  const adapter: WebdavAdapter = {
+  const adapter = defineAdapter<WebdavAdapter>(mapWebdavError, {
     capabilities: {
       delimiter: "any",
       // `url(key)` returns a permanent `publicBaseUrl` front URL when one is
@@ -455,22 +456,18 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
       const fromRemote = keyToRemote(from);
       const toRemote = keyToRemote(to);
 
-      try {
-        await assertFileTransfer(from, fromRemote, to, toRemote, opts2?.signal);
+      await assertFileTransfer(from, fromRemote, to, toRemote, opts2?.signal);
 
-        if (fromRemote === toRemote) {
-          // See `move`.
-          return;
-        }
-
-        // Native server-side COPY — no body round-trip through this process.
-        await ensureParentDir(toRemote, opts2?.signal);
-        await client.copyFile(fromRemote, toRemote, {
-          ...(opts2?.signal && { signal: opts2.signal }),
-        });
-      } catch (error) {
-        throw mapWebdavError(error);
+      if (fromRemote === toRemote) {
+        // See `move`.
+        return;
       }
+
+      // Native server-side COPY — no body round-trip through this process.
+      await ensureParentDir(toRemote, opts2?.signal);
+      await client.copyFile(fromRemote, toRemote, {
+        ...(opts2?.signal && { signal: opts2.signal }),
+      });
     },
     async delete(key, opts2) {
       const remote = keyToRemote(key);
@@ -573,45 +570,41 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
         }
       }
 
-      try {
-        // SAFETY: `details: true` resolves the detailed envelope and
-        // `format: "binary"` makes its `data` bytes. The envelope declares
-        // `headers: Headers`, but the library's `processResponsePayload`
-        // hands back a plain header record — which is what `headerValue`
-        // iterates.
-        const result = (await client.getFileContents(remote, {
-          details: true,
-          format: "binary",
-          ...(rangeHeaders && { headers: rangeHeaders }),
-          ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
-        })) as DetailedBinaryResponse;
+      // SAFETY: `details: true` resolves the detailed envelope and
+      // `format: "binary"` makes its `data` bytes. The envelope declares
+      // `headers: Headers`, but the library's `processResponsePayload`
+      // hands back a plain header record — which is what `headerValue`
+      // iterates.
+      const result = (await client.getFileContents(remote, {
+        details: true,
+        format: "binary",
+        ...(rangeHeaders && { headers: rangeHeaders }),
+        ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
+      })) as DetailedBinaryResponse;
 
-        assertAccepted(result);
+      assertAccepted(result);
 
-        if (range) {
-          assertRangeHonored(result.status, "webdav");
-        }
-
-        const bytes = toUint8(result.data);
-
-        const lastModified = parseLastMod(
-          headerValue(result.headers, LAST_MODIFIED_HEADER)
-        );
-
-        return createStoredFile(
-          {
-            contentType:
-              headerValue(result.headers, "content-type") ??
-              inferTypeFromName(key),
-            key,
-            ...(lastModified !== undefined && { lastModified }),
-            size: bytes.byteLength,
-          },
-          { data: bytes, kind: "buffer" }
-        );
-      } catch (error) {
-        throw mapWebdavError(error);
+      if (range) {
+        assertRangeHonored(result.status, "webdav");
       }
+
+      const bytes = toUint8(result.data);
+
+      const lastModified = parseLastMod(
+        headerValue(result.headers, LAST_MODIFIED_HEADER)
+      );
+
+      return createStoredFile(
+        {
+          contentType:
+            headerValue(result.headers, "content-type") ??
+            inferTypeFromName(key),
+          key,
+          ...(lastModified !== undefined && { lastModified }),
+          size: bytes.byteLength,
+        },
+        { data: bytes, kind: "buffer" }
+      );
     },
     exists(key, opts2?: OperationOptions) {
       const remote = keyToRemote(key);
@@ -630,27 +623,23 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
     async head(key, opts2?: OperationOptions): Promise<FileInfo> {
       const remote = keyToRemote(key);
 
-      try {
-        // SAFETY: without `details: true`, `stat` resolves to the bare FileStat.
-        const stat = (await client.stat(remote, {
-          ...(opts2?.signal && { signal: opts2.signal }),
-        })) as FileStat;
+      // SAFETY: without `details: true`, `stat` resolves to the bare FileStat.
+      const stat = (await client.stat(remote, {
+        ...(opts2?.signal && { signal: opts2.signal }),
+      })) as FileStat;
 
-        if (stat.type === "directory") {
-          throw new FilesError("NotFound", `webdav: ${key} is a directory`);
-        }
-
-        const lastModified = parseLastMod(stat.lastmod);
-
-        return {
-          contentType: stat.mime ?? inferTypeFromName(key),
-          key,
-          ...(lastModified !== undefined && { lastModified }),
-          size: stat.size,
-        };
-      } catch (error) {
-        throw mapWebdavError(error);
+      if (stat.type === "directory") {
+        throw new FilesError("NotFound", `webdav: ${key} is a directory`);
       }
+
+      const lastModified = parseLastMod(stat.lastmod);
+
+      return {
+        contentType: stat.mime ?? inferTypeFromName(key),
+        key,
+        ...(lastModified !== undefined && { lastModified }),
+        size: stat.size,
+      };
     },
     async list(options?: ListOptions): Promise<ListResult> {
       const signal = options?.signal;
@@ -749,25 +738,21 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
       const fromRemote = keyToRemote(from);
       const toRemote = keyToRemote(to);
 
-      try {
-        await assertFileTransfer(from, fromRemote, to, toRemote, opts2?.signal);
+      await assertFileTransfer(from, fromRemote, to, toRemote, opts2?.signal);
 
-        if (fromRemote === toRemote) {
-          // Two spellings of one path (`a//b`, `a/./b`): a no-op, like moving
-          // a key onto itself. A server clears the destination of an
-          // overwriting MOVE first, which here is the source; one that checks
-          // for it answers 403.
-          return;
-        }
-
-        // Native server-side MOVE — no body round-trip.
-        await ensureParentDir(toRemote, opts2?.signal);
-        await client.moveFile(fromRemote, toRemote, {
-          ...(opts2?.signal && { signal: opts2.signal }),
-        });
-      } catch (error) {
-        throw mapWebdavError(error);
+      if (fromRemote === toRemote) {
+        // Two spellings of one path (`a//b`, `a/./b`): a no-op, like moving
+        // a key onto itself. A server clears the destination of an
+        // overwriting MOVE first, which here is the source; one that checks
+        // for it answers 403.
+        return;
       }
+
+      // Native server-side MOVE — no body round-trip.
+      await ensureParentDir(toRemote, opts2?.signal);
+      await client.moveFile(fromRemote, toRemote, {
+        ...(opts2?.signal && { signal: opts2.signal }),
+      });
     },
     name: "webdav",
     get raw(): WebdavRaw {
@@ -790,42 +775,38 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
       // Content-Type so servers that persist it round-trip it on read.
       const remote = keyToRemote(key);
 
-      try {
-        const { data, contentType, contentLength } = await normalizeBody(
-          body,
-          options?.contentType
-        );
+      const { data, contentType, contentLength } = await normalizeBody(
+        body,
+        options?.contentType
+      );
 
-        // Unknown-length streams are buffered: WebDAV PUT needs a length up
-        // front, and this adapter has no resumable/chunked path.
-        const bytes =
-          data instanceof ReadableStream ? await collectStream(data) : data;
+      // Unknown-length streams are buffered: WebDAV PUT needs a length up
+      // front, and this adapter has no resumable/chunked path.
+      const bytes =
+        data instanceof ReadableStream ? await collectStream(data) : data;
 
-        await ensureParentDir(remote, options?.signal);
+      await ensureParentDir(remote, options?.signal);
 
-        // The PUT `putFileContents` would send, through `customRequest`: it
-        // returns the response, where `putFileContents` returns `true` for
-        // any it didn't throw (see `rejection`).
-        assertAccepted(
-          await client.customRequest(remote, {
-            data: toArrayBuffer(bytes),
-            headers: {
-              "Content-Length": String(bytes.byteLength),
-              "Content-Type": contentType,
-            },
-            method: "PUT",
-            ...(options?.signal && { signal: options.signal }),
-          })
-        );
+      // The PUT `putFileContents` would send, through `customRequest`: it
+      // returns the response, where `putFileContents` returns `true` for
+      // any it didn't throw (see `rejection`).
+      assertAccepted(
+        await client.customRequest(remote, {
+          data: toArrayBuffer(bytes),
+          headers: {
+            "Content-Length": String(bytes.byteLength),
+            "Content-Type": contentType,
+          },
+          method: "PUT",
+          ...(options?.signal && { signal: options.signal }),
+        })
+      );
 
-        return {
-          contentType,
-          key,
-          size: contentLength ?? bytes.byteLength,
-        } satisfies UploadResult;
-      } catch (error) {
-        throw mapWebdavError(error);
-      }
+      return {
+        contentType,
+        key,
+        size: contentLength ?? bytes.byteLength,
+      } satisfies UploadResult;
     },
     url(key, urlOpts): Promise<string> {
       // Validate the key (traversal guard) even though we don't connect.
@@ -846,7 +827,7 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
         "webdav: url() requires `publicBaseUrl`. A WebDAV GET needs authentication and the protocol has no signing primitive; configure `publicBaseUrl` to point at an HTTP server fronting the same tree, or use download()."
       );
     },
-  };
+  });
 
   return adapter;
 };

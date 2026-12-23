@@ -26,6 +26,7 @@ import {
   rangedSize,
   unsatisfiableRange,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import {
   FilesError,
@@ -341,10 +342,6 @@ const r2ErrorCode = (
     : Number(R2_MESSAGE_CODE.exec(message)?.groups?.code ?? 0);
 
 const mapR2Error = (cause: unknown): FilesError => {
-  if (cause instanceof FilesError) {
-    return cause;
-  }
-
   // SAFETY: every field is read optionally; a thrown value that is not a
   // binding error (or not even an object) yields no name/code and falls back
   // to its own Error message.
@@ -467,7 +464,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
     return hybrid;
   };
 
-  return {
+  return defineAdapter<R2Adapter>(mapR2Error, {
     capabilities: {
       cacheControl: true,
       delimiter: "any",
@@ -498,33 +495,19 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
       // object — multi-GB copies would otherwise blow past the Worker's
       // memory limit. Source and destination are not atomic; concurrent
       // mutations to `from` between the get and put are not detected.
-      let obj: Awaited<ReturnType<typeof bucket.get>>;
-
-      try {
-        obj = await bucket.get(from);
-      } catch (error) {
-        throw mapR2Error(error);
-      }
+      const obj = await bucket.get(from);
 
       if (!obj) {
         throw new FilesError("NotFound", `Object not found: ${from}`);
       }
 
-      try {
-        await bucket.put(to, obj.body, {
-          customMetadata: obj.customMetadata,
-          httpMetadata: obj.httpMetadata,
-        });
-      } catch (error) {
-        throw mapR2Error(error);
-      }
+      await bucket.put(to, obj.body, {
+        customMetadata: obj.customMetadata,
+        httpMetadata: obj.httpMetadata,
+      });
     },
     async delete(key) {
-      try {
-        await bucket.delete(key);
-      } catch (error) {
-        throw mapR2Error(error);
-      }
+      await bucket.delete(key);
     },
     async deleteMany(keys, deleteOpts) {
       if (keys.length === 0) {
@@ -581,13 +564,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
           }
         : undefined;
 
-      let obj: Awaited<ReturnType<typeof bucket.get>>;
-
-      try {
-        obj = await bucket.get(key, getOpts);
-      } catch (error) {
-        throw mapR2Error(error);
-      }
+      const obj = await bucket.get(key, getOpts);
 
       if (!obj) {
         throw new FilesError("NotFound", `Object not found: ${key}`);
@@ -599,26 +576,10 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
       // R2's binding `head()` returns null for a missing object on the happy
       // path, but the runtime can also throw on transport-level failures that
       // the mapper classifies as NotFound — handle both.
-      try {
-        return (await bucket.head(key)) !== null;
-      } catch (error) {
-        const mapped = mapR2Error(error);
-
-        if (mapped.code === "NotFound") {
-          return false;
-        }
-
-        throw mapped;
-      }
+      return (await bucket.head(key)) !== null;
     },
     async head(key) {
-      let obj: Awaited<ReturnType<typeof bucket.head>>;
-
-      try {
-        obj = await bucket.head(key);
-      } catch (error) {
-        throw mapR2Error(error);
-      }
+      const obj = await bucket.head(key);
 
       if (!obj) {
         throw new FilesError("NotFound", `Object not found: ${key}`);
@@ -627,25 +588,19 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
       return r2ObjectInfo(obj);
     },
     async list(options) {
-      let result: Awaited<ReturnType<typeof bucket.list>>;
-
-      try {
-        result = await bucket.list({
-          ...(options?.prefix && { prefix: options.prefix }),
-          ...(options?.limit !== undefined && {
-            limit: Math.min(options.limit, MAX_LIST_LIMIT),
-          }),
-          ...(options?.cursor && { cursor: options.cursor }),
-          ...(options?.delimiter && { delimiter: options.delimiter }),
-          // R2 omits httpMetadata/customMetadata from list() results unless
-          // explicitly requested, which would leave every item's
-          // `contentType` at the octet-stream default. Requesting them makes list() report
-          // the stored content type and metadata, matching head().
-          include: ["httpMetadata", "customMetadata"],
-        });
-      } catch (error) {
-        throw mapR2Error(error);
-      }
+      const result = await bucket.list({
+        ...(options?.prefix && { prefix: options.prefix }),
+        ...(options?.limit !== undefined && {
+          limit: Math.min(options.limit, MAX_LIST_LIMIT),
+        }),
+        ...(options?.cursor && { cursor: options.cursor }),
+        ...(options?.delimiter && { delimiter: options.delimiter }),
+        // R2 omits httpMetadata/customMetadata from list() results unless
+        // explicitly requested, which would leave every item's
+        // `contentType` at the octet-stream default. Requesting them makes list() report
+        // the stored content type and metadata, matching head().
+        include: ["httpMetadata", "customMetadata"],
+      });
 
       return {
         cursor: result.truncated ? result.cursor : undefined,
@@ -676,32 +631,28 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
         options?.contentType
       );
 
-      try {
-        // SAFETY: `data` is a string, an ArrayBuffer, or the platform
-        // `ReadableStream` — all accepted by `put`; only the stream's declared
-        // type (DOM vs workers-types) differs.
-        const value = data as Parameters<typeof bucket.put>[1];
+      // SAFETY: `data` is a string, an ArrayBuffer, or the platform
+      // `ReadableStream` — all accepted by `put`; only the stream's declared
+      // type (DOM vs workers-types) differs.
+      const value = data as Parameters<typeof bucket.put>[1];
 
-        const result = await bucket.put(key, value, {
-          httpMetadata: {
-            contentType,
-            ...(options?.cacheControl && {
-              cacheControl: options.cacheControl,
-            }),
-          },
-          ...(options?.metadata && { customMetadata: options.metadata }),
-        });
-
-        return {
+      const result = await bucket.put(key, value, {
+        httpMetadata: {
           contentType,
-          etag: result?.etag,
-          key,
-          lastModified: result?.uploaded?.getTime(),
-          size: result?.size ?? contentLength ?? 0,
-        } satisfies UploadResult;
-      } catch (error) {
-        throw mapR2Error(error);
-      }
+          ...(options?.cacheControl && {
+            cacheControl: options.cacheControl,
+          }),
+        },
+        ...(options?.metadata && { customMetadata: options.metadata }),
+      });
+
+      return {
+        contentType,
+        etag: result?.etag,
+        key,
+        lastModified: result?.uploaded?.getTime(),
+        size: result?.size ?? contentLength ?? 0,
+      } satisfies UploadResult;
     },
     // `async` so misconfiguration rejects instead of throwing synchronously —
     // direct adapter callers attach `.catch` after; every other method here
@@ -766,7 +717,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
         "r2 binding: url() requires either `publicBaseUrl` (e.g. an r2.dev or custom domain bound to the bucket) or HTTP credentials for presigned URLs. See https://developers.cloudflare.com/r2/buckets/public-buckets/."
       );
     },
-  };
+  });
 };
 
 const r2FromHttp = (opts: R2HttpOptions): R2Adapter => {

@@ -17,13 +17,13 @@ import type {
 import {
   assertResponseRangeHonored,
   collectStream,
-  existsByProbe,
   joinPublicUrl,
   makeErrorMapper,
   normalizeBody as coreNormalizeBody,
   rangeRequestHeaders,
   assertRangeSatisfiable,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
@@ -488,7 +488,7 @@ export const pocketbase = (
     return items;
   };
 
-  return {
+  return defineAdapter<PocketBaseAdapter>(mapPocketBaseError, {
     capabilities: {
       // With `publicBaseUrl`, `url()` returns a permanent CDN link.
       publicUrl: Boolean(publicBaseUrl),
@@ -508,24 +508,17 @@ export const pocketbase = (
     },
     collection,
     async copy(from, to, operationOpts) {
-      try {
-        const source = await findRecord(from, operationOpts?.signal);
+      const source = await findRecord(from, operationOpts?.signal);
 
-        const { bytes, type } = await downloadBody(
-          source,
-          operationOpts?.signal
-        );
+      const { bytes, type } = await downloadBody(source, operationOpts?.signal);
 
-        const filename = filenameOf(source);
-        // SAFETY: `bytes` was just read from PocketBase into a fresh
-        // `Uint8Array` over its own `ArrayBuffer`, so the view satisfies
-        // `BlobPart`'s `ArrayBuffer`-backing requirement.
-        const copy = new Blob([bytes as BlobPart], { type });
-        await ensureAuth();
-        await putRecord(to, copy, filename, operationOpts?.signal);
-      } catch (error) {
-        throw mapPocketBaseError(error);
-      }
+      const filename = filenameOf(source);
+      // SAFETY: `bytes` was just read from PocketBase into a fresh
+      // `Uint8Array` over its own `ArrayBuffer`, so the view satisfies
+      // `BlobPart`'s `ArrayBuffer`-backing requirement.
+      const copy = new Blob([bytes as BlobPart], { type });
+      await ensureAuth();
+      await putRecord(to, copy, filename, operationOpts?.signal);
     },
     async delete(key, operationOpts) {
       try {
@@ -544,97 +537,79 @@ export const pocketbase = (
       }
     },
     async download(key, downloadOpts) {
-      try {
-        const record = await findRecord(key, downloadOpts?.signal);
+      const record = await findRecord(key, downloadOpts?.signal);
 
-        const { bytes, type } = await downloadBody(
-          record,
-          downloadOpts?.signal,
-          downloadOpts?.range
-        );
+      const { bytes, type } = await downloadBody(
+        record,
+        downloadOpts?.signal,
+        downloadOpts?.range
+      );
 
-        const updated = isString(record.updated)
-          ? new Date(record.updated).getTime()
-          : undefined;
+      const updated = isString(record.updated)
+        ? new Date(record.updated).getTime()
+        : undefined;
 
-        return createStoredFile(
-          {
-            contentType: type,
-            key,
-            metadata: {
-              filename: filenameOf(record),
-              recordId: record.id,
-            },
-            size: bytes.byteLength,
-            ...(updated !== undefined &&
-              Number.isFinite(updated) && { lastModified: updated }),
+      return createStoredFile(
+        {
+          contentType: type,
+          key,
+          metadata: {
+            filename: filenameOf(record),
+            recordId: record.id,
           },
-          { data: bytes, kind: "buffer" }
-        );
-      } catch (error) {
-        throw mapPocketBaseError(error);
-      }
-    },
-    exists(key, operationOpts) {
-      return existsByProbe(
-        () => findRecord(key, operationOpts?.signal),
-        mapPocketBaseError
+          size: bytes.byteLength,
+          ...(updated !== undefined &&
+            Number.isFinite(updated) && { lastModified: updated }),
+        },
+        { data: bytes, kind: "buffer" }
       );
     },
     async head(key, operationOpts) {
-      try {
-        const record = await findRecord(key, operationOpts?.signal);
+      const record = await findRecord(key, operationOpts?.signal);
 
-        return recordToInfo(record, key);
-      } catch (error) {
-        throw mapPocketBaseError(error);
-      }
+      return recordToInfo(record, key);
     },
     async list(listOpts?: ListOptions): Promise<ListResult> {
-      try {
-        await ensureAuth();
-        const perPage = listOpts?.limit ?? DEFAULT_LIST_PER_PAGE;
+      await ensureAuth();
+      const perPage = listOpts?.limit ?? DEFAULT_LIST_PER_PAGE;
 
-        const page = listOpts?.cursor
-          ? // oxlint-disable-next-line unicorn/prefer-number-coercion -- explicit radix-10 parse of a numeric page cursor is clearer than Math.trunc(Number(...))
-            Number.parseInt(listOpts.cursor, 10)
-          : 1;
+      const page = listOpts?.cursor
+        ? // oxlint-disable-next-line unicorn/prefer-number-coercion -- explicit radix-10 parse of a numeric page cursor is clearer than Math.trunc(Number(...))
+          Number.parseInt(listOpts.cursor, 10)
+        : 1;
 
-        if (!Number.isFinite(page) || page < 1) {
-          throw new FilesError(
-            "Invalid",
-            `pocketbase: invalid list cursor "${listOpts?.cursor}" — expected a positive integer page number.`
-          );
-        }
-
-        const filter = listOpts?.prefix
-          ? prefixFilter(pb, keyField, listOpts.prefix)
-          : "";
-
-        const response: PBListResult<FileRecord> = await records().getList(
-          page,
-          perPage,
-          {
-            sort: keyField,
-            ...(filter && { filter }),
-            ...sendOpts(listOpts?.signal),
-          }
+      if (!Number.isFinite(page) || page < 1) {
+        throw new FilesError(
+          "Invalid",
+          `pocketbase: invalid list cursor "${listOpts?.cursor}" — expected a positive integer page number.`
         );
-
-        const items = pageItems(response.items, listOpts?.prefix);
-
-        const nextCursor =
-          response.page < response.totalPages
-            ? String(response.page + 1)
-            : undefined;
-
-        return {
-          items,
-          ...(nextCursor !== undefined && { cursor: nextCursor }),
-        };
-      } catch (error) {
-        throw mapPocketBaseError(error);
       }
+
+      const filter = listOpts?.prefix
+        ? prefixFilter(pb, keyField, listOpts.prefix)
+        : "";
+
+      const response: PBListResult<FileRecord> = await records().getList(
+        page,
+        perPage,
+        {
+          sort: keyField,
+          ...(filter && { filter }),
+          ...sendOpts(listOpts?.signal),
+        }
+      );
+
+      const items = pageItems(response.items, listOpts?.prefix);
+
+      const nextCursor =
+        response.page < response.totalPages
+          ? String(response.page + 1)
+          : undefined;
+
+      return {
+        items,
+        ...(nextCursor !== undefined && { cursor: nextCursor }),
+      };
     },
     name: "pocketbase",
     raw: pb,
@@ -657,36 +632,32 @@ export const pocketbase = (
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — PocketBase record fields are typed,
       // not arbitrary, and it exposes no cache-header field.
-      try {
-        const { blob, contentType, size } = await toUploadBlob(
-          body,
-          uploadOpts?.contentType
-        );
+      const { blob, contentType, size } = await toUploadBlob(
+        body,
+        uploadOpts?.contentType
+      );
 
-        await ensureAuth();
+      await ensureAuth();
 
-        // Use the key as the filename hint so PocketBase's server-side
-        // rename keeps a reasonable basename. PB will still apply its own
-        // random suffix for collision avoidance; the canonical filename is
-        // returned in the created record's file field.
-        const filename = key.split("/").pop() || key;
+      // Use the key as the filename hint so PocketBase's server-side
+      // rename keeps a reasonable basename. PB will still apply its own
+      // random suffix for collision avoidance; the canonical filename is
+      // returned in the created record's file field.
+      const filename = key.split("/").pop() || key;
 
-        const record = await putRecord(key, blob, filename, uploadOpts?.signal);
+      const record = await putRecord(key, blob, filename, uploadOpts?.signal);
 
-        const lastModified = record.updated
-          ? new Date(record.updated).getTime()
-          : undefined;
+      const lastModified = record.updated
+        ? new Date(record.updated).getTime()
+        : undefined;
 
-        return {
-          contentType,
-          key,
-          size,
-          ...(lastModified !== undefined &&
-            Number.isFinite(lastModified) && { lastModified }),
-        } satisfies UploadResult;
-      } catch (error) {
-        throw mapPocketBaseError(error);
-      }
+      return {
+        contentType,
+        key,
+        size,
+        ...(lastModified !== undefined &&
+          Number.isFinite(lastModified) && { lastModified }),
+      } satisfies UploadResult;
     },
     async url(key: string, urlOpts?: UrlOptions): Promise<string> {
       if (urlOpts?.responseContentDisposition) {
@@ -699,40 +670,36 @@ export const pocketbase = (
         return joinPublicUrl(publicBaseUrl, key);
       }
 
-      try {
-        const record = await findRecord(key, urlOpts?.signal);
-        const filename = filenameOf(record);
-        let token: string | undefined;
-        let tokenError: unknown;
+      const record = await findRecord(key, urlOpts?.signal);
+      const filename = filenameOf(record);
+      let token: string | undefined;
+      let tokenError: unknown;
 
-        if (pb.authStore.isValid) {
-          try {
-            token = await pb.files.getToken(sendOpts(urlOpts?.signal));
-          } catch (error) {
-            // Token issuance failed — fall back to unsigned URL. If the
-            // collection requires auth, the URL will 4xx when fetched.
-            tokenError = error;
-          }
+      if (pb.authStore.isValid) {
+        try {
+          token = await pb.files.getToken(sendOpts(urlOpts?.signal));
+        } catch (error) {
+          // Token issuance failed — fall back to unsigned URL. If the
+          // collection requires auth, the URL will 4xx when fetched.
+          tokenError = error;
         }
-
-        // Only a file token expires. Without one the URL is permanent, so an
-        // explicit `expiresIn` can't be honored — fail rather than hand back a
-        // link that outlives what was asked.
-        if (urlOpts?.expiresIn !== undefined && !token) {
-          if (tokenError !== undefined) {
-            throw tokenError;
-          }
-
-          throw new FilesError(
-            "Unsupported",
-            "pocketbase: an expiring url() (`expiresIn`) needs an authenticated client to mint a file token; this one has no auth, so its URLs don't expire"
-          );
-        }
-
-        return pb.files.getURL(record, filename, token ? { token } : {});
-      } catch (error) {
-        throw mapPocketBaseError(error);
       }
+
+      // Only a file token expires. Without one the URL is permanent, so an
+      // explicit `expiresIn` can't be honored — fail rather than hand back a
+      // link that outlives what was asked.
+      if (urlOpts?.expiresIn !== undefined && !token) {
+        if (tokenError !== undefined) {
+          throw tokenError;
+        }
+
+        throw new FilesError(
+          "Unsupported",
+          "pocketbase: an expiring url() (`expiresIn`) needs an authenticated client to mint a file token; this one has no auth, so its URLs don't expire"
+        );
+      }
+
+      return pb.files.getURL(record, filename, token ? { token } : {});
     },
-  };
+  });
 };

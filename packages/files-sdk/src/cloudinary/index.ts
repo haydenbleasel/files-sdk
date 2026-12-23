@@ -23,12 +23,12 @@ import {
   assertResponseRangeHonored,
   collectStream,
   DEFAULT_URL_EXPIRES_IN,
-  existsByProbe,
   makeErrorMapper,
   normalizeBody,
   rangeRequestHeaders,
   assertRangeSatisfiable,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import { isFunction, isNumber, isObject, isString } from "../internal/is.js";
@@ -278,6 +278,9 @@ const toFileInfo = (resource: CloudinaryResource, key: string): FileInfo => ({
   }),
   size: resource.bytes ?? 0,
 });
+
+const toItem = (resource: CloudinaryResource): FileInfo =>
+  toFileInfo(resource, resource.public_id);
 
 export const cloudinaryAdapter = (
   opts: CloudinaryAdapterOptions = {}
@@ -623,7 +626,7 @@ export const cloudinaryAdapter = (
     };
   };
 
-  return {
+  return defineAdapter<CloudinaryAdapter>(mapCloudinaryError, {
     capabilities: {
       delimiter: "any",
       // Upload / delete / rename webhook notifications.
@@ -659,206 +662,167 @@ export const cloudinaryAdapter = (
         assertCanSignUrls();
       }
 
-      try {
-        // Cloudinary has no native copy — `rename` is move-only. Re-upload
-        // by URL: Cloudinary fetches `secure_url` and ingests it as a new
-        // asset under `to`. Document: copies produce a new asset_id and a
-        // new etag, not a byte-identical reference. `invalidate` purges the
-        // CDN's copy of a destination it overwrites, as `upload()` does.
-        let format: string | undefined;
+      // Cloudinary has no native copy — `rename` is move-only. Re-upload
+      // by URL: Cloudinary fetches `secure_url` and ingests it as a new
+      // asset under `to`. Document: copies produce a new asset_id and a
+      // new etag, not a byte-identical reference. `invalidate` purges the
+      // CDN's copy of a destination it overwrites, as `upload()` does.
+      let format: string | undefined;
 
-        if (type !== "upload") {
-          // The signed URL Cloudinary fetches needs the source's format.
-          const source: CloudinaryResource = await sdk.api.resource(from, {
-            resource_type: resourceType,
-            type,
-          });
-
-          ({ format } = source);
-        }
-
-        await sdk.uploader.upload(readUrl(from, format), {
-          invalidate: true,
-          overwrite: true,
-          public_id: to,
+      if (type !== "upload") {
+        // The signed URL Cloudinary fetches needs the source's format.
+        const source: CloudinaryResource = await sdk.api.resource(from, {
           resource_type: resourceType,
           type,
         });
-      } catch (error) {
-        throw mapCloudinaryError(error);
+
+        ({ format } = source);
       }
+
+      await sdk.uploader.upload(readUrl(from, format), {
+        invalidate: true,
+        overwrite: true,
+        public_id: to,
+        resource_type: resourceType,
+        type,
+      });
     },
     async delete(key) {
-      try {
-        await sdk.uploader.destroy(key, {
-          invalidate: true,
-          resource_type: resourceType,
-          type,
-        });
-      } catch (error) {
-        throw mapCloudinaryError(error);
-      }
+      await sdk.uploader.destroy(key, {
+        invalidate: true,
+        resource_type: resourceType,
+        type,
+      });
     },
     async download(key, downloadOpts) {
       if (type !== "upload") {
         assertCanSignUrls();
       }
 
-      try {
-        const range = downloadOpts?.range;
+      const range = downloadOpts?.range;
 
-        const resourcePromise: Promise<CloudinaryResource> = sdk.api.resource(
+      const resourcePromise: Promise<CloudinaryResource> = sdk.api.resource(
+        key,
+        { resource_type: resourceType, type }
+      );
+
+      // Public assets fetch bytes and metadata in parallel; a signed read
+      // needs the resource's format first.
+      let resource: CloudinaryResource;
+      let bytes: Uint8Array;
+
+      if (type === "upload") {
+        [resource, bytes] = await Promise.all([
+          resourcePromise,
+          readBytes(key, undefined, downloadOpts?.signal, range),
+        ]);
+      } else {
+        resource = await resourcePromise;
+        bytes = await readBytes(
           key,
-          { resource_type: resourceType, type }
+          resource.format,
+          downloadOpts?.signal,
+          range
         );
-
-        // Public assets fetch bytes and metadata in parallel; a signed read
-        // needs the resource's format first.
-        let resource: CloudinaryResource;
-        let bytes: Uint8Array;
-
-        if (type === "upload") {
-          [resource, bytes] = await Promise.all([
-            resourcePromise,
-            readBytes(key, undefined, downloadOpts?.signal, range),
-          ]);
-        } else {
-          resource = await resourcePromise;
-          bytes = await readBytes(
-            key,
-            resource.format,
-            downloadOpts?.signal,
-            range
-          );
-        }
-
-        return createStoredFile(
-          {
-            ...toFileInfo(resource, key),
-            // `resource.bytes` is the full asset size — for a ranged read the
-            // bytes we actually fetched are authoritative.
-            size: range
-              ? bytes.byteLength
-              : (resource.bytes ?? bytes.byteLength),
-          },
-          { data: bytes, kind: "buffer" }
-        );
-      } catch (error) {
-        throw mapCloudinaryError(error);
       }
-    },
-    exists(key) {
-      return existsByProbe(
-        () =>
-          sdk.api.resource(key, {
-            resource_type: resourceType,
-            type,
-          }),
-        mapCloudinaryError
+
+      return createStoredFile(
+        {
+          ...toFileInfo(resource, key),
+          // `resource.bytes` is the full asset size — for a ranged read the
+          // bytes we actually fetched are authoritative.
+          size: range ? bytes.byteLength : (resource.bytes ?? bytes.byteLength),
+        },
+        { data: bytes, kind: "buffer" }
       );
     },
     async head(key) {
-      try {
-        const resource: CloudinaryResource = await sdk.api.resource(key, {
-          resource_type: resourceType,
-          type,
-        });
+      const resource: CloudinaryResource = await sdk.api.resource(key, {
+        resource_type: resourceType,
+        type,
+      });
 
-        return toFileInfo(resource, key);
-      } catch (error) {
-        throw mapCloudinaryError(error);
-      }
+      return toFileInfo(resource, key);
     },
     async list(listOpts?: ListOptions): Promise<ListResult> {
-      try {
-        const toItem = (resource: CloudinaryResource): FileInfo =>
-          toFileInfo(resource, resource.public_id);
+      // resources() lists every public_id under the prefix (recursively),
+      // with no native folder mode that matches our API, so gather them all
+      // and synthesize the common prefixes in memory. Nested so the flat
+      // `list` stays simple.
+      const listFolded = async (delimiter: string): Promise<ListResult> => {
+        const byKey = new Map<string, CloudinaryResource>();
+        let next: string | undefined;
 
-        // resources() lists every public_id under the prefix (recursively),
-        // with no native folder mode that matches our API, so gather them all
-        // and synthesize the common prefixes in memory. Nested so the flat
-        // `list` stays simple.
-        const listFolded = async (delimiter: string): Promise<ListResult> => {
-          const byKey = new Map<string, CloudinaryResource>();
-          let next: string | undefined;
-
-          do {
-            // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- pagination: each page uses the next_cursor from the previous response
-            const resp: CloudinaryResourcesPage = await sdk.api.resources({
-              max_results: MAX_LIST_LIMIT,
-              resource_type: resourceType,
-              type,
-              ...(listOpts?.prefix && { prefix: listOpts.prefix }),
-              ...(next && { next_cursor: next }),
-            });
-
-            for (const r of resp.resources ?? []) {
-              byKey.set(r.public_id, r);
-            }
-
-            next = resp.next_cursor;
-          } while (next);
-
-          const sortedKeys = [...byKey.keys()].toSorted(compareKeys);
-
-          const page = paginateHierarchy(sortedKeys, {
-            delimiter,
-            ...(listOpts?.limit !== undefined && { limit: listOpts.limit }),
-            ...(listOpts?.prefix !== undefined && { prefix: listOpts.prefix }),
-            ...(listOpts?.cursor !== undefined && { cursor: listOpts.cursor }),
+        do {
+          // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- pagination: each page uses the next_cursor from the previous response
+          const resp: CloudinaryResourcesPage = await sdk.api.resources({
+            max_results: MAX_LIST_LIMIT,
+            resource_type: resourceType,
+            type,
+            ...(listOpts?.prefix && { prefix: listOpts.prefix }),
+            ...(next && { next_cursor: next }),
           });
 
-          // SAFETY: `sortedKeys` is `byKey`'s own key set and
-          // `paginateHierarchy` only returns keys drawn from its input, so
-          // every lookup hits.
-          return {
-            items: page.items.map((key) =>
-              toItem(byKey.get(key) as CloudinaryResource)
-            ),
-            ...(page.cursor && { cursor: page.cursor }),
-            ...(page.prefixes.length && { prefixes: page.prefixes }),
-          };
-        };
+          for (const r of resp.resources ?? []) {
+            byKey.set(r.public_id, r);
+          }
 
-        if (listOpts?.delimiter) {
-          return await listFolded(listOpts.delimiter);
-        }
+          next = resp.next_cursor;
+        } while (next);
 
-        const requested = listOpts?.limit ?? DEFAULT_LIST_LIMIT;
-        const limit = Math.min(requested, MAX_LIST_LIMIT);
+        const sortedKeys = [...byKey.keys()].toSorted(compareKeys);
 
-        const response: CloudinaryResourcesPage = await sdk.api.resources({
-          max_results: limit,
-          resource_type: resourceType,
-          type,
-          ...(listOpts?.prefix && { prefix: listOpts.prefix }),
-          ...(listOpts?.cursor && { next_cursor: listOpts.cursor }),
+        const page = paginateHierarchy(sortedKeys, {
+          delimiter,
+          ...(listOpts?.limit !== undefined && { limit: listOpts.limit }),
+          ...(listOpts?.prefix !== undefined && { prefix: listOpts.prefix }),
+          ...(listOpts?.cursor !== undefined && { cursor: listOpts.cursor }),
         });
 
-        const items: FileInfo[] = (response.resources ?? []).map(toItem);
-
+        // SAFETY: `sortedKeys` is `byKey`'s own key set and
+        // `paginateHierarchy` only returns keys drawn from its input, so
+        // every lookup hits.
         return {
-          ...(response.next_cursor && { cursor: response.next_cursor }),
-          items,
+          items: page.items.map((key) =>
+            toItem(byKey.get(key) as CloudinaryResource)
+          ),
+          ...(page.cursor && { cursor: page.cursor }),
+          ...(page.prefixes.length && { prefixes: page.prefixes }),
         };
-      } catch (error) {
-        throw mapCloudinaryError(error);
+      };
+
+      if (listOpts?.delimiter) {
+        return await listFolded(listOpts.delimiter);
       }
+
+      const requested = listOpts?.limit ?? DEFAULT_LIST_LIMIT;
+      const limit = Math.min(requested, MAX_LIST_LIMIT);
+
+      const response: CloudinaryResourcesPage = await sdk.api.resources({
+        max_results: limit,
+        resource_type: resourceType,
+        type,
+        ...(listOpts?.prefix && { prefix: listOpts.prefix }),
+        ...(listOpts?.cursor && { next_cursor: listOpts.cursor }),
+      });
+
+      const items: FileInfo[] = (response.resources ?? []).map(toItem);
+
+      return {
+        ...(response.next_cursor && { cursor: response.next_cursor }),
+        items,
+      };
     },
     async move(from, to) {
-      try {
-        // Cloudinary's `rename` is a native, server-side move — no byte
-        // round-trip, unlike copy()'s re-upload-by-URL. It keeps the same
-        // asset_id, so this is a true rename rather than a fresh ingest.
-        await sdk.uploader.rename(from, to, {
-          invalidate: true,
-          overwrite: true,
-          resource_type: resourceType,
-          type,
-        });
-      } catch (error) {
-        throw mapCloudinaryError(error);
-      }
+      // Cloudinary's `rename` is a native, server-side move — no byte
+      // round-trip, unlike copy()'s re-upload-by-URL. It keeps the same
+      // asset_id, so this is a true rename rather than a fresh ingest.
+      await sdk.uploader.rename(from, to, {
+        invalidate: true,
+        overwrite: true,
+        resource_type: resourceType,
+        type,
+      });
     },
     name: "cloudinary",
     raw: sdk,
@@ -947,29 +911,25 @@ export const cloudinaryAdapter = (
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — Cloudinary exposes no HTTP
       // cache-header or arbitrary-metadata field on asset content.
-      try {
-        const buf = await toBuffer(body);
+      const buf = await toBuffer(body);
 
-        const response = await uploadBuffer(buf, {
-          invalidate: true,
-          overwrite: true,
-          public_id: key,
-          resource_type: resourceType,
-          type,
-        });
+      const response = await uploadBuffer(buf, {
+        invalidate: true,
+        overwrite: true,
+        public_id: key,
+        resource_type: resourceType,
+        type,
+      });
 
-        return {
-          contentType: resolveContentType(response, uploadOpts?.contentType),
-          ...(response.etag && { etag: response.etag }),
-          key: response.public_id,
-          ...(response.created_at && {
-            lastModified: new Date(response.created_at).getTime(),
-          }),
-          size: response.bytes,
-        };
-      } catch (error) {
-        throw mapCloudinaryError(error);
-      }
+      return {
+        contentType: resolveContentType(response, uploadOpts?.contentType),
+        ...(response.etag && { etag: response.etag }),
+        key: response.public_id,
+        ...(response.created_at && {
+          lastModified: new Date(response.created_at).getTime(),
+        }),
+        size: response.bytes,
+      };
     },
     async url(key: string, urlOpts?: UrlOptions): Promise<string> {
       if (urlOpts?.responseContentDisposition) {
@@ -978,27 +938,23 @@ export const cloudinaryAdapter = (
         );
       }
 
-      try {
-        if (type === "upload") {
-          return buildDeliveryUrl(key);
-        }
-
-        assertCanSignUrls();
-        // private / authenticated — sign with expiry. private_download_url
-        // needs the asset format, so look the resource up to learn it.
-        const expiresIn = urlOpts?.expiresIn ?? signedUrlExpiresIn;
-
-        const resource: CloudinaryResource = await sdk.api.resource(key, {
-          resource_type: resourceType,
-          type,
-        });
-
-        return buildSignedDeliveryUrl(key, resource.format, expiresIn);
-      } catch (error) {
-        throw mapCloudinaryError(error);
+      if (type === "upload") {
+        return buildDeliveryUrl(key);
       }
+
+      assertCanSignUrls();
+      // private / authenticated — sign with expiry. private_download_url
+      // needs the asset format, so look the resource up to learn it.
+      const expiresIn = urlOpts?.expiresIn ?? signedUrlExpiresIn;
+
+      const resource: CloudinaryResource = await sdk.api.resource(key, {
+        resource_type: resourceType,
+        type,
+      });
+
+      return buildSignedDeliveryUrl(key, resource.format, expiresIn);
     },
-  };
+  });
 };
 
 export { cloudinaryAdapter as cloudinary };

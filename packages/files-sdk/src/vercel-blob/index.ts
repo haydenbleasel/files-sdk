@@ -16,7 +16,6 @@ import {
   assertResponseRangeHonored,
   assertSlashDelimiter,
   DEFAULT_URL_EXPIRES_IN,
-  existsByProbe,
   joinPublicUrl,
   rangeRequestHeaders,
   rangedResponseSize,
@@ -24,6 +23,7 @@ import {
   survivesRawUrlPath,
   assertRangeSatisfiable,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
@@ -690,18 +690,13 @@ export const vercelBlob = (
     return tokenStoreId;
   };
 
-  const headRaw = async (key: string, signal?: AbortSignal) => {
-    try {
-      return await blob.head(key, {
-        ...(signal && { abortSignal: signal }),
-        ...resolveAuth(),
-      });
-    } catch (error) {
-      throw mapBlobError(error);
-    }
-  };
+  const headRaw = (key: string, signal?: AbortSignal) =>
+    blob.head(key, {
+      ...(signal && { abortSignal: signal }),
+      ...resolveAuth(),
+    });
 
-  return {
+  return defineAdapter<VercelBlobAdapter>(mapBlobError, {
     capabilities: {
       // Vercel Blob maps `cacheControl` to its `cacheControlMaxAge` (a value
       // with no `max-age` directive throws); there is no arbitrary
@@ -749,127 +744,105 @@ export const vercelBlob = (
         ? parseCacheControlMaxAge(source.cacheControl)
         : undefined;
 
-      try {
-        await blob.copy(from, to, {
-          access,
-          addRandomSuffix,
-          allowOverwrite,
-          ...(source.contentType && { contentType: source.contentType }),
-          ...(maxAge !== undefined && { cacheControlMaxAge: maxAge }),
-          ...(operationOpts?.signal && {
-            abortSignal: operationOpts.signal,
-          }),
-          ...resolveAuth(),
-        });
-      } catch (error) {
-        throw mapBlobError(error);
-      }
+      await blob.copy(from, to, {
+        access,
+        addRandomSuffix,
+        allowOverwrite,
+        ...(source.contentType && { contentType: source.contentType }),
+        ...(maxAge !== undefined && { cacheControlMaxAge: maxAge }),
+        ...(operationOpts?.signal && {
+          abortSignal: operationOpts.signal,
+        }),
+        ...resolveAuth(),
+      });
     },
     async delete(key, operationOpts) {
-      try {
-        await blob.del(key, {
-          ...(operationOpts?.signal && {
-            abortSignal: operationOpts.signal,
-          }),
-          ...resolveAuth(),
-        });
-      } catch (error) {
-        throw mapBlobError(error);
-      }
+      await blob.del(key, {
+        ...(operationOpts?.signal && {
+          abortSignal: operationOpts.signal,
+        }),
+        ...resolveAuth(),
+      });
     },
     async download(key, downloadOpts) {
       assertReadableKey(key);
       const result = await headRaw(key, downloadOpts?.signal);
 
-      try {
-        const meta = {
-          contentType: result.contentType ?? DEFAULT_CONTENT_TYPE,
-          etag: result.etag,
-          key: result.pathname,
-          lastModified: result.uploadedAt?.getTime(),
-        };
+      const meta = {
+        contentType: result.contentType ?? DEFAULT_CONTENT_TYPE,
+        etag: result.etag,
+        key: result.pathname,
+        lastModified: result.uploadedAt?.getTime(),
+      };
 
-        if (access === "private") {
-          const got = await getPrivateBody(
-            key,
-            result.url,
-            downloadOpts?.signal
-          );
+      if (access === "private") {
+        const got = await getPrivateBody(key, result.url, downloadOpts?.signal);
 
-          if (downloadOpts?.as === "stream") {
-            return createStoredFile(
-              { ...meta, size: result.size },
-              { factory: () => got.stream, kind: "stream" }
-            );
-          }
-
-          const bytes = new Uint8Array(
-            await new Response(got.stream).arrayBuffer()
-          );
-
+        if (downloadOpts?.as === "stream") {
           return createStoredFile(
-            { ...meta, size: bytes.byteLength },
-            { data: bytes, kind: "buffer" }
+            { ...meta, size: result.size },
+            { factory: () => got.stream, kind: "stream" }
           );
         }
 
-        const range = downloadOpts?.range;
-
-        const res = await fetchWithTimeout(
-          versionedUrl(result.url, result.etag),
-          downloadTimeoutMs,
-          downloadOpts?.signal,
-          rangeRequestHeaders(range)
+        const bytes = new Uint8Array(
+          await new Response(got.stream).arrayBuffer()
         );
-
-        assertRangeSatisfiable(res.status, PROVIDER);
-
-        if (!res.ok) {
-          // Standard status buckets: 404 → NotFound, 401/403 → Unauthorized,
-          // 409/412 → Conflict, anything else → Provider.
-          throw statusError(
-            res.status,
-            `vercel-blob: download failed for ${key}`,
-            res.statusText || undefined
-          );
-        }
-
-        if (range) {
-          await assertResponseRangeHonored(res, PROVIDER);
-        }
-
-        if (downloadOpts?.as === "stream" && res.body) {
-          const stream = res.body;
-
-          return createStoredFile(
-            {
-              ...meta,
-              size: range
-                ? rangedResponseSize(
-                    res.headers.get("content-length"),
-                    result.size,
-                    range
-                  )
-                : result.size,
-            },
-            { factory: () => stream, kind: "stream" }
-          );
-        }
-
-        const bytes = new Uint8Array(await res.arrayBuffer());
 
         return createStoredFile(
           { ...meta, size: bytes.byteLength },
           { data: bytes, kind: "buffer" }
         );
-      } catch (error) {
-        throw mapBlobError(error);
       }
-    },
-    exists(key, operationOpts) {
-      return existsByProbe(
-        () => headRaw(key, operationOpts?.signal),
-        mapBlobError
+
+      const range = downloadOpts?.range;
+
+      const res = await fetchWithTimeout(
+        versionedUrl(result.url, result.etag),
+        downloadTimeoutMs,
+        downloadOpts?.signal,
+        rangeRequestHeaders(range)
+      );
+
+      assertRangeSatisfiable(res.status, PROVIDER);
+
+      if (!res.ok) {
+        // Standard status buckets: 404 → NotFound, 401/403 → Unauthorized,
+        // 409/412 → Conflict, anything else → Provider.
+        throw statusError(
+          res.status,
+          `vercel-blob: download failed for ${key}`,
+          res.statusText || undefined
+        );
+      }
+
+      if (range) {
+        await assertResponseRangeHonored(res, PROVIDER);
+      }
+
+      if (downloadOpts?.as === "stream" && res.body) {
+        const stream = res.body;
+
+        return createStoredFile(
+          {
+            ...meta,
+            size: range
+              ? rangedResponseSize(
+                  res.headers.get("content-length"),
+                  result.size,
+                  range
+                )
+              : result.size,
+          },
+          { factory: () => stream, kind: "stream" }
+        );
+      }
+
+      const bytes = new Uint8Array(await res.arrayBuffer());
+
+      return createStoredFile(
+        { ...meta, size: bytes.byteLength },
+        { data: bytes, kind: "buffer" }
       );
     },
     async head(key, operationOpts) {
@@ -884,41 +857,37 @@ export const vercelBlob = (
       };
     },
     async list(options): Promise<ListResult> {
-      try {
-        if (options?.delimiter) {
-          assertSlashDelimiter(PROVIDER, options.delimiter);
-        }
-
-        const result = await blob.list({
-          ...(options?.signal && { abortSignal: options.signal }),
-          ...resolveAuth(),
-          ...(options?.prefix && { prefix: options.prefix }),
-          ...(options?.limit !== undefined && { limit: options.limit }),
-          ...(options?.cursor && { cursor: options.cursor }),
-          ...(options?.delimiter && { mode: "folded" as const }),
-        });
-
-        const items: FileInfo[] = result.blobs.map((b) => ({
-          contentType: DEFAULT_CONTENT_TYPE,
-          etag: b.etag,
-          key: b.pathname,
-          lastModified: b.uploadedAt?.getTime(),
-          size: b.size,
-        }));
-
-        // `mode: "folded"` is only sent alongside a delimiter; an expanded
-        // listing carries no `folders`, so read it as optional despite the
-        // folded result type the conditional spread selects.
-        const prefixes: string[] | undefined = result.folders;
-
-        return {
-          cursor: result.hasMore ? result.cursor : undefined,
-          items,
-          ...(prefixes?.length && { prefixes }),
-        };
-      } catch (error) {
-        throw mapBlobError(error);
+      if (options?.delimiter) {
+        assertSlashDelimiter(PROVIDER, options.delimiter);
       }
+
+      const result = await blob.list({
+        ...(options?.signal && { abortSignal: options.signal }),
+        ...resolveAuth(),
+        ...(options?.prefix && { prefix: options.prefix }),
+        ...(options?.limit !== undefined && { limit: options.limit }),
+        ...(options?.cursor && { cursor: options.cursor }),
+        ...(options?.delimiter && { mode: "folded" as const }),
+      });
+
+      const items: FileInfo[] = result.blobs.map((b) => ({
+        contentType: DEFAULT_CONTENT_TYPE,
+        etag: b.etag,
+        key: b.pathname,
+        lastModified: b.uploadedAt?.getTime(),
+        size: b.size,
+      }));
+
+      // `mode: "folded"` is only sent alongside a delimiter; an expanded
+      // listing carries no `folders`, so read it as optional despite the
+      // folded result type the conditional spread selects.
+      const prefixes: string[] | undefined = result.folders;
+
+      return {
+        cursor: result.hasMore ? result.cursor : undefined,
+        items,
+        ...(prefixes?.length && { prefixes }),
+      };
     },
     name: PROVIDER,
     raw: blob,
@@ -1109,97 +1078,89 @@ export const vercelBlob = (
         }),
       };
 
-      try {
-        const { token, validUntil } = await issueScopedToken(
-          key,
-          "put",
-          signOpts.expiresIn,
-          signOpts.signal,
-          constraints
-        );
+      const { token, validUntil } = await issueScopedToken(
+        key,
+        "put",
+        signOpts.expiresIn,
+        signOpts.signal,
+        constraints
+      );
 
-        const { presignedUrl } = await blob.presignUrl(token, {
-          access,
-          addRandomSuffix,
-          allowOverwrite,
-          operation: "put",
-          pathname: key,
-          validUntil,
-          ...constraints,
-        });
+      const { presignedUrl } = await blob.presignUrl(token, {
+        access,
+        addRandomSuffix,
+        allowOverwrite,
+        operation: "put",
+        pathname: key,
+        validUntil,
+        ...constraints,
+      });
 
-        return {
-          method: "PUT",
-          url: presignedUrl,
-          ...(signOpts.contentType && {
-            headers: { "Content-Type": signOpts.contentType },
-          }),
-        };
-      } catch (error) {
-        throw mapBlobError(error);
-      }
+      return {
+        method: "PUT",
+        url: presignedUrl,
+        ...(signOpts.contentType && {
+          headers: { "Content-Type": signOpts.contentType },
+        }),
+      };
     },
     async upload(key, body, options) {
       assertWritableKey(key);
 
-      try {
-        // The SDK takes an empty string for a missing body.
-        const content = body === "" ? new Uint8Array() : body;
+      // The SDK takes an empty string for a missing body.
+      const content = body === "" ? new Uint8Array() : body;
 
-        // SAFETY: `Body`'s typed-array members are missing from the SDK's
-        // `PutBody`, but the SDK forwards any non-stream body to `fetch`
-        // untouched (sizing it via `byteLength`), so every `Body` shape is a
-        // valid body at runtime. The cast only bridges the declared unions.
-        const result = await blob.put(key, content as Blob | string, {
-          access,
-          addRandomSuffix,
-          allowOverwrite,
-          ...(options?.signal && { abortSignal: options.signal }),
-          ...resolveAuth(),
-          ...(options?.contentType && { contentType: options.contentType }),
-          ...(options?.cacheControl && {
-            cacheControlMaxAge: cacheControlMaxAge(options.cacheControl),
-          }),
-          // Vercel's event already carries both loaded and total.
-          ...(options?.onProgress && {
-            onUploadProgress: (e: { loaded: number; total: number }) =>
-              options.onProgress?.({ loaded: e.loaded, total: e.total }),
-          }),
-        });
+      // SAFETY: `Body`'s typed-array members are missing from the SDK's
+      // `PutBody`, but the SDK forwards any non-stream body to `fetch`
+      // untouched (sizing it via `byteLength`), so every `Body` shape is a
+      // valid body at runtime. The cast only bridges the declared unions.
+      const result = await blob.put(key, content as Blob | string, {
+        access,
+        addRandomSuffix,
+        allowOverwrite,
+        ...(options?.signal && { abortSignal: options.signal }),
+        ...resolveAuth(),
+        ...(options?.contentType && { contentType: options.contentType }),
+        ...(options?.cacheControl && {
+          cacheControlMaxAge: cacheControlMaxAge(options.cacheControl),
+        }),
+        // Vercel's event already carries both loaded and total.
+        ...(options?.onProgress && {
+          onUploadProgress: (e: { loaded: number; total: number }) =>
+            options.onProgress?.({ loaded: e.loaded, total: e.total }),
+        }),
+      });
 
-        // Vercel's PutBlobResult has no size; for stream bodies we can't compute
-        // it locally, so fall back to a follow-up head() to get the authoritative
-        // size (and lastModified). For known-size bodies, skip the extra round trip.
-        // The lookup is best effort: the blob is already written, so a failed
-        // head() reports size 0 rather than failing the upload.
-        let size = sizeOf(body);
-        let lastModified = Date.now();
+      // Vercel's PutBlobResult has no size; for stream bodies we can't compute
+      // it locally, so fall back to a follow-up head() to get the authoritative
+      // size (and lastModified). For known-size bodies, skip the extra round trip.
+      // The lookup is best effort: the blob is already written, so a failed
+      // head() reports size 0 rather than failing the upload.
+      let size = sizeOf(body);
+      let lastModified = Date.now();
 
-        if (size === undefined) {
-          try {
-            const { size: headSize, uploadedAt } = await blob.head(result.url, {
-              ...(options?.signal && { abortSignal: options.signal }),
-              ...resolveAuth(),
-            });
+      if (size === undefined) {
+        try {
+          const { size: headSize, uploadedAt } = await blob.head(result.url, {
+            ...(options?.signal && { abortSignal: options.signal }),
+            ...resolveAuth(),
+          });
 
-            size = headSize;
-            lastModified = uploadedAt?.getTime() ?? lastModified;
-          } catch {
-            size = 0;
-          }
+          size = headSize;
+          lastModified = uploadedAt?.getTime() ?? lastModified;
+        } catch {
+          size = 0;
         }
-
-        return {
-          contentType:
-            result.contentType ?? options?.contentType ?? DEFAULT_CONTENT_TYPE,
-          etag: result.etag,
-          key: result.pathname,
-          lastModified,
-          size,
-        } satisfies UploadResult;
-      } catch (error) {
-        throw mapBlobError(error);
       }
+
+      return {
+        contentType:
+          result.contentType ?? options?.contentType ?? DEFAULT_CONTENT_TYPE,
+        etag: result.etag,
+        key: result.pathname,
+        lastModified,
+        size,
+      } satisfies UploadResult;
     },
     async url(key, urlOpts) {
       // `responseContentDisposition` is a security knob (force download for
@@ -1219,25 +1180,21 @@ export const vercelBlob = (
         assertPresignableKey(key);
         const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
 
-        try {
-          const { token, validUntil } = await issueScopedToken(
-            key,
-            "get",
-            expiresIn,
-            urlOpts?.signal
-          );
+        const { token, validUntil } = await issueScopedToken(
+          key,
+          "get",
+          expiresIn,
+          urlOpts?.signal
+        );
 
-          const { presignedUrl } = await blob.presignUrl(token, {
-            access: "private",
-            operation: "get",
-            pathname: key,
-            validUntil,
-          });
+        const { presignedUrl } = await blob.presignUrl(token, {
+          access: "private",
+          operation: "get",
+          pathname: key,
+          validUntil,
+        });
 
-          return presignedUrl;
-        } catch (error) {
-          throw mapBlobError(error);
-        }
+        return presignedUrl;
       }
 
       // Public blobs: the permanent CDN URL. They can't mint an expiring
@@ -1266,5 +1223,5 @@ export const vercelBlob = (
 
       return result.url;
     },
-  };
+  });
 };

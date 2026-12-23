@@ -25,6 +25,7 @@ import {
   resumableChunkSize,
   unsatisfiableRange,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
@@ -640,6 +641,9 @@ const buildAuth = (opts: GoogleDriveAdapterOptions): AuthHandle | undefined => {
   return undefined;
 };
 
+const keyOf = (f: drive_v3.Schema$File): string | undefined =>
+  f.appProperties?.[KEY_PROP];
+
 export const googleDrive = (
   opts: GoogleDriveAdapterOptions = {}
 ): GoogleDriveAdapter => {
@@ -1022,7 +1026,15 @@ export const googleDrive = (
       });
     };
 
-  return {
+  const toItem = (f: drive_v3.Schema$File, fsdkKey: string): FileInfo => {
+    if (f.id) {
+      fileIdCache.set(fsdkKey, f.id);
+    }
+
+    return { key: fsdkKey, ...fileToMeta(f) };
+  };
+
+  return defineAdapter<GoogleDriveAdapter>(mapDriveError, {
     capabilities: {
       // Not declared: Drive serves no Cache-Control from file metadata, so a
       // stored value would be dropped silently. The wrapper refuses
@@ -1054,58 +1066,54 @@ export const googleDrive = (
       assertAppPropertiesFit({ [KEY_PROP]: to });
       const signal = operationOpts?.signal;
 
-      try {
-        // Verified: copying a stale cached id would resurrect a trashed
-        // file's bytes under `to`.
-        await withFileId(
-          from,
-          signal,
-          async (fromId) => {
-            // Drive copies always create a new file; capture the id currently
-            // holding `to` so overwrite semantics hold (the stale file would
-            // otherwise duplicate the key and wedge later reads with a
-            // Conflict).
-            const clobberedId = await lookupFileId(to, signal);
+      // Verified: copying a stale cached id would resurrect a trashed
+      // file's bytes under `to`.
+      await withFileId(
+        from,
+        signal,
+        async (fromId) => {
+          // Drive copies always create a new file; capture the id currently
+          // holding `to` so overwrite semantics hold (the stale file would
+          // otherwise duplicate the key and wedge later reads with a
+          // Conflict).
+          const clobberedId = await lookupFileId(to, signal);
 
-            const copied = await driveClient.files.copy(
-              {
-                ...sharedDriveParams,
-                fields: "id",
-                fileId: fromId,
-                requestBody: {
-                  appProperties: { [KEY_PROP]: to },
-                  name: basename(to),
-                  parents: [rootFolderId],
-                },
+          const copied = await driveClient.files.copy(
+            {
+              ...sharedDriveParams,
+              fields: "id",
+              fileId: fromId,
+              requestBody: {
+                appProperties: { [KEY_PROP]: to },
+                name: basename(to),
+                parents: [rootFolderId],
               },
-              signalOpts(signal)
-            );
+            },
+            signalOpts(signal)
+          );
 
-            const newId = copied.data.id;
+          const newId = copied.data.id;
 
-            if (clobberedId && clobberedId !== newId) {
-              try {
-                await driveClient.files.delete(
-                  { ...sharedDriveParams, fileId: clobberedId },
-                  signalOpts(signal)
-                );
-              } catch (error) {
-                // Already gone is fine — the duplicate resolved itself.
-                if (mapDriveError(error).code !== "NotFound") {
-                  throw error;
-                }
+          if (clobberedId && clobberedId !== newId) {
+            try {
+              await driveClient.files.delete(
+                { ...sharedDriveParams, fileId: clobberedId },
+                signalOpts(signal)
+              );
+            } catch (error) {
+              // Already gone is fine — the duplicate resolved itself.
+              if (mapDriveError(error).code !== "NotFound") {
+                throw error;
               }
             }
+          }
 
-            if (newId) {
-              fileIdCache.set(to, newId);
-            }
-          },
-          { verify: true }
-        );
-      } catch (error) {
-        throw mapDriveError(error);
-      }
+          if (newId) {
+            fileIdCache.set(to, newId);
+          }
+        },
+        { verify: true }
+      );
     },
     async delete(key, operationOpts) {
       const signal = operationOpts?.signal;
@@ -1148,87 +1156,83 @@ export const googleDrive = (
           signalOpts(signal)
         );
 
-      try {
-        if (downloadOpts?.as === "stream") {
-          return await withFileId(key, signal, async (fileId) => {
-            const [metaRes, mediaRes] = await Promise.all([
-              metaGet(fileId),
-              driveClient.files.get(
-                { ...sharedDriveParams, alt: "media", fileId },
-                {
-                  responseType: "stream",
-                  ...(signal && { signal }),
-                  ...rangeHeaders,
-                }
-              ),
-            ]);
-
-            // SAFETY: with `alt: "media"` + `responseType: "stream"` gaxios
-            // resolves `data` with a Node Readable of the file's bytes, not
-            // the `Schema$File` the generated types declare.
-            const node = mediaRes.data as Readable;
-
-            if (metaRes.data.trashed) {
-              node.destroy();
-              assertNotTrashed(metaRes.data, key);
-            }
-
-            if (range) {
-              try {
-                assertRangeHonored(mediaRes.status, PROVIDER);
-              } catch (error) {
-                // Don't leave the whole object's transfer open behind it.
-                node.destroy();
-                throw error;
-              }
-            }
-
-            const m = fileToMeta(metaRes.data);
-
-            return createStoredFile(
-              { key, ...m, ...(range && { size: rangedSize(m.size, range) }) },
-              {
-                factory: () => toWebStream(node),
-                kind: "stream",
-              }
-            );
-          });
-        }
-
+      if (downloadOpts?.as === "stream") {
         return await withFileId(key, signal, async (fileId) => {
           const [metaRes, mediaRes] = await Promise.all([
             metaGet(fileId),
             driveClient.files.get(
               { ...sharedDriveParams, alt: "media", fileId },
               {
-                responseType: "arraybuffer",
+                responseType: "stream",
                 ...(signal && { signal }),
                 ...rangeHeaders,
               }
             ),
           ]);
 
-          assertNotTrashed(metaRes.data, key);
+          // SAFETY: with `alt: "media"` + `responseType: "stream"` gaxios
+          // resolves `data` with a Node Readable of the file's bytes, not
+          // the `Schema$File` the generated types declare.
+          const node = mediaRes.data as Readable;
+
+          if (metaRes.data.trashed) {
+            node.destroy();
+            assertNotTrashed(metaRes.data, key);
+          }
 
           if (range) {
-            assertRangeHonored(mediaRes.status, PROVIDER);
+            try {
+              assertRangeHonored(mediaRes.status, PROVIDER);
+            } catch (error) {
+              // Don't leave the whole object's transfer open behind it.
+              node.destroy();
+              throw error;
+            }
           }
 
           const m = fileToMeta(metaRes.data);
-          // SAFETY: with `alt: "media"` + `responseType: "arraybuffer"` gaxios
-          // resolves `data` with the file's bytes, not the `Schema$File` the
-          // generated types declare; `toUint8` checks the shape at runtime.
-          const payload = mediaRes.data as DriveMediaPayload;
-          const bytes = toUint8(payload);
 
           return createStoredFile(
-            { key, ...m, size: bytes.byteLength },
-            { data: bytes, kind: "buffer" }
+            { key, ...m, ...(range && { size: rangedSize(m.size, range) }) },
+            {
+              factory: () => toWebStream(node),
+              kind: "stream",
+            }
           );
         });
-      } catch (error) {
-        throw mapDriveError(error);
       }
+
+      return await withFileId(key, signal, async (fileId) => {
+        const [metaRes, mediaRes] = await Promise.all([
+          metaGet(fileId),
+          driveClient.files.get(
+            { ...sharedDriveParams, alt: "media", fileId },
+            {
+              responseType: "arraybuffer",
+              ...(signal && { signal }),
+              ...rangeHeaders,
+            }
+          ),
+        ]);
+
+        assertNotTrashed(metaRes.data, key);
+
+        if (range) {
+          assertRangeHonored(mediaRes.status, PROVIDER);
+        }
+
+        const m = fileToMeta(metaRes.data);
+        // SAFETY: with `alt: "media"` + `responseType: "arraybuffer"` gaxios
+        // resolves `data` with the file's bytes, not the `Schema$File` the
+        // generated types declare; `toUint8` checks the shape at runtime.
+        const payload = mediaRes.data as DriveMediaPayload;
+        const bytes = toUint8(payload);
+
+        return createStoredFile(
+          { key, ...m, size: bytes.byteLength },
+          { data: bytes, kind: "buffer" }
+        );
+      });
     },
     exists(key, operationOpts) {
       const signal = operationOpts?.signal;
@@ -1244,129 +1248,110 @@ export const googleDrive = (
     async head(key, operationOpts) {
       const signal = operationOpts?.signal;
 
-      try {
-        return await withFileId(key, signal, async (fileId) => {
-          const res = await driveClient.files.get(
-            { ...sharedDriveParams, fields: GET_FIELDS, fileId },
-            signalOpts(signal)
-          );
-
-          assertNotTrashed(res.data, key);
-
-          return { key, ...fileToMeta(res.data) };
-        });
-      } catch (error) {
-        throw mapDriveError(error);
-      }
-    },
-    async list(options): Promise<ListResult> {
-      try {
-        const q = `'${escapeQueryValue(rootFolderId)}' in parents and trashed=false`;
-
-        const toItem = (f: drive_v3.Schema$File, fsdkKey: string): FileInfo => {
-          if (f.id) {
-            fileIdCache.set(fsdkKey, f.id);
-          }
-
-          return { key: fsdkKey, ...fileToMeta(f) };
-        };
-
-        const keyOf = (f: drive_v3.Schema$File): string | undefined =>
-          f.appProperties?.[KEY_PROP];
-
-        // Drive stores every object flat under rootFolderId, keyed by the
-        // fsdkKey appProperty (the Drive `name` is just the leaf). It can't
-        // sort/group by appProperty, so gather all keys and synthesize the
-        // common prefixes in memory, like the fs adapter. Nested so the flat
-        // `list` stays simple.
-        const listFolded = async (delimiter: string): Promise<ListResult> => {
-          const fileByKey = new Map<string, drive_v3.Schema$File>();
-          let pageToken: string | undefined;
-
-          do {
-            // eslint-disable-next-line no-await-in-loop -- pagination: each page uses the pageToken from the previous response
-            const res = await driveClient.files.list(
-              {
-                ...sharedDriveParams,
-                fields: `nextPageToken, files(${FILE_FIELDS})`,
-                ...(pageToken && { pageToken }),
-                q,
-              },
-              signalOpts(options?.signal)
-            );
-
-            for (const f of res.data.files ?? []) {
-              const key = keyOf(f);
-
-              if (key) {
-                fileByKey.set(key, f);
-              }
-            }
-
-            pageToken = res.data.nextPageToken ?? undefined;
-          } while (pageToken);
-
-          const sortedKeys = [...fileByKey.keys()].toSorted(compareKeys);
-
-          const page = paginateHierarchy(sortedKeys, {
-            delimiter,
-            ...(options?.limit !== undefined && { limit: options.limit }),
-            ...(options?.prefix !== undefined && { prefix: options.prefix }),
-            ...(options?.cursor !== undefined && { cursor: options.cursor }),
-          });
-
-          // SAFETY: `page.items` is a subset of `sortedKeys`, which are exactly
-          // `fileByKey`'s keys, so every lookup hits.
-          return {
-            items: page.items.map((key) =>
-              toItem(fileByKey.get(key) as drive_v3.Schema$File, key)
-            ),
-            ...(page.cursor && { cursor: page.cursor }),
-            ...(page.prefixes.length && { prefixes: page.prefixes }),
-          };
-        };
-
-        if (options?.delimiter) {
-          return await listFolded(options.delimiter);
-        }
-
-        const res = await driveClient.files.list(
-          {
-            ...sharedDriveParams,
-            fields: `nextPageToken, files(${FILE_FIELDS})`,
-            // A per-page cap, so a larger request is clamped to what Drive
-            // accepts rather than refused.
-            ...(options?.limit !== undefined && {
-              pageSize: Math.min(options.limit, MAX_LIST_PAGE_SIZE),
-            }),
-            ...(options?.cursor && { pageToken: options.cursor }),
-            q,
-          },
-          signalOpts(options?.signal)
+      return await withFileId(key, signal, async (fileId) => {
+        const res = await driveClient.files.get(
+          { ...sharedDriveParams, fields: GET_FIELDS, fileId },
+          signalOpts(signal)
         );
 
-        const driveFiles = res.data.files ?? [];
-        const items: FileInfo[] = [];
+        assertNotTrashed(res.data, key);
 
-        for (const f of driveFiles) {
-          const fsdkKey = keyOf(f);
+        return { key, ...fileToMeta(res.data) };
+      });
+    },
+    async list(options): Promise<ListResult> {
+      const q = `'${escapeQueryValue(rootFolderId)}' in parents and trashed=false`;
 
-          if (
-            !fsdkKey ||
-            (options?.prefix && !fsdkKey.startsWith(options.prefix))
-          ) {
-            continue;
+      // Drive stores every object flat under rootFolderId, keyed by the
+      // fsdkKey appProperty (the Drive `name` is just the leaf). It can't
+      // sort/group by appProperty, so gather all keys and synthesize the
+      // common prefixes in memory, like the fs adapter. Nested so the flat
+      // `list` stays simple.
+      const listFolded = async (delimiter: string): Promise<ListResult> => {
+        const fileByKey = new Map<string, drive_v3.Schema$File>();
+        let pageToken: string | undefined;
+
+        do {
+          // eslint-disable-next-line no-await-in-loop -- pagination: each page uses the pageToken from the previous response
+          const res = await driveClient.files.list(
+            {
+              ...sharedDriveParams,
+              fields: `nextPageToken, files(${FILE_FIELDS})`,
+              ...(pageToken && { pageToken }),
+              q,
+            },
+            signalOpts(options?.signal)
+          );
+
+          for (const f of res.data.files ?? []) {
+            const key = keyOf(f);
+
+            if (key) {
+              fileByKey.set(key, f);
+            }
           }
 
-          items.push(toItem(f, fsdkKey));
+          pageToken = res.data.nextPageToken ?? undefined;
+        } while (pageToken);
+
+        const sortedKeys = [...fileByKey.keys()].toSorted(compareKeys);
+
+        const page = paginateHierarchy(sortedKeys, {
+          delimiter,
+          ...(options?.limit !== undefined && { limit: options.limit }),
+          ...(options?.prefix !== undefined && { prefix: options.prefix }),
+          ...(options?.cursor !== undefined && { cursor: options.cursor }),
+        });
+
+        // SAFETY: `page.items` is a subset of `sortedKeys`, which are exactly
+        // `fileByKey`'s keys, so every lookup hits.
+        return {
+          items: page.items.map((key) =>
+            toItem(fileByKey.get(key) as drive_v3.Schema$File, key)
+          ),
+          ...(page.cursor && { cursor: page.cursor }),
+          ...(page.prefixes.length && { prefixes: page.prefixes }),
+        };
+      };
+
+      if (options?.delimiter) {
+        return await listFolded(options.delimiter);
+      }
+
+      const res = await driveClient.files.list(
+        {
+          ...sharedDriveParams,
+          fields: `nextPageToken, files(${FILE_FIELDS})`,
+          // A per-page cap, so a larger request is clamped to what Drive
+          // accepts rather than refused.
+          ...(options?.limit !== undefined && {
+            pageSize: Math.min(options.limit, MAX_LIST_PAGE_SIZE),
+          }),
+          ...(options?.cursor && { pageToken: options.cursor }),
+          q,
+        },
+        signalOpts(options?.signal)
+      );
+
+      const driveFiles = res.data.files ?? [];
+      const items: FileInfo[] = [];
+
+      for (const f of driveFiles) {
+        const fsdkKey = keyOf(f);
+
+        if (
+          !fsdkKey ||
+          (options?.prefix && !fsdkKey.startsWith(options.prefix))
+        ) {
+          continue;
         }
 
-        const cursor = res.data.nextPageToken ?? undefined;
-
-        return { items, ...(cursor && { cursor }) };
-      } catch (error) {
-        throw mapDriveError(error);
+        items.push(toItem(f, fsdkKey));
       }
+
+      const cursor = res.data.nextPageToken ?? undefined;
+
+      return { items, ...(cursor && { cursor }) };
     },
     name: PROVIDER,
     raw: driveClient,
@@ -1391,14 +1376,9 @@ export const googleDrive = (
 
       const nextProps = { [KEY_PROP]: key };
       assertAppPropertiesFit(nextProps);
-      let token: string | null | undefined;
+      const tokenResp = await authForTokens.getAccessToken();
 
-      try {
-        const tokenResp = await authForTokens.getAccessToken();
-        token = isString(tokenResp) ? tokenResp : tokenResp?.token;
-      } catch (error) {
-        throw mapDriveError(error);
-      }
+      const token = isString(tokenResp) ? tokenResp : tokenResp?.token;
 
       if (!token) {
         throw new FilesError(
@@ -1429,23 +1409,17 @@ export const googleDrive = (
         ...(existingId === undefined && { parents: [rootFolderId] }),
       };
 
-      let res: Response;
-
-      try {
-        res = await fetch(
-          existingId === undefined
-            ? RESUMABLE_INITIATE_URL
-            : resumableUpdateUrl(existingId),
-          {
-            body: JSON.stringify(initBody),
-            headers,
-            method: existingId === undefined ? "POST" : "PATCH",
-            ...(signOpts.signal && { signal: signOpts.signal }),
-          }
-        );
-      } catch (error) {
-        throw mapDriveError(error);
-      }
+      const res = await fetch(
+        existingId === undefined
+          ? RESUMABLE_INITIATE_URL
+          : resumableUpdateUrl(existingId),
+        {
+          body: JSON.stringify(initBody),
+          headers,
+          method: existingId === undefined ? "POST" : "PATCH",
+          ...(signOpts.signal && { signal: signOpts.signal }),
+        }
+      );
 
       if (!res.ok) {
         throw await initiationError(res);
@@ -1472,75 +1446,71 @@ export const googleDrive = (
     async upload(key, body, options): Promise<UploadResult> {
       assertNoReservedMetadata(options?.metadata);
 
+      const normalized = await normalizeBody(body, options?.contentType);
+
+      const appProperties = {
+        [KEY_PROP]: key,
+        [CONTENT_TYPE_PROP]: normalized.contentType,
+        ...options?.metadata,
+      };
+
+      assertAppPropertiesFit(appProperties);
+      // Drive has no unique-name constraint, so an unconditional create
+      // would strand a duplicate per overwrite and wedge every later read
+      // on that key with a Conflict. Look the key up fresh and update the
+      // existing file in place (`parents` is create-only).
+      const existing = await lookupFile(key, options?.signal);
+
+      let res: DriveWriteResponse;
+
       try {
-        const normalized = await normalizeBody(body, options?.contentType);
-
-        const appProperties = {
-          [KEY_PROP]: key,
-          [CONTENT_TYPE_PROP]: normalized.contentType,
-          ...options?.metadata,
-        };
-
-        assertAppPropertiesFit(appProperties);
-        // Drive has no unique-name constraint, so an unconditional create
-        // would strand a duplicate per overwrite and wedge every later read
-        // on that key with a Conflict. Look the key up fresh and update the
-        // existing file in place (`parents` is create-only).
-        const existing = await lookupFile(key, options?.signal);
-
-        let res: DriveWriteResponse;
-
-        try {
-          res = await writeFile(
-            key,
-            normalized,
-            appProperties,
-            existing,
-            options
-          );
-        } catch (error) {
-          // The file was deleted between the lookup and the write, so it has to
-          // be created instead. A stream is already spent and can't be resent.
-          if (
-            existing === undefined ||
-            body instanceof ReadableStream ||
-            mapDriveError(error).code !== "NotFound"
-          ) {
-            throw error;
-          }
-
-          res = await writeFile(
-            key,
-            await normalizeBody(body, options?.contentType),
-            appProperties,
-            await lookupFile(key, options?.signal),
-            options
-          );
-        }
-
-        const { data } = res;
-        const fileId = data.id;
-
-        if (fileId) {
-          fileIdCache.set(key, fileId);
-        }
-
-        if (publicByDefault && fileId) {
-          await grantPublicRead(fileId, options?.signal);
-        }
-
-        return {
-          contentType: normalized.contentType,
-          ...(data.md5Checksum && { etag: data.md5Checksum }),
+        res = await writeFile(
           key,
-          ...(data.modifiedTime && {
-            lastModified: new Date(data.modifiedTime).getTime(),
-          }),
-          size: normalized.contentLength ?? Number(data.size ?? 0),
-        };
+          normalized,
+          appProperties,
+          existing,
+          options
+        );
       } catch (error) {
-        throw mapDriveError(error);
+        // The file was deleted between the lookup and the write, so it has to
+        // be created instead. A stream is already spent and can't be resent.
+        if (
+          existing === undefined ||
+          body instanceof ReadableStream ||
+          mapDriveError(error).code !== "NotFound"
+        ) {
+          throw error;
+        }
+
+        res = await writeFile(
+          key,
+          await normalizeBody(body, options?.contentType),
+          appProperties,
+          await lookupFile(key, options?.signal),
+          options
+        );
       }
+
+      const { data } = res;
+      const fileId = data.id;
+
+      if (fileId) {
+        fileIdCache.set(key, fileId);
+      }
+
+      if (publicByDefault && fileId) {
+        await grantPublicRead(fileId, options?.signal);
+      }
+
+      return {
+        contentType: normalized.contentType,
+        ...(data.md5Checksum && { etag: data.md5Checksum }),
+        key,
+        ...(data.modifiedTime && {
+          lastModified: new Date(data.modifiedTime).getTime(),
+        }),
+        size: normalized.contentLength ?? Number(data.size ?? 0),
+      };
     },
     async url(key, urlOpts) {
       if (urlOpts?.responseContentDisposition) {
@@ -1558,27 +1528,23 @@ export const googleDrive = (
 
       const signal = urlOpts?.signal;
 
-      try {
-        // Verified: a stale cached id would hand out a link to a trashed
-        // file while the key lives on under a new one.
-        return await withFileId(
-          key,
-          signal,
-          async (fileId) => {
-            // upload() grants the permission as the bytes land, but a key
-            // written any other way — copy(), a resumable upload, a client
-            // upload through signedUploadUrl() — has none yet, so grant it
-            // before handing out a link that would otherwise ask for a Google
-            // sign-in.
-            await grantPublicRead(fileId, signal);
+      // Verified: a stale cached id would hand out a link to a trashed
+      // file while the key lives on under a new one.
+      return await withFileId(
+        key,
+        signal,
+        async (fileId) => {
+          // upload() grants the permission as the bytes land, but a key
+          // written any other way — copy(), a resumable upload, a client
+          // upload through signedUploadUrl() — has none yet, so grant it
+          // before handing out a link that would otherwise ask for a Google
+          // sign-in.
+          await grantPublicRead(fileId, signal);
 
-            return `https://drive.google.com/uc?export=download&id=${fileId}`;
-          },
-          { verify: true }
-        );
-      } catch (error) {
-        throw mapDriveError(error);
-      }
+          return `https://drive.google.com/uc?export=download&id=${fileId}`;
+        },
+        { verify: true }
+      );
     },
-  };
+  });
 };

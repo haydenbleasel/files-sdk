@@ -17,10 +17,10 @@ import type {
 } from "../index.js";
 import {
   collectStream,
-  existsByProbe,
   makeErrorMapper,
   normalizeBody as coreNormalizeBody,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import { isFunction, isNumber, isObject, isString } from "../internal/is.js";
@@ -488,7 +488,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
   // `metadata` throw at upload time (Appwrite has no equivalent fields),
   // matching the dropbox/box pattern instead of swallowing a caller's
   // explicit intent. Documented on the adapter's limitations section.
-  return {
+  return defineAdapter<AppwriteAdapter>(mapAppwriteError, {
     bucket: opts.bucket,
     capabilities: {
       // Project webhooks for storage file events.
@@ -506,120 +506,93 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
       assertAppwriteKey(from, "copy source");
       assertAppwriteKey(to, "copy destination");
 
-      try {
-        // Use `to` as the InputFile filename rather than fetching the
-        // source's display name — saves a roundtrip per copy. Appwrite's
-        // storage identity is the file ID, and the destination key is
-        // already what callers expect to see.
-        const buffer = await storage.getFileDownload({
-          bucketId: opts.bucket,
-          fileId: from,
-        });
+      // Use `to` as the InputFile filename rather than fetching the
+      // source's display name — saves a roundtrip per copy. Appwrite's
+      // storage identity is the file ID, and the destination key is
+      // already what callers expect to see.
+      const buffer = await storage.getFileDownload({
+        bucketId: opts.bucket,
+        fileId: from,
+      });
 
-        const inputFile = InputFile.fromBuffer(Buffer.from(buffer), to);
-        await createOrReplace(to, inputFile);
-      } catch (error) {
-        throw mapAppwriteError(error);
-      }
+      const inputFile = InputFile.fromBuffer(Buffer.from(buffer), to);
+      await createOrReplace(to, inputFile);
     },
     delete: async (key: string) => {
       assertAppwriteKey(key);
 
-      try {
-        await storage.deleteFile({ bucketId: opts.bucket, fileId: key });
-      } catch (error) {
-        throw mapAppwriteError(error);
-      }
+      await storage.deleteFile({ bucketId: opts.bucket, fileId: key });
     },
     download: async (key: string, _opts?: DownloadOptions) => {
       assertAppwriteKey(key);
 
-      try {
-        const [stat, buffer] = await Promise.all([
-          storage.getFile({ bucketId: opts.bucket, fileId: key }),
-          storage.getFileDownload({ bucketId: opts.bucket, fileId: key }),
-        ]);
+      const [stat, buffer] = await Promise.all([
+        storage.getFile({ bucketId: opts.bucket, fileId: key }),
+        storage.getFileDownload({ bucketId: opts.bucket, fileId: key }),
+      ]);
 
-        return createStoredFile(
-          {
-            contentType: stat.mimeType,
-            key,
-            size: stat.sizeOriginal,
-          },
-          { data: new Uint8Array(buffer), kind: "buffer" }
-        );
-      } catch (error) {
-        throw mapAppwriteError(error);
-      }
-    },
-    exists(key: string) {
-      return existsByProbe(async () => {
-        assertAppwriteKey(key);
-
-        return await storage.getFile({ bucketId: opts.bucket, fileId: key });
-      }, mapAppwriteError);
+      return createStoredFile(
+        {
+          contentType: stat.mimeType,
+          key,
+          size: stat.sizeOriginal,
+        },
+        { data: new Uint8Array(buffer), kind: "buffer" }
+      );
     },
     head: async (key: string) => {
       assertAppwriteKey(key);
 
-      try {
-        const stat = await storage.getFile({
-          bucketId: opts.bucket,
-          fileId: key,
-        });
+      const stat = await storage.getFile({
+        bucketId: opts.bucket,
+        fileId: key,
+      });
 
-        return {
-          contentType: stat.mimeType,
-          key,
-          size: stat.sizeOriginal,
-        };
-      } catch (error) {
-        throw mapAppwriteError(error);
-      }
+      return {
+        contentType: stat.mimeType,
+        key,
+        size: stat.sizeOriginal,
+      };
     },
     list: async (listOpts?: ListOptions): Promise<ListResult> => {
-      try {
-        const limit = listOpts?.limit ?? DEFAULT_LIST_LIMIT;
-        const queries: string[] = [Query.limit(limit)];
+      const limit = listOpts?.limit ?? DEFAULT_LIST_LIMIT;
+      const queries: string[] = [Query.limit(limit)];
 
-        if (listOpts?.prefix) {
-          // Query on `$id` (the canonical key) rather than `name` (Appwrite's
-          // display filename). For SDK-controlled flows the two are equal —
-          // `upload()` sets both to the user-supplied key — but for files
-          // created via the console or REST they can diverge, and filtering
-          // on the field we don't return would leak unrelated results.
-          queries.push(Query.startsWith("$id", listOpts.prefix));
-        }
-
-        if (listOpts?.cursor) {
-          queries.push(Query.cursorAfter(listOpts.cursor));
-        }
-
-        const response = await storage.listFiles({
-          bucketId: opts.bucket,
-          queries,
-          total: false,
-        });
-
-        const items: FileInfo[] = response.files.map((file) => ({
-          contentType: file.mimeType,
-          key: file.$id,
-          size: file.sizeOriginal,
-        }));
-
-        let nextCursor: string | undefined;
-
-        if (response.files.length === limit) {
-          nextCursor = response.files.at(-1)?.$id;
-        }
-
-        return {
-          cursor: nextCursor,
-          items,
-        };
-      } catch (error) {
-        throw mapAppwriteError(error);
+      if (listOpts?.prefix) {
+        // Query on `$id` (the canonical key) rather than `name` (Appwrite's
+        // display filename). For SDK-controlled flows the two are equal —
+        // `upload()` sets both to the user-supplied key — but for files
+        // created via the console or REST they can diverge, and filtering
+        // on the field we don't return would leak unrelated results.
+        queries.push(Query.startsWith("$id", listOpts.prefix));
       }
+
+      if (listOpts?.cursor) {
+        queries.push(Query.cursorAfter(listOpts.cursor));
+      }
+
+      const response = await storage.listFiles({
+        bucketId: opts.bucket,
+        queries,
+        total: false,
+      });
+
+      const items: FileInfo[] = response.files.map((file) => ({
+        contentType: file.mimeType,
+        key: file.$id,
+        size: file.sizeOriginal,
+      }));
+
+      let nextCursor: string | undefined;
+
+      if (response.files.length === limit) {
+        nextCursor = response.files.at(-1)?.$id;
+      }
+
+      return {
+        cursor: nextCursor,
+        items,
+      };
     },
     name: "appwrite",
     raw: storage,
@@ -643,18 +616,14 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — Appwrite's `createFile` has no
       // arbitrary-metadata or cache-header field.
-      try {
-        const inputFile = await toInputFile(body, key);
-        const response = await createOrReplace(key, inputFile);
+      const inputFile = await toInputFile(body, key);
+      const response = await createOrReplace(key, inputFile);
 
-        return {
-          contentType: response.mimeType,
-          key: response.$id,
-          size: response.sizeOriginal,
-        };
-      } catch (error) {
-        throw mapAppwriteError(error);
-      }
+      return {
+        contentType: response.mimeType,
+        key: response.$id,
+        size: response.sizeOriginal,
+      };
     },
     url: (key: string, urlOpts?: UrlOptions) => {
       if (!opts.public) {
@@ -697,5 +666,5 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
         `${endpoint}/storage/buckets/${opts.bucket}/files/${key}/${endpointName}?project=${projectId}`
       );
     },
-  };
+  });
 };

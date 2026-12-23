@@ -45,6 +45,7 @@ import {
   normalizeBody,
   resolveUrlStrategy,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
 import { isObject, isString } from "../internal/is.js";
@@ -866,6 +867,24 @@ const clampRangeCount = (
 ): number =>
   size !== undefined && offset < size ? Math.min(count, size - offset) : count;
 
+const toItem = (item: BlobItemLike): FileInfo => {
+  const props = item.properties ?? {};
+  const itemEtag = stripEtag(props.etag);
+
+  return {
+    contentType: props.contentType ?? DEFAULT_CONTENT_TYPE,
+    ...(itemEtag && { etag: itemEtag }),
+    key: item.name,
+    ...(props.lastModified && {
+      lastModified: new Date(props.lastModified).getTime(),
+    }),
+    ...(item.metadata && {
+      metadata: item.metadata,
+    }),
+    size: Number(props.contentLength ?? 0),
+  };
+};
+
 export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
   const { container, publicBaseUrl } = opts;
 
@@ -1098,7 +1117,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     maxExpiresIn: USER_DELEGATION_SAS_MAX_SECONDS,
   };
 
-  return {
+  return defineAdapter<AzureAdapter>(mapAzureError, {
     bucket: container,
     capabilities: {
       cacheControl: true,
@@ -1138,42 +1157,32 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     async copy(from, to, operationOpts) {
       assertDistinct(from, to);
 
+      const signal = operationOpts?.signal;
+      const source = await buildCopySource(from, signal);
+
       try {
-        const signal = operationOpts?.signal;
-        const source = await buildCopySource(from, signal);
-
-        try {
-          await blobClientFor(to).syncCopyFromURL(source.url, {
-            ...abortOpts(signal),
-            ...(source.sourceAuthorization && {
-              sourceAuthorization: source.sourceAuthorization,
-            }),
-          });
-        } catch (error) {
-          if (
-            !(await exceedsSyncCopyLimit(azureErrorFields(error), from, signal))
-          ) {
-            throw error;
-          }
-
-          await copyAsync(from, to, signal);
-        }
+        await blobClientFor(to).syncCopyFromURL(source.url, {
+          ...abortOpts(signal),
+          ...(source.sourceAuthorization && {
+            sourceAuthorization: source.sourceAuthorization,
+          }),
+        });
       } catch (error) {
-        throw mapAzureError(error);
+        if (
+          !(await exceedsSyncCopyLimit(azureErrorFields(error), from, signal))
+        ) {
+          throw error;
+        }
+
+        await copyAsync(from, to, signal);
       }
     },
     async delete(key, operationOpts) {
-      try {
-        // `deleteIfExists` keeps `delete()` idempotent across adapters —
-        // matches S3's silent-on-missing behavior. Callers who care about
-        // the difference between "didn't exist" and "deleted now" should
-        // call `head()` first.
-        await blobClientFor(key).deleteIfExists(
-          abortOpts(operationOpts?.signal)
-        );
-      } catch (error) {
-        throw mapAzureError(error);
-      }
+      // `deleteIfExists` keeps `delete()` idempotent across adapters —
+      // matches S3's silent-on-missing behavior. Callers who care about
+      // the difference between "didn't exist" and "deleted now" should
+      // call `head()` first.
+      await blobClientFor(key).deleteIfExists(abortOpts(operationOpts?.signal));
     },
     async deleteMany(
       keys,
@@ -1261,134 +1270,23 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         : { errors, results: deleted };
     },
     async download(key, downloadOpts) {
-      try {
-        const blobClient = blobClientFor(key);
-        const range = downloadOpts?.range;
-        // Azure takes a byte offset + count rather than an HTTP range string;
-        // an omitted `end` maps to an undefined count (read to EOF). The
-        // partial response reports the slice length in contentLength, so the
-        // size handling below needs no special casing.
-        const offset = range?.start ?? 0;
+      const blobClient = blobClientFor(key);
+      const range = downloadOpts?.range;
+      // Azure takes a byte offset + count rather than an HTTP range string;
+      // an omitted `end` maps to an undefined count (read to EOF). The
+      // partial response reports the slice length in contentLength, so the
+      // size handling below needs no special casing.
+      const offset = range?.start ?? 0;
 
-        const count =
-          range?.end === undefined ? undefined : range.end - range.start + 1;
+      const count =
+        range?.end === undefined ? undefined : range.end - range.start + 1;
 
-        const toMeta = (props: {
-          contentType?: string;
-          etag?: string;
-          lastModified?: Date;
-          metadata?: Record<string, string>;
-        }) => {
-          const etag = stripEtag(props.etag);
-
-          return {
-            contentType: props.contentType ?? DEFAULT_CONTENT_TYPE,
-            ...(etag && { etag }),
-            key,
-            ...(props.lastModified && {
-              lastModified: props.lastModified.getTime(),
-            }),
-            ...(props.metadata && { metadata: props.metadata }),
-          };
-        };
-
-        if (downloadOpts?.as === "stream") {
-          const result = await blobClient.download(
-            offset,
-            count,
-            abortOpts(downloadOpts.signal)
-          );
-
-          const baseMeta = toMeta(result);
-          const size = Number(result.contentLength ?? 0);
-          const node = result.readableStreamBody;
-
-          return createStoredFile(
-            { ...baseMeta, size },
-            {
-              factory: () => {
-                if (!node) {
-                  return new ReadableStream<Uint8Array>({
-                    start(controller) {
-                      controller.close();
-                    },
-                  });
-                }
-
-                // SAFETY: under Node the SDK's body is a `stream.Readable`
-                // (a RetriableReadableStream); its types only describe it
-                // through the legacy `NodeJS.ReadableStream` interface, which
-                // `Readable.toWeb` does not accept.
-                const nodeReadable = node as Readable;
-
-                return toWebStream(nodeReadable);
-              },
-              kind: "stream",
-            }
-          );
-        }
-
-        // Buffer path: fetch the metadata with a HEAD and the bytes via
-        // downloadToBuffer (parallel range requests for large blobs). Opening
-        // `download()` just for the headers would leave an unread GET body
-        // holding its socket until GC. A bounded range waits for the HEAD so
-        // its count can be clamped to the blob's size (see clampRangeCount).
-        const propsPromise = blobClient.getProperties(
-          abortOpts(downloadOpts?.signal)
-        );
-
-        const readBytes = async (): Promise<Buffer> => {
-          if (count === undefined) {
-            return await blobClient.downloadToBuffer(
-              offset,
-              undefined,
-              abortOpts(downloadOpts?.signal)
-            );
-          }
-
-          const head = await propsPromise;
-
-          return await blobClient.downloadToBuffer(
-            offset,
-            clampRangeCount(offset, count, head.contentLength),
-            abortOpts(downloadOpts?.signal)
-          );
-        };
-
-        const [props, buf] = await Promise.all([propsPromise, readBytes()]);
-        const bytes = bufferToUint8(buf);
-
-        return createStoredFile(
-          { ...toMeta(props), size: bytes.byteLength },
-          { data: bytes, kind: "buffer" }
-        );
-      } catch (error) {
-        throw mapAzureError(error);
-      }
-    },
-    async exists(key, operationOpts) {
-      try {
-        return await blobClientFor(key).exists(
-          abortOpts(operationOpts?.signal)
-        );
-      } catch (error) {
-        const mapped = mapAzureError(error);
-
-        if (mapped.code === "NotFound") {
-          return false;
-        }
-
-        throw mapped;
-      }
-    },
-    async head(key, operationOpts) {
-      try {
-        const blobClient = blobClientFor(key);
-
-        const props = await blobClient.getProperties(
-          abortOpts(operationOpts?.signal)
-        );
-
+      const toMeta = (props: {
+        contentType?: string;
+        etag?: string;
+        lastModified?: Date;
+        metadata?: Record<string, string>;
+      }) => {
         const etag = stripEtag(props.etag);
 
         return {
@@ -1399,75 +1297,111 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
             lastModified: props.lastModified.getTime(),
           }),
           ...(props.metadata && { metadata: props.metadata }),
-          size: Number(props.contentLength ?? 0),
         };
-      } catch (error) {
-        throw mapAzureError(error);
+      };
+
+      if (downloadOpts?.as === "stream") {
+        const result = await blobClient.download(
+          offset,
+          count,
+          abortOpts(downloadOpts.signal)
+        );
+
+        const baseMeta = toMeta(result);
+        const size = Number(result.contentLength ?? 0);
+        const node = result.readableStreamBody;
+
+        return createStoredFile(
+          { ...baseMeta, size },
+          {
+            factory: () => {
+              if (!node) {
+                return new ReadableStream<Uint8Array>({
+                  start(controller) {
+                    controller.close();
+                  },
+                });
+              }
+
+              // SAFETY: under Node the SDK's body is a `stream.Readable`
+              // (a RetriableReadableStream); its types only describe it
+              // through the legacy `NodeJS.ReadableStream` interface, which
+              // `Readable.toWeb` does not accept.
+              const nodeReadable = node as Readable;
+
+              return toWebStream(nodeReadable);
+            },
+            kind: "stream",
+          }
+        );
       }
-    },
-    async list(options) {
-      try {
-        const toItem = (item: BlobItemLike): FileInfo => {
-          const props = item.properties ?? {};
-          const itemEtag = stripEtag(props.etag);
 
-          return {
-            contentType: props.contentType ?? DEFAULT_CONTENT_TYPE,
-            ...(itemEtag && { etag: itemEtag }),
-            key: item.name,
-            ...(props.lastModified && {
-              lastModified: new Date(props.lastModified).getTime(),
-            }),
-            ...(item.metadata && {
-              metadata: item.metadata,
-            }),
-            size: Number(props.contentLength ?? 0),
-          };
-        };
+      // Buffer path: fetch the metadata with a HEAD and the bytes via
+      // downloadToBuffer (parallel range requests for large blobs). Opening
+      // `download()` just for the headers would leave an unread GET body
+      // holding its socket until GC. A bounded range waits for the HEAD so
+      // its count can be clamped to the blob's size (see clampRangeCount).
+      const propsPromise = blobClient.getProperties(
+        abortOpts(downloadOpts?.signal)
+      );
 
-        // Hierarchy listing returns both blobs and "folders" (blobPrefixes);
-        // nested so the flat `list` stays simple.
-        const listByHierarchy = async (
-          delimiter: string
-        ): Promise<ListResult> => {
-          const iterator = containerClient
-            .listBlobsByHierarchy(delimiter, {
-              includeMetadata: true,
-              ...(options?.prefix && { prefix: options.prefix }),
-              ...(options?.signal && { abortSignal: options.signal }),
-            })
-            .byPage({
-              ...(options?.cursor && { continuationToken: options.cursor }),
-              ...(options?.limit !== undefined && {
-                maxPageSize: options.limit,
-              }),
-            });
-
-          // `IteratorResult#value` is `any` on the done branch; the page is
-          // the typed response, or undefined once the iterator is exhausted.
-          const step = await iterator.next();
-
-          const hierarchyPage:
-            | ContainerListBlobHierarchySegmentResponse
-            | undefined = step.value;
-
-          const segment = hierarchyPage?.segment;
-          const prefixes = (segment?.blobPrefixes ?? []).map((p) => p.name);
-          const nextToken = hierarchyPage?.continuationToken;
-
-          return {
-            items: (segment?.blobItems ?? []).map(toItem),
-            ...(nextToken && { cursor: nextToken }),
-            ...(prefixes.length && { prefixes }),
-          };
-        };
-
-        if (options?.delimiter) {
-          return await listByHierarchy(options.delimiter);
+      const readBytes = async (): Promise<Buffer> => {
+        if (count === undefined) {
+          return await blobClient.downloadToBuffer(
+            offset,
+            undefined,
+            abortOpts(downloadOpts?.signal)
+          );
         }
 
+        const head = await propsPromise;
+
+        return await blobClient.downloadToBuffer(
+          offset,
+          clampRangeCount(offset, count, head.contentLength),
+          abortOpts(downloadOpts?.signal)
+        );
+      };
+
+      const [props, buf] = await Promise.all([propsPromise, readBytes()]);
+      const bytes = bufferToUint8(buf);
+
+      return createStoredFile(
+        { ...toMeta(props), size: bytes.byteLength },
+        { data: bytes, kind: "buffer" }
+      );
+    },
+    async exists(key, operationOpts) {
+      return await blobClientFor(key).exists(abortOpts(operationOpts?.signal));
+    },
+    async head(key, operationOpts) {
+      const blobClient = blobClientFor(key);
+
+      const props = await blobClient.getProperties(
+        abortOpts(operationOpts?.signal)
+      );
+
+      const etag = stripEtag(props.etag);
+
+      return {
+        contentType: props.contentType ?? DEFAULT_CONTENT_TYPE,
+        ...(etag && { etag }),
+        key,
+        ...(props.lastModified && {
+          lastModified: props.lastModified.getTime(),
+        }),
+        ...(props.metadata && { metadata: props.metadata }),
+        size: Number(props.contentLength ?? 0),
+      };
+    },
+    async list(options) {
+      // Hierarchy listing returns both blobs and "folders" (blobPrefixes);
+      // nested so the flat `list` stays simple.
+      const listByHierarchy = async (
+        delimiter: string
+      ): Promise<ListResult> => {
         const iterator = containerClient
-          .listBlobsFlat({
+          .listBlobsByHierarchy(delimiter, {
             includeMetadata: true,
             ...(options?.prefix && { prefix: options.prefix }),
             ...(options?.signal && { abortSignal: options.signal }),
@@ -1479,23 +1413,55 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
             }),
           });
 
-        // See `listByHierarchy` — type the page rather than read it as `any`.
+        // `IteratorResult#value` is `any` on the done branch; the page is
+        // the typed response, or undefined once the iterator is exhausted.
         const step = await iterator.next();
 
-        const page: ContainerListBlobFlatSegmentResponse | undefined =
-          step.value;
+        const hierarchyPage:
+          | ContainerListBlobHierarchySegmentResponse
+          | undefined = step.value;
 
-        const segment = page?.segment;
-        const items = (segment?.blobItems ?? []).map(toItem);
-        const nextToken = page?.continuationToken;
+        const segment = hierarchyPage?.segment;
+        const prefixes = (segment?.blobPrefixes ?? []).map((p) => p.name);
+        const nextToken = hierarchyPage?.continuationToken;
 
         return {
-          items,
+          items: (segment?.blobItems ?? []).map(toItem),
           ...(nextToken && { cursor: nextToken }),
+          ...(prefixes.length && { prefixes }),
         };
-      } catch (error) {
-        throw mapAzureError(error);
+      };
+
+      if (options?.delimiter) {
+        return await listByHierarchy(options.delimiter);
       }
+
+      const iterator = containerClient
+        .listBlobsFlat({
+          includeMetadata: true,
+          ...(options?.prefix && { prefix: options.prefix }),
+          ...(options?.signal && { abortSignal: options.signal }),
+        })
+        .byPage({
+          ...(options?.cursor && { continuationToken: options.cursor }),
+          ...(options?.limit !== undefined && {
+            maxPageSize: options.limit,
+          }),
+        });
+
+      // See `listByHierarchy` — type the page rather than read it as `any`.
+      const step = await iterator.next();
+
+      const page: ContainerListBlobFlatSegmentResponse | undefined = step.value;
+
+      const segment = page?.segment;
+      const items = (segment?.blobItems ?? []).map(toItem);
+      const nextToken = page?.continuationToken;
+
+      return {
+        items,
+        ...(nextToken && { cursor: nextToken }),
+      };
     },
     name: "azure",
     raw: client,
@@ -1537,23 +1503,19 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         );
       }
 
-      try {
-        const url = await buildSasUrl({
-          expiresIn: signOpts.expiresIn,
-          key,
-          permissions: "cw",
-        });
+      const url = await buildSasUrl({
+        expiresIn: signOpts.expiresIn,
+        key,
+        permissions: "cw",
+      });
 
-        return {
-          headers: {
-            "x-ms-blob-type": "BlockBlob",
-          },
-          method: "PUT",
-          url,
-        };
-      } catch (error) {
-        throw mapAzureError(error);
-      }
+      return {
+        headers: {
+          "x-ms-blob-type": "BlockBlob",
+        },
+        method: "PUT",
+        url,
+      };
     },
     async upload(key, body, options) {
       const { cacheControl, metadata, multipart, onProgress, signal } =
@@ -1590,42 +1552,38 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         }),
       };
 
-      try {
-        const { etag, lastModified } = await runAzureUpload(
-          blockBlob,
-          data,
-          writeOpts,
-          blockSize,
-          concurrency
-        );
+      const { etag, lastModified } = await runAzureUpload(
+        blockBlob,
+        data,
+        writeOpts,
+        blockSize,
+        concurrency
+      );
 
-        let size = contentLength;
+      let size = contentLength;
 
-        // Stream bodies have no locally computed length; uploadStream's
-        // response doesn't carry one either. Do a follow-up getProperties
-        // to surface the authoritative size instead of returning 0.
-        if (size === undefined) {
-          try {
-            const props = await blockBlob.getProperties(
-              abortOpts(options?.signal)
-            );
+      // Stream bodies have no locally computed length; uploadStream's
+      // response doesn't carry one either. Do a follow-up getProperties
+      // to surface the authoritative size instead of returning 0.
+      if (size === undefined) {
+        try {
+          const props = await blockBlob.getProperties(
+            abortOpts(options?.signal)
+          );
 
-            size = Number(props.contentLength ?? 0);
-          } catch {
-            size = 0;
-          }
+          size = Number(props.contentLength ?? 0);
+        } catch {
+          size = 0;
         }
-
-        return {
-          contentType,
-          ...(etag && { etag }),
-          key,
-          ...(lastModified !== undefined && { lastModified }),
-          size,
-        } satisfies UploadResult;
-      } catch (error) {
-        throw mapAzureError(error);
       }
+
+      return {
+        contentType,
+        ...(etag && { etag }),
+        key,
+        ...(lastModified !== undefined && { lastModified }),
+        size,
+      } satisfies UploadResult;
     },
     async url(key, urlOpts): Promise<string> {
       const strategy = resolveUrlStrategy({
@@ -1639,21 +1597,17 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         return joinPublicUrl(publicBaseUrl, key);
       }
 
-      try {
-        // Awaited so a rejected signing call (e.g. a 403 fetching the user
-        // delegation key) is mapped here instead of escaping as a raw error.
-        return await buildSasUrl({
-          contentDisposition: urlOpts?.responseContentDisposition,
-          contentType: urlOpts?.responseContentType,
-          expiresIn: urlOpts?.expiresIn ?? defaultUrlExpiresIn,
-          key,
-          permissions: "r",
-        });
-      } catch (error) {
-        throw mapAzureError(error);
-      }
+      // Awaited so a rejected signing call (e.g. a 403 fetching the user
+      // delegation key) is mapped here instead of escaping as a raw error.
+      return await buildSasUrl({
+        contentDisposition: urlOpts?.responseContentDisposition,
+        contentType: urlOpts?.responseContentType,
+        expiresIn: urlOpts?.expiresIn ?? defaultUrlExpiresIn,
+        key,
+        permissions: "r",
+      });
     },
-  };
+  });
 };
 
 interface BlobItemLike {

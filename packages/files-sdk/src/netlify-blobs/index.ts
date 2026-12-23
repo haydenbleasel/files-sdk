@@ -16,6 +16,7 @@ import type {
   UrlOptions,
 } from "../index.js";
 import { assertSlashDelimiter, survivesRawUrlPath } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
 import type { FilesErrorCode } from "../internal/errors.js";
@@ -277,10 +278,6 @@ const classifyNetlifyError = (cause: unknown): NetlifyErrorClass => {
 };
 
 const mapNetlifyError = (cause: unknown): FilesError => {
-  if (cause instanceof FilesError) {
-    return cause;
-  }
-
   const { code, message } = classifyNetlifyError(cause);
 
   return new FilesError(code, message, cause);
@@ -504,7 +501,7 @@ export const netlifyBlobs = (
     throw mapNetlifyError(error);
   }
 
-  const adapter: NetlifyBlobsAdapter = {
+  const adapter = defineAdapter<NetlifyBlobsAdapter>(mapNetlifyError, {
     capabilities: {
       cacheControl: true,
       // `list()` folds on "/" only (`directories`); other delimiters throw.
@@ -528,74 +525,35 @@ export const netlifyBlobs = (
       assertAddressableKey(from);
       assertAddressableKey(to);
 
-      try {
-        const src = await store.getWithMetadata(from, {
-          type: "arrayBuffer",
-        });
+      const src = await store.getWithMetadata(from, {
+        type: "arrayBuffer",
+      });
 
-        if (!src) {
-          throw new FilesError("NotFound", `netlify-blobs: not found: ${from}`);
-        }
-
-        await store.set(to, src.data, {
-          metadata: { ...src.metadata, [META_LAST_MODIFIED]: Date.now() },
-        });
-      } catch (error) {
-        throw mapNetlifyError(error);
+      if (!src) {
+        throw new FilesError("NotFound", `netlify-blobs: not found: ${from}`);
       }
+
+      await store.set(to, src.data, {
+        metadata: { ...src.metadata, [META_LAST_MODIFIED]: Date.now() },
+      });
     },
     async delete(key) {
       assertAddressableKey(key);
 
-      try {
-        // Netlify's delete is idempotent — succeeds whether or not the key
-        // existed. Matches the unified contract.
-        await store.delete(key);
-      } catch (error) {
-        throw mapNetlifyError(error);
-      }
+      // Netlify's delete is idempotent — succeeds whether or not the key
+      // existed. Matches the unified contract.
+      await store.delete(key);
     },
     async download(key, downloadOpts) {
       assertAddressableKey(key);
 
-      try {
-        if (downloadOpts?.as === "stream") {
-          const result = await store.getWithMetadata(key, { type: "stream" });
-
-          if (!result) {
-            throw new FilesError(
-              "NotFound",
-              `netlify-blobs: not found: ${key}`
-            );
-          }
-
-          const packed = readPackedMetadata(result.metadata);
-
-          return createStoredFile(
-            {
-              contentType: packed.contentType,
-              etag: result.etag,
-              key,
-              lastModified: packed.lastModified,
-              metadata: packed.userMetadata,
-              size: packed.size,
-            },
-            {
-              factory: () => result.data,
-              kind: "stream",
-            }
-          );
-        }
-
-        const result = await store.getWithMetadata(key, {
-          type: "arrayBuffer",
-        });
+      if (downloadOpts?.as === "stream") {
+        const result = await store.getWithMetadata(key, { type: "stream" });
 
         if (!result) {
           throw new FilesError("NotFound", `netlify-blobs: not found: ${key}`);
         }
 
-        const bytes = new Uint8Array(result.data);
         const packed = readPackedMetadata(result.metadata);
 
         return createStoredFile(
@@ -605,43 +563,49 @@ export const netlifyBlobs = (
             key,
             lastModified: packed.lastModified,
             metadata: packed.userMetadata,
-            // Prefer the actual byte length over the embedded size — those
-            // can disagree if a blob was written outside the SDK.
-            size: bytes.byteLength || packed.size,
+            size: packed.size,
           },
-          { data: bytes, kind: "buffer" }
+          {
+            factory: () => result.data,
+            kind: "stream",
+          }
         );
-      } catch (error) {
-        throw mapNetlifyError(error);
       }
+
+      const result = await store.getWithMetadata(key, {
+        type: "arrayBuffer",
+      });
+
+      if (!result) {
+        throw new FilesError("NotFound", `netlify-blobs: not found: ${key}`);
+      }
+
+      const bytes = new Uint8Array(result.data);
+      const packed = readPackedMetadata(result.metadata);
+
+      return createStoredFile(
+        {
+          contentType: packed.contentType,
+          etag: result.etag,
+          key,
+          lastModified: packed.lastModified,
+          metadata: packed.userMetadata,
+          // Prefer the actual byte length over the embedded size — those
+          // can disagree if a blob was written outside the SDK.
+          size: bytes.byteLength || packed.size,
+        },
+        { data: bytes, kind: "buffer" }
+      );
     },
     async exists(key) {
       assertAddressableKey(key);
-      let result: Awaited<ReturnType<Store["getMetadata"]>>;
-
-      try {
-        result = await store.getMetadata(key);
-      } catch (error) {
-        const mapped = mapNetlifyError(error);
-
-        if (mapped.code === "NotFound") {
-          return false;
-        }
-
-        throw mapped;
-      }
+      const result = await store.getMetadata(key);
 
       return result !== null;
     },
     async head(key) {
       assertAddressableKey(key);
-      let result: Awaited<ReturnType<Store["getMetadata"]>>;
-
-      try {
-        result = await store.getMetadata(key);
-      } catch (error) {
-        throw mapNetlifyError(error);
-      }
+      const result = await store.getMetadata(key);
 
       if (!result) {
         throw new FilesError("NotFound", `netlify-blobs: not found: ${key}`);
@@ -668,18 +632,13 @@ export const netlifyBlobs = (
       }
 
       const limit = options?.limit;
-      let walk: ListWalk;
 
-      try {
-        walk = await walkList(store, {
-          directories: Boolean(options?.delimiter),
-          ...(options?.cursor !== undefined && { cursor: options.cursor }),
-          ...(limit !== undefined && { limit }),
-          ...(options?.prefix && { prefix: options.prefix }),
-        });
-      } catch (error) {
-        throw mapNetlifyError(error);
-      }
+      const walk = await walkList(store, {
+        directories: Boolean(options?.delimiter),
+        ...(options?.cursor !== undefined && { cursor: options.cursor }),
+        ...(limit !== undefined && { limit }),
+        ...(options?.prefix && { prefix: options.prefix }),
+      });
 
       // Files and folders share one `limit` budget and one cursor, like the
       // other key-list adapters (a folder counts as one entry).
@@ -726,34 +685,24 @@ export const netlifyBlobs = (
     async upload(key, body, options): Promise<UploadResult> {
       assertAddressableKey(key);
       const contentType = inferContentType(body, options?.contentType);
-      let storable: Awaited<ReturnType<typeof bodyToStorable>>;
-
-      try {
-        storable = await bodyToStorable(body, contentType);
-      } catch (error) {
-        throw mapNetlifyError(error);
-      }
+      const storable = await bodyToStorable(body, contentType);
 
       // Prefer the locally-known size for known-size bodies; fall back to
       // the buffered length for streams/views.
       const size = sizeOf(body) ?? storable.size;
       const packed = packMetadata(contentType, size, options);
 
-      try {
-        const result = await store.set(key, storable.data, {
-          metadata: packed,
-        });
+      const result = await store.set(key, storable.data, {
+        metadata: packed,
+      });
 
-        return {
-          contentType,
-          ...(result.etag && { etag: result.etag }),
-          key,
-          lastModified: packed[META_LAST_MODIFIED],
-          size,
-        };
-      } catch (error) {
-        throw mapNetlifyError(error);
-      }
+      return {
+        contentType,
+        ...(result.etag && { etag: result.etag }),
+        key,
+        lastModified: packed[META_LAST_MODIFIED],
+        size,
+      };
     },
     url(_key, _urlOpts?: UrlOptions): Promise<string> {
       throw new FilesError(
@@ -761,7 +710,7 @@ export const netlifyBlobs = (
         "netlify-blobs: url() is not supported. Netlify Blobs has no public URL primitive — use download() to read the body via the SDK with the token."
       );
     },
-  };
+  });
 
   return adapter;
 };

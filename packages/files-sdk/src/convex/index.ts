@@ -8,6 +8,7 @@ import type {
   UrlOptions,
 } from "../index.js";
 import { collectStream, normalizeBody } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import { isFunction } from "../internal/is.js";
 import { createStoredFile } from "../internal/stored-file.js";
@@ -124,10 +125,6 @@ const OCTET_STREAM = "application/octet-stream";
 // mapper just classifies thrown errors: not-found phrasing → NotFound, every
 // other failure → Provider with the original preserved as `cause`.
 const mapConvexError = (cause: unknown): FilesError => {
-  if (cause instanceof FilesError) {
-    return cause;
-  }
-
   const message = cause instanceof Error ? cause.message : String(cause);
 
   if (/not found|could not find|does not exist|nonexistent/iu.test(message)) {
@@ -197,7 +194,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
     return undefined;
   };
 
-  const adapter: ConvexAdapter = {
+  const adapter = defineAdapter<ConvexAdapter>(mapConvexError, {
     capabilities: {
       // `url()` returns a permanent Convex serving URL in every context.
       publicUrl: true,
@@ -247,13 +244,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
         );
       }
 
-      let blob: Blob | null;
-
-      try {
-        blob = await storage.get(key);
-      } catch (error) {
-        throw mapConvexError(error);
-      }
+      const blob = await storage.get(key);
 
       if (!blob) {
         throw new FilesError("NotFound", `convex: not found: ${key}`);
@@ -277,42 +268,18 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
     },
 
     async exists(key) {
-      try {
-        const url = await storage.getUrl(key);
+      const url = await storage.getUrl(key);
 
-        return url !== null;
-      } catch (error) {
-        const mapped = mapConvexError(error);
-
-        if (mapped.code === "NotFound") {
-          return false;
-        }
-
-        throw mapped;
-      }
+      return url !== null;
     },
 
     async head(key): Promise<FileInfo> {
-      let meta: Awaited<ReturnType<typeof readMeta>>;
-
-      try {
-        meta = await readMeta(key);
-      } catch (error) {
-        throw mapConvexError(error);
-      }
+      let meta = await readMeta(key);
 
       if (!meta) {
         // No metadata row — confirm existence via getUrl so a present-but-
         // metadata-less file still heads with minimal info rather than 404ing.
-        let url: string | null;
-
-        try {
-          url = await storage.getUrl(key);
-        } catch (error) {
-          throw mapConvexError(error);
-        }
-
-        if (url === null) {
+        if ((await storage.getUrl(key)) === null) {
           throw new FilesError("NotFound", `convex: not found: ${key}`);
         }
 
@@ -338,16 +305,10 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
         );
       }
 
-      let result: ConvexPaginationResult;
-
-      try {
-        result = await ctx.db.system.query("_storage").paginate({
-          cursor: options?.cursor ?? null,
-          numItems: options?.limit ?? 1000,
-        });
-      } catch (error) {
-        throw mapConvexError(error);
-      }
+      const result = await ctx.db.system.query("_storage").paginate({
+        cursor: options?.cursor ?? null,
+        numItems: options?.limit ?? 1000,
+      });
 
       // Storage ids are opaque (not hierarchical), so `prefix` is rarely
       // meaningful here; applied as a literal id prefix for consistency.
@@ -421,13 +382,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
         type: normalized.contentType,
       });
 
-      let id: ConvexStorageId;
-
-      try {
-        id = await storage.store(blob);
-      } catch (error) {
-        throw mapConvexError(error);
-      }
+      const id = await storage.store(blob);
 
       // The file is stored and Convex assigned its id: a failed metadata read
       // must not fail the upload, or the caller never learns the id and the
@@ -458,13 +413,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
         );
       }
 
-      let url: string | null;
-
-      try {
-        url = await storage.getUrl(key);
-      } catch (error) {
-        throw mapConvexError(error);
-      }
+      const url = await storage.getUrl(key);
 
       // Convex URLs do not expire while the file exists. `Files` refuses an
       // explicit `expiresIn` before reaching here; called directly, it's
@@ -475,7 +424,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
 
       return url;
     },
-  };
+  });
 
   return adapter;
 };

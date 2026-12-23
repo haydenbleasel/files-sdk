@@ -1862,6 +1862,21 @@ describe("vercel-blob adapter", () => {
       );
     });
 
+    test("a store id that disappears from the env fails a resumable upload as Invalid", async () => {
+      process.env.BLOB_STORE_ID = "abc123store";
+      const adapter = vercelBlob({ oidcToken: "explicit-oidc" });
+      delete process.env.BLOB_STORE_ID;
+      const driver = adapter.resumableUpload?.("big.bin", {});
+
+      if (driver?.mode !== "parts") {
+        throw new Error("expected a parts driver");
+      }
+
+      await expect(
+        driver.begin({ contentType: "text/plain", total: 1 })
+      ).rejects.toMatchObject({ code: "Invalid" });
+    });
+
     test("explicit oidcToken + storeId options work without any env vars", async () => {
       delete process.env.BLOB_READ_WRITE_TOKEN;
 

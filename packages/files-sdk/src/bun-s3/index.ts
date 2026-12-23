@@ -15,6 +15,7 @@ import {
   resolveUrlStrategy,
 } from "../internal/core.js";
 import type { ErrorExtract } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { FilesError } from "../internal/errors.js";
 import { isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
@@ -510,7 +511,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
   const pending = new Map<string, { chunks: Uint8Array[]; received: number }>();
   let uploadSeq = 0;
 
-  return {
+  return defineAdapter<BunS3Adapter>(mapBunS3Error, {
     bucket: opts.bucket,
     // No `cacheControl` / `metadata`: Bun.s3 exposes no API for either, so the
     // Files wrapper rejects both before a call reaches this adapter.
@@ -562,59 +563,47 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
       assertKey(from);
       assertKey(to);
 
-      try {
-        const source = client.file(from);
-        const stat = await statOrThrow(from, () => source.stat());
-        await client.write(to, new Response(source.stream()), {
-          type: stat.type || DEFAULT_CONTENT_TYPE,
-        });
-      } catch (error) {
-        throw mapBunS3Error(error);
-      }
+      const source = client.file(from);
+      const stat = await statOrThrow(from, () => source.stat());
+      await client.write(to, new Response(source.stream()), {
+        type: stat.type || DEFAULT_CONTENT_TYPE,
+      });
     },
     async delete(key) {
       assertKey(key);
 
-      try {
-        await client.delete(key);
-      } catch (error) {
-        throw mapBunS3Error(error);
-      }
+      await client.delete(key);
     },
     async download(key, downloadOpts) {
       assertKey(key);
 
-      try {
-        const file = client.file(key);
-        const stat = await statOrThrow(key, () => file.stat());
-        const range = downloadOpts?.range;
-        // Bun's slice() is Blob-style (exclusive end), so an inclusive
-        // ByteRange.end maps to end + 1; the sliced handle issues a ranged GET
-        // when read. stat() already happened, so derive the slice length from
-        // it rather than a second round trip.
-        const sliceEnd = range?.end === undefined ? undefined : range.end + 1;
-        const target = range ? file.slice(range.start, sliceEnd) : file;
+      const file = client.file(key);
+      const stat = await statOrThrow(key, () => file.stat());
+      const range = downloadOpts?.range;
+      // Bun's slice() is Blob-style (exclusive end), so an inclusive
+      // ByteRange.end maps to end + 1; the sliced handle issues a ranged GET
+      // when read. stat() already happened, so derive the slice length from
+      // it rather than a second round trip.
+      const sliceEnd = range?.end === undefined ? undefined : range.end + 1;
+      const target = range ? file.slice(range.start, sliceEnd) : file;
 
-        if (downloadOpts?.as === "stream") {
-          return storedFromStat(
-            key,
-            range
-              ? statWithSize(stat, streamedRangeSize(stat.size, range))
-              : stat,
-            { factory: () => target.stream(), kind: "stream" }
-          );
-        }
-
-        const bytes = await bytesFromFile(target);
-
+      if (downloadOpts?.as === "stream") {
         return storedFromStat(
           key,
-          range ? statWithSize(stat, bytes.byteLength) : stat,
-          { data: bytes, kind: "buffer" }
+          range
+            ? statWithSize(stat, streamedRangeSize(stat.size, range))
+            : stat,
+          { factory: () => target.stream(), kind: "stream" }
         );
-      } catch (error) {
-        throw mapBunS3Error(error);
       }
+
+      const bytes = await bytesFromFile(target);
+
+      return storedFromStat(
+        key,
+        range ? statWithSize(stat, bytes.byteLength) : stat,
+        { data: bytes, kind: "buffer" }
+      );
     },
     async exists(key) {
       assertKey(key);
@@ -634,55 +623,44 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
     async head(key) {
       assertKey(key);
 
-      try {
-        return infoFromStat(
-          key,
-          await statOrThrow(key, () => client.stat(key))
-        );
-      } catch (error) {
-        throw mapBunS3Error(error);
-      }
+      return infoFromStat(key, await statOrThrow(key, () => client.stat(key)));
     },
     async list(options) {
-      try {
-        const result = await client.list({
-          ...(options?.prefix && { prefix: options.prefix }),
-          ...(options?.limit !== undefined && { maxKeys: options.limit }),
-          ...(options?.cursor && { continuationToken: options.cursor }),
-          ...(options?.delimiter && { delimiter: options.delimiter }),
-        });
+      const result = await client.list({
+        ...(options?.prefix && { prefix: options.prefix }),
+        ...(options?.limit !== undefined && { maxKeys: options.limit }),
+        ...(options?.cursor && { continuationToken: options.cursor }),
+        ...(options?.delimiter && { delimiter: options.delimiter }),
+      });
 
-        const items = (result.contents ?? []).map((obj): FileInfo => {
-          const lastModified = obj.lastModified
-            ? new Date(obj.lastModified).getTime()
-            : undefined;
-
-          return {
-            // A list response carries no `Content-Type`, so approximate it
-            // from the key like the rest of the S3 family (`s3()`,
-            // `s3Fetch()`) instead of labelling every object a binary blob.
-            // Unknown extensions still fall back to `DEFAULT_CONTENT_TYPE`.
-            contentType: inferTypeFromName(obj.key),
-            etag: stripEtag(obj.eTag),
-            key: obj.key,
-            lastModified:
-              lastModified === undefined || Number.isNaN(lastModified)
-                ? undefined
-                : lastModified,
-            size: obj.size ?? 0,
-          };
-        });
-
-        const prefixes = (result.commonPrefixes ?? []).map((p) => p.prefix);
+      const items = (result.contents ?? []).map((obj): FileInfo => {
+        const lastModified = obj.lastModified
+          ? new Date(obj.lastModified).getTime()
+          : undefined;
 
         return {
-          cursor: result.isTruncated ? result.nextContinuationToken : undefined,
-          items,
-          ...(prefixes.length && { prefixes }),
+          // A list response carries no `Content-Type`, so approximate it
+          // from the key like the rest of the S3 family (`s3()`,
+          // `s3Fetch()`) instead of labelling every object a binary blob.
+          // Unknown extensions still fall back to `DEFAULT_CONTENT_TYPE`.
+          contentType: inferTypeFromName(obj.key),
+          etag: stripEtag(obj.eTag),
+          key: obj.key,
+          lastModified:
+            lastModified === undefined || Number.isNaN(lastModified)
+              ? undefined
+              : lastModified,
+          size: obj.size ?? 0,
         };
-      } catch (error) {
-        throw mapBunS3Error(error);
-      }
+      });
+
+      const prefixes = (result.commonPrefixes ?? []).map((p) => p.prefix);
+
+      return {
+        cursor: result.isTruncated ? result.nextContinuationToken : undefined,
+        items,
+        ...(prefixes.length && { prefixes }),
+      };
     },
     name: "bun-s3",
     raw: client,
@@ -885,26 +863,22 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         }
       }
 
+      const size = await client.write(key, toWritableBody(body), {
+        type: contentType,
+      });
+
       try {
-        const size = await client.write(key, toWritableBody(body), {
-          type: contentType,
-        });
+        const stat = await client.stat(key);
 
-        try {
-          const stat = await client.stat(key);
-
-          return {
-            contentType: stat.type || contentType,
-            etag: stripEtag(stat.etag),
-            key,
-            lastModified: stat.lastModified.getTime(),
-            size: stat.size,
-          };
-        } catch {
-          return { contentType, key, size };
-        }
-      } catch (error) {
-        throw mapBunS3Error(error);
+        return {
+          contentType: stat.type || contentType,
+          etag: stripEtag(stat.etag),
+          key,
+          lastModified: stat.lastModified.getTime(),
+          size: stat.size,
+        };
+      } catch {
+        return { contentType, key, size };
       }
     },
     url(key, urlOpts) {
@@ -943,5 +917,5 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         return Promise.reject(mapBunS3Error(error));
       }
     },
-  };
+  });
 };

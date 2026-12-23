@@ -34,6 +34,7 @@ import {
   rangedResponseSize,
   assertRangeSatisfiable,
 } from "../internal/core.js";
+import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
@@ -1137,7 +1138,7 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
   const pending = new Map<string, { chunks: Uint8Array[]; received: number }>();
   let uploadSeq = 0;
 
-  const adapter: BoxAdapter = {
+  const adapter = defineAdapter<BoxAdapter>(mapBoxError, {
     capabilities: {
       delimiter: "slash",
       // Box webhooks (v2); keys are rebuilt relative to `rootFolderId`.
@@ -1161,52 +1162,48 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
       },
     },
     async copy(from, to) {
-      try {
-        await authHandle.ensureReady();
-        const { parents, leaf } = splitKey(to);
+      await authHandle.ensureReady();
+      const { parents, leaf } = splitKey(to);
 
-        const created = await withFreshIds(
-          // Evict both chains (no short-circuit): either could be stale.
-          () => [evictKey(to), evictKey(from)].includes(true),
-          async () => {
-            const sourceId = await resolveFileId(from);
+      const created = await withFreshIds(
+        // Evict both chains (no short-circuit): either could be stale.
+        () => [evictKey(to), evictKey(from)].includes(true),
+        async () => {
+          const sourceId = await resolveFileId(from);
 
-            const destFolderId = await resolveFolderId(parents, {
-              create: true,
-            });
+          const destFolderId = await resolveFolderId(parents, {
+            create: true,
+          });
 
-            const copyArgs = { name: leaf, parent: { id: destFolderId } };
+          const copyArgs = { name: leaf, parent: { id: destFolderId } };
 
-            try {
-              return await client.files.copyFile(sourceId, copyArgs);
-            } catch (error) {
-              if (mapBoxError(error).code !== "Conflict") {
-                throw error;
-              }
-
-              // Box's copy has no overwrite mode: a file already at the
-              // destination fails it with a name conflict. Replace it like
-              // every other adapter's copy does — move it to the trash, then
-              // copy again. A folder (or the source itself) there stays a
-              // Conflict.
-              const existing = await findChildByName(destFolderId, leaf);
-
-              if (existing?.type !== "file" || existing.id === sourceId) {
-                throw error;
-              }
-
-              await client.files.deleteFileById(existing.id);
-
-              return await client.files.copyFile(sourceId, copyArgs);
+          try {
+            return await client.files.copyFile(sourceId, copyArgs);
+          } catch (error) {
+            if (mapBoxError(error).code !== "Conflict") {
+              throw error;
             }
-          }
-        );
 
-        if (created.id) {
-          fileIdCache.set(to, created.id);
+            // Box's copy has no overwrite mode: a file already at the
+            // destination fails it with a name conflict. Replace it like
+            // every other adapter's copy does — move it to the trash, then
+            // copy again. A folder (or the source itself) there stays a
+            // Conflict.
+            const existing = await findChildByName(destFolderId, leaf);
+
+            if (existing?.type !== "file" || existing.id === sourceId) {
+              throw error;
+            }
+
+            await client.files.deleteFileById(existing.id);
+
+            return await client.files.copyFile(sourceId, copyArgs);
+          }
         }
-      } catch (error) {
-        throw mapBoxError(error);
+      );
+
+      if (created.id) {
+        fileIdCache.set(to, created.id);
       }
     },
     async delete(key) {
@@ -1236,82 +1233,78 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
       }
     },
     async download(key, downloadOpts) {
-      try {
-        await authHandle.ensureReady();
+      await authHandle.ensureReady();
 
-        const { file, url } = await withFreshIds(
-          () => evictKey(key),
-          async () => {
-            const fileId = await resolveFileId(key);
-            const found = await client.files.getFileById(fileId);
+      const { file, url } = await withFreshIds(
+        () => evictKey(key),
+        async () => {
+          const fileId = await resolveFileId(key);
+          const found = await client.files.getFileById(fileId);
 
-            // Both buffered and streaming reads go through the same
-            // standard-HTTP download URL, so a single fetch (with the Range
-            // header when asked) serves both.
-            return {
-              file: found,
-              url: await client.downloads.getDownloadFileUrl(fileId),
-            };
-          }
+          // Both buffered and streaming reads go through the same
+          // standard-HTTP download URL, so a single fetch (with the Range
+          // header when asked) serves both.
+          return {
+            file: found,
+            url: await client.downloads.getDownloadFileUrl(fileId),
+          };
+        }
+      );
+
+      const meta = fileMetaFromBox(file);
+      const range = downloadOpts?.range;
+
+      const res = await fetch(url, {
+        ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
+        ...(range && { headers: rangeRequestHeaders(range) }),
+      });
+
+      assertRangeSatisfiable(res.status, "box");
+
+      if (!res.ok) {
+        throw new FilesError(
+          "Provider",
+          `box: download fetch failed (${res.status})`
         );
+      }
 
-        const meta = fileMetaFromBox(file);
-        const range = downloadOpts?.range;
+      if (range) {
+        await assertResponseRangeHonored(res, "box");
+      }
 
-        const res = await fetch(url, {
-          ...(downloadOpts?.signal && { signal: downloadOpts.signal }),
-          ...(range && { headers: rangeRequestHeaders(range) }),
-        });
-
-        assertRangeSatisfiable(res.status, "box");
-
-        if (!res.ok) {
+      if (downloadOpts?.as === "stream") {
+        if (!res.body) {
           throw new FilesError(
             "Provider",
             `box: download fetch failed (${res.status})`
           );
         }
 
-        if (range) {
-          await assertResponseRangeHonored(res, "box");
-        }
-
-        if (downloadOpts?.as === "stream") {
-          if (!res.body) {
-            throw new FilesError(
-              "Provider",
-              `box: download fetch failed (${res.status})`
-            );
-          }
-
-          const stream = res.body;
-
-          return createStoredFile(
-            {
-              key,
-              ...meta,
-              ...(range && {
-                size: rangedResponseSize(
-                  res.headers.get("content-length"),
-                  meta.size,
-                  range
-                ),
-              }),
-            },
-            { factory: () => stream, kind: "stream" }
-          );
-        }
-
-        const ab = await res.arrayBuffer();
-        const bytes = new Uint8Array(ab);
+        const stream = res.body;
 
         return createStoredFile(
-          { key, ...meta, size: bytes.byteLength },
-          { data: bytes, kind: "buffer" }
+          {
+            key,
+            ...meta,
+            ...(range && {
+              size: rangedResponseSize(
+                res.headers.get("content-length"),
+                meta.size,
+                range
+              ),
+            }),
+          },
+          { factory: () => stream, kind: "stream" }
         );
-      } catch (error) {
-        throw mapBoxError(error);
       }
+
+      const ab = await res.arrayBuffer();
+      const bytes = new Uint8Array(ab);
+
+      return createStoredFile(
+        { key, ...meta, size: bytes.byteLength },
+        { data: bytes, kind: "buffer" }
+      );
     },
     exists(key) {
       return existsByProbe(async () => {
@@ -1326,120 +1319,105 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
       }, mapBoxError);
     },
     async head(key) {
-      try {
-        await authHandle.ensureReady();
+      await authHandle.ensureReady();
 
-        const file = await withFreshIds(
-          () => evictKey(key),
-          async () => await client.files.getFileById(await resolveFileId(key))
-        );
+      const file = await withFreshIds(
+        () => evictKey(key),
+        async () => await client.files.getFileById(await resolveFileId(key))
+      );
 
-        const meta = fileMetaFromBox(file);
+      const meta = fileMetaFromBox(file);
 
-        return { key, ...meta };
-      } catch (error) {
-        throw mapBoxError(error);
-      }
+      return { key, ...meta };
     },
     async list(options): Promise<ListResult> {
-      try {
-        await authHandle.ensureReady();
-        const folded = options?.delimiter !== undefined;
+      await authHandle.ensureReady();
+      const folded = options?.delimiter !== undefined;
 
-        if (options?.delimiter) {
-          assertSlashDelimiter("box", options.delimiter);
-        }
-
-        // List one folder, paginated by Box's opaque marker. Subfolders are
-        // not recursed. The key prefix splits at its last "/": the part
-        // before it names the folder to list (resolved under
-        // `rootFolderId`), the rest is matched against the children's names,
-        // so `photos/` lists the `photos` folder with full keys
-        // (`photos/cover.jpg`). Callers who want deep enumeration should
-        // iterate folders themselves via `adapter.raw`.
-        const prefix = options?.prefix ?? "";
-        const slash = prefix.lastIndexOf("/");
-        const namePrefix = prefix.slice(slash + 1);
-        const keyBase = slash === -1 ? "" : prefix.slice(0, slash + 1);
-        const parents = keyBase.split("/").filter((part) => part.length > 0);
-        let page: Awaited<ReturnType<typeof client.folders.getFolderItems>>;
-
-        try {
-          page = await withFreshIds(
-            () => evictFolders(parents),
-            async () =>
-              await client.folders.getFolderItems(
-                await resolveFolderId(parents, { create: false }),
-                {
-                  queryParams: {
-                    fields: [
-                      "id",
-                      "name",
-                      "size",
-                      "modified_at",
-                      "etag",
-                      "type",
-                    ],
-                    limit: options?.limit ?? 1000,
-                    usemarker: true,
-                    ...(options?.cursor && { marker: options.cursor }),
-                  },
-                }
-              )
-          );
-        } catch (error) {
-          const mapped = mapBoxError(error);
-
-          // A prefix into a folder that doesn't exist lists nothing.
-          if (mapped.code === "NotFound" && parents.length > 0) {
-            return { items: [] };
-          }
-
-          throw mapped;
-        }
-
-        const entries = page.entries ?? [];
-        const items: FileInfo[] = [];
-        const prefixes: string[] = [];
-
-        // Classify one child into items (files) or prefixes (subfolders,
-        // folded mode only); nested so the loop's branching stays out of
-        // `list`.
-        const collect = (entry: (typeof entries)[number]) => {
-          if (!entry.name || !entry.name.startsWith(namePrefix)) {
-            return;
-          }
-
-          const key = `${keyBase}${entry.name}`;
-
-          if (folded && entry.type === "folder") {
-            prefixes.push(`${key}/`);
-
-            return;
-          }
-
-          if (entry.type !== "file" || !entry.id) {
-            return;
-          }
-
-          fileIdCache.set(key, entry.id);
-          items.push({ key, ...fileMetaFromBox(entry) });
-        };
-
-        for (const entry of entries) {
-          collect(entry);
-        }
-
-        const cursor = page.nextMarker;
-
-        return {
-          items,
-          ...(cursor && { cursor }),
-          ...(prefixes.length && { prefixes }),
-        };
-      } catch (error) {
-        throw mapBoxError(error);
+      if (options?.delimiter) {
+        assertSlashDelimiter("box", options.delimiter);
       }
+
+      // List one folder, paginated by Box's opaque marker. Subfolders are
+      // not recursed. The key prefix splits at its last "/": the part
+      // before it names the folder to list (resolved under
+      // `rootFolderId`), the rest is matched against the children's names,
+      // so `photos/` lists the `photos` folder with full keys
+      // (`photos/cover.jpg`). Callers who want deep enumeration should
+      // iterate folders themselves via `adapter.raw`.
+      const prefix = options?.prefix ?? "";
+      const slash = prefix.lastIndexOf("/");
+      const namePrefix = prefix.slice(slash + 1);
+      const keyBase = slash === -1 ? "" : prefix.slice(0, slash + 1);
+      const parents = keyBase.split("/").filter((part) => part.length > 0);
+      let page: Awaited<ReturnType<typeof client.folders.getFolderItems>>;
+
+      try {
+        page = await withFreshIds(
+          () => evictFolders(parents),
+          async () =>
+            await client.folders.getFolderItems(
+              await resolveFolderId(parents, { create: false }),
+              {
+                queryParams: {
+                  fields: ["id", "name", "size", "modified_at", "etag", "type"],
+                  limit: options?.limit ?? 1000,
+                  usemarker: true,
+                  ...(options?.cursor && { marker: options.cursor }),
+                },
+              }
+            )
+        );
+      } catch (error) {
+        const mapped = mapBoxError(error);
+
+        // A prefix into a folder that doesn't exist lists nothing.
+        if (mapped.code === "NotFound" && parents.length > 0) {
+          return { items: [] };
+        }
+
+        throw mapped;
+      }
+
+      const entries = page.entries ?? [];
+      const items: FileInfo[] = [];
+      const prefixes: string[] = [];
+
+      // Classify one child into items (files) or prefixes (subfolders,
+      // folded mode only); nested so the loop's branching stays out of
+      // `list`.
+      const collect = (entry: (typeof entries)[number]) => {
+        if (!entry.name || !entry.name.startsWith(namePrefix)) {
+          return;
+        }
+
+        const key = `${keyBase}${entry.name}`;
+
+        if (folded && entry.type === "folder") {
+          prefixes.push(`${key}/`);
+
+          return;
+        }
+
+        if (entry.type !== "file" || !entry.id) {
+          return;
+        }
+
+        fileIdCache.set(key, entry.id);
+        items.push({ key, ...fileMetaFromBox(entry) });
+      };
+
+      for (const entry of entries) {
+        collect(entry);
+      }
+
+      const cursor = page.nextMarker;
+
+      return {
+        items,
+        ...(cursor && { cursor }),
+        ...(prefixes.length && { prefixes }),
+      };
     },
     name: "box",
     raw: client,
@@ -1571,32 +1549,28 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
         return joinPublicUrl(publicBaseUrl, key);
       }
 
-      try {
-        await authHandle.ensureReady();
-        const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
-        // The SDK's `getDownloadFileUrl` doesn't take an expiry — Box
-        // controls the URL's TTL server-side. The expiresIn parameter is
-        // accepted for API symmetry but the actual lifetime is whatever
-        // Box returns.
-        void expiresIn;
+      await authHandle.ensureReady();
+      const expiresIn = urlOpts?.expiresIn ?? defaultUrlExpiresIn;
+      // The SDK's `getDownloadFileUrl` doesn't take an expiry — Box
+      // controls the URL's TTL server-side. The expiresIn parameter is
+      // accepted for API symmetry but the actual lifetime is whatever
+      // Box returns.
+      void expiresIn;
 
-        return await withFreshIds(
-          () => evictKey(key),
-          async () => {
-            const fileId = await resolveFileId(key);
+      return await withFreshIds(
+        () => evictKey(key),
+        async () => {
+          const fileId = await resolveFileId(key);
 
-            if (permanent && publicByDefault) {
-              return await ensureSharedLink(fileId);
-            }
-
-            return await client.downloads.getDownloadFileUrl(fileId);
+          if (permanent && publicByDefault) {
+            return await ensureSharedLink(fileId);
           }
-        );
-      } catch (error) {
-        throw mapBoxError(error);
-      }
+
+          return await client.downloads.getDownloadFileUrl(fileId);
+        }
+      );
     },
-  };
+  });
 
   // Tests reach in via this property to verify auth flows; not part of
   // the public type so users don't accidentally couple to it.
