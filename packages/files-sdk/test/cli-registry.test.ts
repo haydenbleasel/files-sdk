@@ -97,6 +97,10 @@ const cases: Record<string, Case> = {
     expectedName: "ftp",
     opts: { configJson: { host: "localhost" } },
   },
+  garage: {
+    expectedName: "garage",
+    opts: { ...baseS3, endpoint: "http://localhost:3900" },
+  },
   gcs: {
     expectedName: "gcs",
     // GCS construction calls into the storage SDK but doesn't validate

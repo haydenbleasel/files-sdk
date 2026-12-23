@@ -108,6 +108,7 @@ const PROVIDER_OPTS = new Map<string, ProviderOpts>([
   ],
   ["onedrive", { extra: { accessToken: "token", driveId: "drive" } }],
   ["r2", { ...S3_OPTS, accountId: "0123456789abcdef0123456789abcdef" }],
+  ["garage", { ...S3_OPTS, endpoint: "http://localhost:3900" }],
   ["rustfs", { ...S3_OPTS, endpoint: "http://localhost:9000" }],
   ["s3-fetch", { ...S3_OPTS, endpoint: "https://s3.us-east-1.amazonaws.com" }],
   ["oracle-cloud", { ...S3_OPTS, extra: { namespace: "namespace" } }],

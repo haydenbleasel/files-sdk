@@ -1,0 +1,122 @@
+---
+title: Garage
+description: Garage, the lightweight self-hosted S3 object store, with its signing region and path-style defaults, and an optional fetch client for Workers.
+seo:
+  title: Garage adapter for TypeScript
+---
+
+## Installation
+
+The `@aws-sdk/*` packages are only needed for the `"aws-sdk"` client (the default outside Cloudflare Workers). The [lightweight fetch client](#lightweight-fetch-client) needs none of them - `files-sdk` alone is enough:
+
+```package-install
+files-sdk
+```
+
+For the `"aws-sdk"` client, `@aws-sdk/client-s3`, `@aws-sdk/s3-presigned-post`, and `@aws-sdk/s3-request-presigner` are optional peer dependencies - install alongside the SDK so the adapter's imports resolve at runtime. If they're missing when the `"aws-sdk"` client runs, its first call rejects with a `FilesError` that names them.
+
+```package-install
+files-sdk @aws-sdk/client-s3 @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
+```
+
+With the `"aws-sdk"` client, `upload` also needs the optional `@aws-sdk/lib-storage` package when it uses `onProgress`, `multipart`, or a `ReadableStream` body of unknown length. It's only loaded then.
+
+## Usage
+
+```ts lineNumbers
+import { Files } from "files-sdk";
+import { garage } from "files-sdk/garage";
+
+const files = new Files({
+  adapter: garage({
+    bucket: "uploads",
+    endpoint: "http://localhost:3900",
+    // accessKeyId / secretAccessKey auto-loaded from
+    // GARAGE_ACCESS_KEY_ID / GARAGE_SECRET_ACCESS_KEY
+  }),
+});
+```
+
+`endpoint` is Garage's S3 API (`api_bind_addr` under `[s3_api]`, port 3900 in Garage's guides), not its website or admin API. Create a key with `garage key create`, then give it access with `garage bucket allow --read --write <bucket> --key <key>`. The env-var fallback also accepts the `GARAGE_DEFAULT_ACCESS_KEY` / `GARAGE_DEFAULT_SECRET_KEY` names that `garage server --single-node --default-bucket` reads, so one `.env` configures both sides.
+
+The `"aws-sdk"` client is loaded on first use, so `files.raw` is `undefined` until any method has run - call one first if you need the underlying `S3Client`.
+
+### Server defaults the adapter mirrors
+
+- **Signing region** defaults to `garage`, the value Garage's guides configure. It has to equal `s3_region` in `garage.toml`: Garage refuses a signature for any other region with `AuthorizationHeaderMalformed`.
+- **Path-style addressing** is on. Garage only accepts virtual-hosted requests once `root_domain` and a wildcard DNS record are configured; pass `forcePathStyle: false` after that.
+- **Public files** are served by Garage's website endpoint, not its S3 API. Run `garage bucket website --allow <bucket>` and pass that site's origin as `publicBaseUrl`.
+
+### Keys
+
+Garage drops a leading `/`, so `/a.txt` and `a.txt` are one object there, and moving one onto the other would delete it. The adapter refuses a key that starts with `/` with an `Invalid` error before sending anything.
+
+## Lightweight fetch client
+
+Pass `client: "fetch"` to swap the `@aws-sdk/*` stack for a SigV4-signed `fetch` engine built on [aws4fetch](https://github.com/mhart/aws4fetch) (~2.5&nbsp;KB gzipped, Web Crypto only). It needs no `@aws-sdk/*` packages - ideal for Cloudflare Workers and other edge runtimes where the AWS SDK's ~500&nbsp;KB defeats the point of web-standard tooling. A bundler still sees the `"aws-sdk"` client's `import()` calls: with the packages uninstalled, Wrangler leaves them unresolved and the Worker builds with `files-sdk` alone, but installed packages get bundled whether or not they run, so leave them out of a fetch-only Worker.
+
+```ts lineNumbers
+const files = new Files({
+  adapter: garage({
+    bucket: "uploads",
+    endpoint: "https://garage.internal:3900",
+    client: "fetch",
+  }),
+});
+```
+
+Prefer this over pointing the generic [`s3Fetch()`](/docs/adapters/s3-fetch) at a Garage server: it is the same engine, but Garage's defaults ride along.
+
+The fetch client covers `upload`, `download` (including [ranges](/docs/api/download#byte-ranges)), `head`, `exists`, `delete`, `list` (including `delimiter` folding), server-side `copy`, presigned `url()`, and `signedUploadUrl()`. Trade-offs against the `"aws-sdk"` client:
+
+- `ReadableStream` bodies are buffered in memory before a single PUT (a lone PUT needs a `Content-Length`, and single-request uploads cap at 5&nbsp;GB).
+- `multipart` and resumable (`control`) uploads throw instead of engaging the S3 multipart API.
+- Bulk deletes fan out as per-key `delete()` calls instead of batched `DeleteObjects` requests. On Workers each call is a subrequest, so chunk large bulk deletes to stay under the per-invocation subrequest cap.
+- `signedUploadUrl()` returns a presigned PUT; `maxSize` throws because enforcing it needs a presigned POST policy this engine doesn't implement.
+- Objects stored with a `Content-Encoding` (`gzip`, `br`, ...) come back decoded, because `fetch` decodes them on its own; the `aws-sdk` client returns the stored bytes. A streamed download reports `size: 0` for them, since the decoded size isn't known up front, and a [byte range](/docs/api/download#byte-ranges) throws `Unsupported`.
+- Keys containing `.` or `..` path segments are rejected - URL normalization would silently sign a request for a different key.
+- Byte-level `onProgress` reporting falls back to the SDK's generic reporting.
+- `files.raw` is the aws4fetch `AwsClient`, not an `S3Client`.
+
+### Default inside Cloudflare Workers
+
+Inside Cloudflare Workers the fetch client is the default. The `"aws-sdk"` client's XML parsing needs a `DOMParser`, which workerd doesn't provide, so it fails at runtime on the first list or error-body parse - long after construction. Detection uses `navigator.userAgent === "Cloudflare-Workers"`, or the workerd-only `WebSocketPair` global on compatibility dates where `navigator` is disabled. Two things keep the `"aws-sdk"` default even in a Worker: an explicit `client: "aws-sdk"`, and a `DOMParser` on the global (the usual polyfill workaround), since the SDK works once that is present.
+
+## Options
+
+<AutoTypeTable
+  path="../../packages/files-sdk/src/garage/index.ts"
+  name="GarageAdapterOptions"
+/>
+
+## Compatibility
+
+### `client: "aws-sdk"` (default)
+
+| Method | Status | Notes |
+| --- | :-: | --- |
+| `upload` | ✅ |  |
+| `download` | ✅ |  |
+| `delete` | ✅ |  |
+| `list` | ⚠️ | The S3 list API returns no per-object `Content-Type`, so `contentType` is inferred from the key's extension (`application/octet-stream` when unknown). Use `head()` for the stored value. |
+| `search` | ✅ |  |
+| `head` | ✅ |  |
+| `exists` | ✅ |  |
+| `copy` | ✅ |  |
+| `url` | ✅ |  |
+| `signedUploadUrl` | ✅ | `maxSize` switches to a presigned POST policy, which the server enforces. |
+
+### `client: "fetch"`
+
+| Method | Status | Notes |
+| --- | :-: | --- |
+| `upload` | ⚠️ | Single PUT - `ReadableStream` bodies are buffered in memory first, and `multipart` / resumable `control` uploads throw. Multipart needs the `"aws-sdk"` client, which runs on Workers only with a `DOMParser` polyfill. |
+| `download` | ✅ |  |
+| `delete` | ✅ | Bulk deletes fan out per key (no batched `DeleteObjects`). |
+| `list` | ⚠️ | The S3 list API returns no per-object `Content-Type`, so `contentType` is inferred from the key's extension (`application/octet-stream` when unknown). Use `head()` for the stored value. |
+| `search` | ✅ |  |
+| `head` | ✅ |  |
+| `exists` | ✅ |  |
+| `copy` | ✅ |  |
+| `url` | ✅ |  |
+| `signedUploadUrl` | ⚠️ | PUT URL only - `maxSize` throws (no presigned POST policy). |

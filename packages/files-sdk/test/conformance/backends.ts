@@ -23,6 +23,7 @@ import { dropbox } from "../../src/dropbox/index.js";
 import { firebaseStorage } from "../../src/firebase-storage/index.js";
 import { fs } from "../../src/fs/index.js";
 import { ftp } from "../../src/ftp/index.js";
+import { garage } from "../../src/garage/index.js";
 import { gcs } from "../../src/gcs/index.js";
 import { googleDrive } from "../../src/google-drive/index.js";
 import { Files } from "../../src/index.js";
@@ -277,6 +278,7 @@ const S3_PROVIDERS = [
   "digitalocean-spaces",
   "exoscale",
   "filebase",
+  "garage",
   "hetzner",
   "ibm-cos",
   "idrive-e2",
@@ -371,6 +373,10 @@ export const TARGETS = new Map<string, ConformanceTarget>([
   [
     "rustfs (fetch)",
     { open: overS3((endpoint) => rustfs(fetchOptions(endpoint))) },
+  ],
+  [
+    "garage (fetch)",
+    { open: overS3((endpoint) => garage(fetchOptions(endpoint))) },
   ],
   [
     "s3-fetch",

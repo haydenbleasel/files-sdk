@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository. Humans should read `.gith
 
 ## What this repo is
 
-`files-sdk` is a unified storage SDK for object/blob backends: one `Files` class, one `Adapter` interface, 49 adapters and 16 plugins, each published as its own subpath (`files-sdk/s3`, `files-sdk/validation`, …). It also ships a `files` CLI + MCP server, app-layer gateways for most web frameworks, and `useFiles` bindings for React/Vue/Svelte.
+`files-sdk` is a unified storage SDK for object/blob backends: one `Files` class, one `Adapter` interface, 50 adapters and 16 plugins, each published as its own subpath (`files-sdk/s3`, `files-sdk/validation`, …). It also ships a `files` CLI + MCP server, app-layer gateways for most web frameworks, and `useFiles` bindings for React/Vue/Svelte.
 
 Bun + Turbo monorepo:
 
@@ -61,12 +61,12 @@ Notes:
 - **Actions policy.** Only GitHub-owned, verified-creator, `oven-sh/*`, and `changesets/*` actions may run, and every `uses:` must be pinned to a full commit SHA with the version in a trailing comment (`@<sha> # v7.0.1`). The default `GITHUB_TOKEN` is read-only, so each workflow declares its own `permissions`. Dependabot bumps the pinned actions monthly; npm dependencies get security updates only (version bumps are manual).
 - **Release** runs on every push to `main`: changesets opens/updates a "Version Packages" PR; merging it publishes to npm and only then deploys the docs site. Don't edit `CHANGELOG.md` or bump versions by hand. Release tags (`files-sdk@*`, `v*`) are protected against update and deletion.
 - **Live tests** run only via `workflow_dispatch`, never on fork PRs.
-- **Emulators** (`emulators.yml`) runs the conformance suite nightly against MinIO, RustFS, Azurite and fake-gcs-server. It needs no credentials and isn't a required check.
+- **Emulators** (`emulators.yml`) runs the conformance suite nightly against MinIO, RustFS, Garage, Azurite and fake-gcs-server. It needs no credentials and isn't a required check.
 
 ## Source layout (`packages/files-sdk/src`)
 
 - `index.ts` — `Files`, `Adapter`, `FilesPlugin`, `handlers()`, `createFiles()`, every public option/result type. Big on purpose; read the relevant region, not the whole file.
-- `<provider>/index.ts` — one folder per adapter, published as `files-sdk/<provider>`. S3-compatible providers **wrap `s3()`**; they do not reimplement S3. Most (spaces, wasabi, b2, tigris, hetzner, …) are a config object passed to `s3Compatible()` (`internal/s3-compatible.ts`), which calls `s3()` and always uses the AWS SDK; neon, railway and archil call `s3()` themselves because they resolve options differently. r2 goes through `internal/s3-engine.ts` instead, and the self-hosted servers (minio, rustfs) through `s3Server()` (`internal/s3-server.ts`) on top of it; all of them offer `client: "aws-sdk" | "fetch"`, with the aws4fetch engine (`internal/s3-fetch.ts`, public as `files-sdk/s3-fetch`) auto-selected on Cloudflare Workers.
+- `<provider>/index.ts` — one folder per adapter, published as `files-sdk/<provider>`. S3-compatible providers **wrap `s3()`**; they do not reimplement S3. Most (spaces, wasabi, b2, tigris, hetzner, …) are a config object passed to `s3Compatible()` (`internal/s3-compatible.ts`), which calls `s3()` and always uses the AWS SDK; neon, railway and archil call `s3()` themselves because they resolve options differently. r2 goes through `internal/s3-engine.ts` instead, and the self-hosted servers (minio, rustfs, garage) through `s3Server()` (`internal/s3-server.ts`) on top of it; all of them offer `client: "aws-sdk" | "fetch"`, with the aws4fetch engine (`internal/s3-fetch.ts`, public as `files-sdk/s3-fetch`) auto-selected on Cloudflare Workers.
 - `<plugin>/index.ts` — plugins (`validation`, `encryption`, `versioning`, …), same one-folder-one-subpath rule, kebab-case subpath (`content-type`, `soft-delete`).
 - `internal/` — shared helpers. Use them instead of reinventing: `core.ts` (body normalization, URL joining, `resolveUrlStrategy`, `makeErrorMapper`, `stripEtag`, `byteLengthOf`, `basename`, `withTimeoutSignal`, `DEFAULT_CONTENT_TYPE`), `errors.ts`, `stored-file.ts`, `env.ts` (`readEnv`), `key-pair.ts` (S3-style credentials from options or env), `define-adapter.ts` (error mapping, abort reporting and `exists()` around a non-S3 adapter's methods), `gcs-bucket.ts` (everything GCS and Firebase Storage share), `retry.ts`, `is.ts` (type predicates), `json.ts` (`JsonValue`), `node-stream.ts`, `s3-engine.ts`, `router-core/` + `files-router/` (gateway core shared by every framework binding).
 - `api/`, `client/`, `react/`, `vue/`, `svelte/`, `next/`, `hono/`, `express/`, `fastify/`, `koa/`, `nestjs/`, `nitro/`, `astro/`, `sveltekit/`, `tanstack-start/` — the gateway + `useFiles` app layer. Deny-by-default `authorize`, feature-detected plugin verbs.
@@ -136,7 +136,7 @@ Notes:
 
 Model it on the most recent one (`git show --stat` the "Add a … adapter" commit). Touch, in order:
 
-1. `src/<slug>/index.ts`. S3-compatible: a config for `s3Compatible()` like `vultr/` (or `backblaze-b2/` to override a method), or a config for `s3Server()` like `rustfs/` for a self-hosted server that also needs `client: "fetch"`. Otherwise return `defineAdapter(mapError, { … })`, which maps whatever a method throws, so write provider calls without a `try`; use `makeErrorMapper`, `readEnv`, `normalizeBody`, `resolveUrlStrategy`, and declare the `capabilities` object (`rangeRead`, `delimiter`, `metadata`, `cacheControl`, `uploadProgress`, `serverSideCopy`, `signedUrl`, `signedUpload`) honestly, per instance.
+1. `src/<slug>/index.ts`. S3-compatible: a config for `s3Compatible()` like `vultr/` (or `backblaze-b2/` to override a method), or a config for `s3Server()` like `rustfs/` for a self-hosted server that also needs `client: "fetch"`. A server that rewrites some keys declares `refuse` (`internal/key-guard.ts`). Otherwise return `defineAdapter(mapError, { … })`, which maps whatever a method throws, so write provider calls without a `try`; use `makeErrorMapper`, `readEnv`, `normalizeBody`, `resolveUrlStrategy`, and declare the `capabilities` object (`rangeRead`, `delimiter`, `metadata`, `cacheControl`, `uploadProgress`, `serverSideCopy`, `signedUrl`, `signedUpload`) honestly, per instance.
 2. `package.json` `exports["./<slug>"]` (+ optional peer if it needs an SDK).
 3. `src/providers/index.ts` catalog entry with every env var the adapter reads (the drift test checks both directions).
 4. `src/cli/registry.ts` entry + a case in `test/cli-registry.test.ts`.

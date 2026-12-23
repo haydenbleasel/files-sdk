@@ -392,6 +392,14 @@ export const PROVIDERS: ProviderRegistry = {
       "connection via --config-json (host, port, user, password, secure, root) or FTP_* env vars",
     required: [],
   },
+  garage: {
+    load: async (opts) => {
+      const { garage } = await import("../garage/index.js");
+
+      return construct(garage, s3LikeOpts(opts), opts.extra);
+    },
+    required: ["--bucket", ENDPOINT_FLAG],
+  },
   gcs: {
     load: async (opts) => {
       const { gcs } = await import("../gcs/index.js");

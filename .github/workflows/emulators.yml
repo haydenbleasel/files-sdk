@@ -1,7 +1,7 @@
 name: Emulators
 
-# Runs the conformance suite against real servers (MinIO, RustFS, Azurite
-# and fake-gcs-server), to catch the fakes in `test/` drifting from what they stand
+# Runs the conformance suite against real servers (MinIO, RustFS, Garage,
+# Azurite and fake-gcs-server), to catch the fakes in `test/` drifting from what they stand
 # for. No credentials are involved. It isn't a required check: a failure here
 # means a fake or an adapter needs a look, not that a PR is broken.
 
@@ -39,6 +39,11 @@ jobs:
           RUSTFS_SHA256: 13774255d281bd54e0b8d44c63dc9e6923b64fe347eedfd23a2177733a108018
           FAKE_GCS: https://github.com/fsouza/fake-gcs-server/releases/download/v1.56.1/fake-gcs-server_1.56.1_Linux_amd64.tar.gz
           FAKE_GCS_SHA256: 0f2f9f6884417acd5cc27126a9aa237ccc627372a4aa5008b399641de6db9469
+          GARAGE: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+          # Garage only takes keys in its own format. This one opens nothing else.
+          GARAGE_DEFAULT_ACCESS_KEY: GK000000000000000000000001
+          GARAGE_DEFAULT_SECRET_KEY: "0000000000000000000000000000000000000000000000000000000000000001"
+          GARAGE_DEFAULT_BUCKET: default
         run: |
           mkdir "$RUNNER_TEMP/servers" && cd "$RUNNER_TEMP/servers"
           curl -fsSL -o minio "$MINIO"
@@ -57,9 +62,21 @@ jobs:
           ./fake-gcs-server -scheme http -host 127.0.0.1 -port 4443 -backend memory > gcs.log 2>&1 &
           bunx --package azurite@3.38.0 azurite-blob --inMemoryPersistence --skipApiVersionCheck > azurite.log 2>&1 &
 
+          printf '%s\n' \
+            'metadata_dir = "/tmp/meta"' 'data_dir = "/tmp/data"' \
+            'db_engine = "sqlite"' 'replication_factor = 1' \
+            'rpc_bind_addr = "[::]:3901"' "rpc_secret = \"$(openssl rand -hex 32)\"" \
+            '[s3_api]' 's3_region = "garage"' 'api_bind_addr = "[::]:3900"' > garage.toml
+          docker run -d --name garage -p 127.0.0.1:3900:3900 -v "$PWD/garage.toml:/etc/garage.toml:ro" \
+            -e GARAGE_DEFAULT_ACCESS_KEY -e GARAGE_DEFAULT_SECRET_KEY -e GARAGE_DEFAULT_BUCKET \
+            "$GARAGE" /garage server --single-node --default-bucket
+
           for port in 9000 9100 4443 10000; do
             timeout 60 bash -c "until nc -z 127.0.0.1 $port; do sleep 1; done"
           done
+          # Docker opens the port before the server behind it is up.
+          timeout 60 bash -c "until curl -s -o /dev/null http://127.0.0.1:3900; do sleep 1; done"
+          docker exec garage /garage key allow --create-bucket "$GARAGE_DEFAULT_ACCESS_KEY"
 
       - name: Run the conformance suite
         working-directory: packages/files-sdk
@@ -67,6 +84,7 @@ jobs:
           LIVE_TESTS: "1"
           MINIO_EMULATOR_URL: http://127.0.0.1:9000
           RUSTFS_EMULATOR_URL: http://127.0.0.1:9100
+          GARAGE_EMULATOR_URL: http://127.0.0.1:3900
           AZURITE_EMULATOR_URL: http://127.0.0.1:10000
           GCS_EMULATOR_URL: http://127.0.0.1:4443
         run: bun test ./test/conformance.live.test.ts

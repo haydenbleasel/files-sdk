@@ -4,6 +4,8 @@ import type { AwsClient } from "aws4fetch";
 import type { Adapter } from "../index.js";
 import { FilesError } from "./errors.js";
 import type { EventCapability } from "./events.js";
+import { guardKeys } from "./key-guard.js";
+import type { RefuseKey } from "./key-guard.js";
 import { resolveKeyPair } from "./key-pair.js";
 import type { KeyPairNames } from "./key-pair.js";
 import { lazyS3Adapter, resolveS3Engine } from "./s3-engine.js";
@@ -46,6 +48,8 @@ export interface S3ServerConfig {
   region: string;
   /** The notifications the server sends, if it sends any the SDK reads. */
   events?: EventCapability;
+  /** Refuses the keys the server would store under another name. */
+  refuse?: RefuseKey;
 }
 
 /**
@@ -57,9 +61,9 @@ export interface S3ServerConfig {
 export const s3Server = (
   config: S3ServerConfig
 ): ((opts: S3ServerOptions) => Adapter<S3Client | AwsClient>) => {
-  const { events, label, name } = config;
+  const { events, label, name, refuse } = config;
 
-  return (opts) => {
+  const open = (opts: S3ServerOptions): Adapter<S3Client | AwsClient> => {
     if (!opts.endpoint) {
       throw new FilesError(
         "Invalid",
@@ -107,4 +111,6 @@ export const s3Server = (
       events
     );
   };
+
+  return refuse ? (opts) => guardKeys(open(opts), refuse) : open;
 };

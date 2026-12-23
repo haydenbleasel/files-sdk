@@ -297,6 +297,10 @@
       "types": "./dist/yandex/index.d.ts",
       "import": "./dist/yandex/index.js"
     },
+    "./garage": {
+      "types": "./dist/garage/index.d.ts",
+      "import": "./dist/garage/index.js"
+    },
     "./gcs": {
       "types": "./dist/gcs/index.d.ts",
       "import": "./dist/gcs/index.js"

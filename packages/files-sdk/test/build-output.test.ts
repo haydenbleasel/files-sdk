@@ -413,15 +413,14 @@ test(
   COLD_BUILD_TIMEOUT_MS
 );
 
-// rustfs() mirrors minio()'s two-engine model, so the same guard applies.
-test(
-  "rustfs bundle never statically imports an optional peer, even across dynamic chunks",
-  () => {
+// The other self-hosted servers share minio()'s two-engine model
+// (`internal/s3-server.ts`), so the same guard applies.
+test.each(["garage", "rustfs"])(
+  "%s bundle never statically imports an optional peer, even across dynamic chunks",
+  (slug) => {
     ensureBuilt();
-    const rustfsBundle = path.resolve(distDir, "rustfs/index.js");
-    expect(
-      offendingOptionalPeers(rustfsBundle, { followDynamic: true })
-    ).toEqual([]);
+    const bundle = path.resolve(distDir, slug, "index.js");
+    expect(offendingOptionalPeers(bundle, { followDynamic: true })).toEqual([]);
   },
   COLD_BUILD_TIMEOUT_MS
 );
@@ -432,11 +431,16 @@ test(
 const WRANGLER_CONDITIONS = ["workerd", "worker", "browser"];
 
 // The subpaths a Worker reaches for without any `@aws-sdk/*` package: the
-// root, r2 (binding, hybrid, and fetch engines), the fetch engines of minio
-// and rustfs, and s3-fetch.
-const WORKER_SUBPATHS = ["files-sdk", "r2", "minio", "rustfs", "s3-fetch"].map(
-  (sub) => (sub === "files-sdk" ? sub : `files-sdk/${sub}`)
-);
+// root, r2 (binding, hybrid, and fetch engines), the fetch engines of the
+// self-hosted servers, and s3-fetch.
+const WORKER_SUBPATHS = [
+  "files-sdk",
+  "r2",
+  "minio",
+  "rustfs",
+  "garage",
+  "s3-fetch",
+].map((sub) => (sub === "files-sdk" ? sub : `files-sdk/${sub}`));
 
 // The four `@aws-sdk/*` specifiers the lazy "aws-sdk" engine loads.
 const AWS_SDK_ENGINE_PEERS = [
@@ -446,7 +450,7 @@ const AWS_SDK_ENGINE_PEERS = [
   "@aws-sdk/s3-request-presigner",
 ];
 
-// Regression guard: r2, minio, and rustfs load the "aws-sdk" engine through
+// Regression guard: r2 and the self-hosted servers load the "aws-sdk" engine through
 // literal `import("@aws-sdk/…")` calls, and esbuild resolves those at build
 // time. Unhandled, they failed `wrangler deploy` / `wrangler dev` with `Could
 // not resolve "@aws-sdk/client-s3"` for a Worker that only uses the binding or

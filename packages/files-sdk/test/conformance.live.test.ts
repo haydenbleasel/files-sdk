@@ -7,6 +7,7 @@
  *
  *   MINIO_EMULATOR_URL=http://127.0.0.1:9000    minio server <dir>
  *   RUSTFS_EMULATOR_URL=http://127.0.0.1:9100   rustfs server --address 127.0.0.1:9100 --access-key minioadmin --secret-key minioadmin <dir>
+ *   GARAGE_EMULATOR_URL=http://127.0.0.1:3900   garage server --single-node --default-bucket (see emulators.yml for its config and key)
  *   AZURITE_EMULATOR_URL=http://127.0.0.1:10000 bunx azurite-blob --inMemoryPersistence --skipApiVersionCheck
  *   GCS_EMULATOR_URL=http://127.0.0.1:4443      fake-gcs-server -scheme http -backend memory
  */
@@ -18,6 +19,7 @@ import { Storage } from "@google-cloud/storage";
 
 import { azure } from "../src/azure/index.js";
 import { firebaseStorage } from "../src/firebase-storage/index.js";
+import { garage } from "../src/garage/index.js";
 import { gcs } from "../src/gcs/index.js";
 import { Files } from "../src/index.js";
 import { minio } from "../src/minio/index.js";
@@ -35,22 +37,34 @@ const AZURITE_KEY =
 
 const newBucket = (): string => `conform-${crypto.randomUUID()}`;
 
-/** MinIO and RustFS, which take the same options. */
+interface S3Server {
+  adapter: typeof garage | typeof minio | typeof rustfs;
+  credentials: { accessKeyId: string; secretAccessKey: string };
+  region: string;
+}
+
+const MINIO_ADMIN = {
+  accessKeyId: process.env.S3_EMULATOR_USER ?? "minioadmin",
+  secretAccessKey: process.env.S3_EMULATOR_PASSWORD ?? "minioadmin",
+};
+
+/** Garage only takes keys in its own format. This one opens nothing else. */
+const GARAGE_KEY = {
+  accessKeyId: "GK000000000000000000000001",
+  secretAccessKey: "1".padStart(64, "0"),
+};
+
+/** The self-hosted S3 servers, whose adapters take the same options. */
 const openS3Server =
-  (adapter: typeof minio | typeof rustfs, client: "aws-sdk" | "fetch") =>
+  ({ adapter, credentials, region }: S3Server, client: "aws-sdk" | "fetch") =>
   async (endpoint: string): Promise<Backend> => {
     const bucket = newBucket();
-
-    const credentials = {
-      accessKeyId: process.env.S3_EMULATOR_USER ?? "minioadmin",
-      secretAccessKey: process.env.S3_EMULATOR_PASSWORD ?? "minioadmin",
-    };
 
     const admin = new S3Client({
       credentials,
       endpoint,
       forcePathStyle: true,
-      region: "us-east-1",
+      region,
     });
 
     await admin.send(new CreateBucketCommand({ Bucket: bucket }));
@@ -156,18 +170,46 @@ const live = (
   });
 };
 
-for (const [name, adapter] of [
-  ["minio", minio],
-  ["rustfs", rustfs],
-] as const) {
+const S3_SERVERS: (S3Server & {
+  name: string;
+  /** Names the server handles in its own way, whichever client sends them. */
+  names?: Record<string, string>;
+  /** The same, for names the fetch client refuses before sending them. */
+  awsNames?: Record<string, string>;
+})[] = [
+  {
+    adapter: minio,
+    awsNames: AWS_NAMES,
+    credentials: MINIO_ADMIN,
+    name: "minio",
+    names: FETCH_NAMES,
+    region: "us-east-1",
+  },
+  {
+    adapter: rustfs,
+    awsNames: AWS_NAMES,
+    credentials: MINIO_ADMIN,
+    name: "rustfs",
+    names: FETCH_NAMES,
+    region: "us-east-1",
+  },
+  {
+    adapter: garage,
+    credentials: GARAGE_KEY,
+    name: "garage",
+    region: "garage",
+  },
+];
+
+for (const { awsNames = {}, name, names = {}, ...server } of S3_SERVERS) {
   const variable = `${name.toUpperCase()}_EMULATOR_URL`;
 
-  live(`${name} (live, aws-sdk)`, variable, openS3Server(adapter, "aws-sdk"), {
-    knownGaps: AWS_NAMES,
+  live(`${name} (live, aws-sdk)`, variable, openS3Server(server, "aws-sdk"), {
+    knownGaps: awsNames,
   });
 
-  live(`${name} (live, fetch)`, variable, openS3Server(adapter, "fetch"), {
-    knownGaps: FETCH_NAMES,
+  live(`${name} (live, fetch)`, variable, openS3Server(server, "fetch"), {
+    knownGaps: names,
   });
 }
 

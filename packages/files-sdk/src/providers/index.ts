@@ -758,6 +758,25 @@ export const PROVIDERS = {
     peerDeps: ["basic-ftp"],
     slug: "ftp",
   },
+  garage: {
+    description:
+      "Garage, the lightweight self-hosted object store, via the S3-compatible API. Requires `endpoint` (e.g. http://localhost:3900).",
+    env: s3Compatible(
+      "GARAGE_ACCESS_KEY_ID",
+      "GARAGE_SECRET_ACCESS_KEY",
+      ["bucket", "endpoint"],
+      {
+        accessKeyAliases: ["GARAGE_DEFAULT_ACCESS_KEY"],
+        accessKeyDescription: "Garage key ID (GK...)",
+        notes:
+          "Also falls back to the GARAGE_DEFAULT_ACCESS_KEY / GARAGE_DEFAULT_SECRET_KEY names the Garage server reads, so one .env configures both sides.",
+        secretKeyAliases: ["GARAGE_DEFAULT_SECRET_KEY"],
+      }
+    ),
+    name: "Garage",
+    peerDeps: AWS_S3_PEERS,
+    slug: "garage",
+  },
   gcs: {
     description:
       "Google Cloud Storage via the official @google-cloud/storage SDK. Application Default Credentials by default.",
