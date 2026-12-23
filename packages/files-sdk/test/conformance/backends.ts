@@ -351,16 +351,6 @@ export const BACKSLASHES = {
     "Azure stores a backslash in a blob name as a slash",
 };
 
-const ONE_KEY =
-  "uploads and URLs drop empty segments and outer slashes, other calls don't";
-
-const SUPABASE_SLASHES = {
-  'never confuses "/a.txt" with "a.txt"': ONE_KEY,
-  'never confuses "a//b.txt" with "a/b.txt"': ONE_KEY,
-  'never confuses "folder/" with "folder"': ONE_KEY,
-  'never loses "a.txt" by moving it to "/a.txt"': ONE_KEY,
-};
-
 /**
  * Every backend under test. The name is a provider slug, with a suffix in
  * parentheses where one adapter has more than one engine.
@@ -543,7 +533,6 @@ export const TARGETS = new Map<string, ConformanceTarget>([
   [
     "firebase-storage",
     {
-      limits: { deleteReportsMissing: true },
       open: overService(makeFakeGcs, (origin) =>
         firebaseStorage({
           app: new Storage({
@@ -557,7 +546,6 @@ export const TARGETS = new Map<string, ConformanceTarget>([
   [
     "gcs",
     {
-      limits: { deleteReportsMissing: true },
       open: overService(makeFakeGcs, (origin) =>
         withEnv({ STORAGE_EMULATOR_HOST: origin }, () =>
           gcs({ bucket: BUCKET, projectId: "project" })
@@ -568,7 +556,7 @@ export const TARGETS = new Map<string, ConformanceTarget>([
   [
     "supabase",
     {
-      knownGaps: SUPABASE_SLASHES,
+      knownGaps: LEADING_SLASH,
       open: overService(makeFakeSupabase, (origin) =>
         supabase({ bucket: BUCKET, key: "key", url: origin })
       ),

@@ -686,12 +686,30 @@ const encodeObjectPath = (key: string): string => {
 };
 
 /**
- * storage-js's upload-path normalisation (`_removeEmptyFolders`): one leading
- * and one trailing slash dropped, runs of slashes collapsed. Mirrored so an
- * upload stores the same key it did when storage-js built the request.
+ * The name an object is stored under: no leading slash, as storage-js has it on
+ * upload. Every call has to agree, or a delete of `/a.txt` misses the object
+ * that an upload to `/a.txt` stored.
  */
-const normalizeUploadKey = (key: string): string =>
-  key.replaceAll(/^\/|\/$/gu, "").replaceAll(/\/+/gu, "/");
+const storageKey = (key: string): string => key.replace(/^\/+/u, "") || key;
+
+/**
+ * The same for a write, refusing a key that isn't stored as given: storage-js
+ * collapses `a//b.txt` to `a/b.txt` and `dir/` to `dir`, objects that the key
+ * the caller wrote can't read back.
+ */
+const writableKey = (key: string): string => {
+  const name = storageKey(key);
+  assertAddressable(name);
+
+  if (name.includes("//") || name.endsWith("/")) {
+    throw new FilesError(
+      "Invalid",
+      `supabase: key ${JSON.stringify(key)} has an empty path segment ("//" or a trailing "/"), which Supabase would store under a different name. Rename the key.`
+    );
+  }
+
+  return name;
+};
 
 const TOKEN_PARAM = "?token=";
 
@@ -890,7 +908,7 @@ const tusDriver = (
           "Upload-Length": String(meta.total),
           "Upload-Metadata": [
             `bucketName ${b64(bucket)}`,
-            `objectName ${b64(key)}`,
+            `objectName ${b64(storageKey(key))}`,
             `contentType ${b64(meta.contentType)}`,
             ...extraMetadata,
           ].join(","),
@@ -1061,7 +1079,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     if (!requestContext) {
       // A stand-in client without storage-js internals: only `info()` is
       // reachable.
-      const { data, error } = await bucketRef.info(key);
+      const { data, error } = await bucketRef.info(storageKey(key));
 
       if (error) {
         throw mapSupabaseError(error);
@@ -1304,7 +1322,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     // `remove()` is idempotent in Supabase — it returns an empty array
     // (not an error) when the key doesn't exist, matching the
     // silent-on-missing behavior of S3/Azure.
-    const { error } = await bucketRef.remove([key]);
+    const { error } = await bucketRef.remove([storageKey(key)]);
 
     if (error) {
       throw mapSupabaseError(error);
@@ -1338,7 +1356,16 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     async copy(from, to, copyOpts) {
       // The keys travel in the body here, so the copy itself would work, but no
       // other call could read, sign or replace the object it leaves at `to`.
-      assertAddressable(to);
+      const source = storageKey(from);
+      const destination = writableKey(to);
+
+      // A move would delete the object it has just copied onto itself.
+      if (from !== to && source === destination) {
+        throw new FilesError(
+          "Invalid",
+          `supabase: ${JSON.stringify(from)} and ${JSON.stringify(to)} name the same object. A leading "/" isn't part of a key.`
+        );
+      }
 
       if (requestContext) {
         // storage-js's `copy()` sends no `x-upsert`, and without it the
@@ -1349,8 +1376,8 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
           await send(requestContext, "/object/copy", {
             body: JSON.stringify({
               bucketId: bucket,
-              destinationKey: to,
-              sourceKey: from,
+              destinationKey: destination,
+              sourceKey: source,
             }),
             headers: { "content-type": "application/json", "x-upsert": "true" },
             method: "POST",
@@ -1361,7 +1388,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
         return;
       }
 
-      const { error } = await bucketRef.copy(from, to);
+      const { error } = await bucketRef.copy(source, destination);
 
       if (error) {
         throw mapSupabaseError(error);
@@ -1392,7 +1419,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
       for (let start = 0; start < keys.length; start += DELETE_BATCH_SIZE) {
         const batch = keys.slice(start, start + DELETE_BATCH_SIZE);
         // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- batches go one at a time so a large delete doesn't fan out into many concurrent requests
-        const { error } = await bucketRef.remove(batch);
+        const { error } = await bucketRef.remove(batch.map(storageKey));
 
         if (error) {
           // `remove()` surfaces a single batch-level error rather than
@@ -1516,10 +1543,15 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     name: "supabase",
     raw: client,
     ...(tus && {
-      resumableUpload: (key: string, resumableOpts: ResumableDriverOptions) =>
-        tusDriver(tus, bucket, key, resumableOpts),
+      resumableUpload: (key: string, resumableOpts: ResumableDriverOptions) => {
+        writableKey(key);
+
+        return tusDriver(tus, bucket, key, resumableOpts);
+      },
     }),
     async signedUploadUrl(key, signOpts): Promise<SignedUpload> {
+      const name = writableKey(key);
+
       // Supabase's createSignedUploadUrl has no `content-length-range`
       // equivalent — there's no way to enforce a max upload size at the
       // URL level. Throw rather than silently no-op so callers don't
@@ -1560,7 +1592,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
         // from the answer and the URL rebuilt with the key encoded.
         const res = await send(
           requestContext,
-          `/object/upload/sign/${objectPath(key)}`,
+          `/object/upload/sign/${objectPath(name)}`,
           {
             body: "{}",
             headers: { "content-type": "application/json", "x-upsert": "true" },
@@ -1581,11 +1613,11 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
         return {
           headers: { "x-upsert": "true" },
           method: "PUT",
-          url: `${requestContext.url}/object/upload/sign/${objectPath(key)}?${new URLSearchParams({ token }).toString()}`,
+          url: `${requestContext.url}/object/upload/sign/${objectPath(name)}?${new URLSearchParams({ token }).toString()}`,
         };
       }
 
-      const { data, error } = await bucketRef.createSignedUploadUrl(key, {
+      const { data, error } = await bucketRef.createSignedUploadUrl(name, {
         upsert: true,
       });
 
@@ -1604,6 +1636,8 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
       };
     },
     async upload(key, body, options) {
+      const name = writableKey(key);
+
       const { data, contentType, contentLength } = await normalizeBody(
         body,
         options?.contentType
@@ -1617,7 +1651,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
         await discard(
           await send(
             requestContext,
-            `/object/${objectPath(normalizeUploadKey(key))}`,
+            `/object/${objectPath(name)}`,
             directUploadInit(data, {
               cacheSeconds,
               contentType,
@@ -1641,7 +1675,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
             ? { ...fileOptions, duplex: "half" }
             : fileOptions;
 
-        const { error } = await bucketRef.upload(key, data, optsWithDuplex);
+        const { error } = await bucketRef.upload(name, data, optsWithDuplex);
 
         if (error) {
           throw mapSupabaseError(error);
@@ -1699,7 +1733,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
           return `${requestContext.url}/object/public/${objectPath(key)}`;
         }
 
-        const { data } = bucketRef.getPublicUrl(key);
+        const { data } = bucketRef.getPublicUrl(storageKey(key));
 
         return data.publicUrl;
       }
@@ -1722,9 +1756,13 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
         );
       }
 
-      const { data, error } = await bucketRef.createSignedUrl(key, expiresIn, {
-        ...(download !== undefined && { download }),
-      });
+      const { data, error } = await bucketRef.createSignedUrl(
+        storageKey(key),
+        expiresIn,
+        {
+          ...(download !== undefined && { download }),
+        }
+      );
 
       if (error) {
         throw mapSupabaseError(error);

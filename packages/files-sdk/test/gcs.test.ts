@@ -216,6 +216,9 @@ const stalledStream = () => {
   return stream;
 };
 
+const missing = (message: string) => () =>
+  Promise.reject(Object.assign(new Error(message), { code: 404 }));
+
 describe("gcs adapter", () => {
   test("missing bucket throws at construction", () => {
     expect(() => gcs({ bucket: "" })).toThrow(/bucket/u);
@@ -1168,6 +1171,20 @@ describe("gcs adapter", () => {
         expect(error).toBeInstanceOf(FilesError);
         expect((error as FilesError).code).toBe("NotFound");
       }
+    });
+
+    test("deleting a missing object succeeds, but not in a missing bucket", async () => {
+      const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+      deleteMock.mockImplementationOnce(
+        missing("No such object: uploads/a.txt")
+      );
+      await files.delete("a.txt");
+      deleteMock.mockImplementationOnce(
+        missing("The specified bucket does not exist.")
+      );
+      await expect(files.delete("a.txt")).rejects.toMatchObject({
+        code: "NotFound",
+      });
     });
 
     test("delete error is wrapped as FilesError", async () => {

@@ -206,7 +206,7 @@ const isNotFound = (cause: unknown): boolean =>
 /**
  * Delete `key` from a tier that may not hold it, resolving to whether it was
  * there to delete. The core contract lets a delete of a missing key either
- * no-op (S3, memory) or throw `NotFound` (GCS, Firebase), so the eviction and
+ * no-op (S3, memory) or throw `NotFound` (Appwrite), so the eviction and
  * cleanup deletes below treat that `NotFound` as "nothing to evict" instead
  * of failing an upload, copy, or delete that has already landed. A no-op
  * delete can't tell, so it reads as present.

@@ -175,10 +175,6 @@ live("azure (live)", "AZURITE_EMULATOR_URL", openAzurite, {
   knownGaps: BACKSLASHES,
 });
 
-live("gcs (live)", "GCS_EMULATOR_URL", openGcs, {
-  limits: { deleteReportsMissing: true },
-});
+live("gcs (live)", "GCS_EMULATOR_URL", openGcs);
 
-live("firebase-storage (live)", "GCS_EMULATOR_URL", openFirebase, {
-  limits: { deleteReportsMissing: true },
-});
+live("firebase-storage (live)", "GCS_EMULATOR_URL", openFirebase);

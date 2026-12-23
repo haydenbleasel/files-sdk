@@ -82,7 +82,7 @@ await files.purge("report.pdf"); // one item
 await files.purge(); // the whole trash
 ```
 
-`purge()` is idempotent: purging a key with nothing trashed is a no-op, including on adapters whose `delete` throws `NotFound` for a missing key (GCS, Firebase). (Under the hood, a `delete` of a key inside the trash prefix is a **real** delete - that's how purging works, and how any manual trash cleanup behaves. The key has to be spelled exactly as the prefix and stay inside it once resolved: `.TRASH/x` on a case-sensitive store and `.trash/../notes.txt` are soft-deleted like any live key, never hard-deleted.) `purge()` and `restoreTrashed()` refuse a key that resolves out of the trash, such as `../notes.txt`, with an `Invalid` error.
+`purge()` is idempotent: purging a key with nothing trashed is a no-op, including on adapters whose `delete` throws `NotFound` for a missing key (Appwrite). (Under the hood, a `delete` of a key inside the trash prefix is a **real** delete - that's how purging works, and how any manual trash cleanup behaves. The key has to be spelled exactly as the prefix and stay inside it once resolved: `.TRASH/x` on a case-sensitive store and `.trash/../notes.txt` are soft-deleted like any live key, never hard-deleted.) `purge()` and `restoreTrashed()` refuse a key that resolves out of the trash, such as `../notes.txt`, with an `Invalid` error.
 
 A whole-trash `purge()` removes everything it can and then **throws** if any trashed object couldn't be deleted - the error names how many failed and carries the first failure as its `cause` - so it never resolves while `trashed()` still lists a key.
 

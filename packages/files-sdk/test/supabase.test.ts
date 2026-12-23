@@ -3032,9 +3032,18 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
     expect(delimDuplex(requests.at(-1)?.init)).toBeUndefined();
   });
 
-  test("an upload key is normalised the way storage-js normalises it", async () => {
+  test("a leading slash isn't part of an upload's key, and an empty segment is refused", async () => {
     const { adapter, objects } = fakeDelimServer();
-    await adapter.upload("/a//b/", "x");
+    await adapter.upload("/a/b", "x");
+    expect([...objects.keys()]).toEqual(["a/b"]);
+
+    for (const key of ["a//b", "a/", "/"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one assertion per key
+      await expect(adapter.upload(key, "x")).rejects.toMatchObject({
+        code: "Invalid",
+      });
+    }
+
     expect([...objects.keys()]).toEqual(["a/b"]);
   });
 

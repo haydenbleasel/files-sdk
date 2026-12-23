@@ -320,7 +320,7 @@ export const softDelete = (
   const purge = async (files: Files, key?: string): Promise<void> => {
     if (key !== undefined) {
       // A delete of a trash key is a real delete. Purge is idempotent, but an
-      // adapter may throw `NotFound` for a missing key (GCS, Firebase) rather
+      // adapter may throw `NotFound` for a missing key (Appwrite) rather
       // than no-op, so nothing trashed is no error either way.
       const trashKey = trashKeyOf(key);
 

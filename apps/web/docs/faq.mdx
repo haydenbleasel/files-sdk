@@ -36,7 +36,7 @@ Every method throws a single `FilesError` with a normalized `code` - `NotFound`,
 
 ## Does `delete` throw on a missing key?
 
-Depends on the provider. S3, R2, Vercel Blob, FTP, Bunny Storage, and the local `fs` adapter treat a missing key as a successful no-op (other failures, such as a permission error, still throw); strict providers throw a `FilesError` with `code: "NotFound"`. If you need consistent behavior, gate on `await files.exists(key)` first. See [delete](/docs/api/delete).
+Depends on the provider. S3, R2, GCS, Firebase Storage, Vercel Blob, FTP, Bunny Storage, and the local `fs` adapter treat a missing key as a successful no-op (other failures, such as a permission error, still throw); strict providers throw a `FilesError` with `code: "NotFound"`. If you need consistent behavior, gate on `await files.exists(key)` first. See [delete](/docs/api/delete).
 
 ## Why is `contentType` `application/octet-stream`?
 

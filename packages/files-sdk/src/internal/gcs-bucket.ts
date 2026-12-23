@@ -179,6 +179,9 @@ const uploadedMetadata = async (
   }
 };
 
+/** What Cloud Storage says of a bucket, where a missing object has its name. */
+const MISSING_BUCKET = /^The specified bucket does not exist/u;
+
 interface StoredObjectMeta {
   contentType: string;
   etag?: string;
@@ -273,7 +276,17 @@ export const gcsBucketAdapter = <Raw>({
       await bucket.file(from).copy(bucket.file(to));
     },
     async delete(key) {
-      await bucket.file(key).delete();
+      try {
+        await bucket.file(key).delete();
+      } catch (error) {
+        const mapped = mapError(error);
+
+        // Nothing to delete is a success, but not because the bucket is
+        // missing, which the client's own `ignoreNotFound` would also hide.
+        if (mapped.code !== "NotFound" || MISSING_BUCKET.test(mapped.message)) {
+          throw mapped;
+        }
+      }
     },
     async download(key, downloadOpts) {
       const file = bucket.file(key);

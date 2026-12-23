@@ -1207,14 +1207,18 @@ describe("firebase-storage adapter", () => {
       });
     });
 
-    test("delete wraps underlying errors", async () => {
+    test("delete wraps underlying errors, except a missing key", async () => {
       deleteMock.mockImplementationOnce(() =>
-        Promise.reject(Object.assign(new Error("nope"), { code: 404 }))
+        Promise.reject(Object.assign(new Error("nope"), { code: 403 }))
       );
       const adapter = firebaseStorage({ projectId: "p" });
       await expect(adapter.delete("a.txt")).rejects.toMatchObject({
-        code: "NotFound",
+        code: "Unauthorized",
       });
+      deleteMock.mockImplementationOnce(() =>
+        Promise.reject(Object.assign(new Error("nope"), { code: 404 }))
+      );
+      await adapter.delete("a.txt");
     });
 
     test("head wraps underlying errors", async () => {
