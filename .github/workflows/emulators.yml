@@ -1,0 +1,72 @@
+name: Emulators
+
+# Runs the conformance suite against real servers (MinIO, RustFS, Azurite
+# and fake-gcs-server), to catch the fakes in `test/` drifting from what they stand
+# for. No credentials are involved. It isn't a required check: a failure here
+# means a fake or an adapter needs a look, not that a PR is broken.
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        name: Install Bun
+        with:
+          bun-version: 1.5.0
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Start the servers
+        env:
+          MINIO: https://github.com/minio/minio/releases/download/RELEASE.2025-09-07T16-13-09Z/minio.linux-amd64.RELEASE.2025-09-07T16-13-09Z
+          MINIO_SHA256: 7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f
+          RUSTFS: https://github.com/rustfs/rustfs/releases/download/1.1.0/rustfs-linux-x86_64-musl-v1.1.0.zip
+          RUSTFS_SHA256: 13774255d281bd54e0b8d44c63dc9e6923b64fe347eedfd23a2177733a108018
+          FAKE_GCS: https://github.com/fsouza/fake-gcs-server/releases/download/v1.56.1/fake-gcs-server_1.56.1_Linux_amd64.tar.gz
+          FAKE_GCS_SHA256: 0f2f9f6884417acd5cc27126a9aa237ccc627372a4aa5008b399641de6db9469
+        run: |
+          mkdir "$RUNNER_TEMP/servers" && cd "$RUNNER_TEMP/servers"
+          curl -fsSL -o minio "$MINIO"
+          curl -fsSL -o rustfs.zip "$RUSTFS"
+          curl -fsSL -o fake-gcs.tar.gz "$FAKE_GCS"
+          echo "$MINIO_SHA256  minio" | sha256sum -c
+          echo "$RUSTFS_SHA256  rustfs.zip" | sha256sum -c
+          echo "$FAKE_GCS_SHA256  fake-gcs.tar.gz" | sha256sum -c
+          tar xzf fake-gcs.tar.gz fake-gcs-server
+          unzip -q rustfs.zip rustfs
+          mkdir rustfs-data
+          chmod +x minio rustfs
+
+          ./minio server ./data --address 127.0.0.1:9000 > minio.log 2>&1 &
+          ./rustfs server --address 127.0.0.1:9100 --access-key minioadmin --secret-key minioadmin ./rustfs-data > rustfs.log 2>&1 &
+          ./fake-gcs-server -scheme http -host 127.0.0.1 -port 4443 -backend memory > gcs.log 2>&1 &
+          bunx --package azurite@3.38.0 azurite-blob --inMemoryPersistence --skipApiVersionCheck > azurite.log 2>&1 &
+
+          for port in 9000 9100 4443 10000; do
+            timeout 60 bash -c "until nc -z 127.0.0.1 $port; do sleep 1; done"
+          done
+
+      - name: Run the conformance suite
+        working-directory: packages/files-sdk
+        env:
+          LIVE_TESTS: "1"
+          MINIO_EMULATOR_URL: http://127.0.0.1:9000
+          RUSTFS_EMULATOR_URL: http://127.0.0.1:9100
+          AZURITE_EMULATOR_URL: http://127.0.0.1:10000
+          GCS_EMULATOR_URL: http://127.0.0.1:4443
+        run: bun test ./test/conformance.live.test.ts
