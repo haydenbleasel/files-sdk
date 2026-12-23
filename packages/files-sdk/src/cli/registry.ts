@@ -300,6 +300,14 @@ export const PROVIDERS: ProviderRegistry = {
       "configure via --config-json (cloudName, apiKey, apiSecret) or CLOUDINARY_URL env var",
     required: [],
   },
+  coreweave: {
+    load: async (opts) => {
+      const { coreweave } = await import("../coreweave/index.js");
+
+      return construct(coreweave, s3LikeOpts(opts), opts.extra);
+    },
+    required: ["--bucket", "--region"],
+  },
   "digitalocean-spaces": {
     load: async (opts) => {
       const { digitaloceanSpaces } =

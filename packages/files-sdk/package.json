@@ -217,6 +217,10 @@
       "types": "./dist/neon/index.d.ts",
       "import": "./dist/neon/index.js"
     },
+    "./coreweave": {
+      "types": "./dist/coreweave/index.d.ts",
+      "import": "./dist/coreweave/index.js"
+    },
     "./digitalocean-spaces": {
       "types": "./dist/digitalocean-spaces/index.d.ts",
       "import": "./dist/digitalocean-spaces/index.js"

@@ -75,6 +75,7 @@ const cases: Record<string, Case> = {
     expectedName: "cloudinary",
     opts: { configJson: { cloudName: "demo" } },
   },
+  coreweave: { expectedName: "coreweave", opts: baseS3 },
   "digitalocean-spaces": { expectedName: "digitalocean-spaces", opts: baseS3 },
   dropbox: { expectedName: "dropbox", opts: { token: "acc-tok" } },
   exoscale: { expectedName: "exoscale", opts: baseS3 },

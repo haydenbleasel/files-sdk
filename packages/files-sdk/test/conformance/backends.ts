@@ -276,6 +276,7 @@ const S3_PROVIDERS = [
   "akamai",
   "alibaba",
   "backblaze-b2",
+  "coreweave",
   "digitalocean-spaces",
   "exoscale",
   "filebase",

@@ -557,6 +557,18 @@ export const PROVIDERS = {
     peerDeps: ["convex"],
     slug: "convex",
   },
+  coreweave: {
+    description:
+      "CoreWeave AI Object Storage via the S3-compatible API. `region` is the bucket's Availability Zone (US-EAST-04A, ...).",
+    env: s3Compatible(
+      "COREWEAVE_ACCESS_KEY_ID",
+      "COREWEAVE_SECRET_ACCESS_KEY",
+      ["bucket", "region"]
+    ),
+    name: "CoreWeave AI Object Storage",
+    peerDeps: AWS_S3_PEERS,
+    slug: "coreweave",
+  },
   "digitalocean-spaces": {
     description:
       "DigitalOcean Spaces via the S3-compatible API. Endpoint derived from the region, virtual-hosted addressing.",

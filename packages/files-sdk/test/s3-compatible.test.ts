@@ -18,6 +18,7 @@ import { mockClient } from "aws-sdk-client-mock";
 import { akamai } from "../src/akamai/index.js";
 import { alibaba } from "../src/alibaba/index.js";
 import { backblazeB2 } from "../src/backblaze-b2/index.js";
+import { coreweave } from "../src/coreweave/index.js";
 import { digitaloceanSpaces } from "../src/digitalocean-spaces/index.js";
 import { exoscale } from "../src/exoscale/index.js";
 import { filebase } from "../src/filebase/index.js";
@@ -71,6 +72,12 @@ const PROVIDERS: Record<string, Row> = {
     env: ["B2_APPLICATION_KEY_ID", "B2_APPLICATION_KEY"],
     host: (region) => `s3.${region}.backblazeb2.com`,
     label: "Backblaze B2",
+  },
+  coreweave: {
+    create: coreweave,
+    env: ["COREWEAVE_ACCESS_KEY_ID", "COREWEAVE_SECRET_ACCESS_KEY"],
+    host: () => "cwobject.com",
+    label: "CoreWeave",
   },
   "digitalocean-spaces": {
     create: digitaloceanSpaces,

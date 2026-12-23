@@ -1,0 +1,62 @@
+---
+title: CoreWeave AI Object Storage
+description: CoreWeave AI Object Storage via the S3-compatible API. Signs with the bucket's Availability Zone, and can read through the LOTA cache in a cluster.
+seo:
+  title: CoreWeave adapter for TypeScript
+---
+
+## Installation
+
+`@aws-sdk/client-s3`, `@aws-sdk/s3-presigned-post`, and `@aws-sdk/s3-request-presigner` are optional peer dependencies of `files-sdk` - install alongside the SDK so the adapter's imports resolve at runtime.
+
+```package-install
+files-sdk @aws-sdk/client-s3 @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
+```
+
+`upload` also needs the optional `@aws-sdk/lib-storage` package when it uses `onProgress`, `multipart`, or a `ReadableStream` body of unknown length. It's only loaded then.
+
+## Usage
+
+```ts lineNumbers
+import { Files } from "files-sdk";
+import { coreweave } from "files-sdk/coreweave";
+
+const files = new Files({
+  adapter: coreweave({
+    bucket: "uploads",
+    region: "US-EAST-04A", // the bucket's Availability Zone
+    // accessKeyId / secretAccessKey auto-loaded from
+    // COREWEAVE_ACCESS_KEY_ID / COREWEAVE_SECRET_ACCESS_KEY
+  }),
+});
+```
+
+CoreWeave AI Object Storage via its S3-compatible API. A thin wrapper around the S3 adapter - the `https://cwobject.com` endpoint, the bucket's Availability Zone as the signing region, errors relabelled. Auto-loads from `COREWEAVE_ACCESS_KEY_ID` and `COREWEAVE_SECRET_ACCESS_KEY`. Create access keys in the CoreWeave console under Object storage -> Access keys; an organization access policy also has to grant them the S3 actions you use.
+
+CoreWeave only serves virtual-hosted requests, so there is no `forcePathStyle` option.
+
+### Inside a CoreWeave cluster
+
+Pass `endpoint: "http://cwlota.com"` to read through LOTA, CoreWeave's cache on the GPU nodes. It only resolves inside a cluster, and so do URLs signed for it: keep a second instance on the default endpoint for links you hand to a browser.
+
+## Options
+
+<AutoTypeTable
+  path="../../packages/files-sdk/src/coreweave/index.ts"
+  name="CoreweaveAdapterOptions"
+/>
+
+## Compatibility
+
+| Method | Status | Notes |
+| --- | :-: | --- |
+| `upload` | ✅ |  |
+| `download` | ✅ |  |
+| `delete` | ✅ |  |
+| `list` | ⚠️ | The S3 list API returns no per-object `Content-Type`, so `contentType` is inferred from the key's extension (`application/octet-stream` when unknown). Use `head()` for the stored value. |
+| `search` | ✅ |  |
+| `head` | ✅ |  |
+| `exists` | ✅ |  |
+| `copy` | ✅ |  |
+| `url` | ✅ |  |
+| `signedUploadUrl` | ✅ |  |
