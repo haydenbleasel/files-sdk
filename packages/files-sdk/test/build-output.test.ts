@@ -415,7 +415,7 @@ test(
 
 // The other self-hosted servers share minio()'s two-engine model
 // (`internal/s3-server.ts`), so the same guard applies.
-test.each(["garage", "rustfs"])(
+test.each(["garage", "rustfs", "seaweedfs"])(
   "%s bundle never statically imports an optional peer, even across dynamic chunks",
   (slug) => {
     ensureBuilt();
@@ -439,6 +439,7 @@ const WORKER_SUBPATHS = [
   "minio",
   "rustfs",
   "garage",
+  "seaweedfs",
   "s3-fetch",
 ].map((sub) => (sub === "files-sdk" ? sub : `files-sdk/${sub}`));
 

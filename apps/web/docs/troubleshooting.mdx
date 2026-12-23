@@ -122,7 +122,7 @@ For these, upload through `files.upload()` on the server, or put the [UI gateway
 - **Azure**, **Supabase**, **Cloudinary**, and **UploadThing** throw on `maxSize` - none exposes a URL-level `content-length-range` equivalent. All four also throw on a positive `minSize` (`minSize: 0` is fine). Azure and Supabase throw on `contentType` too, as does Cloudinary, since it detects the format from the uploaded bytes.
 - **R2** throws on `maxSize` and a positive `minSize` - it doesn't implement the S3 POST Object API.
 - **Backblaze B2** throws on `maxSize` and a positive `minSize` - its [S3-compatible API](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api) doesn't support presigned POST uploads. Plain presigned PUT URLs still work.
-- **Bun S3** and the **`fetch` S3 engine** ([`s3Fetch()`](/docs/adapters/s3-fetch), and R2 / MinIO / RustFS / Garage with `client: "fetch"`) throw on `maxSize` and a positive `minSize` - they mint presigned PUT URLs only, never POST policies.
+- **Bun S3** and the **`fetch` S3 engine** ([`s3Fetch()`](/docs/adapters/s3-fetch), and R2 / MinIO / RustFS / Garage / SeaweedFS with `client: "fetch"`) throw on `maxSize` and a positive `minSize` - they mint presigned PUT URLs only, never POST policies.
 - **`s3()`** and its S3-compatible wrappers, **GCS**, and **Firebase Storage** throw on a positive `minSize` without `maxSize` - a presigned PUT has no size condition. Add `maxSize` and the call is accepted, because that routes to the POST policy, which enforces both.
 - **Google Drive**, **OneDrive**, and **SharePoint** throw on `maxSize`/`minSize` - their upload sessions enforce no size range.
 - **Vercel Blob** enforces `maxSize` at the CDN but has no minimum, so a positive `minSize` throws.
@@ -133,7 +133,7 @@ For these, enforce upload caps at your application gateway, or set the bucket / 
 
 ### S3-compatible adapters are S3 wrappers
 
-R2 (HTTP), MinIO, RustFS, Garage, DigitalOcean Spaces, Backblaze B2, Wasabi, Scaleway, OVH, Hetzner, Tigris, Storj, Filebase, Akamai, IDrive E2, Vultr, IBM COS, Oracle Cloud, Exoscale, Alibaba OSS, Tencent COS, Yandex, Archil, Neon, and Railway all wrap the `s3()` adapter with provider-specific defaults (endpoint, path-style, region quirks). If you hit an obscure failure on one of them, reproduce against `s3()` with the same options - if it repros, it's an S3 wire issue; if it doesn't, the wrapper's defaults are the culprit. R2, MinIO, RustFS, and Garage can also run on the `fetch` engine (`client: "fetch"`, which R2 picks by default inside Cloudflare Workers); reproduce those against [`s3Fetch()`](/docs/adapters/s3-fetch) instead.
+R2 (HTTP), MinIO, RustFS, Garage, SeaweedFS, DigitalOcean Spaces, Backblaze B2, Wasabi, Scaleway, OVH, Hetzner, Tigris, Storj, Filebase, Akamai, IDrive E2, Vultr, IBM COS, Oracle Cloud, Exoscale, Alibaba OSS, Tencent COS, Yandex, Archil, Neon, and Railway all wrap the `s3()` adapter with provider-specific defaults (endpoint, path-style, region quirks). If you hit an obscure failure on one of them, reproduce against `s3()` with the same options - if it repros, it's an S3 wire issue; if it doesn't, the wrapper's defaults are the culprit. R2, MinIO, RustFS, Garage, and SeaweedFS can also run on the `fetch` engine (`client: "fetch"`, which R2 picks by default inside Cloudflare Workers); reproduce those against [`s3Fetch()`](/docs/adapters/s3-fetch) instead.
 
 ### `copy` falls back to read+write
 

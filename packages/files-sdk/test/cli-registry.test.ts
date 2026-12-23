@@ -184,6 +184,10 @@ const cases: Record<string, Case> = {
     opts: { ...baseS3, endpoint: "https://s3.test" },
   },
   scaleway: { expectedName: "scaleway", opts: baseS3 },
+  seaweedfs: {
+    expectedName: "seaweedfs",
+    opts: { ...baseS3, endpoint: "http://localhost:8333" },
+  },
   sftp: {
     expectedName: "sftp",
     opts: {

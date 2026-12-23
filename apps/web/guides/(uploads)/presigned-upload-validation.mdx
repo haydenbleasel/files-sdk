@@ -37,7 +37,7 @@ Each row comes from that adapter's `signedUploadUrl` source. "Throws" means File
 | GCS, `gcs()` without `maxSize` | V4 signed `PUT` | None | None | Signed |
 | Azure, `azure()` | SAS `PUT` | Throws | A positive `minSize` throws | Throws |
 
-"Signed" applies when you pass `contentType`. The S3 rows also cover every `s3()` wrapper (Hetzner, Wasabi, and the rest) except Backblaze B2, which has no `POST` policies and throws on `maxSize`, and MinIO, RustFS, and Garage on either client. Without a `contentType`, their `PUT` URLs sign only `host`, and the client can send any type.
+"Signed" applies when you pass `contentType`. The S3 rows also cover every `s3()` wrapper (Hetzner, Wasabi, and the rest) except Backblaze B2, which has no `POST` policies and throws on `maxSize`, and MinIO, RustFS, Garage, and SeaweedFS on either client. Without a `contentType`, their `PUT` URLs sign only `host`, and the client can send any type.
 
 Sources for each row:
 

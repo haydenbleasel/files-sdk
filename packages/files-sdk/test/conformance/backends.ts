@@ -36,6 +36,7 @@ import { pocketbase } from "../../src/pocketbase/index.js";
 import { r2 } from "../../src/r2/index.js";
 import { rustfs } from "../../src/rustfs/index.js";
 import { s3Fetch } from "../../src/s3-fetch/index.js";
+import { seaweedfs } from "../../src/seaweedfs/index.js";
 import { sftp } from "../../src/sftp/index.js";
 import { sharepoint } from "../../src/sharepoint/index.js";
 import { supabase } from "../../src/supabase/index.js";
@@ -289,6 +290,7 @@ const S3_PROVIDERS = [
   "rustfs",
   "s3",
   "scaleway",
+  "seaweedfs",
   "storj",
   "tencent",
   "tigris",
@@ -377,6 +379,10 @@ export const TARGETS = new Map<string, ConformanceTarget>([
   [
     "garage (fetch)",
     { open: overS3((endpoint) => garage(fetchOptions(endpoint))) },
+  ],
+  [
+    "seaweedfs (fetch)",
+    { open: overS3((endpoint) => seaweedfs(fetchOptions(endpoint))) },
   ],
   [
     "s3-fetch",

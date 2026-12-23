@@ -8,6 +8,7 @@
  *   MINIO_EMULATOR_URL=http://127.0.0.1:9000    minio server <dir>
  *   RUSTFS_EMULATOR_URL=http://127.0.0.1:9100   rustfs server --address 127.0.0.1:9100 --access-key minioadmin --secret-key minioadmin <dir>
  *   GARAGE_EMULATOR_URL=http://127.0.0.1:3900   garage server --single-node --default-bucket (see emulators.yml for its config and key)
+ *   SEAWEEDFS_EMULATOR_URL=http://127.0.0.1:8333 AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin weed mini -dir=<dir>
  *   AZURITE_EMULATOR_URL=http://127.0.0.1:10000 bunx azurite-blob --inMemoryPersistence --skipApiVersionCheck
  *   GCS_EMULATOR_URL=http://127.0.0.1:4443      fake-gcs-server -scheme http -backend memory
  */
@@ -24,6 +25,7 @@ import { gcs } from "../src/gcs/index.js";
 import { Files } from "../src/index.js";
 import { minio } from "../src/minio/index.js";
 import { rustfs } from "../src/rustfs/index.js";
+import { seaweedfs } from "../src/seaweedfs/index.js";
 import { BACKSLASHES, withEnv } from "./conformance/backends.js";
 import { describeAdapter } from "./conformance/suite.js";
 import type { Backend, ConformanceTarget } from "./conformance/suite.js";
@@ -38,7 +40,7 @@ const AZURITE_KEY =
 const newBucket = (): string => `conform-${crypto.randomUUID()}`;
 
 interface S3Server {
-  adapter: typeof garage | typeof minio | typeof rustfs;
+  adapter: typeof garage | typeof minio | typeof rustfs | typeof seaweedfs;
   credentials: { accessKeyId: string; secretAccessKey: string };
   region: string;
 }
@@ -149,6 +151,11 @@ const AWS_NAMES = {
   'never confuses "a/./b.txt" with "a/b.txt"': SERVER_REFUSES,
 };
 
+const SEAWEEDFS_NAMES = {
+  'never confuses "folder/" with "folder"':
+    "a file and a folder can't share a name, so the error is a Conflict",
+};
+
 const live = (
   name: string,
   variable: string,
@@ -198,6 +205,14 @@ const S3_SERVERS: (S3Server & {
     credentials: GARAGE_KEY,
     name: "garage",
     region: "garage",
+  },
+  {
+    adapter: seaweedfs,
+    awsNames: SEAWEEDFS_NAMES,
+    credentials: MINIO_ADMIN,
+    name: "seaweedfs",
+    names: SEAWEEDFS_NAMES,
+    region: "us-east-1",
   },
 ];
 

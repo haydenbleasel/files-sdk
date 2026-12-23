@@ -295,8 +295,8 @@ R2 already has a default rule: per Cloudflare's [object lifecycle docs](https://
 | Adapter | `control` |
 | --- | --- |
 | `s3()` and the S3-compatible wrappers that use it (Spaces, Wasabi, B2, Tigris, Hetzner, …) | Resumes across processes |
-| `r2()` with `client: "aws-sdk"` (the default outside Workers), `minio()`, `rustfs()`, and `garage()` on their `aws-sdk` engine | Resumes across processes |
-| `r2()` with `client: "fetch"`, the R2 Workers binding, `s3Fetch()`, MinIO, RustFS, and Garage on `client: "fetch"` | Throws, for example `r2-http-fetch: pause-able/resumable uploads are not supported by this adapter` |
+| `r2()` with `client: "aws-sdk"` (the default outside Workers), `minio()`, `rustfs()`, `garage()`, and `seaweedfs()` on their `aws-sdk` engine | Resumes across processes |
+| `r2()` with `client: "fetch"`, the R2 Workers binding, `s3Fetch()`, MinIO, RustFS, Garage, and SeaweedFS on `client: "fetch"` | Throws, for example `r2-http-fetch: pause-able/resumable uploads are not supported by this adapter` |
 | `bunS3()`, `memory()`, Box | Pause and resume in-process only; the token can't be resumed elsewhere |
 
 GCS, Azure, Dropbox, OneDrive, Vercel Blob, and several others resume across processes through their own protocols. [Resumable uploads](/docs/resumable#what-each-adapter-does) lists every adapter. If you branch at runtime, note that `files.capabilities.resumable` is `true` for the in-process-only adapters too, so it tells you whether `control` works, not whether a token survives a restart.
@@ -317,4 +317,4 @@ A reloaded browser tab has the token, if you stored it, but not the file. A `Fil
 
 **The object completed but its contents are wrong.** The file changed between runs and kept its length. Nothing at the S3 layer catches this. Tighten the checkpoint's identity check, then delete the object and upload it again.
 
-**`pause-able/resumable uploads are not supported by this adapter`.** The adapter has no resumable driver. On R2, MinIO, RustFS, or Garage outside Cloudflare Workers, switch to `client: "aws-sdk"` and install the `@aws-sdk/*` packages.
+**`pause-able/resumable uploads are not supported by this adapter`.** The adapter has no resumable driver. On R2, MinIO, RustFS, Garage, or SeaweedFS outside Cloudflare Workers, switch to `client: "aws-sdk"` and install the `@aws-sdk/*` packages.

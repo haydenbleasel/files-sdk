@@ -598,6 +598,14 @@ export const PROVIDERS: ProviderRegistry = {
     },
     required: ["--bucket", "--region"],
   },
+  seaweedfs: {
+    load: async (opts) => {
+      const { seaweedfs } = await import("../seaweedfs/index.js");
+
+      return construct(seaweedfs, s3LikeOpts(opts), opts.extra);
+    },
+    required: ["--bucket", ENDPOINT_FLAG],
+  },
   sftp: {
     load: async (opts) => {
       const { sftp } = await import("../sftp/index.js");

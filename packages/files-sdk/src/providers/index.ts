@@ -1410,6 +1410,18 @@ export const PROVIDERS = {
     peerDeps: AWS_S3_PEERS,
     slug: "scaleway",
   },
+  seaweedfs: {
+    description:
+      "SeaweedFS, the self-hosted distributed file store, via its S3 gateway. Requires `endpoint` (e.g. http://localhost:8333).",
+    env: s3Compatible(
+      "SEAWEEDFS_ACCESS_KEY_ID",
+      "SEAWEEDFS_SECRET_ACCESS_KEY",
+      ["bucket", "endpoint"]
+    ),
+    name: "SeaweedFS",
+    peerDeps: AWS_S3_PEERS,
+    slug: "seaweedfs",
+  },
   sftp: {
     description:
       "SFTP (SSH File Transfer Protocol) via ssh2-sftp-client. Node-only. Connect-per-operation with an injectable client for batch work; url() needs an HTTP front (publicBaseUrl).",

@@ -329,6 +329,10 @@
       "types": "./dist/ftp/index.d.ts",
       "import": "./dist/ftp/index.js"
     },
+    "./seaweedfs": {
+      "types": "./dist/seaweedfs/index.d.ts",
+      "import": "./dist/seaweedfs/index.js"
+    },
     "./sftp": {
       "types": "./dist/sftp/index.d.ts",
       "import": "./dist/sftp/index.js"
