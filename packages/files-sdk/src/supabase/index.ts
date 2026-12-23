@@ -20,6 +20,7 @@ import {
   DEFAULT_URL_EXPIRES_IN,
   deleteManyWithFallback,
   existsByProbe,
+  hasDotSegment,
   joinPublicUrl,
   makeErrorMapper,
 } from "../internal/core.js";
@@ -662,29 +663,32 @@ const fromRawInfo = (body: JsonValue | undefined): SupabaseInfoLike => {
 };
 
 /**
- * Percent-encode each path segment of a key (keeping `/` literal, and
- * dropping leading slashes as storage-js does). The Storage server decodes
- * each segment back, so `?`, `#`, `%`, spaces and non-ASCII reach it as part
- * of the key instead of ending the path or being decoded twice.
- *
- * A `.` or `..` segment is refused. `encodeURIComponent` leaves dots alone and
- * URL parsing then resolves them, so `a/../b.txt` would address `b.txt`,
- * `../other-bucket/x` another bucket, and `../../../../auth/v1/…` another
- * Supabase API altogether, each with the client's credentials attached.
+ * Refuse a key with a `.` or `..` segment. `encodeURIComponent` leaves dots
+ * alone and URL parsing then resolves them, so `a/../b.txt` would address
+ * `b.txt`, `../other-bucket/x` another bucket, and `../../../../auth/v1/…`
+ * another Supabase API altogether, each with the client's credentials attached.
  * storage-js refuses a path that leaves the bucket on its own requests
  * (2.119.2+); the requests built here never pass through that check.
  */
-const encodeObjectPath = (key: string): string => {
-  const segments = key.replace(/^\/+/u, "").split("/");
-
-  if (segments.some((segment) => segment === "." || segment === "..")) {
+const assertAddressable = (key: string): void => {
+  if (hasDotSegment(key)) {
     throw new FilesError(
       "Invalid",
       `supabase: key ${JSON.stringify(key)} has a "." or ".." path segment. A Storage URL resolves those, so the request would address a different object or leave the bucket. Rename the key.`
     );
   }
+};
 
-  return segments.map(encodeURIComponent).join("/");
+/**
+ * Percent-encode each path segment of a key (keeping `/` literal, and
+ * dropping leading slashes as storage-js does). The Storage server decodes
+ * each segment back, so `?`, `#`, `%`, spaces and non-ASCII reach it as part
+ * of the key instead of ending the path or being decoded twice.
+ */
+const encodeObjectPath = (key: string): string => {
+  assertAddressable(key);
+
+  return key.replace(/^\/+/u, "").split("/").map(encodeURIComponent).join("/");
 };
 
 /**
@@ -1259,7 +1263,11 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
       if (requestContext) {
         const res = await fetchObject(requestContext, key, signal);
 
-        return await res.blob();
+        // Built from the header: Bun's own `res.blob()` appends a charset to
+        // text and JSON types that the object doesn't have.
+        return new Blob([await res.arrayBuffer()], {
+          type: res.headers.get("content-type") ?? "",
+        });
       }
 
       const { data, error } = await bucketRef.download(
@@ -1334,6 +1342,10 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
       signedUrl: { disposition: true, expiry: "exact", supported: true },
     },
     async copy(from, to, copyOpts) {
+      // The keys travel in the body here, so the copy itself would work, but no
+      // other call could read, sign or replace the object it leaves at `to`.
+      assertAddressable(to);
+
       if (requestContext) {
         // storage-js's `copy()` sends no `x-upsert`, and without it the
         // server refuses an existing destination (KeyAlreadyExists) — so a
