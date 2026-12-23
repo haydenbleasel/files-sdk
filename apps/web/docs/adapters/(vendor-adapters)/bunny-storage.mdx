@@ -42,7 +42,7 @@ const files = new Files({
 
 ## Limitations
 
-Keys with a `.` or `..` path segment (including the `%2e` spellings) are rejected before any Storage API call. The Storage API resolves dot segments, so such a key would address a directory or the zone root rather than an object - and `delete()` on either is recursive. Every other key is percent-encoded per path segment in the request URL, so a `%`, `\`, `?`, or `#` in a key is stored as written.
+Keys with a `.` or `..` path segment (including the `%2e` spellings) are rejected before any Storage API call. The Storage API resolves dot segments, so such a key would address a directory or the zone root rather than an object - and `delete()` on either is recursive. A key that ends in `/` is rejected too, because it names a directory and the Storage API deletes a directory with everything in it. Every other key is percent-encoded per path segment in the request URL, so a `%`, `\`, `?`, or `#` in a key is stored as written.
 
 ## Compatibility
 

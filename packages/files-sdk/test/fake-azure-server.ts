@@ -46,8 +46,9 @@ const written = (object: StoredObject, status = 201): Response =>
   new Response(null, { headers: headersOf(object), status });
 
 /** The key in a path as sent: `/<account>/<container>/<key>`. */
+/** Azure stores a backslash in a name as a slash, as Azurite does. */
 const keyOf = (path: string): string =>
-  decodeURIComponent(path.split("/").slice(3).join("/"));
+  decodeURIComponent(path.split("/").slice(3).join("/")).replaceAll("\\", "/");
 
 const metadataOf = (headers: Headers): Record<string, string> =>
   Object.fromEntries(

@@ -100,6 +100,22 @@ const toBunnyPath = (key: string): string => {
   return `/${trimmed.split("/").map(encodeURIComponent).join("/")}`;
 };
 
+/**
+ * The path of a stored file. A trailing slash names a directory instead, and
+ * the Storage API deletes a directory with everything in it, so `docs/` must
+ * never reach a request as a key.
+ */
+const toBunnyFilePath = (key: string): string => {
+  if (key.endsWith("/")) {
+    throw new FilesError(
+      "Invalid",
+      `bunnyStorage: key ${JSON.stringify(key)} ends in "/", which names a directory rather than a file. Deleting one would delete everything in it.`
+    );
+  }
+
+  return toBunnyPath(key);
+};
+
 const fromBunnyPath = (path: string): string => path.replace(/^\/+/u, "");
 
 // Buffered upload bodies go out in slices rather than one chunk, so an abort
@@ -433,13 +449,13 @@ export const bunnyStorage = (
       try {
         const sourceEntry = await BunnyStorageSDK.file.get(
           client,
-          toBunnyPath(from)
+          toBunnyFilePath(from)
         );
 
         const source = await sourceEntry.data();
         await BunnyStorageSDK.file.upload(
           client,
-          toBunnyPath(to),
+          toBunnyFilePath(to),
           streamFromBytes(fromSdkStream(source.stream), signal),
           { contentType: sourceEntry.contentType || "application/octet-stream" }
         );
@@ -450,7 +466,7 @@ export const bunnyStorage = (
       }
     },
     async delete(key) {
-      const path = toBunnyPath(key);
+      const path = toBunnyFilePath(key);
       let removed: boolean;
 
       try {
@@ -502,7 +518,11 @@ export const bunnyStorage = (
       const signal = downloadOpts?.signal;
 
       try {
-        const entry = await BunnyStorageSDK.file.get(client, toBunnyPath(key));
+        const entry = await BunnyStorageSDK.file.get(
+          client,
+          toBunnyFilePath(key)
+        );
+
         const result = await entry.data();
         const stream = abortable(fromSdkStream(result.stream), signal);
 
@@ -522,14 +542,14 @@ export const bunnyStorage = (
     },
     exists(key) {
       return existsByProbe(
-        () => BunnyStorageSDK.file.get(client, toBunnyPath(key)),
+        () => BunnyStorageSDK.file.get(client, toBunnyFilePath(key)),
         mapBunnyStorageError
       );
     },
     async head(key) {
       try {
         return toFileInfo(
-          await BunnyStorageSDK.file.get(client, toBunnyPath(key))
+          await BunnyStorageSDK.file.get(client, toBunnyFilePath(key))
         );
       } catch (error) {
         throw mapBunnyStorageError(error);
@@ -578,6 +598,24 @@ export const bunnyStorage = (
         throw mapBunnyStorageError(error);
       }
     },
+    async move(from, to, moveOpts) {
+      const source = toBunnyFilePath(from);
+
+      // Two spellings of one path (`/a`, `a//b`) are one file: moving it onto
+      // itself is a no-op, where copying and then deleting would lose it.
+      if (
+        source.replaceAll(/\/{2,}/gu, "/") ===
+        toBunnyFilePath(to).replaceAll(/\/{2,}/gu, "/")
+      ) {
+        await this.head(from, moveOpts);
+
+        return;
+      }
+
+      await this.copy(from, to, moveOpts);
+
+      await this.delete(from, moveOpts);
+    },
     name: "bunny-storage",
     raw: client,
     signedUploadUrl(_key, _opts): Promise<SignedUpload> {
@@ -596,7 +634,7 @@ export const bunnyStorage = (
 
       try {
         const normalized = await normalizeBody(body, options?.contentType);
-        const path = toBunnyPath(key);
+        const path = toBunnyFilePath(key);
 
         try {
           await BunnyStorageSDK.file.upload(

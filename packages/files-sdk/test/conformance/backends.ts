@@ -16,6 +16,7 @@ import { Storage } from "@google-cloud/storage";
 import { azure } from "../../src/azure/index.js";
 import { box } from "../../src/box/index.js";
 import { bunS3 } from "../../src/bun-s3/index.js";
+import { bunnyStorage } from "../../src/bunny-storage/index.js";
 import { PROVIDERS as CLI_PROVIDERS } from "../../src/cli/registry.js";
 import type { ProviderOpts } from "../../src/cli/registry.js";
 import { dropbox } from "../../src/dropbox/index.js";
@@ -41,6 +42,7 @@ import { vercelBlob } from "../../src/vercel-blob/index.js";
 import { webdav } from "../../src/webdav/index.js";
 import { makeFakeAzure } from "../fake-azure-server.js";
 import { makeFakeBox } from "../fake-box.js";
+import { BUNNY_HOST, makeFakeBunny } from "../fake-bunny-server.js";
 import { makeFakeDropbox } from "../fake-dropbox.js";
 import { makeFakeFtpServer } from "../fake-ftp-server.js";
 import { makeFakeGcs } from "../fake-gcs-server.js";
@@ -182,7 +184,7 @@ const overService =
   };
 
 /** Runs `build` with env vars set, then puts back what was there. */
-const withEnv = <T>(env: Record<string, string>, build: () => T): T => {
+export const withEnv = <T>(env: Record<string, string>, build: () => T): T => {
   const saved = Object.keys(env).map((name) => [name, process.env[name]]);
   Object.assign(process.env, env);
 
@@ -222,6 +224,31 @@ const vercelBlobTarget = (access: "private" | "public"): ConformanceTarget => ({
     };
   },
 });
+
+/** Bunny's client has its hosts built in, so requests to them are rerouted. */
+const openBunny = (): Backend => {
+  const fake = makeFakeBunny();
+  const network = globalThis.fetch;
+
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+
+      return new URL(request.url).hostname === BUNNY_HOST
+        ? await fake.fetchImpl(request)
+        : await network(request);
+    },
+    network
+  );
+
+  return {
+    ...over(bunnyStorage({ accessKey: "key", region: "de", zone: "zone" })),
+    dispose: () => {
+      globalThis.fetch = network;
+    },
+    keys: () => [...fake.store.objects.keys()],
+  };
+};
 
 /** An S3-compatible provider, built the way the CLI builds it. */
 const s3Provider = (slug: string, extra?: ProviderOpts): ConformanceTarget => ({
@@ -317,6 +344,11 @@ const LISTS_ONE_FOLDER = {
 const NO_STORED_TYPE = {
   "stores the content type exactly as given":
     "the server stores no type, so it is inferred from the key's extension",
+};
+
+export const BACKSLASHES = {
+  'never confuses "a\\\\b.txt" with "a/b.txt"':
+    "Azure stores a backslash in a blob name as a slash",
 };
 
 const ONE_KEY =
@@ -484,6 +516,7 @@ export const TARGETS = new Map<string, ConformanceTarget>([
   [
     "azure",
     {
+      knownGaps: BACKSLASHES,
       open: overService(makeFakeAzure, (origin) =>
         azure({
           accountKey: Buffer.from("key").toString("base64"),
@@ -492,6 +525,19 @@ export const TARGETS = new Map<string, ConformanceTarget>([
           endpoint: `${origin}/account`,
         })
       ),
+    },
+  ],
+  [
+    "bunny-storage",
+    {
+      knownGaps: {
+        ...EMPTY_SEGMENTS,
+        "lists by key prefix, not by folder":
+          "list() reads one folder, as documented",
+        "pages through a listing without gaps or repeats":
+          "list() reads one folder, as documented",
+      },
+      open: openBunny,
     },
   ],
   [
@@ -537,12 +583,14 @@ const CANNED =
 
 /** Adapters the suite doesn't cover yet, and what it would take. */
 export const PENDING = new Map<string, string>([
-  ["appwrite", CANNED],
+  [
+    "appwrite",
+    "keys are file ids of up to 36 characters with no slash, so most checks don't apply",
+  ],
   [
     "archil",
     "it has no endpoint option, so it can't be pointed at a local server",
   ],
-  ["bunny-storage", CANNED],
   ["cloudinary", CANNED],
   ["convex", "keys are ids that storage assigns, so most checks don't apply"],
   ["uploadthing", CANNED],

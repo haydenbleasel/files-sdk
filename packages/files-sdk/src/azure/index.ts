@@ -304,6 +304,19 @@ const assertAddressable = (key: string): void => {
   }
 };
 
+/**
+ * Azure stores a `\` in a blob name as `/`, so `a\b` and `a/b` are one blob.
+ * Copying one onto the other does nothing, and a move would then delete it.
+ */
+const assertDistinct = (from: string, to: string): void => {
+  if (from !== to && from.replaceAll("\\", "/") === to.replaceAll("\\", "/")) {
+    throw new FilesError(
+      "Invalid",
+      `azure: ${JSON.stringify(from)} and ${JSON.stringify(to)} name the same blob. Azure stores a backslash in a blob name as "/".`
+    );
+  }
+};
+
 const uint8ToBuffer = (u8: Uint8Array): Buffer =>
   Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
 
@@ -1123,6 +1136,8 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
       uploadProgress: true,
     },
     async copy(from, to, operationOpts) {
+      assertDistinct(from, to);
+
       try {
         const signal = operationOpts?.signal;
         const source = await buildCopySource(from, signal);

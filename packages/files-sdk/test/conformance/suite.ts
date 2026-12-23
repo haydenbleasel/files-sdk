@@ -22,6 +22,11 @@ import type { Body, Files } from "../../src/index.js";
 
 export interface Backend {
   files: Files;
+  /**
+   * The keys in the store, for an adapter that can't list them all: its
+   * `list()` reads one folder and doesn't name the folders below.
+   */
+  keys?: () => string[];
   dispose?: () => Promise<void> | void;
 }
 
@@ -168,7 +173,11 @@ export const describeAdapter = (
     let backend: Backend;
     let files: Files;
     const unused = new Set(Object.keys(knownGaps));
-    const keysOf = limits.listsOneFolder ? walkFolders : listKeys;
+    const listed = limits.listsOneFolder ? walkFolders : listKeys;
+
+    /** What is stored now, by listing it wherever the adapter can. */
+    const keysOf = async (from: Files): Promise<string[]> =>
+      backend.keys?.().toSorted() ?? (await listed(from));
 
     /** What `head()` should report, less what the backend never tells it. */
     const headDetails = (details: { contentType?: string; size?: number }) =>
@@ -333,6 +342,8 @@ export const describeAdapter = (
         code: "NotFound",
       });
       await settle(files.delete("folder"));
+      await settle(files.delete("folder/"));
+      await settle(files.move("folder/", "elsewhere/"));
       await settle(files.move("folder", "elsewhere"));
       expect(await keysOf(files)).toEqual(["folder/a.txt"]);
     });
@@ -461,17 +472,17 @@ export const describeAdapter = (
 
     check("lists by key prefix, not by folder", async () => {
       await seed(["do", "docs/a.txt", "docs/b/c.txt", "dog.txt", "z.txt"]);
-      expect(await keysOf(files, "do")).toEqual([
+      expect(await listed(files, "do")).toEqual([
         "do",
         "docs/a.txt",
         "docs/b/c.txt",
         "dog.txt",
       ]);
-      expect(await keysOf(files, "docs/")).toEqual([
+      expect(await listed(files, "docs/")).toEqual([
         "docs/a.txt",
         "docs/b/c.txt",
       ]);
-      expect(await keysOf(files, "nothing/here/")).toEqual([]);
+      expect(await listed(files, "nothing/here/")).toEqual([]);
     });
 
     check("lists each object's size", async () => {
