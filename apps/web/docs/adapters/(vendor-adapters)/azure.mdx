@@ -71,7 +71,7 @@ To develop against [Azurite](https://github.com/Azure/Azurite), point `endpoint`
 
 | Method | Status | Notes |
 | --- | :-: | --- |
-| `upload` | ✅ |  |
+| `upload` | ✅ | A key with a `.` or `..` path segment throws `Invalid`, here and on every other method: a blob URL resolves those, so the request would address a different blob. |
 | `download` | ✅ |  |
 | `delete` | ✅ |  |
 | `list` | ✅ |  |

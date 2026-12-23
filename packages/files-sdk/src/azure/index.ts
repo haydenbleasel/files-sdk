@@ -39,6 +39,7 @@ import type {
 import {
   DEFAULT_URL_EXPIRES_IN,
   deleteManyWithFallback,
+  hasDotSegment,
   joinPublicUrl,
   makeErrorMapper,
   normalizeBody,
@@ -275,6 +276,32 @@ const submitDeleteBatch = async (
   }
 
   return batchClient.submitBatch(batch, abortOpts(signal));
+};
+
+/** The error for one key of a batch delete, from its sub-response. */
+const batchFailure = (
+  sub: BlobBatchSubmitBatchResponse["subResponses"][number] | undefined
+): FilesError =>
+  mapAzureError({
+    ...(sub?.errorCode && { details: { errorCode: sub.errorCode } }),
+    message:
+      sub?.errorCode ??
+      `Azure batch delete failed (HTTP ${sub?.status ?? "unknown"})`,
+    ...(sub?.status !== undefined && { statusCode: sub.status }),
+  });
+
+/**
+ * Refuse a key the blob URL can't carry. The SDK encodes the key, but the URL
+ * is parsed again before it is sent, which resolves dot segments: a `delete`
+ * of `a/../b.txt` removed `b.txt`, and `../x` reached another container.
+ */
+const assertAddressable = (key: string): void => {
+  if (hasDotSegment(key)) {
+    throw new FilesError(
+      "Invalid",
+      `azure: key ${JSON.stringify(key)} has a "." or ".." path segment. A blob URL resolves those, so the request would address a different blob or leave the container. Rename the key.`
+    );
+  }
 };
 
 const uint8ToBuffer = (u8: Uint8Array): Buffer =>
@@ -839,6 +866,18 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
   const { client, sasToken, signer, tokenCredential } = buildClient(opts);
   const containerClient = client.getContainerClient(container);
 
+  const blobClientFor = (key: string): BlobClient => {
+    assertAddressable(key);
+
+    return containerClient.getBlobClient(key);
+  };
+
+  const blockBlobClientFor = (key: string): BlockBlobClient => {
+    assertAddressable(key);
+
+    return containerClient.getBlockBlobClient(key);
+  };
+
   const defaultUrlExpiresIn =
     opts.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
 
@@ -856,7 +895,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     permissions: "r" | "cw";
   }): Promise<string> => {
     const resolvedSigner = requireSigner(signer);
-    const blobClient = containerClient.getBlobClient(key);
+    const blobClient = blobClientFor(key);
     const startsOn = new Date(Date.now() - 60_000);
     const expiresOn = new Date(Date.now() + expiresIn * 1000);
 
@@ -912,7 +951,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     fromKey: string,
     signal: AbortSignal | undefined
   ): Promise<{ url: string; sourceAuthorization?: HttpAuthorization }> => {
-    const baseUrl = containerClient.getBlobClient(fromKey).url;
+    const baseUrl = blobClientFor(fromKey).url;
 
     if (signer) {
       return {
@@ -978,9 +1017,9 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     }
 
     try {
-      const props = await containerClient
-        .getBlobClient(fromKey)
-        .getProperties(abortOpts(signal));
+      const props = await blobClientFor(fromKey).getProperties(
+        abortOpts(signal)
+      );
 
       return (props.contentLength ?? 0) > SYNC_COPY_MAX_BYTES;
     } catch {
@@ -1002,10 +1041,10 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     toKey: string,
     signal: AbortSignal | undefined
   ): Promise<void> => {
-    const target = containerClient.getBlobClient(toKey);
+    const target = blobClientFor(toKey);
 
     const poller = await target.beginCopyFromURL(
-      containerClient.getBlobClient(fromKey).url,
+      blobClientFor(fromKey).url,
       abortOpts(signal)
     );
 
@@ -1089,7 +1128,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         const source = await buildCopySource(from, signal);
 
         try {
-          await containerClient.getBlobClient(to).syncCopyFromURL(source.url, {
+          await blobClientFor(to).syncCopyFromURL(source.url, {
             ...abortOpts(signal),
             ...(source.sourceAuthorization && {
               sourceAuthorization: source.sourceAuthorization,
@@ -1114,9 +1153,9 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         // matches S3's silent-on-missing behavior. Callers who care about
         // the difference between "didn't exist" and "deleted now" should
         // call `head()` first.
-        await containerClient
-          .getBlobClient(key)
-          .deleteIfExists(abortOpts(operationOpts?.signal));
+        await blobClientFor(key).deleteIfExists(
+          abortOpts(operationOpts?.signal)
+        );
       } catch (error) {
         throw mapAzureError(error);
       }
@@ -1136,7 +1175,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         return deleteManyWithFallback(
           keys,
           async (key) => {
-            await containerClient.getBlobClient(key).deleteIfExists();
+            await blobClientFor(key).deleteIfExists();
           },
           deleteOpts,
           mapAzureError
@@ -1146,18 +1185,28 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
       const batchClient = client.getBlobBatchClient();
       const deleted: string[] = [];
       const errors: BulkError[] = [];
+      const addressable: string[] = [];
+
+      // One bad key fails alone, not with the rest of its batch.
+      for (const key of keys) {
+        try {
+          assertAddressable(key);
+          addressable.push(key);
+        } catch (error) {
+          errors.push({ error: mapAzureError(error), key });
+        }
+      }
+
       const signal = deleteOpts?.signal;
 
-      for (let i = 0; i < keys.length; i += AZURE_BATCH_DELETE_MAX) {
+      for (let i = 0; i < addressable.length; i += AZURE_BATCH_DELETE_MAX) {
         // Once the signal aborts the core has already reported these keys,
         // so send no further batch behind its result (and cancel the one in
         // flight, below).
         throwIfAborted(signal);
-        const chunk = keys.slice(i, i + AZURE_BATCH_DELETE_MAX);
+        const chunk = addressable.slice(i, i + AZURE_BATCH_DELETE_MAX);
 
-        const blobClients = chunk.map((key) =>
-          containerClient.getBlobClient(key)
-        );
+        const blobClients = chunk.map((key) => blobClientFor(key));
 
         let response: BlobBatchSubmitBatchResponse;
 
@@ -1188,16 +1237,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
             continue;
           }
 
-          errors.push({
-            error: mapAzureError({
-              ...(sub?.errorCode && { details: { errorCode: sub.errorCode } }),
-              message:
-                sub?.errorCode ??
-                `Azure batch delete failed (HTTP ${status ?? "unknown"})`,
-              ...(status !== undefined && { statusCode: status }),
-            }),
-            key,
-          });
+          errors.push({ error: batchFailure(sub), key });
         }
       }
 
@@ -1207,7 +1247,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     },
     async download(key, downloadOpts) {
       try {
-        const blobClient = containerClient.getBlobClient(key);
+        const blobClient = blobClientFor(key);
         const range = downloadOpts?.range;
         // Azure takes a byte offset + count rather than an HTTP range string;
         // an omitted `end` maps to an undefined count (read to EOF). The
@@ -1313,9 +1353,9 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     },
     async exists(key, operationOpts) {
       try {
-        return await containerClient
-          .getBlobClient(key)
-          .exists(abortOpts(operationOpts?.signal));
+        return await blobClientFor(key).exists(
+          abortOpts(operationOpts?.signal)
+        );
       } catch (error) {
         const mapped = mapAzureError(error);
 
@@ -1328,7 +1368,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     },
     async head(key, operationOpts) {
       try {
-        const blobClient = containerClient.getBlobClient(key);
+        const blobClient = blobClientFor(key);
 
         const props = await blobClient.getProperties(
           abortOpts(operationOpts?.signal)
@@ -1446,7 +1486,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     raw: client,
     resumableUpload(key, resumableOpts) {
       return createAzureResumableDriver(
-        containerClient.getBlockBlobClient(key),
+        blockBlobClientFor(key),
         container,
         key,
         resumableOpts,
@@ -1509,7 +1549,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         options?.contentType
       );
 
-      const blockBlob = containerClient.getBlockBlobClient(key);
+      const blockBlob = blockBlobClientFor(key);
       // Azure already splits large bodies into parallel blocks; `multipart`
       // only tunes that — block size and how many blocks upload at once.
       const mp = isObject(multipart) ? multipart : undefined;

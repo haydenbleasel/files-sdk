@@ -33,6 +33,14 @@ import { abortError } from "./retry.js";
  */
 export const DEFAULT_URL_EXPIRES_IN = 3600;
 
+/**
+ * Whether a key has a `.` or `..` path segment. URL parsing resolves those even
+ * in a percent-encoded path, so `a/../b.txt` in a request URL addresses `b.txt`
+ * and `../x` leaves the bucket. An adapter that puts keys in URLs refuses them.
+ */
+export const hasDotSegment = (key: string): boolean =>
+  key.split("/").some((segment) => segment === "." || segment === "..");
+
 const RAW_KEY_PROBE_PREFIX = "/key/";
 const RAW_KEY_PROBE_BASE = "https://raw-key.invalid";
 

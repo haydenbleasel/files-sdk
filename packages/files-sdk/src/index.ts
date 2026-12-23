@@ -2,6 +2,7 @@ import {
   byteLengthOf,
   countingStream,
   deleteManyWithFallback,
+  hasDotSegment,
   isMultipartRequested,
   mapMany,
 } from "./internal/core.js";
@@ -1969,7 +1970,7 @@ const conditionalOperationFingerprint = (
 };
 
 const assertNoRelativeSegments = (key: string, label = "key"): void => {
-  if (key.split("/").some((segment) => segment === "." || segment === "..")) {
+  if (hasDotSegment(key)) {
     throw new FilesError(
       "Invalid",
       `${label} must not contain . or .. path segments`
