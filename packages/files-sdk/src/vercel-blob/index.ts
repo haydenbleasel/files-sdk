@@ -20,6 +20,7 @@ import {
   joinPublicUrl,
   rangeRequestHeaders,
   rangedResponseSize,
+  hasDotSegment,
   survivesRawUrlPath,
   assertRangeSatisfiable,
 } from "../internal/core.js";
@@ -373,6 +374,32 @@ const assertPresignableKey = (key: string): void => {
   );
 };
 
+/**
+ * Refuse a key whose blob can't be read back. A blob is downloaded from its
+ * own URL, and URL parsing resolves dot segments, so `a/../b.txt` would return
+ * the bytes of `b.txt`.
+ */
+const assertReadableKey = (key: string): void => {
+  if (hasDotSegment(key)) {
+    throw new FilesError(
+      "Invalid",
+      `vercel-blob: key ${JSON.stringify(key)} has a "." or ".." path segment. A blob URL resolves those, so it would address a different blob. Rename the key.`
+    );
+  }
+};
+
+/** Refuse a key Vercel Blob can't store, before the SDK's own plain error. */
+const assertWritableKey = (key: string): void => {
+  assertReadableKey(key);
+
+  if (key.includes("//")) {
+    throw new FilesError(
+      "Invalid",
+      `vercel-blob: key ${JSON.stringify(key)} contains "//", which Vercel Blob doesn't allow in a pathname. Rename the key.`
+    );
+  }
+};
+
 const mapBlobError = (cause: unknown): FilesError => {
   if (cause instanceof FilesError) {
     return cause;
@@ -710,6 +737,8 @@ export const vercelBlob = (
       uploadProgress: true,
     },
     async copy(from, to, operationOpts) {
+      assertWritableKey(to);
+
       // `blob.copy` doesn't carry the source's content type or cache max-age
       // over: the copy gets a type guessed from the destination's extension
       // and the default one-month cache. Read both from the source and pass
@@ -749,6 +778,7 @@ export const vercelBlob = (
       }
     },
     async download(key, downloadOpts) {
+      assertReadableKey(key);
       const result = await headRaw(key, downloadOpts?.signal);
 
       try {
@@ -893,6 +923,8 @@ export const vercelBlob = (
     name: PROVIDER,
     raw: blob,
     resumableUpload(key, resumableOpts): PartsResumableDriver {
+      assertWritableKey(key);
+
       // Vercel Blob has no list-parts or abort primitive, so the session token
       // carries the parts completed so far; the driver appends to it as each
       // part lands, keeping `toJSON()` resumable across a pause.
@@ -1053,6 +1085,8 @@ export const vercelBlob = (
       };
     },
     async signedUploadUrl(key, signOpts): Promise<SignedUpload> {
+      assertWritableKey(key);
+
       // A presigned PUT enforces `allowedContentTypes` and
       // `maximumSizeInBytes` at the CDN, so `contentType` and `maxSize` are
       // real constraints here. There is no minimum-size counterpart: a
@@ -1106,12 +1140,17 @@ export const vercelBlob = (
       }
     },
     async upload(key, body, options) {
+      assertWritableKey(key);
+
       try {
+        // The SDK takes an empty string for a missing body.
+        const content = body === "" ? new Uint8Array() : body;
+
         // SAFETY: `Body`'s typed-array members are missing from the SDK's
         // `PutBody`, but the SDK forwards any non-stream body to `fetch`
         // untouched (sizing it via `byteLength`), so every `Body` shape is a
         // valid body at runtime. The cast only bridges the declared unions.
-        const result = await blob.put(key, body as Blob | string, {
+        const result = await blob.put(key, content as Blob | string, {
           access,
           addRandomSuffix,
           allowOverwrite,

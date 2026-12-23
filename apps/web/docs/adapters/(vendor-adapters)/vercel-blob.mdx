@@ -144,7 +144,7 @@ With `allowOverwrite: false`, uploading to an existing key throws a `Conflict`.
 
 | Method | Status | Notes |
 | --- | :-: | --- |
-| `upload` | ✅ |  |
+| `upload` | ✅ | A key with `//` (not allowed in a pathname) or a `.` / `..` path segment (which the blob's URL would resolve to another blob) throws `Invalid`, also as the destination of `copy` and `move`. |
 | `download` | ✅ | The body is fetched from the blob URL with a `v=<etag>` query parameter taken from a fresh `head()`, so a read right after an overwrite gets the new bytes rather than the CDN's cached copy (the CDN caches each version once). A 401/403 on the body fetch is `Unauthorized`, and a 409/412 `Conflict`. |
 | `delete` | ✅ |  |
 | `list` | ⚠️ | Listed items' `contentType` is always `application/octet-stream` (the list API returns no content type); use `head()` for the real type. |
@@ -159,7 +159,7 @@ With `allowOverwrite: false`, uploading to an existing key throws a `Conflict`.
 
 | Method | Status | Notes |
 | --- | :-: | --- |
-| `upload` | ✅ |  |
+| `upload` | ✅ | A key with `//` (not allowed in a pathname) or a `.` / `..` path segment (which the blob's URL would resolve to another blob) throws `Invalid`, also as the destination of `copy` and `move`. |
 | `download` | ⚠️ | Reads go through `blob.get()` with `useCache: false`, straight from origin storage, so a read right after an overwrite gets the new bytes. `blob.get()` has no range primitive, so `range` throws. A 401/403 on the read is `Unauthorized`, and a 409/412 `Conflict`. |
 | `delete` | ✅ |  |
 | `list` | ⚠️ | Listed items' `contentType` is always `application/octet-stream` (the list API returns no content type); use `head()` for the real type. |
