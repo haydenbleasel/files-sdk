@@ -284,6 +284,7 @@ const S3_PROVIDERS = [
   "ibm-cos",
   "idrive-e2",
   "minio",
+  "nebius",
   "neon",
   "ovhcloud",
   "railway",

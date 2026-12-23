@@ -1,0 +1,56 @@
+---
+title: Nebius Object Storage
+description: Nebius Object Storage via the S3-compatible API. The endpoint is derived from the region ID, such as eu-north1, eu-west1 or us-central1.
+seo:
+  title: Nebius Object Storage adapter for TypeScript
+---
+
+## Installation
+
+`@aws-sdk/client-s3`, `@aws-sdk/s3-presigned-post`, and `@aws-sdk/s3-request-presigner` are optional peer dependencies of `files-sdk` - install alongside the SDK so the adapter's imports resolve at runtime.
+
+```package-install
+files-sdk @aws-sdk/client-s3 @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
+```
+
+`upload` also needs the optional `@aws-sdk/lib-storage` package when it uses `onProgress`, `multipart`, or a `ReadableStream` body of unknown length. It's only loaded then.
+
+## Usage
+
+```ts lineNumbers
+import { Files } from "files-sdk";
+import { nebius } from "files-sdk/nebius";
+
+const files = new Files({
+  adapter: nebius({
+    bucket: "uploads",
+    region: "eu-north1", // or "eu-west1", "us-central1", "uk-south1", ...
+    // accessKeyId / secretAccessKey auto-loaded from
+    // NEBIUS_ACCESS_KEY_ID / NEBIUS_SECRET_ACCESS_KEY
+  }),
+});
+```
+
+Nebius Object Storage via its S3-compatible API. A thin wrapper around the S3 adapter - endpoint derived from the region ID (`https://storage.eu-north1.nebius.cloud`), errors relabelled. Auto-loads from `NEBIUS_ACCESS_KEY_ID` and `NEBIUS_SECRET_ACCESS_KEY`. Access keys belong to a service account: create one in the Nebius console under Administration -> IAM -> Service accounts, and give it a group that can write to the bucket.
+
+## Options
+
+<AutoTypeTable
+  path="../../packages/files-sdk/src/nebius/index.ts"
+  name="NebiusAdapterOptions"
+/>
+
+## Compatibility
+
+| Method | Status | Notes |
+| --- | :-: | --- |
+| `upload` | ✅ |  |
+| `download` | ✅ |  |
+| `delete` | ✅ |  |
+| `list` | ⚠️ | The S3 list API returns no per-object `Content-Type`, so `contentType` is inferred from the key's extension (`application/octet-stream` when unknown). Use `head()` for the stored value. |
+| `search` | ✅ |  |
+| `head` | ✅ |  |
+| `exists` | ✅ |  |
+| `copy` | ✅ |  |
+| `url` | ✅ |  |
+| `signedUploadUrl` | ✅ |  |

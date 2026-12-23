@@ -27,6 +27,7 @@ import { idriveE2 } from "../src/idrive-e2/index.js";
 import { Files } from "../src/index.js";
 import type { Adapter } from "../src/index.js";
 import type { S3CompatibleOptions } from "../src/internal/s3-compatible.js";
+import { nebius } from "../src/nebius/index.js";
 import { oracleCloud } from "../src/oracle-cloud/index.js";
 import { ovhcloud } from "../src/ovhcloud/index.js";
 import { scaleway } from "../src/scaleway/index.js";
@@ -109,6 +110,12 @@ const PROVIDERS: Record<string, Row> = {
     host: () => "l4g4.ch11.idrivee2-2.com",
     label: "iDrive e2",
     region: "us-east-1",
+  },
+  nebius: {
+    create: nebius,
+    env: ["NEBIUS_ACCESS_KEY_ID", "NEBIUS_SECRET_ACCESS_KEY"],
+    host: (region) => `storage.${region}.nebius.cloud`,
+    label: "Nebius",
   },
   "oracle-cloud": {
     create: oracleCloud,

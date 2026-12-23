@@ -460,6 +460,14 @@ export const PROVIDERS: ProviderRegistry = {
     },
     required: ["--bucket", ENDPOINT_FLAG],
   },
+  nebius: {
+    load: async (opts) => {
+      const { nebius } = await import("../nebius/index.js");
+
+      return construct(nebius, s3LikeOpts(opts), opts.extra);
+    },
+    required: ["--bucket", "--region"],
+  },
   neon: {
     load: async (opts) => {
       const { neon } = await import("../neon/index.js");

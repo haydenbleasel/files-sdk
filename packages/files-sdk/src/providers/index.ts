@@ -933,6 +933,17 @@ export const PROVIDERS = {
     peerDeps: AWS_S3_PEERS,
     slug: "minio",
   },
+  nebius: {
+    description:
+      "Nebius Object Storage via the S3-compatible API. Endpoint derived from the region ID (eu-north1, eu-west1, us-central1, ...).",
+    env: s3Compatible("NEBIUS_ACCESS_KEY_ID", "NEBIUS_SECRET_ACCESS_KEY", [
+      "bucket",
+      "region",
+    ]),
+    name: "Nebius Object Storage",
+    peerDeps: AWS_S3_PEERS,
+    slug: "nebius",
+  },
   neon: {
     description:
       "Neon branchable object storage via the S3-compatible API. `neon dev` / `neon env pull` inject the standard AWS_* env vars for the linked branch; path-style addressing is required.",

@@ -129,6 +129,7 @@ const cases: Record<string, Case> = {
     expectedName: "minio",
     opts: { ...baseS3, endpoint: "http://localhost:9000" },
   },
+  nebius: { expectedName: "nebius", opts: baseS3 },
   neon: {
     expectedName: "neon",
     // neon() requires an endpoint (or AWS_ENDPOINT_URL_S3); baseS3 has none.

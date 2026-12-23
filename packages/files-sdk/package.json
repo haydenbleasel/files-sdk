@@ -209,6 +209,10 @@
       "types": "./dist/rustfs/index.d.ts",
       "import": "./dist/rustfs/index.js"
     },
+    "./nebius": {
+      "types": "./dist/nebius/index.d.ts",
+      "import": "./dist/nebius/index.js"
+    },
     "./neon": {
       "types": "./dist/neon/index.d.ts",
       "import": "./dist/neon/index.js"
