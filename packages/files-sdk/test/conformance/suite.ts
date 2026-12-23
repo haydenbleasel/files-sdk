@@ -35,6 +35,8 @@ export interface ConformanceTarget {
   knownGaps?: Record<string, string>;
   /** Documented limits that would otherwise hide a check's other findings. */
   limits?: {
+    /** `delete()` of a missing object is a `NotFound`, not a no-op. */
+    deleteReportsMissing?: boolean;
     /** `list()` reads one folder, so the suite walks the tree by delimiter. */
     listsOneFolder?: boolean;
     /** `head()` reports neither size nor type; only a download does. */
@@ -301,7 +303,14 @@ export const describeAdapter = (
       }
 
       expect(await files.exists("missing.txt")).toBe(false);
-      await files.delete("missing.txt");
+
+      if (limits.deleteReportsMissing) {
+        expect(await failureOf(files.delete("missing.txt"))).toMatchObject({
+          code: "NotFound",
+        });
+      } else {
+        await files.delete("missing.txt");
+      }
     });
 
     check(
@@ -764,9 +773,16 @@ export const describeAdapter = (
       expect(removed.results.toSorted()).toEqual([
         "a.txt",
         "b.txt",
-        "missing.txt",
+        ...(limits.deleteReportsMissing ? [] : ["missing.txt"]),
       ]);
       expect(await keysOf(files)).toEqual(["c.txt"]);
+    });
+
+    check("bulk-deletes only the objects it names", async () => {
+      await seed(["a.txt", "b.txt"]);
+      const removed = await files.delete(["a.txt", "x/../b.txt"]);
+      expect(removed.results).toContain("a.txt");
+      expect(await keysOf(files)).toEqual(["b.txt"]);
     });
 
     test("every known gap names a real check", () => {

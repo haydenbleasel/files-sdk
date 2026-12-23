@@ -11,13 +11,18 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { Storage } from "@google-cloud/storage";
+
+import { azure } from "../../src/azure/index.js";
 import { box } from "../../src/box/index.js";
 import { bunS3 } from "../../src/bun-s3/index.js";
 import { PROVIDERS as CLI_PROVIDERS } from "../../src/cli/registry.js";
 import type { ProviderOpts } from "../../src/cli/registry.js";
 import { dropbox } from "../../src/dropbox/index.js";
+import { firebaseStorage } from "../../src/firebase-storage/index.js";
 import { fs } from "../../src/fs/index.js";
 import { ftp } from "../../src/ftp/index.js";
+import { gcs } from "../../src/gcs/index.js";
 import { googleDrive } from "../../src/google-drive/index.js";
 import { Files } from "../../src/index.js";
 import type { Adapter } from "../../src/index.js";
@@ -31,10 +36,14 @@ import { rustfs } from "../../src/rustfs/index.js";
 import { s3Fetch } from "../../src/s3-fetch/index.js";
 import { sftp } from "../../src/sftp/index.js";
 import { sharepoint } from "../../src/sharepoint/index.js";
+import { supabase } from "../../src/supabase/index.js";
+import { vercelBlob } from "../../src/vercel-blob/index.js";
 import { webdav } from "../../src/webdav/index.js";
+import { makeFakeAzure } from "../fake-azure-server.js";
 import { makeFakeBox } from "../fake-box.js";
 import { makeFakeDropbox } from "../fake-dropbox.js";
 import { makeFakeFtpServer } from "../fake-ftp-server.js";
+import { makeFakeGcs } from "../fake-gcs-server.js";
 import { makeFakeGoogleDrive } from "../fake-google-drive.js";
 import { makeFakeGraph } from "../fake-graph.js";
 import { makeFakeNetlifyStore } from "../fake-netlify-blobs.js";
@@ -42,6 +51,8 @@ import { makeFakePocketBase } from "../fake-pocketbase.js";
 import { fakeBinding } from "../fake-r2-binding.js";
 import { makeFakeS3 } from "../fake-s3-server.js";
 import { makeFakeSftpServer } from "../fake-sftp-server.js";
+import { makeFakeSupabase } from "../fake-supabase-server.js";
+import { makeFakeVercelBlob } from "../fake-vercel-blob-server.js";
 import { makeFakeWebdavServer } from "../fake-webdav-server.js";
 import type { Backend, ConformanceTarget } from "./suite.js";
 
@@ -157,6 +168,61 @@ const overFake =
     return over(build(fake));
   };
 
+/** An adapter whose own client talks to a fake of its service. */
+const overService =
+  <Fake extends { fetchImpl: Serve }>(
+    make: (origin: string) => Fake,
+    build: (origin: string) => Adapter
+  ): ConformanceTarget["open"] =>
+  async () => {
+    const origin = await localOrigin();
+    serve = make(origin).fetchImpl;
+
+    return over(build(origin));
+  };
+
+/** Runs `build` with env vars set, then puts back what was there. */
+const withEnv = <T>(env: Record<string, string>, build: () => T): T => {
+  const saved = Object.keys(env).map((name) => [name, process.env[name]]);
+  Object.assign(process.env, env);
+
+  try {
+    return build();
+  } finally {
+    for (const [name = "", value] of saved) {
+      if (value === undefined) {
+        Reflect.deleteProperty(process.env, name);
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
+};
+
+/**
+ * Vercel's client reads its API URL on every call, so the variable has to stay
+ * set for as long as the backend is open.
+ */
+const vercelBlobTarget = (access: "private" | "public"): ConformanceTarget => ({
+  open: async () => {
+    const origin = await localOrigin();
+    const saved = process.env.VERCEL_BLOB_API_URL;
+    process.env.VERCEL_BLOB_API_URL = origin;
+    serve = makeFakeVercelBlob(origin).fetchImpl;
+
+    return {
+      ...over(vercelBlob({ access, token: "vercel_blob_rw_store_secret" })),
+      dispose: () => {
+        if (saved === undefined) {
+          delete process.env.VERCEL_BLOB_API_URL;
+        } else {
+          process.env.VERCEL_BLOB_API_URL = saved;
+        }
+      },
+    };
+  },
+});
+
 /** An S3-compatible provider, built the way the CLI builds it. */
 const s3Provider = (slug: string, extra?: ProviderOpts): ConformanceTarget => ({
   open: overS3((endpoint) => {
@@ -253,6 +319,16 @@ const NO_STORED_TYPE = {
     "the server stores no type, so it is inferred from the key's extension",
 };
 
+const ONE_KEY =
+  "uploads and URLs drop empty segments and outer slashes, other calls don't";
+
+const SUPABASE_SLASHES = {
+  'never confuses "/a.txt" with "a.txt"': ONE_KEY,
+  'never confuses "a//b.txt" with "a/b.txt"': ONE_KEY,
+  'never confuses "folder/" with "folder"': ONE_KEY,
+  'never loses "a.txt" by moving it to "/a.txt"': ONE_KEY,
+};
+
 /**
  * Every backend under test. The name is a provider slug, with a suffix in
  * parentheses where one adapter has more than one engine.
@@ -308,6 +384,7 @@ export const TARGETS = new Map<string, ConformanceTarget>([
         'never confuses "a/../b.txt" with "b.txt"': ONE_PATH,
         'never confuses "a/./b.txt" with "a/b.txt"': ONE_PATH,
         'never confuses "a//b.txt" with "a/b.txt"': ONE_PATH,
+        "bulk-deletes only the objects it names": ONE_PATH,
       },
       open: async () => {
         const root = await mkdtemp(path.join(tmpdir(), "files-sdk-conform-"));
@@ -404,6 +481,55 @@ export const TARGETS = new Map<string, ConformanceTarget>([
       ),
     },
   ],
+  [
+    "azure",
+    {
+      open: overService(makeFakeAzure, (origin) =>
+        azure({
+          accountKey: Buffer.from("key").toString("base64"),
+          accountName: "account",
+          container: BUCKET,
+          endpoint: `${origin}/account`,
+        })
+      ),
+    },
+  ],
+  [
+    "firebase-storage",
+    {
+      limits: { deleteReportsMissing: true },
+      open: overService(makeFakeGcs, (origin) =>
+        firebaseStorage({
+          app: new Storage({
+            apiEndpoint: origin,
+            projectId: "project",
+          }).bucket(BUCKET),
+        })
+      ),
+    },
+  ],
+  [
+    "gcs",
+    {
+      limits: { deleteReportsMissing: true },
+      open: overService(makeFakeGcs, (origin) =>
+        withEnv({ STORAGE_EMULATOR_HOST: origin }, () =>
+          gcs({ bucket: BUCKET, projectId: "project" })
+        )
+      ),
+    },
+  ],
+  [
+    "supabase",
+    {
+      knownGaps: SUPABASE_SLASHES,
+      open: overService(makeFakeSupabase, (origin) =>
+        supabase({ bucket: BUCKET, key: "key", url: origin })
+      ),
+    },
+  ],
+  ["vercel-blob", vercelBlobTarget("public")],
+  ["vercel-blob (private)", vercelBlobTarget("private")],
 ]);
 
 const CANNED =
@@ -416,13 +542,8 @@ export const PENDING = new Map<string, string>([
     "archil",
     "it has no endpoint option, so it can't be pointed at a local server",
   ],
-  ["azure", CANNED],
   ["bunny-storage", CANNED],
   ["cloudinary", CANNED],
   ["convex", "keys are ids that storage assigns, so most checks don't apply"],
-  ["firebase-storage", CANNED],
-  ["gcs", CANNED],
-  ["supabase", CANNED],
   ["uploadthing", CANNED],
-  ["vercel-blob", CANNED],
 ]);
