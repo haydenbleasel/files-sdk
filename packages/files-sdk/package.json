@@ -417,6 +417,7 @@
   "scripts": {
     "build": "bun run scripts/build.ts",
     "dev": "bun run scripts/build.ts --watch",
+    "downloads": "bun run scripts/downloads.ts",
     "size": "bun run scripts/size.ts",
     "test": "bun test",
     "test:coverage": "bun test --coverage",

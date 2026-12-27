@@ -1,0 +1,65 @@
+name: Metrics
+
+# npm only serves per-version downloads for the last 7 days. This saves them
+# every Monday to `downloads.jsonl` on the `metrics` branch, so a drop can be
+# traced to the versions behind it later. The run's summary compares the week
+# with the one before. Everything saved is already public.
+
+on:
+  schedule:
+    # Monday afternoon, once npm has counted Sunday.
+    - cron: "17 15 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: metrics
+
+jobs:
+  snapshot:
+    if: github.repository == 'haydenbleasel/files-sdk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Credentials are kept, since the last step pushes.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        name: Install Bun
+        with:
+          bun-version: 1.5.0
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Check out the metrics branch
+        run: |
+          if git fetch --depth 1 origin metrics; then
+            git worktree add -B metrics "$RUNNER_TEMP/metrics" FETCH_HEAD
+          else
+            git worktree add --orphan -b metrics "$RUNNER_TEMP/metrics"
+          fi
+
+      - name: Save this week's snapshot
+        working-directory: packages/files-sdk
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          bun run --silent downloads "$RUNNER_TEMP/metrics/downloads.jsonl" > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Push it
+        run: |
+          cd "$RUNNER_TEMP/metrics"
+          git add downloads.jsonl
+          if git diff --cached --quiet; then
+            echo "This week is already saved."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Add the snapshot for $(date -u +%F)"
+          git push origin metrics

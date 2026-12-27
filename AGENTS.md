@@ -62,6 +62,7 @@ Notes:
 - **Release** runs on every push to `main`: changesets opens/updates a "Version Packages" PR; merging it publishes to npm and only then deploys the docs site. Don't edit `CHANGELOG.md` or bump versions by hand. Release tags (`files-sdk@*`, `v*`) are protected against update and deletion.
 - **Live tests** run only via `workflow_dispatch`, never on fork PRs.
 - **Emulators** (`emulators.yml`) runs the conformance suite nightly against MinIO, RustFS, Garage, SeaweedFS, Azurite and fake-gcs-server. It needs no credentials and isn't a required check.
+- **Metrics** (`metrics.yml`) saves npm's per-version downloads, dependents and stars every Monday to `downloads.jsonl` on the `metrics` branch, because npm only keeps per-version numbers for 7 days. `bun run downloads <file.jsonl>` in `packages/files-sdk` does the same locally. The run's summary compares the week with the one before.
 
 ## Source layout (`packages/files-sdk/src`)
 
