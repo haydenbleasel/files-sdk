@@ -121,6 +121,21 @@ const filesIn = async (root: string): Promise<string[]> => {
   return names.toSorted();
 };
 
+// Has `realpath` report `target` as missing the first `times` it is asked.
+const missRealpath = (target: string, times: number) => {
+  const originalRealpath = fsp.realpath;
+  let misses = 0;
+
+  return spyOn(fsp, "realpath").mockImplementation((async (at: string) => {
+    if (at === target && misses < times) {
+      misses += 1;
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    }
+
+    return await originalRealpath(at);
+  }) as typeof fsp.realpath);
+};
+
 describe("fs adapter", () => {
   describe("construction", () => {
     test("missing root throws", () => {
@@ -1781,6 +1796,78 @@ describe("fs adapter", () => {
   });
 
   describe("writes racing on one key", () => {
+    // Bun's `realpath` on Linux reports `ENOENT` for a file that is replaced
+    // while it looks. This test can only catch that there, so the two below it
+    // fake the miss.
+    test("a key that is being overwritten is never reported missing", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("hot", "body");
+      const reading = new AbortController();
+
+      const overwrite = async () => {
+        while (!reading.signal.aborted) {
+          // eslint-disable-next-line no-await-in-loop -- one upload after another is the point
+          await files.upload("hot", "body");
+        }
+      };
+
+      const writers = [overwrite(), overwrite()];
+
+      try {
+        const until = Date.now() + 500;
+
+        while (Date.now() < until) {
+          // eslint-disable-next-line no-await-in-loop -- each round races new uploads
+          const [isThere, info, file] = await Promise.all([
+            files.exists("hot"),
+            files.head("hot"),
+            files.download("hot"),
+            files.copy("hot", "copied"),
+          ]);
+
+          expect(isThere).toBe(true);
+          expect(info.size).toBe(4);
+          // eslint-disable-next-line no-await-in-loop -- see above
+          expect(await file.text()).toBe("body");
+        }
+      } finally {
+        reading.abort();
+        await Promise.all(writers);
+      }
+    });
+
+    test("a path that realpath misses is looked up again while the file is there", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("k", "body");
+      const realpathSpy = missRealpath(path.join(root, "k"), 3);
+
+      try {
+        expect(await files.exists("k")).toBe(true);
+      } finally {
+        realpathSpy.mockRestore();
+      }
+    });
+
+    test("a path that realpath never finds is given up on", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("k", "body");
+      const target = path.join(root, "k");
+      const realpathSpy = missRealpath(target, Infinity);
+
+      try {
+        await expect(files.head("k")).rejects.toMatchObject({
+          code: "NotFound",
+        });
+        const tries = realpathSpy.mock.calls.filter(([at]) => at === target);
+        expect(tries).toHaveLength(50);
+      } finally {
+        realpathSpy.mockRestore();
+      }
+    });
+
     test("an upload during a delete keeps its own metadata", async () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });

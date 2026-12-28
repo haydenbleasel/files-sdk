@@ -83,6 +83,10 @@ const LOCK_STALE_MS = 10_000;
 // has just died, or a network filesystem that numbers a file anew each time.
 const MAX_PAIR_READS = 50;
 
+// Bounds the tries at a path that `realpath` can't find and `stat` can, in case
+// it isn't being replaced (Bun's `realpath` needs `/proc`).
+const MAX_REALPATH_TRIES = 50;
+
 interface Sidecar {
   /**
    * The body this was written for, as {@link bodyIdOf} names it. Absent from
@@ -289,6 +293,26 @@ const resolveKeyPath = (root: string, key: string): string => {
   return resolved;
 };
 
+// `realpath`, for a file that may be replaced meanwhile. On Linux, Bun opens
+// the file and asks what the open file is called, so it reports `ENOENT` when an
+// upload lands in between. `stat` has no such gap: it throws for a file that
+// really is missing, and otherwise the file is there to be looked up again.
+const realpathOf = async (target: string): Promise<string> => {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      // eslint-disable-next-line no-await-in-loop -- each try follows a failed one
+      return await fsp.realpath(target);
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT" || tries === MAX_REALPATH_TRIES) {
+        throw error;
+      }
+
+      // eslint-disable-next-line no-await-in-loop -- see above
+      await fsp.stat(target);
+    }
+  }
+};
+
 const realpathUnderRoot = async (
   root: string,
   target: string,
@@ -296,7 +320,7 @@ const realpathUnderRoot = async (
 ): Promise<string> => {
   const [realRoot, realTarget] = await Promise.all([
     fsp.realpath(root),
-    fsp.realpath(target),
+    realpathOf(target),
   ]);
 
   const rootWithSep = realRoot.endsWith(path.sep)
