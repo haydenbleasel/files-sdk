@@ -1454,6 +1454,12 @@ describe("vercel-blob adapter", () => {
       },
     });
 
+    const stored = await putMock("s.bin", undefined);
+    putMock.mockImplementationOnce(async (_pathname, body) => {
+      await new Response(body as ReadableStream).arrayBuffer();
+
+      return stored;
+    });
     headMock.mockImplementationOnce(() =>
       Promise.reject(new Error("head unavailable"))
     );
@@ -1461,7 +1467,7 @@ describe("vercel-blob adapter", () => {
     expect(result).toMatchObject({
       etag: '"etag-s.bin"',
       key: "s.bin",
-      size: 0,
+      size: 3,
     });
   });
 

@@ -5,14 +5,15 @@ import {
   assertRangeSatisfiable,
   cancelOnAbort,
   collectStream,
+  countSent,
   deleteManyWithFallback,
   httpRangeHeader,
   joinPublicUrl,
   mapMany,
   normalizeBody,
-  rangeRequestHeaders,
   rangedResponseSize,
   rangedSize,
+  rangeRequestHeaders,
   streamedRangeSize,
   survivesRawUrlPath,
 } from "../src/internal/core.js";
@@ -451,5 +452,20 @@ describe("mapMany", () => {
     );
 
     expect(result).toEqual({ errors: [], results: ["A", "C"] });
+  });
+});
+
+describe("countSent", () => {
+  test("knows the length of bytes and text up front", () => {
+    expect(countSent(new Uint8Array(3)).sent()).toBe(3);
+    expect(countSent("é").sent()).toBe(2);
+    expect(countSent(new Blob(["hello"])).sent()).toBe(5);
+  });
+
+  test("counts a stream as it is read", async () => {
+    const { body, sent } = countSent(new Blob(["hello"]).stream());
+    expect(sent()).toBe(0);
+    expect(await new Response(body).text()).toBe("hello");
+    expect(sent()).toBe(5);
   });
 });

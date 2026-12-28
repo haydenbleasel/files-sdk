@@ -984,6 +984,25 @@ describe("bunnyStorage adapter", () => {
     expect(getMock).toHaveBeenCalledTimes(1);
   });
 
+  test("a stream upload whose follow-up lookup fails reports the bytes sent", async () => {
+    const files = new Files({
+      adapter: bunnyStorage({
+        accessKey: "key",
+        region: "de",
+        zone: "uploads",
+      }),
+    });
+
+    getMock.mockImplementationOnce(() =>
+      Promise.reject(new Error("lookup unavailable"))
+    );
+    expect(
+      await files.upload("stream.dat", new Blob(["hello"]).stream(), {
+        contentType: "text/plain",
+      })
+    ).toEqual({ contentType: "text/plain", key: "stream.dat", size: 5 });
+  });
+
   test("upload accepts an empty metadata object", async () => {
     const files = new Files({
       adapter: bunnyStorage({

@@ -325,7 +325,10 @@ export interface NormalizedBody {
   contentLength?: number;
 }
 
-/** Fallback MIME type for binary bodies with no caller-supplied hint. */
+/**
+ * What an object is served as when nobody said: neither the caller, for a
+ * binary body, nor the provider.
+ */
 export const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
 /**
@@ -687,6 +690,34 @@ export const countingStream = (
     },
     { highWaterMark: 0 }
   );
+};
+
+interface CountedBody<T> {
+  body: T | ReadableStream<Uint8Array>;
+  /** Bytes sent: all of them up front, or what has been read of a stream. */
+  sent: () => number;
+}
+
+/**
+ * A body to upload and how many of its bytes have been sent, which gives an
+ * upload its size when the provider's response has none and a lookup may be
+ * refused.
+ */
+export const countSent = <T extends Body>(body: T): CountedBody<T> => {
+  if (!(body instanceof ReadableStream)) {
+    const size = byteLengthOf(body) ?? 0;
+
+    return { body, sent: () => size };
+  }
+
+  let sent = 0;
+
+  return {
+    body: countingStream(body, (loaded) => {
+      sent = loaded;
+    }),
+    sent: () => sent,
+  };
 };
 
 /**

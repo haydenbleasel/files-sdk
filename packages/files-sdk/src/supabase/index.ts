@@ -17,6 +17,7 @@ import type {
 } from "../index.js";
 import {
   assertSlashDelimiter,
+  countSent,
   DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   deleteManyWithFallback,
@@ -1644,10 +1645,9 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     async upload(key, body, options) {
       const name = writableKey(key);
 
-      const { data, contentType, contentLength } = await normalizeBody(
-        body,
-        options?.contentType
-      );
+      const normalized = await normalizeBody(body, options?.contentType);
+      const { contentType, contentLength } = normalized;
+      const { body: data, sent } = countSent(normalized.data);
 
       const cacheSeconds = options?.cacheControl
         ? cacheControlSeconds(options.cacheControl)
@@ -1688,23 +1688,24 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
         }
       }
 
-      // For stream bodies we don't know the size locally; ask `info()`
-      // for the authoritative value. For buffer bodies we already have it.
-      let size = contentLength;
+      // For a stream, ask `info()` for the authoritative size. For buffer
+      // bodies we already have it.
+      let size = sent();
       let etag: string | undefined;
       let lastModified: number | undefined;
 
-      if (size === undefined) {
+      if (contentLength === undefined) {
         let info: SupabaseInfoLike | undefined;
 
         try {
           info = await objectInfo(key);
         } catch {
           // Best effort: the write already succeeded, so a failed lookup
-          // reports size 0 rather than failing (and retrying) the upload.
+          // (a policy may allow writes but not reads) reports the bytes sent
+          // rather than failing (and retrying) the upload.
         }
 
-        size = info?.size ?? 0;
+        size = info?.size ?? size;
         etag = stripEtag(info?.etag);
         lastModified = toMs(info?.lastModified);
       }

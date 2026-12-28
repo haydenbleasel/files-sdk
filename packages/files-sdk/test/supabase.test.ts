@@ -527,7 +527,7 @@ describe("supabase adapter", () => {
       }
 
       const [, body, opts] = uploadCall;
-      expect(body).toBe(stream);
+      expect(await new Response(body as ReadableStream).text()).toBe("hello");
       expect((opts as { duplex?: string }).duplex).toBe("half");
       expect(infoMock).toHaveBeenCalledTimes(1);
       expect(result.size).toBe(5);
@@ -535,7 +535,12 @@ describe("supabase adapter", () => {
       expect(result.lastModified).toBe(STABLE_LAST_MODIFIED_MS);
     });
 
-    test("a ReadableStream upload reports size 0 when the follow-up info() fails", async () => {
+    test("a ReadableStream upload reports the bytes sent when the follow-up info() fails", async () => {
+      uploadMock.mockImplementationOnce(async (path, body) => {
+        await new Response(body as ReadableStream).arrayBuffer();
+
+        return ok({ fullPath: `${BUCKET}/${path}`, id: "id", path });
+      });
       infoMock.mockImplementationOnce(() =>
         Promise.reject(new Error("info not supported"))
       );
@@ -549,7 +554,7 @@ describe("supabase adapter", () => {
 
       const result = await makeAdapter().upload("s.txt", stream);
       expect(uploadMock).toHaveBeenCalledTimes(1);
-      expect(result.size).toBe(0);
+      expect(result.size).toBe(5);
       expect(result.etag).toBeUndefined();
     });
   });

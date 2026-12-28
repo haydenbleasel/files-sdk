@@ -12,6 +12,7 @@ import type {
   UrlOptions,
 } from "../index.js";
 import {
+  countSent,
   joinPublicUrl,
   makeErrorMapper,
   normalizeBody,
@@ -606,11 +607,12 @@ export const bunnyStorage = (
 
       const normalized = await normalizeBody(body, options?.contentType);
       const path = toBunnyFilePath(key);
+      const { body: data, sent } = countSent(normalized.data);
 
       await BunnyStorageSDK.file.upload(
         client,
         path,
-        streamFromBytes(normalized.data, signal),
+        streamFromBytes(data, signal),
         { contentType: normalized.contentType }
       );
 
@@ -634,7 +636,7 @@ export const bunnyStorage = (
         return {
           contentType: normalized.contentType,
           key,
-          size: normalized.contentLength ?? 0,
+          size: sent(),
         };
       }
     },
