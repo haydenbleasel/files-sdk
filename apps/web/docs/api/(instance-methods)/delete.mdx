@@ -9,7 +9,7 @@ seo:
 
 Pass a single key to remove one object, or an array to remove many in one call. The two forms differ in how failures surface.
 
-**One key** removes a single object and resolves to `void`. No-op friendly: a missing key resolves successfully on providers that treat delete as idempotent, and throws [`FilesError`](/docs/api/errors) with `code: "NotFound"` on ones that don't.
+**One key** removes a single object and resolves to `void`. No-op friendly: a missing key resolves successfully on every adapter except [Appwrite](/docs/adapters/appwrite), which throws a [`FilesError`](/docs/api/errors) with `code: "NotFound"`.
 
 ```ts lineNumbers
 await files.delete("avatars/abc.png");
@@ -29,7 +29,7 @@ Conditional delete has no array form. See [Conditional operations](/docs/conditi
 
 ## Many keys
 
-Returns a structured result instead of throwing on partial failure. Adapters with a native bulk primitive (S3 `DeleteObjects`, Azure's Blob Batch API, Supabase, UploadThing, the R2 Workers binding) delete in a single request — the S3 path and the R2 binding chunk into batches of 1000 and Azure into batches of 256, the respective provider limits — while the rest fan out to single deletes with bounded concurrency (FTP and SFTP reuse one connection for the sequence). An instance with a [plugin](/docs/plugins) that wraps operations always fans out, so the plugin sees each key. Like the single form, it honors the client's `prefix` and is no-op friendly on providers that treat a missing key as success.
+Returns a structured result instead of throwing on partial failure. Adapters with a native bulk primitive (S3 `DeleteObjects`, Azure's Blob Batch API, Supabase, UploadThing, the R2 Workers binding) delete in a single request — the S3 path and the R2 binding chunk into batches of 1000 and Azure into batches of 256, the respective provider limits — while the rest fan out to single deletes with bounded concurrency (FTP and SFTP reuse one connection for the sequence). An instance with a [plugin](/docs/plugins) that wraps operations always fans out, so the plugin sees each key. Like the single form, it honors the client's `prefix` and treats a missing key as success, except on Appwrite, where that key comes back in `errors`.
 
 ```ts lineNumbers
 const result = await files.delete(
