@@ -1088,6 +1088,24 @@ describe("cloudinary adapter", () => {
     expect(result.contentType).toBe("video/mp4");
   });
 
+  test.each([
+    ["image", "jpg", "image/jpeg"],
+    ["image", "svg", "image/svg+xml"],
+    ["image", "pdf", "application/pdf"],
+    ["image", "webp", "image/webp"],
+    ["video", "mov", "video/quicktime"],
+    ["video", "mp3", "audio/mpeg"],
+    ["image", "cr2", "image/cr2"],
+  ])("head > a %s asset in format %s is %s", async (kind, format, expected) => {
+    const asset = await resourceMock("a", {});
+    resourceMock.mockImplementationOnce(() =>
+      Promise.resolve({ ...asset, format, resource_type: kind })
+    );
+    const adapter = cloudinary({ cloudName: CLOUD_NAME });
+    const head = await adapter.head("a");
+    expect(head.contentType).toBe(expected);
+  });
+
   test("upload > caller-supplied contentType overrides inferred", async () => {
     const files = new Files({
       adapter: cloudinary({ cloudName: CLOUD_NAME }),

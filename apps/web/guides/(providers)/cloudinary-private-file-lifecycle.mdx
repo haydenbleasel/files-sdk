@@ -21,7 +21,7 @@ For files only their owner should see, use the `authenticated` delivery type. Th
 
 - A Cloudinary account and an API key and secret, set as `CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>`. The adapter also reads `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`.
 - A Next.js app with an auth library that can resolve the signed-in user on the server, and a table for asset records. The route handlers use only the Web `Request` and `Response`, so they port to other frameworks.
-- Written against files-sdk 3.0, `cloudinary` 2.11, and Next.js 16.4. The adapter behavior below was observed by running the adapter with the real `cloudinary` SDK's signing helpers and its network calls stubbed. Cloudinary's own behavior comes from its documentation, linked where it's used.
+- files-sdk 3.3.2 or later. Earlier versions report a JPEG as `image/jpg` and a PDF as `image/pdf`, which the check below would reject and delete. Otherwise written against `cloudinary` 2.11 and Next.js 16.4. The adapter behavior below was observed by running the adapter with the real `cloudinary` SDK's signing helpers and its network calls stubbed. Cloudinary's own behavior comes from its documentation, linked where it's used.
 
 ```package-install
 files-sdk cloudinary
@@ -77,10 +77,20 @@ export type StoreName = keyof typeof stores;
 
 export const MAX_BYTES = 20 * 1024 * 1024;
 
-// Formats as Cloudinary reports them, not MIME types.
-export const ALLOWED_FORMATS: Record<StoreName, Set<string>> = {
-  image: new Set(["jpg", "png", "webp", "gif", "pdf"]),
-  video: new Set(["mp4", "mov", "webm"]),
+// The types to accept, each with Cloudinary's name for the format.
+export const ALLOWED_TYPES: Record<StoreName, Map<string, string>> = {
+  image: new Map([
+    ["image/jpeg", "jpg"],
+    ["image/png", "png"],
+    ["image/webp", "webp"],
+    ["image/gif", "gif"],
+    ["application/pdf", "pdf"],
+  ]),
+  video: new Map([
+    ["video/mp4", "mp4"],
+    ["video/quicktime", "mov"],
+    ["video/webm", "webm"],
+  ]),
 };
 
 export const storeFor = (mime: string): StoreName | null => {
@@ -258,7 +268,7 @@ import { FilesError } from "files-sdk";
 
 import { getAsset, markReady, markRejected } from "@/lib/assets";
 import { getSession } from "@/lib/auth";
-import { ALLOWED_FORMATS, MAX_BYTES, stores } from "@/lib/cloudinary";
+import { ALLOWED_TYPES, MAX_BYTES, stores } from "@/lib/cloudinary";
 
 export async function POST(
   request: Request,
@@ -285,10 +295,9 @@ export async function POST(
     throw error;
   }
 
-  // contentType is "image/<format>" or "video/<format>", e.g. "image/pdf".
   const info = await files.head(asset.key);
-  const format = info.contentType.split("/")[1] ?? "";
-  if (info.size > MAX_BYTES || !ALLOWED_FORMATS[asset.store].has(format)) {
+  const format = ALLOWED_TYPES[asset.store].get(info.contentType);
+  if (info.size > MAX_BYTES || !format) {
     await files.delete(asset.key);
     await markRejected(asset.id);
     return new Response("File rejected", { status: 422 });
@@ -301,7 +310,7 @@ export async function POST(
 
 The order matters. `files.move()` is Cloudinary's native `rename` (the adapter sends `invalidate: true` and `overwrite: true`), which keeps the same asset rather than uploading a copy. Once the asset is at `users/…`, the staging signature can no longer change it, so the `head()` that follows describes the bytes that will be served. If you checked first and moved second, the browser could swap the file in between.
 
-`head()` builds `contentType` from Cloudinary's stored resource type and format. A PDF stored as an image comes back as `image/pdf`, and a JPEG as `image/jpg`. Neither is a real MIME type, so the check compares Cloudinary's format names. Cloudinary detects the format from the file's bytes, not from its name or the type the browser claimed.
+`head()` derives `contentType` from the format Cloudinary stored: `jpg` comes back as `image/jpeg`, and a PDF stored as an image as `application/pdf`. The row keeps Cloudinary's own name for the format, because [signing a download URL locally](#skip-the-admin-api-lookup) needs it. Cloudinary detects the format from the file's bytes, not from its name or the type the browser claimed.
 
 ## Serve downloads through signed URLs
 

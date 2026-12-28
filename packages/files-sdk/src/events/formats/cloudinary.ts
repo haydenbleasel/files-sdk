@@ -5,6 +5,7 @@
 // (not an HMAC); EdDSA (`X-Cld-Signature_v2`) isn't publicly documented, so
 // deliveries carrying only that fail closed.
 
+import { cloudinaryContentType } from "../../internal/cloudinary-type.js";
 import { isNumber, isString } from "../../internal/is.js";
 import type { JsonObject, JsonValue } from "../../internal/json.js";
 import { isJsonArray, isJsonObject } from "../../internal/json.js";
@@ -54,22 +55,14 @@ const inScope = (resource: JsonObject, scope: CloudinaryScope): boolean =>
     resource.type === undefined ||
     resource.type === scope.type);
 
-const contentTypeOf = (resource: JsonObject): string | undefined => {
-  const { format } = resource;
-
-  if (!isString(format)) {
-    return undefined;
-  }
-
-  if (
-    resource.resource_type === "image" ||
-    resource.resource_type === "video"
-  ) {
-    return `${resource.resource_type}/${format}`;
-  }
-
-  return undefined;
-};
+const contentTypeOf = ({
+  format,
+  resource_type: kind,
+}: JsonObject): string | undefined =>
+  cloudinaryContentType(
+    isString(kind) ? kind : undefined,
+    isString(format) ? format : undefined
+  );
 
 /** `notification_context.triggered_at`, exactly as sent. */
 const triggeredAt = (body: JsonObject): JsonValue | undefined =>

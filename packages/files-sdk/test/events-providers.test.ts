@@ -530,6 +530,14 @@ describe("cloudinary", () => {
     });
 
     expect(video?.contentType).toBe("video/mp4");
+
+    const [jpeg] = await files.events.parse({
+      ...upload,
+      format: "jpg",
+      resource_type: "image",
+    });
+
+    expect(jpeg?.contentType).toBe("image/jpeg");
     const [raw] = await files.events.parse({ ...upload, resource_type: "raw" });
     expect(raw?.key).toBe("p");
     expect(raw?.contentType).toBeUndefined();

@@ -19,9 +19,11 @@ import type {
   UploadResult,
   UrlOptions,
 } from "../index.js";
+import { cloudinaryContentType } from "../internal/cloudinary-type.js";
 import {
   assertResponseRangeHonored,
   collectStream,
+  DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   makeErrorMapper,
   normalizeBody,
@@ -257,15 +259,10 @@ const resolveContentType = (
     return hint;
   }
 
-  if (resource.resource_type === "image" && resource.format) {
-    return `image/${resource.format}`;
-  }
-
-  if (resource.resource_type === "video" && resource.format) {
-    return `video/${resource.format}`;
-  }
-
-  return "application/octet-stream";
+  return (
+    cloudinaryContentType(resource.resource_type, resource.format) ??
+    DEFAULT_CONTENT_TYPE
+  );
 };
 
 // What `head()` and `list()` return for an asset (and the metadata half of a
