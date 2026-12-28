@@ -632,8 +632,9 @@ const lockFile = async (bodyPath: string): Promise<() => Promise<void>> => {
     const state = await lockStateOf(lockPath);
 
     // While a folder is there nobody can take this lock, so there is no holder
-    // to wait for. Writers in this process still take turns, and a read still
-    // checks that a sidecar names the body beside it.
+    // to wait for. That leaves what a folder without room for a lock file has:
+    // writers in this process take turns, and only one in another process, or a
+    // read between the two renames, can meet half of a commit.
     if (state === "blocked") {
       return () => Promise.resolve();
     }
