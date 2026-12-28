@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import {
+  createServer as createHttpServer,
+  request as httpRequest,
+} from "node:http";
 import type { IncomingMessage } from "node:http";
 import { connect, createServer } from "node:http2";
 import type { AddressInfo } from "node:net";
+import { json } from "node:stream/consumers";
 
 import type { FilesApi } from "../src/api/index.js";
 import { createFilesRouter } from "../src/api/index.js";
@@ -96,6 +101,112 @@ describe("toWebRequest", () => {
     );
 
     expect(new URL(req.url).protocol).toBe("https:");
+  });
+});
+
+const requestWith = (headers: Record<string, string>): Request =>
+  toWebRequest(http2Request([], headers), new AbortController().signal);
+
+describe("toWebRequest — Host and X-Forwarded-Proto", () => {
+  test.each([
+    ["app.test", "http://app.test"],
+    ["App.Test:8443", "http://app.test:8443"],
+    ["app.test:80", "http://app.test"],
+    ["my_service:3000", "http://my_service:3000"],
+    ["127.0.0.1:3000", "http://127.0.0.1:3000"],
+    ["[::1]:3000", "http://[::1]:3000"],
+    ["xn--bcher-kva.test", "http://xn--bcher-kva.test"],
+    ["", "http://localhost"],
+  ])("accepts the host %p", (host, origin) => {
+    expect(new URL(requestWith({ host }).url).origin).toBe(origin);
+    expect(new URL(requestWith({ ":authority": host }).url).origin).toBe(
+      origin
+    );
+  });
+
+  test("falls back to localhost without a Host (HTTP/1.0)", () => {
+    expect(new URL(requestWith({}).url).origin).toBe("http://localhost");
+  });
+
+  test.each([
+    ["https", "https:"],
+    ["HTTPS", "https:"],
+    ["https, http", "https:"],
+    ["http,https", "http:"],
+    [" https ", "https:"],
+    ["", "http:"],
+  ])("accepts the forwarded scheme %p", (proto, protocol) => {
+    const req = requestWith({ host: "app.test", "x-forwarded-proto": proto });
+    expect(new URL(req.url).protocol).toBe(protocol);
+  });
+
+  test.each([
+    { host: "app.test/other?x=" },
+    { host: "app.test\\other?x=" },
+    { host: "app.test?x=" },
+    { host: "app.test#x" },
+    { host: "user@app.test" },
+    { host: "app.test, other.test" },
+    { host: "app.test:port" },
+    { host: "::1" },
+    { ":authority": "app.test/other?x=" },
+    { host: "app.test", "x-forwarded-proto": "http://app.test/other?x=" },
+    { host: "app.test", "x-forwarded-proto": "ftp" },
+  ])("refuses %p", (headers) => {
+    expect(() =>
+      requestWith(headers as unknown as Record<string, string>)
+    ).toThrow("invalid Host or X-Forwarded-Proto header");
+  });
+});
+
+describe("handleNodeRequest — a request with no valid origin", () => {
+  // Two routers on one server, as an app mounts them: a crafted header must not
+  // reach one router and look like a request for the other.
+  test.each([
+    { host: "app.test/api/public?x=" },
+    { host: "app.test", "x-forwarded-proto": "http://app.test/api/public?x=" },
+  ])("is answered 400 before the gateway sees it: %p", async (headers) => {
+    const seen: string[] = [];
+
+    const router: FilesApi = {
+      handle: (req) => {
+        seen.push(new URL(req.url).pathname);
+
+        return Promise.resolve(new Response("ok"));
+      },
+    };
+
+    const server = createHttpServer((req, res) => {
+      void handleNodeRequest(router, req, res);
+    });
+
+    const listening = Promise.withResolvers<null>();
+    server.listen(0, "127.0.0.1", () => listening.resolve(null));
+    await listening.promise;
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const answered = Promise.withResolvers<IncomingMessage>();
+
+      httpRequest(
+        { headers, host: "127.0.0.1", path: "/api/private", port },
+        answered.resolve
+      ).end();
+
+      const res = await answered.promise;
+      expect(res.statusCode).toBe(400);
+      expect(await json(res)).toEqual({
+        error: {
+          code: "Validation",
+          message: "invalid Host or X-Forwarded-Proto header",
+        },
+      });
+      expect(seen).toEqual([]);
+    } finally {
+      const closed = Promise.withResolvers<null>();
+      server.close(() => closed.resolve(null));
+      await closed.promise;
+    }
   });
 });
 

@@ -13,8 +13,8 @@
 // h3 2 hands every runtime a Web `Request` on `event.req`, used as-is (its
 // signal already aborts on disconnect). h3 1 carries the Node request as
 // `event.node.req` on every preset (a node-compat shim on edge, which Nitro
-// polyfills via unenv), so it's marshalled with the shared `toWebRequest` from
-// `internal/node-http.ts` — unless the event already carries a Web `Request`
+// polyfills via unenv), so it's marshalled with the shared `dispatchNodeRequest`
+// from `internal/node-http.ts` — unless the event already carries a Web `Request`
 // (h3 1's `toWebHandler`). A request h3 1 serves in-process (the edge preset's
 // `localFetch`, an SSR `$fetch` to its own API) is a `node-mock-http` stand-in
 // with no socket to stream from, so its body is read from where h3 keeps it.
@@ -30,7 +30,7 @@ import { FilesError } from "../internal/errors.js";
 import { isFunction, isObject, isString } from "../internal/is.js";
 import {
   abortSignalForNodeRequest,
-  toWebRequest,
+  dispatchNodeRequest,
 } from "../internal/node-http.js";
 import type { NodeLikeRequest } from "../internal/node-http.js";
 import { toWebStream } from "../internal/node-stream.js";
@@ -150,11 +150,12 @@ export const createRouteHandler =
     const signal = abortSignalForNodeRequest(req, res);
     const requestBody = event._requestBody;
 
-    return router.handle(
+    return dispatchNodeRequest(
+      router,
+      req,
+      signal,
       isInProcess(req, requestBody)
-        ? toWebRequest(req, signal, {
-            body: inProcessBody(req, requestBody),
-          })
-        : toWebRequest(req, signal)
+        ? { body: inProcessBody(req, requestBody) }
+        : {}
     );
   };

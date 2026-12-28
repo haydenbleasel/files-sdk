@@ -13,6 +13,8 @@ import { pipeline } from "node:stream/promises";
 import type { FilesApi } from "../api/index.js";
 import { isFunction, isObject, isString } from "./is.js";
 import { toNodeReadable, toWebStream } from "./node-stream";
+import { RouterError, toErrorResult } from "./router-core/envelope.js";
+import { buildResponse } from "./router-core/web.js";
 
 /** A Node request, optionally carrying Express's `originalUrl` (the pre-mount path). */
 export type NodeLikeRequest = IncomingMessage & { originalUrl?: string };
@@ -35,6 +37,40 @@ const requestProtocol = (req: IncomingMessage): string => {
   return isObject(socket) && "encrypted" in socket && socket.encrypted === true
     ? "https"
     : "http";
+};
+
+/**
+ * The origin a request was sent to. `Host` and `x-forwarded-proto` are the
+ * client's to set, and a value like `app.test/other?` would end the host early
+ * and put its own path in front of the one the framework routed. So anything
+ * but a scheme and a bare host is refused rather than parsed.
+ */
+const requestBase = (req: IncomingMessage): string => {
+  const protocol = requestProtocol(req);
+  // HTTP/2 (`node:http2`'s compat API, Fastify's `http2: true`) carries the
+  // host in the `:authority` pseudo-header and may send no `Host` at all, and
+  // HTTP/1.0 needs neither.
+  const authority = req.headers[":authority"];
+
+  const host =
+    req.headers.host || (isString(authority) && authority) || "localhost";
+
+  const base = `${protocol}://${host}`;
+
+  if (
+    !/^https?$/iu.test(protocol) ||
+    /[\s/\\?#@]/u.test(host) ||
+    !URL.canParse(base)
+  ) {
+    throw new RouterError(
+      "Validation",
+      "invalid Host or X-Forwarded-Proto header",
+      undefined,
+      400
+    );
+  }
+
+  return base;
 };
 
 /** The path and query of a request target, whatever form it arrived in. */
@@ -61,14 +97,7 @@ export const toWebRequest = (
   signal: AbortSignal,
   overrides: { body?: BodyInit | null; url?: string } = {}
 ): Request => {
-  // HTTP/2 (`node:http2`'s compat API, Fastify's `http2: true`) carries the
-  // host in the `:authority` pseudo-header and may send no `Host` at all.
-  const authority = req.headers[":authority"];
-
-  const host =
-    req.headers.host ?? (isString(authority) ? authority : undefined);
-
-  const base = `${requestProtocol(req)}://${host ?? "localhost"}`;
+  const base = requestBase(req);
   // The request target is only ever a path on this host. Resolving it against
   // the base would let it name the host instead: Node hands over `//evil.test/x`
   // (a network-path reference) or an absolute-form `http://evil.test/x`
@@ -103,6 +132,32 @@ export const toWebRequest = (
   }
 
   return new Request(url, init);
+};
+
+/**
+ * Marshal a Node request and run the gateway on it. A request that names no
+ * valid origin never reaches the gateway; it gets a 400 in the gateway's error
+ * shape.
+ */
+export const dispatchNodeRequest = async (
+  router: FilesApi,
+  req: NodeLikeRequest,
+  signal: AbortSignal,
+  overrides: { body?: BodyInit | null; url?: string } = {}
+): Promise<Response> => {
+  let request: Request;
+
+  try {
+    request = toWebRequest(req, signal, overrides);
+  } catch (error) {
+    if (!(error instanceof RouterError)) {
+      throw error;
+    }
+
+    return buildResponse({ kind: "json", ...toErrorResult(error) });
+  }
+
+  return await router.handle(request);
 };
 
 /** Flush a Web `Response` (status, headers, streamed body) onto the Node response. */
@@ -195,8 +250,11 @@ export const handleNodeRequest = async (
   req.socket?.once("close", onClose);
 
   try {
-    const response = await router.handle(
-      toWebRequest(req, controller.signal, overrides)
+    const response = await dispatchNodeRequest(
+      router,
+      req,
+      controller.signal,
+      overrides
     );
 
     await sendWebResponse(res, response);

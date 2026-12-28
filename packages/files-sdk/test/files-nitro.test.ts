@@ -285,6 +285,22 @@ describe("files-sdk/nitro — in-process requests", () => {
   });
 });
 
+describe("files-sdk/nitro — invalid Host", () => {
+  test("is answered 400 before the gateway sees it", async () => {
+    const res = await createRouteHandler(echo)(
+      mockEvent({ headers: { host: "app.test/other?x=" } })
+    );
+
+    expect(res.status).toBe(400);
+  });
+
+  test("any other failure to marshal the request still rejects", async () => {
+    await expect(
+      createRouteHandler(echo)(mockEvent({ rawHeaders: ["bad name", "x"] }))
+    ).rejects.toThrow(TypeError);
+  });
+});
+
 // h3 2 (Nitro 3) hands every runtime a Web Request on `event.req`.
 describe("files-sdk/nitro — h3 2", () => {
   test("answers a gateway op from h3 2's Web Request", async () => {

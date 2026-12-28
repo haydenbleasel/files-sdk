@@ -325,7 +325,7 @@ The cost is that every byte crosses your server twice: in from the browser, out 
 
 ## Run behind a reverse proxy
 
-On Nuxt 4 the binding builds the request URL from `X-Forwarded-Proto` and the `Host` header. The gateway uses that URL in two places: as the origin that a state-changing request's `Origin` header must match, and as the base of the proxy upload URL it hands back. nginx sends neither by default: its `proxy_set_header` defaults [replace `Host` with the upstream address](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header) and add no scheme. Forward both:
+On Nuxt 4 the binding builds the request URL from `X-Forwarded-Proto` and the `Host` header. The gateway uses that URL in two places: as the origin that a state-changing request's `Origin` header must match, and as the base of the proxy upload URL it hands back. A `Host` that isn't a plain host, or a scheme other than `http` or `https`, gets a `400`. nginx sends neither by default: its `proxy_set_header` defaults [replace `Host` with the upstream address](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header) and add no scheme. Forward both:
 
 ```nginx title="/etc/nginx/sites-available/app.conf" lineNumbers
 server {
