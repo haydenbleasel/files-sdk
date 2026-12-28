@@ -52,6 +52,7 @@ import {
   holdErrors,
   toWebStream,
   uint8ToBuffer,
+  withMetadata,
 } from "../internal/node-stream";
 import { trimSlashes } from "../internal/remote-path.js";
 import {
@@ -1666,10 +1667,11 @@ export const onedrive = (
 
         // SAFETY: a GET on the item path returns a `driveItem`, which the
         // Graph client types as `any`.
-        const [meta, stream] = await Promise.all([
+        const [meta, stream] = await withMetadata(
           client.api(itemApiPath(key)).get() as Promise<DriveItem>,
           openContent(),
-        ]);
+          (body) => body
+        );
 
         const m = itemToMeta(meta);
 

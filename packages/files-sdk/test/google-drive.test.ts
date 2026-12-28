@@ -568,6 +568,30 @@ describe("google-drive adapter", () => {
     }
   });
 
+  test("a stream download closes the content when only the metadata fails", async () => {
+    const files = new Files({ adapter: googleDrive(baseOpts), retries: 0 });
+    await files.upload("a.txt", "0123456789");
+    const node = new Readable({ read: () => {} });
+    const content = Promise.withResolvers<{ data: Readable; status: number }>();
+    const limited = Object.assign(new Error("rate limited"), { code: 429 });
+    filesGetMock.mockImplementation((params) =>
+      (params as { alt?: string }).alt === "media"
+        ? content.promise
+        : Promise.reject<Awaited<typeof content.promise>>(limited)
+    );
+
+    try {
+      await expect(
+        files.download("a.txt", { as: "stream" })
+      ).rejects.toMatchObject({ code: "Provider", message: "rate limited" });
+      content.resolve({ data: node, status: 200 });
+      await Bun.sleep(1);
+      expect(node.destroyed).toBe(true);
+    } finally {
+      filesGetMock.mockImplementation(fake.client.files.get);
+    }
+  });
+
   test("a 416 is Invalid: the range starts past the end", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts), retries: 0 });
     await files.upload("a.txt", "hi");

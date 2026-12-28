@@ -489,6 +489,32 @@ describe("onedrive adapter", () => {
     );
   });
 
+  test("download (stream) closes the content when only the metadata fails", async () => {
+    const files = new Files({ adapter: onedrive(baseOpts), retries: 0 });
+    const cancelled = Promise.withResolvers<unknown>();
+    const node = new Readable({ read: () => {} });
+
+    for (const body of [
+      new ReadableStream({ cancel: cancelled.resolve }),
+      node,
+    ]) {
+      const content = Promise.withResolvers<unknown>();
+      dispatchGet.mockImplementationOnce(() =>
+        Promise.reject(new GraphError(429, "throttled"))
+      );
+      dispatchGet.mockImplementationOnce(() => content.promise);
+      // eslint-disable-next-line no-await-in-loop -- each download takes the next two mocked answers
+      await expect(
+        files.download("a.txt", { as: "stream" })
+      ).rejects.toMatchObject({ code: "Provider", message: "throttled" });
+      content.resolve(body);
+    }
+
+    await cancelled.promise;
+    await Bun.sleep(1);
+    expect(node.destroyed).toBe(true);
+  });
+
   // `ResponseType.ARRAYBUFFER` hands back a Buffer under Node, and a custom
   // client may answer with another view or with text.
   test.each([

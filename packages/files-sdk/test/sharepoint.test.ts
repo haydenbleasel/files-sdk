@@ -1040,6 +1040,24 @@ describe("sharepoint adapter", () => {
     expect(await file.text()).toBe("hello");
   });
 
+  test("download > closes the content when only the metadata fails", async () => {
+    const cancelled = Promise.withResolvers<unknown>();
+    getHandler = (path) =>
+      path.endsWith("/content")
+        ? new ReadableStream({ cancel: cancelled.resolve })
+        : Promise.reject(new GraphError(429, "throttled"));
+
+    const files = new Files({
+      adapter: sharepoint({ clientCredentials: CREDS, driveId: "d" }),
+      retries: 0,
+    });
+
+    await expect(
+      files.download("hello.txt", { as: "stream" })
+    ).rejects.toMatchObject({ code: "Provider", message: "throttled" });
+    await cancelled.promise;
+  });
+
   test("exists > delegates to onedrive (true)", async () => {
     getHandler = (path) => {
       if (path === "/drives/d/root:/hello.txt:") {

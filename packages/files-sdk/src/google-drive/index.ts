@@ -35,7 +35,11 @@ import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonArray, isJsonObject } from "../internal/json.js";
 import type { JsonObject } from "../internal/json.js";
 import { createKeyedQueue } from "../internal/keyed-queue.js";
-import { toNodeReadable, toWebStream } from "../internal/node-stream";
+import {
+  toNodeReadable,
+  toWebStream,
+  withMetadata,
+} from "../internal/node-stream";
 import { createOffsetHttpDriver } from "../internal/resumable-offset-http.js";
 import { trustedHttpsSessionUrl } from "../internal/resumable-session-url.js";
 import { createStoredFile } from "../internal/stored-file.js";
@@ -641,6 +645,11 @@ const buildAuth = (opts: GoogleDriveAdapterOptions): AuthHandle | undefined => {
 const keyOf = (f: drive_v3.Schema$File): string | undefined =>
   f.appProperties?.[KEY_PROP];
 
+// SAFETY: with `alt: "media"` + `responseType: "stream"` gaxios resolves `data`
+// with a Node Readable of the file's bytes, not the `Schema$File` the generated
+// types declare.
+const mediaBodyOf = ({ data }: { data: unknown }): Readable => data as Readable;
+
 export const googleDrive = (
   opts: GoogleDriveAdapterOptions = {}
 ): GoogleDriveAdapter => {
@@ -1166,7 +1175,7 @@ export const googleDrive = (
 
       if (downloadOpts?.as === "stream") {
         return await withFileId(key, signal, async (fileId) => {
-          const [metaRes, mediaRes] = await Promise.all([
+          const [metaRes, mediaRes] = await withMetadata(
             metaGet(fileId),
             driveClient.files.get(
               { ...sharedDriveParams, alt: "media", fileId },
@@ -1176,12 +1185,10 @@ export const googleDrive = (
                 ...rangeHeaders,
               }
             ),
-          ]);
+            mediaBodyOf
+          );
 
-          // SAFETY: with `alt: "media"` + `responseType: "stream"` gaxios
-          // resolves `data` with a Node Readable of the file's bytes, not
-          // the `Schema$File` the generated types declare.
-          const node = mediaRes.data as Readable;
+          const node = mediaBodyOf(mediaRes);
 
           if (metaRes.data.trashed) {
             node.destroy();

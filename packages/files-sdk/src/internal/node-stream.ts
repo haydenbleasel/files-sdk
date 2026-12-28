@@ -33,6 +33,42 @@ export const toWebStream = (readable: Readable): ReadableStream<Uint8Array> => {
   return stream as ReadableStream<Uint8Array>;
 };
 
+const closeBody = async <Opened>(
+  opening: Promise<Opened>,
+  bodyOf: (opened: Opened) => Readable | ReadableStream<Uint8Array>
+): Promise<void> => {
+  try {
+    const body = bodyOf(await opening);
+
+    if (body instanceof Readable) {
+      body.destroy();
+    } else {
+      await body.cancel();
+    }
+  } catch {
+    // It never opened, or broke by itself.
+  }
+};
+
+/**
+ * Wait for the two halves of a streamed download, its metadata and its body. If
+ * the metadata fails, nobody will read the body, and an unread body keeps its
+ * connection open. So it is closed, also when it only opens later: the caller
+ * gets the metadata's error without waiting for that.
+ */
+export const withMetadata = async <Metadata, Opened>(
+  metadata: Promise<Metadata>,
+  opening: Promise<Opened>,
+  bodyOf: (opened: Opened) => Readable | ReadableStream<Uint8Array>
+): Promise<[Metadata, Opened]> => {
+  try {
+    return await Promise.all([metadata, opening]);
+  } catch (error) {
+    void closeBody(opening, bodyOf);
+    throw error;
+  }
+};
+
 const ignore = (): void => {
   // Reported by whatever reads the stream.
 };

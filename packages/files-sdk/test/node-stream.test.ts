@@ -6,6 +6,7 @@ import {
   holdErrors,
   toNodeReadable,
   toWebStream,
+  withMetadata,
 } from "../src/internal/node-stream.js";
 
 const ignoreError = (): void => {
@@ -58,6 +59,65 @@ describe("holdErrors", () => {
 
 const stalled = (cancelled: (reason: unknown) => void) =>
   new ReadableStream<Uint8Array>({ cancel: cancelled });
+
+const bodyOf = ({ body }: { body: Readable | ReadableStream<Uint8Array> }) =>
+  body;
+
+describe("withMetadata", () => {
+  test("hands back both halves, with the body still open", async () => {
+    const opened = { body: new PassThrough() };
+
+    expect(
+      await withMetadata(
+        Promise.resolve("meta"),
+        Promise.resolve(opened),
+        bodyOf
+      )
+    ).toEqual(["meta", opened]);
+    expect(opened.body.destroyed).toBe(false);
+  });
+
+  test.each([
+    ["before", "Node"],
+    ["after", "Node"],
+    ["before", "web"],
+    ["after", "web"],
+  ])(
+    "closes a body that opens %s the metadata fails (%s stream)",
+    async (when, kind) => {
+      const closed = Promise.withResolvers<unknown>();
+
+      const body =
+        kind === "web"
+          ? stalled(closed.resolve)
+          : new PassThrough().on("close", () => closed.resolve(null));
+
+      const metadata = Promise.withResolvers<string>();
+      const opening = Promise.withResolvers<{ body: typeof body }>();
+      const both = withMetadata(metadata.promise, opening.promise, bodyOf);
+
+      if (when === "before") {
+        opening.resolve({ body });
+        await Bun.sleep(1);
+      }
+
+      metadata.reject(new Error("throttled"));
+      await expect(both).rejects.toThrow("throttled");
+      opening.resolve({ body });
+      await closed.promise;
+    }
+  );
+
+  test("reports the failure of a body that never opened", async () => {
+    await expect(
+      withMetadata(
+        Promise.resolve("meta"),
+        Promise.reject(new Error("content failed")),
+        bodyOf
+      )
+    ).rejects.toThrow("content failed");
+  });
+});
 
 describe("toNodeReadable", () => {
   test("an abort cancels the source and fails the reader", async () => {
