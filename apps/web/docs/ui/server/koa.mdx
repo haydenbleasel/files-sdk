@@ -19,7 +19,7 @@ const router = createFilesRouter({
   files: createFiles({ adapter: r2({ bucket: "uploads" }) }),
   allowedOrigins: ["https://app.example.com"],
   authorize: async ({ req }) => {
-    /* throw to deny, or return a per-user constraint — see /ui/server/authorization */
+    /* throw to deny, or return a per-user constraint — see /docs/ui/server/authorization */
   },
 });
 

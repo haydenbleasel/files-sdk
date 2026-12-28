@@ -8,7 +8,7 @@ related:
   - /guides/s3-r2-mcp-server
 ---
 
-Each command maps to a `Files` method. Same semantics, same `FilesError` codes, same `FileInfo` fields on the way out (emitted as flat JSON).
+Nearly every command maps to an SDK method. Same semantics, same `FilesError` codes, same `FileInfo` fields on the way out (emitted as flat JSON).
 
 | Command | SDK method | What it does |
 | --- | --- | --- |
@@ -26,6 +26,8 @@ Each command maps to a `Files` method. Same semantics, same `FilesError` codes, 
 | `transfer` | [`transfer`](/docs/api/transfer) | Stream every object to another provider |
 | `sync` | [`sync`](/docs/api/sync) | Mirror onto another provider (skip-unchanged, prune) |
 | `capabilities` | [`capabilities`](/docs/capabilities) | Print what the configured adapter can do, as JSON |
+| [`events parse`](#events-parse) | [`files-sdk/events`](/docs/events) | Print the events in a bucket notification |
+| `mcp` | – | Start the [MCP server](/docs/cli/mcp) |
 
 Examples use `--provider r2 --bucket uploads`, with credentials read from `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY`; swap in any [provider](/docs/providers) and its flags. A few use `--provider s3` instead, where R2 lacks the feature or the example spans two providers.
 

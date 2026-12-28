@@ -35,7 +35,7 @@ createFilesRouter({
   // A Files instance, or a per-request factory for multi-tenant apps.
   files: Files | ((req: Request) => Files | Promise<Files>),
 
-  // Per-operation gate. Deny-by-default when omitted. See /ui/server/authorization.
+  // Per-operation gate. Deny-by-default when omitted. See /docs/ui/server/authorization.
   authorize?: (ctx) => void | Constraint | Promise<void | Constraint>,
 
   // Declarative allow-list — operations permitted without a hook.
@@ -58,7 +58,7 @@ createFilesRouter({
   maxUploadSize?: number,      // reject larger uploads (checked at presign, bound, verified on complete).
 
   // Runs once per verified upload; its result is the client's upload `data`.
-  // Throw to reject (the object is deleted). See /ui/server/upload-lifecycle.
+  // Throw to reject (the object is deleted). See /docs/ui/server/upload-lifecycle.
   onUploadComplete?: (ctx) => TData | Promise<TData>,
   onRejected?: "delete" | "keep", // rejected objects. Default "delete".
   completions?: CompletionStore,  // make keyless completions single-use.
