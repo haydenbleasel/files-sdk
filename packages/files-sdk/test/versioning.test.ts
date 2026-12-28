@@ -486,10 +486,53 @@ describe("versioning plugin — limit", () => {
     const history = await files.versions("k");
     const kept = await Promise.all(history.map((v) => bodyOf(files, v.key)));
     expect(kept).toEqual(["v3", "v3", "v2", "v1"]);
-    // The next write that lands prunes back down to the limit.
+    // The next write that lands prunes back down to the limit, dropping the
+    // repeated copies of "v3" before "v2".
     await files.upload("k", "v4");
-    expect(await files.versions("k")).toHaveLength(2);
+    const pruned = await files.versions("k");
+    const left = await Promise.all(pruned.map((v) => bodyOf(files, v.key)));
+    expect(left).toEqual(["v3", "v2"]);
     expect(await bodyOf(files, "k")).toBe("v4");
+  });
+
+  test("two uploads of the same bytes are two versions", async () => {
+    const files = withVersioning({ limit: 2 });
+
+    for (const value of ["v1", "same", "same", "v4"]) {
+      // eslint-disable-next-line no-await-in-loop -- sequential overwrites build ordered version history
+      await files.upload("k", value);
+      // eslint-disable-next-line no-await-in-loop -- the uploads need different last-modified times
+      await Bun.sleep(2);
+    }
+
+    const history = await files.versions("k");
+    const kept = await Promise.all(history.map((v) => bodyOf(files, v.key)));
+    expect(kept).toEqual(["same", "same"]);
+  });
+
+  test("copies of an object without an ETag all count", async () => {
+    const base = fakeAdapter();
+
+    const files = withVersioning(
+      { limit: 1 },
+      {
+        ...base,
+        head: async (key, opts) => {
+          const { etag: _etag, ...info } = await base.head(key, opts);
+
+          return { ...info, lastModified: 1000 };
+        },
+      }
+    );
+
+    for (const value of ["v1", "v2", "v3"]) {
+      // eslint-disable-next-line no-await-in-loop -- sequential overwrites build ordered version history
+      await files.upload("k", value);
+    }
+
+    const history = await files.versions("k");
+    const kept = await Promise.all(history.map((v) => bodyOf(files, v.key)));
+    expect(kept).toEqual(["v2"]);
   });
 
   test("rejects a non-positive limit", () => {

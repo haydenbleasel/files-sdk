@@ -177,6 +177,42 @@ const timeOf = (id: string): number => {
 };
 
 /**
+ * What a {@link versionId} says about the object it was taken of: everything
+ * after the snapshot time. `undefined` without an ETag, since the time alone
+ * can't tell two objects apart.
+ */
+const sourceOf = (id: string): string | undefined => {
+  const [modified, tag] = id.split("-").slice(-2);
+
+  return tag === "x" ? undefined : `${modified}-${tag}`;
+};
+
+/**
+ * The version ids to prune, given a key's whole history and how many to drop.
+ * A write that fails leaves its snapshot behind, so the next one takes another
+ * of the same object. Those repeats go first: they'd otherwise push out
+ * versions that exist nowhere else.
+ */
+const excessOf = (ids: readonly string[], count: number): string[] => {
+  // Version ids sort by snapshot time, so the oldest come first.
+  const sorted = ids.toSorted();
+  const repeats: string[] = [];
+  const distinct: string[] = [];
+
+  for (const [index, id] of sorted.entries()) {
+    const newer = sorted[index + 1];
+    const source = sourceOf(id);
+
+    const repeated =
+      newer !== undefined && source !== undefined && source === sourceOf(newer);
+
+    (repeated ? repeats : distinct).push(id);
+  }
+
+  return [...repeats, ...distinct].slice(0, count);
+};
+
+/**
  * Snapshot the prior bytes of any object before an overwrite or delete, and add
  * `versions()` / `restoreVersion()` so you can roll a key back. Before an `upload`,
  * `delete`, or the destination of a `copy` / `move` clobbers an existing object,
@@ -304,8 +340,10 @@ export const versioning = (
       });
 
       for (const file of page.items) {
-        if (ownVersionId(file.key, dir) !== undefined) {
-          own.push(file.key);
+        const id = ownVersionId(file.key, dir);
+
+        if (id !== undefined) {
+          own.push(id);
         }
       }
 
@@ -316,13 +354,9 @@ export const versioning = (
       return;
     }
 
-    // Version keys sort by snapshot time (padded-time prefix), so the front of
-    // the sorted list is the oldest.
-    const excess = own.toSorted().slice(0, own.length - max);
-
-    for (const versionKey of excess) {
+    for (const id of excessOf(own, own.length - max)) {
       // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- prune oldest-first sequentially; stops at the first delete failure.
-      await next({ key: versionKey, kind: "delete", options: controls });
+      await next({ key: `${dir}${id}`, kind: "delete", options: controls });
     }
   };
 

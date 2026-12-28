@@ -82,7 +82,7 @@ The `key` on each entry is a real, downloadable object, so you can preview a ver
 
 ## Capping history
 
-By default history grows unbounded. Set `limit` to keep only the newest N versions per key - the oldest are pruned once the write that took the snapshot succeeds (a failed write prunes nothing, so history can briefly exceed the cap until the next successful write):
+By default history grows unbounded. Set `limit` to keep only the newest N versions per key - the oldest are pruned once the write that took the snapshot succeeds (a failed write prunes nothing, so history can briefly exceed the cap until the next successful write). A failed write leaves its snapshot behind, so the next one snapshots the same object again; those repeats are pruned before any other version:
 
 ```ts
 versioning({ limit: 20 });
