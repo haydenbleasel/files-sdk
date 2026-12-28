@@ -30,7 +30,6 @@ import {
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
-import { foldName } from "../internal/fold-name.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import {
@@ -43,6 +42,7 @@ import {
   assertNotStagingPath,
   isStagingPath,
   joinRemotePath,
+  mayBeSameFile,
   parsePort,
   trimSlashes,
 } from "../internal/remote-path.js";
@@ -318,7 +318,7 @@ const renameOver = async (
   } catch (error) {
     const code = ftpReplyCode(error);
 
-    if (code === undefined || code < 500 || foldName(from) === foldName(to)) {
+    if (code === undefined || code < 500 || mayBeSameFile(from, to)) {
       throw error;
     }
 

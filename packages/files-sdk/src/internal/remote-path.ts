@@ -8,6 +8,7 @@
 
 import { FilesError } from "./errors.js";
 import { foldName } from "./fold-name.js";
+import { resolvedKeySegments } from "./key-prefix.js";
 
 /**
  * Suffix of the staging file an in-progress resumable upload appends to before
@@ -42,6 +43,14 @@ export const assertNotStagingPath = (
     );
   }
 };
+
+/**
+ * Whether a server may read two remote paths as one file. Compared folder by
+ * folder, since a Windows host ignores the dots and spaces any folder name ends
+ * in (`dir./a.txt`), not only the file's.
+ */
+export const mayBeSameFile = (a: string, b: string): boolean =>
+  resolvedKeySegments(a).join("/") === resolvedKeySegments(b).join("/");
 
 /**
  * Strip leading and trailing slashes. `"/uploads/"`, `"uploads/"`, and

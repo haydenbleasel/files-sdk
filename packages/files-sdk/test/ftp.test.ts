@@ -324,9 +324,9 @@ describe("ftp adapter", () => {
   });
 
   test("move never deletes the source through another spelling of it", async () => {
-    // On a case-insensitive server `As.txt` and `as.txt` are one file, and on
-    // some so is `a\u017F.txt`: the delete-then-rename fallback would delete the
-    // source itself.
+    // On a case-insensitive server `d/As.txt` and `d/as.txt` are one file, and
+    // on some so are `d/a\u017F.txt` and `d./As.txt`: the delete-then-rename
+    // fallback would delete the source itself.
     const client = makeFakeClient();
     client.rename = () => Promise.reject(ftpError(550, "550 Refused"));
     let deletes = 0;
@@ -336,12 +336,14 @@ describe("ftp adapter", () => {
       return Promise.resolve({ code: 250, message: "", rawMessage: "" });
     };
 
-    store.set("As.txt", Buffer.from("A"));
+    store.set("d/As.txt", Buffer.from("A"));
     const files = new Files({ adapter: ftp({ client }), retries: 0 });
 
-    for (const to of ["as.txt", "a\u017F.txt"]) {
+    for (const to of ["d/as.txt", "d/a\u017F.txt", "d./As.txt", "D /As.txt"]) {
       // oxlint-disable-next-line no-await-in-loop -- one spelling per case
-      await expect(files.move("As.txt", to)).rejects.toBeInstanceOf(FilesError);
+      await expect(files.move("d/As.txt", to)).rejects.toBeInstanceOf(
+        FilesError
+      );
     }
 
     expect(deletes).toBe(0);

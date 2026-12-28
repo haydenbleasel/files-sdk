@@ -30,7 +30,6 @@ import {
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
-import { foldName } from "../internal/fold-name.js";
 import { isFunction, isNumber, isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import {
@@ -43,6 +42,7 @@ import {
   assertNotStagingPath,
   isStagingPath,
   joinRemotePath,
+  mayBeSameFile,
   parsePort,
   trimSlashes,
 } from "../internal/remote-path.js";
@@ -228,7 +228,7 @@ const renameOver = async (
     await client.rename(from, to);
   } catch (error) {
     if (
-      foldName(from) === foldName(to) ||
+      mayBeSameFile(from, to) ||
       (await client.exists(from)) !== "-" ||
       (await client.exists(to)) !== "-"
     ) {

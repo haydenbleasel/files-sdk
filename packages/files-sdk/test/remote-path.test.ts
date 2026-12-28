@@ -4,6 +4,7 @@ import { FilesError } from "../src/internal/errors.js";
 import {
   assertNotStagingPath,
   isStagingPath,
+  mayBeSameFile,
   joinRemotePath,
   parsePort,
   trimSlashes,
@@ -152,6 +153,26 @@ describe("resumable staging paths", () => {
       expect.objectContaining({ code: "Invalid" })
     );
     expect(() => assertNotStagingPath("sftp", "up/x.bin", "x")).not.toThrow();
+  });
+});
+
+describe("mayBeSameFile", () => {
+  test("is true for every spelling a server may read as one path", () => {
+    for (const other of [
+      "dir/a.txt",
+      "DIR/A.txt",
+      "dir./a.txt",
+      "dir /a.txt.",
+      "dir/./a.txt",
+    ]) {
+      expect(mayBeSameFile("dir/a.txt", other)).toBe(true);
+    }
+  });
+
+  test("is false for another file or folder", () => {
+    for (const other of ["dir/b.txt", "dir2/a.txt", "a.txt", ".dir/a.txt"]) {
+      expect(mayBeSameFile("dir/a.txt", other)).toBe(false);
+    }
   });
 });
 
