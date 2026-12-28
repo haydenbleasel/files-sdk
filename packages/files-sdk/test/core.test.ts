@@ -101,6 +101,54 @@ describe("cancelOnAbort", () => {
     ).rejects.toThrow("source broke");
   });
 
+  test("a failed send hands the source back unlocked", async () => {
+    const reasons: unknown[] = [];
+
+    const source = new ReadableStream<Uint8Array>({
+      cancel(reason) {
+        reasons.push(reason);
+      },
+      pull(controller) {
+        controller.enqueue(new Uint8Array(1));
+      },
+    });
+
+    const refused = cancelOnAbort(
+      source,
+      new AbortController().signal,
+      async (data) => {
+        await (data as ReadableStream<Uint8Array>).getReader().read();
+
+        throw new Error("403");
+      }
+    );
+
+    await expect(refused).rejects.toThrow("403");
+    expect(source.locked).toBe(false);
+    await source.cancel("unused");
+    expect(reasons).toEqual(["unused"]);
+  });
+
+  test("a send that fails while the source is stalled hands it back too", async () => {
+    const source = new ReadableStream<Uint8Array>();
+
+    const refused = cancelOnAbort(
+      source,
+      new AbortController().signal,
+      async (data) => {
+        const read = (data as ReadableStream<Uint8Array>).getReader().read();
+
+        read.catch(() => {});
+        await Bun.sleep(1);
+
+        throw new Error("403");
+      }
+    );
+
+    await expect(refused).rejects.toThrow("403");
+    expect(source.locked).toBe(false);
+  });
+
   test("an abort cancels a stalled source and fails the read waiting on it", async () => {
     const controller = new AbortController();
     const reasons: unknown[] = [];

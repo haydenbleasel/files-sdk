@@ -699,8 +699,8 @@ export const countingStream = (
  * cleanup the client does once its reads settle never starts.
  *
  * The listener goes when `send` settles, so a long-lived signal doesn't keep
- * finished uploads reachable. The source's reader is taken on the first read,
- * so an upload that fails before that leaves the caller's stream unlocked.
+ * finished uploads reachable. The source's lock goes with it, so the caller can
+ * still cancel a stream whose upload failed part way.
  */
 export const cancelOnAbort = async <Data, Result>(
   data: Data | ReadableStream<Uint8Array>,
@@ -763,6 +763,7 @@ export const cancelOnAbort = async <Data, Result>(
     return await send(source);
   } finally {
     signal.removeEventListener("abort", onAbort);
+    reader?.releaseLock();
   }
 };
 
