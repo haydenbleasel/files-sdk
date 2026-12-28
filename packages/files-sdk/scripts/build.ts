@@ -123,7 +123,7 @@ const run = async (cmd: string[], label: string) => {
   }
 };
 
-// tsc (TypeScript 7 native compiler) emits one .d.ts (+ map) per source file.
+// tsc (TypeScript 7 native compiler) emits one .d.ts per source file.
 const buildTypes = () =>
   run(["bun", "x", "tsc", "-p", "tsconfig.build.json"], "tsc");
 

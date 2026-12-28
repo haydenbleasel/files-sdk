@@ -139,7 +139,7 @@ const ensureBuilt = () => {
 };
 
 test(
-  "the packed SDK includes the repository's complete MIT notice",
+  "the packed SDK includes the MIT notice and no declaration maps",
   async () => {
     ensureBuilt();
     const dir = mkdtempSync(path.join(tmpdir(), "files-sdk-pack-"));
@@ -163,6 +163,11 @@ test(
 
       expect(license).toContain("Permission is hereby granted");
       expect(await files.get("package/LICENSE")?.text()).toBe(license);
+
+      // They would point at `src/`, which the package doesn't include.
+      const maps = await archive.files("package/dist/**/*.d.ts.map");
+
+      expect([...maps.keys()]).toEqual([]);
     } finally {
       rmSync(dir, { force: true, recursive: true });
     }

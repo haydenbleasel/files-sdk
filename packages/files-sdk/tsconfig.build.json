@@ -5,8 +5,8 @@
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist",
+    // No `declarationMap`: the maps point at `src/`, which isn't published.
     "declaration": true,
-    "declarationMap": true,
     "emitDeclarationOnly": true,
     "noEmit": false
   },
