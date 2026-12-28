@@ -196,6 +196,12 @@ export const makeFakeAzure = () => {
       return new Response(null, { status: 202 });
     }
 
+    const ifMatch = request.headers.get("if-match");
+
+    if (ifMatch && ifMatch !== `"${object.etag}"`) {
+      return failure(412, "ConditionNotMet");
+    }
+
     const answer = serveBytes(
       object,
       request.headers.get("x-ms-range") ?? request.headers.get("range"),

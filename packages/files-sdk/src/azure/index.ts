@@ -852,18 +852,21 @@ const getUserDelegationKey = async (
 };
 
 /**
- * Clamp a buffered range read's byte count to what the blob actually holds.
- * `downloadToBuffer` allocates exactly `count` bytes and throws when the blob
- * runs out first, whereas the stream path's plain HTTP range is clamped
- * server-side. A start at or past EOF keeps the requested count so Azure
- * answers with its usual InvalidRange, as the stream path does.
+ * How many bytes a buffered read asks for: `count`, or everything after
+ * `offset`, up to what the blob actually holds. `downloadToBuffer` allocates
+ * exactly this many bytes and throws when the blob runs out first, whereas the
+ * stream path's plain HTTP range is clamped server-side. A start at or past EOF
+ * keeps the requested count so Azure answers with its usual InvalidRange, as
+ * the stream path does.
  */
 const clampRangeCount = (
   offset: number,
-  count: number,
+  count: number | undefined,
   size: number | undefined
-): number =>
-  size !== undefined && offset < size ? Math.min(count, size - offset) : count;
+): number | undefined =>
+  size !== undefined && offset < size
+    ? Math.min(count ?? size, size - offset)
+    : count;
 
 const toItem = (item: BlobItemLike): FileInfo => {
   const props = item.properties ?? {};
@@ -1340,31 +1343,39 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
       // Buffer path: fetch the metadata with a HEAD and the bytes via
       // downloadToBuffer (parallel range requests for large blobs). Opening
       // `download()` just for the headers would leave an unread GET body
-      // holding its socket until GC. A bounded range waits for the HEAD so
-      // its count can be clamped to the blob's size (see clampRangeCount).
-      const propsPromise = blobClient.getProperties(
-        abortOpts(downloadOpts?.signal)
-      );
-
-      const readBytes = async (): Promise<Buffer> => {
-        if (count === undefined) {
-          return await blobClient.downloadToBuffer(
-            offset,
-            undefined,
-            abortOpts(downloadOpts?.signal)
-          );
-        }
-
-        const head = await propsPromise;
-
-        return await blobClient.downloadToBuffer(
-          offset,
-          clampRangeCount(offset, count, head.contentLength),
+      // holding its socket until GC. The bytes are read under the HEAD's etag,
+      // or an overwrite between two of the ranges would mix both versions.
+      const readVersion = async () => {
+        const props = await blobClient.getProperties(
           abortOpts(downloadOpts?.signal)
         );
+
+        const buf = await blobClient.downloadToBuffer(
+          offset,
+          clampRangeCount(offset, count, props.contentLength),
+          {
+            ...abortOpts(downloadOpts?.signal),
+            ...(props.etag && { conditions: { ifMatch: props.etag } }),
+          }
+        );
+
+        return { buf, props };
       };
 
-      const [props, buf] = await Promise.all([propsPromise, readBytes()]);
+      let version: Awaited<ReturnType<typeof readVersion>>;
+
+      try {
+        version = await readVersion();
+      } catch (error) {
+        if (azureErrorFields(error).status !== 412) {
+          throw error;
+        }
+
+        // Overwritten since the HEAD: read the new version instead.
+        version = await readVersion();
+      }
+
+      const { buf, props } = version;
       const bytes = bufferToUint8(buf);
 
       return createStoredFile(

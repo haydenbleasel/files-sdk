@@ -23,6 +23,13 @@ const baseProps = () => ({
   metadata: { foo: "bar" },
 });
 
+/** Azure's answer to a read whose `ifMatch` no longer names the blob. */
+const conditionNotMet = () =>
+  Object.assign(new Error("The condition specified was not met."), {
+    details: { errorCode: "ConditionNotMet" },
+    statusCode: 412,
+  });
+
 const drainStream = async (stream: Readable): Promise<void> => {
   // for-await over a Readable is the lint-clean way to consume a stream
   // without `new Promise(...)`. The mock uses this so tests don't deadlock
@@ -1413,6 +1420,58 @@ describe("azure adapter", () => {
       expect(await got.text()).toBe("hello");
       expect(got.etag).toBeUndefined();
       expect(got.metadata).toBeUndefined();
+    });
+
+    test("buffered: reads the version its HEAD described, sized by that HEAD", async () => {
+      await makeFiles().download("a.txt");
+      expect(getPropertiesMock).toHaveBeenCalledTimes(1);
+      expect(downloadToBufferMock.mock.calls.at(-1) as unknown).toEqual([
+        0,
+        5,
+        { conditions: { ifMatch: '"etag-a"' } },
+      ]);
+
+      await makeFiles().download("a.txt", { range: { start: 2 } });
+      expect(downloadToBufferMock.mock.calls.at(-1) as unknown).toEqual([
+        2,
+        3,
+        { conditions: { ifMatch: '"etag-a"' } },
+      ]);
+    });
+
+    test("buffered: an overwrite between the HEAD and the read returns the new version", async () => {
+      downloadToBufferMock
+        .mockImplementationOnce(() => Promise.reject(conditionNotMet()))
+        .mockImplementationOnce(() => Promise.resolve(Buffer.from("newer!")));
+      getPropertiesMock
+        .mockImplementationOnce(() => Promise.resolve(baseProps()))
+        .mockImplementationOnce(() =>
+          Promise.resolve({
+            ...baseProps(),
+            contentLength: 6,
+            etag: '"etag-b"',
+          })
+        );
+
+      const got = await makeFiles().download("a.txt");
+      expect(await got.text()).toBe("newer!");
+      expect(got.etag).toBe("etag-b");
+      expect(downloadToBufferMock.mock.calls.at(-1) as unknown).toEqual([
+        0,
+        6,
+        { conditions: { ifMatch: '"etag-b"' } },
+      ]);
+    });
+
+    test("buffered: a blob overwritten again on the second read is a Conflict", async () => {
+      downloadToBufferMock.mockImplementation(() =>
+        Promise.reject(conditionNotMet())
+      );
+
+      await expect(makeFiles().download("a.txt")).rejects.toMatchObject({
+        code: "Conflict",
+      });
+      expect(downloadToBufferMock).toHaveBeenCalledTimes(2);
     });
 
     test("buffered: a range `end` past EOF is clamped to the blob size", async () => {
