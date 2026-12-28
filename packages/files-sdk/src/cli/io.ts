@@ -528,9 +528,10 @@ export const parseJson = (
   } catch (error) {
     // Name the flag the user actually passed — this also parses transfer/
     // sync `--to`, and blaming --config-json there sends them debugging the
-    // wrong flag.
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new FilesError("Invalid", `invalid JSON in ${flag}: ${detail}`);
+    // wrong flag. The engine's message can quote the text around the mistake,
+    // and these flags carry credentials, so keep only the position from it.
+    const [position = ""] = / at position \d+/u.exec(String(error)) ?? [];
+    throw new FilesError("Invalid", `invalid JSON in ${flag}${position}`);
   }
 };
 

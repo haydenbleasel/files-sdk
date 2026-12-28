@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -90,6 +90,35 @@ describe("cli/io", () => {
   test("parseJson returns undefined for empty input", () => {
     expect(parseJson()).toBeUndefined();
     expect(parseJson("")).toBeUndefined();
+  });
+
+  test("parseJson doesn't repeat the value it couldn't parse", () => {
+    // Regression: the engine's message quotes the text around the mistake,
+    // which put part of a secret on stderr. Bun and Node word it differently.
+    expect(() => parseJson('{"secretAccessKey": wJalrXUtnFEMI}')).toThrow(
+      /^invalid JSON in --config-json$/u
+    );
+
+    const parse = spyOn(JSON, "parse");
+
+    try {
+      parse.mockImplementationOnce(() => {
+        throw new SyntaxError(
+          `Unexpected token 'w', ..."ccessKey": wJalrXUtnF"... is not valid JSON`
+        );
+      });
+      expect(() => parseJson("{", "--to")).toThrow(/^invalid JSON in --to$/u);
+      parse.mockImplementationOnce(() => {
+        throw new SyntaxError(
+          "Expected ',' or '}' after property value in JSON at position 9 (line 1 column 10)"
+        );
+      });
+      expect(() => parseJson("{", "--to")).toThrow(
+        /^invalid JSON in --to at position 9$/u
+      );
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   test("parseJson throws FilesError on malformed JSON", () => {
