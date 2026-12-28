@@ -7,6 +7,7 @@
 // reject `..` segments outright rather than trying to collapse them.
 
 import { FilesError } from "./errors.js";
+import { foldName } from "./fold-name.js";
 
 /**
  * Suffix of the staging file an in-progress resumable upload appends to before
@@ -17,12 +18,12 @@ import { FilesError } from "./errors.js";
 export const RESUMABLE_STAGING_SUFFIX = ".fls-part";
 
 /**
- * Whether a remote name or path is a resumable-upload staging file. Folded to
- * lower case because FTP/SFTP servers on Windows hosts match names
- * case-insensitively.
+ * Whether a remote name or path is a resumable-upload staging file, however
+ * it's spelled: an FTP/SFTP server may sit on a filesystem that matches names
+ * loosely.
  */
 export const isStagingPath = (path: string): boolean =>
-  path.toLowerCase().endsWith(RESUMABLE_STAGING_SUFFIX);
+  foldName(path).endsWith(RESUMABLE_STAGING_SUFFIX);
 
 /**
  * Throw `Invalid` when a write would land on a resumable-upload staging path.

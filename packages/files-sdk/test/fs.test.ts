@@ -1527,16 +1527,23 @@ describe("fs adapter", () => {
       // A literal `endsWith(".meta.json")` check leaves the namespace open
       // on the platforms this dev adapter mostly runs on: case-insensitive
       // volumes (APFS/NTFS) alias `x.txt.META.JSON` onto `x.txt.meta.json`,
-      // Windows strips trailing dots/spaces (`x.txt.meta.json.`), and
+      // Windows strips trailing dots/spaces (`x.txt.meta.json.`),
       // path.resolve folds a trailing slash (`x.txt.meta.json/`) back onto
-      // the sidecar. All of these would let an upload overwrite another
-      // key's sidecar, so every variant must reject.
+      // the sidecar, APFS reads a long s as `s`, HFS+ skips a zero-width
+      // joiner, and exFAT on macOS reads U+F029 as `.`. All of these would let
+      // an upload overwrite another key's sidecar, so every variant must
+      // reject.
       const variants = [
         "x.txt.META.JSON",
         "x.txt.Meta.Json",
         "x.txt.meta.json.",
         "x.txt.meta.json ",
         "x.txt.meta.json/",
+        "x.txt.meta.j\u017Fon",
+        "x.txt.meta.js\u200Don",
+        "x.txt\uF029meta\uF029json",
+        "x.txt.fl\u017F-part",
+        "x.txt.fl\u017F-tmp",
       ];
 
       for (const variant of variants) {

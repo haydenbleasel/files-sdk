@@ -30,6 +30,7 @@ import {
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
+import { foldName } from "../internal/fold-name.js";
 import { isFunction, isNumber, isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import {
@@ -211,8 +212,8 @@ const remoteDirname = (path: string): string => {
 // `move()` source) only when that's what is in the way: the source is still
 // there and so is a file at the target. Deleting the target first is the one
 // window where the key is briefly absent; if the second rename fails too, the
-// source is left intact. Paths that differ only by case never take the
-// fallback: on a case-insensitive server the "target" is the source itself,
+// source is left intact. Paths a server may read as one name (`A.txt` and
+// `a.txt`) never take the fallback: there the "target" is the source itself,
 // and deleting it would lose the file.
 const renameOver = async (
   client: SftpClient,
@@ -223,7 +224,7 @@ const renameOver = async (
     await client.rename(from, to);
   } catch (error) {
     if (
-      from.toLowerCase() === to.toLowerCase() ||
+      foldName(from) === foldName(to) ||
       (await client.exists(from)) !== "-" ||
       (await client.exists(to)) !== "-"
     ) {

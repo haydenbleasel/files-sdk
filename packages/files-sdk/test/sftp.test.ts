@@ -201,9 +201,10 @@ describe("sftp adapter", () => {
     });
   });
 
-  test("move never deletes the source through a case-only rename", async () => {
-    // On a case-insensitive server `A.txt` and `a.txt` are one file: the
-    // delete-then-rename fallback would delete the source itself.
+  test("move never deletes the source through another spelling of it", async () => {
+    // On a case-insensitive server `As.txt` and `as.txt` are one file, and on
+    // some so is `a\u017F.txt`: the delete-then-rename fallback would delete the
+    // source itself.
     const client = makeFakeClient();
     client.rename = () => Promise.reject(sftpError(4, "Failure"));
     client.exists = () => Promise.resolve("-" as const);
@@ -215,9 +216,12 @@ describe("sftp adapter", () => {
     };
 
     const files = new Files({ adapter: sftp({ client }), retries: 0 });
-    await expect(files.move("A.txt", "a.txt")).rejects.toBeInstanceOf(
-      FilesError
-    );
+
+    for (const to of ["as.txt", "a\u017F.txt"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one spelling per case
+      await expect(files.move("As.txt", to)).rejects.toBeInstanceOf(FilesError);
+    }
+
     expect(deletes).toBe(0);
   });
 

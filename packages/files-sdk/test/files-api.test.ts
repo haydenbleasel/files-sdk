@@ -3721,7 +3721,7 @@ const withPlugins = async () => {
 };
 
 describe("createFilesRouter — reserved storage, however it's spelled", () => {
-  test("case and backslash variants of a reserved prefix are refused", async () => {
+  test("every spelling a lenient backend accepts is refused", async () => {
     const { files, r } = await withPlugins();
 
     for (const key of [
@@ -3729,6 +3729,9 @@ describe("createFilesRouter — reserved storage, however it's spelled", () => {
       ".Trash/b.txt",
       ".trash\\b.txt",
       ".VERSIONS/a.txt",
+      ".tra\u017Fh/b.txt",
+      ".tra\u00ADsh/b.txt",
+      ".ver\u017Fions/a.txt",
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- one key per case
       const head = await r.handle(post({ key, op: "head" }));
@@ -3738,9 +3741,12 @@ describe("createFilesRouter — reserved storage, however it's spelled", () => {
       expect(del.status).toBe(403);
     }
 
-    expect(
-      (await r.handle(post({ op: "list", prefix: ".TRASH/" }))).status
-    ).toBe(403);
+    for (const prefix of [".TRASH/", ".tra\u017Fh/"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one prefix per case
+      const list = await r.handle(post({ op: "list", prefix }));
+      expect(list.status).toBe(403);
+    }
+
     expect(await files.trashed()).toHaveLength(1);
   });
 

@@ -11,6 +11,12 @@ describe("resolvedKeySegments", () => {
     expect(resolvedKeySegments("/../x")).toEqual(["x"]);
     expect(resolvedKeySegments("")).toEqual([]);
   });
+
+  test("a disguised dot segment is a name, not a climb", () => {
+    // No backend climbs through one, so `.trash` is still the first folder.
+    expect(resolvedKeySegments(".trash/.\u00AD./x")[0]).toBe(".trash");
+    expect(resolvedKeySegments(".trash/\uFF0E\uFF0E/x")[0]).toBe(".trash");
+  });
 });
 
 describe("resolvesUnder", () => {
@@ -18,6 +24,10 @@ describe("resolvesUnder", () => {
     [".trash", ".trash"],
     [".trash/notes.txt", ".trash"],
     [".TRASH/notes.txt", ".trash"],
+    [".tra\u017Fh/notes.txt", ".trash"],
+    [".tra\u00ADsh/notes.txt", ".trash"],
+    [".trash./notes.txt", ".trash"],
+    [".ver\u017Fion\u017F/a", ".versions"],
     [".trash\\notes.txt", ".trash"],
     ["/.trash/notes.txt", ".trash"],
     ["a/../.trash/notes.txt", ".trash"],

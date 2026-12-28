@@ -134,9 +134,12 @@ describe("joinRemotePath", () => {
 });
 
 describe("resumable staging paths", () => {
-  test("isStagingPath matches the suffix case-insensitively", () => {
+  test("isStagingPath matches the suffix however it's spelled", () => {
     expect(isStagingPath("a/b.bin.fls-part")).toBe(true);
     expect(isStagingPath("a/b.bin.FLS-PART")).toBe(true);
+    expect(isStagingPath("a/b.bin.fl\u017F-part")).toBe(true);
+    expect(isStagingPath("a/b.bin.fls-\u200Bpart")).toBe(true);
+    expect(isStagingPath("a/b.bin.fls-part.")).toBe(true);
     expect(isStagingPath("a/b.bin")).toBe(false);
     expect(isStagingPath("a/b.fls-part.bin")).toBe(false);
   });

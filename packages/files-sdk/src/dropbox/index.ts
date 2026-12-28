@@ -37,6 +37,7 @@ import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
+import { foldName } from "../internal/fold-name.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonValue } from "../internal/json.js";
@@ -1356,9 +1357,8 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
         await client.filesCopyV2(arg, req(signal));
       } catch (error) {
         // Dropbox paths are case-insensitive: the same file under another
-        // casing must keep the conflict, or replacing it deletes the source.
-        const sameFile =
-          arg.from_path.toLowerCase() === arg.to_path.toLowerCase();
+        // spelling must keep the conflict, or replacing it deletes the source.
+        const sameFile = foldName(arg.from_path) === foldName(arg.to_path);
 
         if (sameFile || !isFileConflictAtDestination(error)) {
           throw error;

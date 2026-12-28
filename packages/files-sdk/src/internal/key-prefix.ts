@@ -2,23 +2,27 @@
 // `.trash`, `dedup()`'s `.dedup`) must stay out of a caller's reach however the
 // caller spells the key. A plain `startsWith` check misses spellings that a
 // lenient backend resolves to the same place: a case-insensitive filesystem or
-// drive (`.TRASH/x`), a Windows host that treats `\` as a separator
-// (`.trash\x`), or dot segments and doubled slashes (`a/../.trash//x`).
+// drive (`.TRASH/x`, and `.tra\u017Fh/x` with a long s), a Windows host that
+// treats `\` as a separator (`.trash\x`), or dot segments and doubled slashes
+// (`a/../.trash//x`).
 
 import { FilesError } from "./errors.js";
+import { foldName } from "./fold-name.js";
 
 /**
- * The segments `key` resolves to on the most lenient backend: case-folded, with
- * `\` read as a separator, and empty, `.`, and `..` segments resolved.
+ * The segments `key` resolves to on the most lenient backend: folded by
+ * {@link foldName}, with `\` read as a separator, and empty, `.`, and `..`
+ * segments resolved. Those are matched before folding: no backend climbs
+ * through a disguised `..`, so popping one would hide the folder it sits in.
  */
 export const resolvedKeySegments = (key: string): string[] => {
   const segments: string[] = [];
 
-  for (const segment of key.toLowerCase().split(/[/\\]/u)) {
+  for (const segment of key.split(/[/\\]/u)) {
     if (segment === "..") {
       segments.pop();
     } else if (segment !== "" && segment !== ".") {
-      segments.push(segment);
+      segments.push(foldName(segment));
     }
   }
 

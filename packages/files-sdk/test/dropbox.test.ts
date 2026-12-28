@@ -526,15 +526,21 @@ describe("dropbox adapter", () => {
     await expect(files.exists("photos/a.jpg")).resolves.toBe(true);
   });
 
-  test("copy onto the same file under another casing never deletes it", async () => {
+  test("copy onto the same file under another spelling never deletes it", async () => {
     const files = new Files({ adapter: dropbox(baseOpts) });
-    await files.upload("a.txt", "a");
-    filesCopyV2Mock.mockImplementationOnce(() =>
-      Promise.reject(conflictError("file"))
-    );
-    await expect(files.copy("a.txt", "A.txt")).rejects.toMatchObject({
-      code: "Conflict",
-    });
+    await files.upload("\u00E9.txt", "a");
+
+    // Another casing, and the decomposed form of the same accent.
+    for (const to of ["\u00C9.txt", "e\u0301.txt"]) {
+      filesCopyV2Mock.mockImplementationOnce(() =>
+        Promise.reject(conflictError("file"))
+      );
+      // oxlint-disable-next-line no-await-in-loop -- one spelling per case
+      await expect(files.copy("\u00E9.txt", to)).rejects.toMatchObject({
+        code: "Conflict",
+      });
+    }
+
     expect(filesDeleteV2Mock).not.toHaveBeenCalled();
   });
 

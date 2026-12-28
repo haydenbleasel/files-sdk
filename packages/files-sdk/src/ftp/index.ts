@@ -30,6 +30,7 @@ import {
 } from "../internal/core.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
+import { foldName } from "../internal/fold-name.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import {
@@ -300,8 +301,8 @@ const removeIfPresent = async (
 // (IIS among them) refuse with a permanent 5xx while the target exists. On that
 // refusal, and only while the source is still in place, remove the target and
 // rename again — the one window where the key is briefly absent. If that second
-// rename fails too, the source is left intact. Paths that differ only by case
-// never take the fallback: on a case-insensitive server the "target" is the
+// rename fails too, the source is left intact. Paths a server may read as one
+// name (`A.txt` and `a.txt`) never take the fallback: there the "target" is the
 // source itself, and deleting it would lose the file.
 const renameOver = async (
   client: Client,
@@ -313,11 +314,7 @@ const renameOver = async (
   } catch (error) {
     const code = ftpReplyCode(error);
 
-    if (
-      code === undefined ||
-      code < 500 ||
-      from.toLowerCase() === to.toLowerCase()
-    ) {
+    if (code === undefined || code < 500 || foldName(from) === foldName(to)) {
       throw error;
     }
 
