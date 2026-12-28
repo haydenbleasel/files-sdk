@@ -562,6 +562,27 @@ describe("encryption plugin — keys", () => {
     expect(await bf.text()).toBe("yo");
   });
 
+  test.each([
+    ["Uint8Array", (bytes: Uint8Array<ArrayBuffer>) => bytes],
+    ["ArrayBuffer", (bytes: Uint8Array<ArrayBuffer>) => bytes.buffer],
+    ["Buffer", (bytes: Uint8Array<ArrayBuffer>) => Buffer.from(bytes.buffer)],
+  ])("keeps the key when a raw %s is cleared", async (_kind, keyFrom) => {
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const secret = new Uint8Array(bytes);
+    const adapter = fakeAdapter();
+
+    const writer = new Files({
+      adapter,
+      plugins: [encryption(keyFrom(bytes))],
+    });
+
+    bytes.fill(0);
+    await writer.upload("k", "hi");
+    const reader = new Files({ adapter, plugins: [encryption(secret)] });
+    const file = await reader.download("k");
+    expect(await file.text()).toBe("hi");
+  });
+
   test("rejects a raw key of the wrong length", async () => {
     const files = new Files({
       adapter: fakeAdapter(),

@@ -14,7 +14,8 @@ import { createStoredFile } from "../internal/stored-file.js";
  * A master key (KEK) for {@link encryption}. Either a Web Crypto
  * {@link CryptoKey} usable for `encrypt`/`decrypt`, or raw AES key bytes of 16,
  * 24, or 32 bytes (e.g. a secret pulled from an environment variable, imported
- * for you on first use).
+ * for you on first use). Raw bytes are copied, so you can clear yours once
+ * `encryption()` returns.
  */
 export type EncryptionKey = CryptoKey | Uint8Array | ArrayBuffer;
 
@@ -87,17 +88,19 @@ const importRawKey = (bytes: Uint8Array): Promise<CryptoKey> => {
   );
 };
 
-const resolveKek = (key: EncryptionKey): Promise<CryptoKey> => {
-  if (key instanceof Uint8Array) {
-    return importRawKey(key);
-  }
+/**
+ * `key` with raw bytes copied out of the caller's buffer. They're imported on
+ * first use, and a buffer cleared before then would encrypt with a zero key.
+ */
+const ownKey = (key: EncryptionKey): CryptoKey | Uint8Array => {
+  const raw = key instanceof ArrayBuffer ? new Uint8Array(key) : key;
 
-  if (key instanceof ArrayBuffer) {
-    return importRawKey(new Uint8Array(key));
-  }
-
-  return Promise.resolve(key);
+  // Not `slice()`, which on a `Buffer` is a view of the same memory.
+  return raw instanceof Uint8Array ? Uint8Array.from(raw) : raw;
 };
+
+const resolveKek = (key: CryptoKey | Uint8Array): Promise<CryptoKey> =>
+  key instanceof Uint8Array ? importRawKey(key) : Promise.resolve(key);
 
 /** Envelope-seal one plaintext buffer: per-object DEK, KEK-wrapped. */
 const seal = async (
@@ -276,10 +279,11 @@ const logical = (file: FileInfo): FileInfo => {
  * ```
  */
 export const encryption = (key: EncryptionKey): FilesPlugin => {
+  const masterKey = ownKey(key);
   let kek: Promise<CryptoKey> | undefined;
 
   const getKek = (): Promise<CryptoKey> => {
-    kek ??= resolveKek(key);
+    kek ??= resolveKek(masterKey);
 
     return kek;
   };

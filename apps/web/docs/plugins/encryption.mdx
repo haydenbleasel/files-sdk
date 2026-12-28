@@ -60,6 +60,8 @@ const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key));
 encryption(Buffer.from(process.env.FILES_ENCRYPTION_KEY!, "base64"));
 ```
 
+Raw bytes are copied, so you can clear your buffer as soon as `encryption()` returns.
+
 :::warning
 The master key is the only thing that can decrypt your data. If you lose it, the objects are unrecoverable; if it leaks, they're exposed. Store it in a secret manager - never in source control.
 :::
