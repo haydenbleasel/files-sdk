@@ -83,6 +83,9 @@ const seedFolderAtSidecarPath = async (): Promise<Files> => {
   return files;
 };
 
+// With the 13 bytes a lock adds, exactly what a filesystem allows (255).
+const longName = (letter: string) => `${letter.repeat(238)}.txt`;
+
 const lockOf = (root: string, key: string) =>
   path.join(root, `${key}.lock.fls-tmp`);
 
@@ -564,7 +567,8 @@ describe("fs adapter", () => {
       ) => {
         await originalWriteFile(...args);
 
-        if (String(args[0]).includes(".meta.json.")) {
+        // A body is written as bytes, a sidecar as a JSON string.
+        if (typeof args[1] === "string") {
           stagedSidecars += 1;
 
           if (stagedSidecars === 2) {
@@ -1299,19 +1303,36 @@ describe("fs adapter", () => {
       await files.upload("k.txt", "x");
       // What a crash between write and rename (or a list() racing an upload)
       // leaves behind: a body staging file and a sidecar staging file.
-      await fsp.writeFile(path.join(root, "k.txt.0000.fls-tmp"), "half");
-      await fsp.writeFile(
-        path.join(root, "k.txt.meta.json.0000.fls-tmp"),
-        "{}"
-      );
+      await fsp.writeFile(path.join(root, "0000.fls-tmp"), "half");
+      await fsp.writeFile(path.join(root, "0001.fls-tmp"), "{}");
       const { items } = await files.list();
       expect(items.map((item) => item.key)).toEqual(["k.txt"]);
       // And the suffix is reserved, so nothing can address them as a key.
-      await expect(files.download("k.txt.0000.fls-tmp")).rejects.toThrow(
-        /reserved/u
-      );
+      await expect(files.download("0000.fls-tmp")).rejects.toThrow(/reserved/u);
       await expect(files.upload("x.fls-tmp", "data")).rejects.toThrow(
         /reserved/u
+      );
+    });
+
+    test("a long file name leaves room for the staging files", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+
+      await files.upload(`d/${longName("a")}`, "x", { metadata: { n: "1" } });
+      await files.copy(`d/${longName("a")}`, `d/${longName("b")}`);
+      await files.move(`d/${longName("b")}`, `d/${longName("c")}`);
+      await files.upload(`d/${longName("e")}`, "y", {
+        control: new UploadControl(),
+      });
+
+      const moved = await files.download(`d/${longName("c")}`);
+      expect(await moved.text()).toBe("x");
+      expect(moved.metadata).toEqual({ n: "1" });
+      expect(await filesIn(path.join(root, "d"))).toEqual(
+        ["a", "c", "e"].flatMap((letter) => [
+          longName(letter),
+          `${longName(letter)}.meta.json`,
+        ])
       );
     });
   });

@@ -785,9 +785,10 @@ const bestEffortRm = async (target: string): Promise<void> => {
 // Per-call staging path next to the final one. `randomUUID` (not
 // `pid + Date.now()`) so two concurrent uploads to the same key can't share a
 // staging file — with a shared name one call's rename ENOENTs and the survivor
-// ends up with the other call's bytes.
+// ends up with the other call's bytes. The final name isn't part of it: a
+// filesystem allows 255 bytes, and a long name has no room for a UUID too.
 const tempPathFor = (finalPath: string): string =>
-  `${finalPath}.${randomUUID()}${TEMP_SUFFIX}`;
+  path.join(path.dirname(finalPath), `${randomUUID()}${TEMP_SUFFIX}`);
 
 // Serializes the commit step (body rename, then sidecar rename) per body path
 // so two same-key writes can't interleave their renames and leave one call's
