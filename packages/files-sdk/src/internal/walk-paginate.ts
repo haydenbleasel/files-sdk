@@ -18,6 +18,17 @@ export const compareKeys = (a: string, b: string): number => {
   return 0;
 };
 
+/**
+ * Whether the folder at `folderKey` (no trailing slash) can hold a key that
+ * starts with `prefix`: it is on the way to the prefix, or inside it. A walk
+ * doesn't have to read any other folder.
+ */
+export const canHoldPrefix = (folderKey: string, prefix: string): boolean => {
+  const inside = `${folderKey}/`;
+
+  return inside.startsWith(prefix) || prefix.startsWith(inside);
+};
+
 export interface PaginateOptions {
   prefix?: string;
   cursor?: string;

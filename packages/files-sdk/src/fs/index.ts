@@ -43,7 +43,11 @@ import { createKeyedQueue } from "../internal/keyed-queue.js";
 import { toWebStream } from "../internal/node-stream";
 import { throwIfAborted } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
-import { compareKeys, pageKeyList } from "../internal/walk-paginate.js";
+import {
+  canHoldPrefix,
+  compareKeys,
+  pageKeyList,
+} from "../internal/walk-paginate.js";
 
 export interface FsAdapterOptions {
   /**
@@ -893,11 +897,15 @@ const writeStagedThenCommit = async (
   }
 };
 
-// Walk the tree under `root`, yielding posix-style relative keys for every
-// non-sidecar regular file. We use `withFileTypes` to avoid an extra `stat`
+// Walk the folders under `root` that can hold a key starting with `prefix`,
+// yielding posix-style relative keys for every non-sidecar regular file in
+// them. We use `withFileTypes` to avoid an extra `stat`
 // per entry, and skip sidecars at the leaf so they never surface as
 // user-visible objects.
-const walk = async function* walk(root: string): AsyncIterable<string> {
+const walk = async function* walk(
+  root: string,
+  prefix: string
+): AsyncIterable<string> {
   const stack: string[] = [root];
 
   for (let dir = stack.pop(); dir !== undefined; dir = stack.pop()) {
@@ -924,9 +932,16 @@ const walk = async function* walk(root: string): AsyncIterable<string> {
     // oxlint-disable-next-line sonarjs/too-many-break-or-continue-in-loop -- the guard-continues (recurse dirs, skip non-files, skip sidecars) are the clearest form of this filter.
     for (const entry of entries) {
       const abs = path.join(dir, entry.name);
+      // Posix-style keys regardless of host OS so callers see the same key
+      // shape on Windows and Unix. `path.relative` returns the platform
+      // separator; replace it before yielding.
+      const rel = path.relative(root, abs).split(path.sep).join("/");
 
       if (entry.isDirectory()) {
-        stack.push(abs);
+        if (canHoldPrefix(rel, prefix)) {
+          stack.push(abs);
+        }
+
         continue;
       }
 
@@ -942,10 +957,6 @@ const walk = async function* walk(root: string): AsyncIterable<string> {
         continue;
       }
 
-      // Yield posix-style keys regardless of host OS so callers see the
-      // same key shape on Windows and Unix. `path.relative` returns the
-      // platform separator; replace it before yielding.
-      const rel = path.relative(root, abs).split(path.sep).join("/");
       yield rel;
     }
   }
@@ -1183,7 +1194,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       const cursor = options?.cursor;
       const keys: string[] = [];
 
-      for await (const key of walk(root)) {
+      for await (const key of walk(root, prefix)) {
         if (key.startsWith(prefix)) {
           keys.push(key);
         }

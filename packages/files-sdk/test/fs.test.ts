@@ -1200,6 +1200,72 @@ describe("fs adapter", () => {
       }
     });
 
+    test("a prefix reads only the folders that can hold it", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+
+      for (const key of [
+        "docs/2024/a.txt",
+        "docs/2025/b.txt",
+        "docs-old/c.txt",
+        "other/d.txt",
+      ]) {
+        // eslint-disable-next-line no-await-in-loop -- order doesn't matter, one at a time is simplest
+        await files.upload(key, "x");
+      }
+
+      const originalReaddir = fsp.readdir;
+      const read: string[] = [];
+
+      const readdirSpy = spyOn(fsp, "readdir").mockImplementation(((
+        p: Parameters<typeof fsp.readdir>[0],
+        o: Parameters<typeof fsp.readdir>[1]
+      ) => {
+        const folder = path.relative(root, String(p));
+        read.push(folder);
+
+        // A folder that this process may not read.
+        return folder === "other"
+          ? Promise.reject(
+              Object.assign(new Error("permission denied"), { code: "EACCES" })
+            )
+          : originalReaddir(p, o);
+      }) as typeof fsp.readdir);
+
+      const listed = async (prefix: string) => {
+        read.length = 0;
+        const { items } = await files.list({ prefix });
+
+        return { keys: items.map(({ key }) => key), read: read.toSorted() };
+      };
+
+      try {
+        expect(await listed("docs/2024/")).toEqual({
+          keys: ["docs/2024/a.txt"],
+          read: ["", "docs", path.join("docs", "2024")],
+        });
+        expect(await listed("docs")).toEqual({
+          keys: ["docs-old/c.txt", "docs/2024/a.txt", "docs/2025/b.txt"],
+          read: [
+            "",
+            "docs",
+            "docs-old",
+            path.join("docs", "2024"),
+            path.join("docs", "2025"),
+          ].toSorted(),
+        });
+        expect(await listed("docs/missing/")).toEqual({
+          keys: [],
+          read: ["", "docs"],
+        });
+        await expect(files.list({ prefix: "other/" })).rejects.toMatchObject({
+          code: "Unauthorized",
+        });
+      } finally {
+        readdirSpy.mockRestore();
+      }
+    });
+
     test("surfaces non-ENOENT walk errors as FilesError", async () => {
       // Force fsp.readdir on a subdirectory to fail with EACCES by chmod'ing
       // it to 0o000. Exercises the walk's non-ENOENT throw branch and the

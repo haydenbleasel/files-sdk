@@ -1422,6 +1422,48 @@ describe("ftp edge cases (injected client)", () => {
     expect(result.items.map((i) => i.key)).toEqual(["a.txt", "kept/c.txt"]);
   });
 
+  test("list with a prefix reads only the folders that can hold it", async () => {
+    store.set("docs/2024/a.txt", Buffer.from("x"));
+    store.set("docs/2025/b.txt", Buffer.from("x"));
+    store.set("other/c.txt", Buffer.from("x"));
+    const client = makeFakeClient();
+    const realList = client.list.bind(client);
+    const read: string[] = [];
+    client.list = (dir = "") => {
+      read.push(dir);
+
+      return dir === "other"
+        ? Promise.reject(ftpError(530, "530 not logged in"))
+        : realList(dir);
+    };
+
+    const files = new Files({ adapter: ftp({ client }) });
+
+    const listed = async (prefix: string) => {
+      read.length = 0;
+      const { items } = await files.list({ prefix });
+
+      return { keys: items.map(({ key }) => key), read: read.toSorted() };
+    };
+
+    expect(await listed("docs/2024/")).toEqual({
+      keys: ["docs/2024/a.txt"],
+      read: [".", "docs", "docs/2024"],
+    });
+    expect(await listed("docs/2")).toEqual({
+      keys: ["docs/2024/a.txt", "docs/2025/b.txt"],
+      read: [".", "docs", "docs/2024", "docs/2025"],
+    });
+    expect(await listed("docs/missing/")).toEqual({
+      keys: [],
+      read: [".", "docs"],
+    });
+    // The folder that this account may not read.
+    await expect(files.list({ prefix: "other/" })).rejects.toMatchObject({
+      code: "Unauthorized",
+    });
+  });
+
   test("list rethrows a nested non-NotFound error", async () => {
     const client = makeFakeClient();
     const realList = client.list.bind(client);

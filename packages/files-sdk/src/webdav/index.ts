@@ -34,7 +34,11 @@ import { inferTypeFromName } from "../internal/mime.js";
 import { toWebStream as nodeToWebStream } from "../internal/node-stream";
 import { joinRemotePath, trimSlashes } from "../internal/remote-path.js";
 import { createStoredFile } from "../internal/stored-file.js";
-import { compareKeys, pageKeyList } from "../internal/walk-paginate.js";
+import {
+  canHoldPrefix,
+  compareKeys,
+  pageKeyList,
+} from "../internal/walk-paginate.js";
 
 /**
  * Named auth strategy. `"basic"` is an alias for `"password"`. Maps onto the
@@ -643,6 +647,7 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
     },
     async list(options?: ListOptions): Promise<ListResult> {
       const signal = options?.signal;
+      const wanted = options?.prefix ?? "";
       const keys: string[] = [];
 
       const meta = new Map<
@@ -675,11 +680,13 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
             : entry.basename;
 
           if (entry.type === "directory") {
-            const childPath =
-              dir === "/" ? `/${entry.basename}` : `${dir}/${entry.basename}`;
+            if (canHoldPrefix(childKey, wanted)) {
+              const childPath =
+                dir === "/" ? `/${entry.basename}` : `${dir}/${entry.basename}`;
 
-            // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- recursive walk: WebDAV has no native prefix scan across collections.
-            await walk(childPath, childKey);
+              // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- recursive walk: WebDAV has no native prefix scan across collections.
+              await walk(childPath, childKey);
+            }
           } else {
             keys.push(childKey);
             meta.set(childKey, {

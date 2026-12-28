@@ -48,7 +48,11 @@ import {
 } from "../internal/remote-path.js";
 import { abortError, throwIfAborted } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
-import { compareKeys, pageKeyList } from "../internal/walk-paginate.js";
+import {
+  canHoldPrefix,
+  compareKeys,
+  pageKeyList,
+} from "../internal/walk-paginate.js";
 
 export interface FtpAdapterOptions {
   /** FTP host. Falls back to `FTP_HOST`. */
@@ -921,6 +925,7 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
     },
     list(options?: ListOptions): Promise<ListResult> {
       return run(options?.signal, async (client) => {
+        const wanted = options?.prefix ?? "";
         const keys: string[] = [];
         const meta = new Map<string, { size: number; lastModified?: number }>();
 
@@ -949,8 +954,10 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             const childKey = prefix ? `${prefix}/${entry.name}` : entry.name;
 
             if (entry.isDirectory) {
-              // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- recursive walk over a single FTP control connection that cannot multiplex
-              await walk(childListPath(dir, entry.name), childKey);
+              if (canHoldPrefix(childKey, wanted)) {
+                // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- recursive walk over a single FTP control connection that cannot multiplex
+                await walk(childListPath(dir, entry.name), childKey);
+              }
             } else if (isStagingPath(entry.name)) {
               // An in-progress resumable upload's partial, not an object.
               continue;

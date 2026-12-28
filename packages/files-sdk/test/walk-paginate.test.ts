@@ -1,10 +1,37 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  canHoldPrefix,
   compareKeys,
   paginateHierarchy,
   paginateKeys,
 } from "../src/internal/walk-paginate.js";
+
+describe("canHoldPrefix", () => {
+  test("is true for folders on the way to the prefix and inside it", () => {
+    for (const [folder, prefix] of [
+      ["a", ""],
+      ["a", "a"],
+      ["a", "a/"],
+      ["a", "a/b/c"],
+      ["a/b", "a/"],
+      ["photos-2024", "photos"],
+    ] as const) {
+      expect(canHoldPrefix(folder, prefix)).toBe(true);
+    }
+  });
+
+  test("is false for the folders beside them", () => {
+    for (const [folder, prefix] of [
+      ["b", "a"],
+      ["ab", "a/"],
+      ["a/c", "a/b/"],
+      ["A", "a/"],
+    ] as const) {
+      expect(canHoldPrefix(folder, prefix)).toBe(false);
+    }
+  });
+});
 
 describe("compareKeys", () => {
   test("orders keys lexicographically with a stable tri-state result", () => {

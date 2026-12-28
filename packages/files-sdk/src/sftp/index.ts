@@ -48,7 +48,11 @@ import {
 } from "../internal/remote-path.js";
 import { abortError, throwIfAborted } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
-import { compareKeys, pageKeyList } from "../internal/walk-paginate.js";
+import {
+  canHoldPrefix,
+  compareKeys,
+  pageKeyList,
+} from "../internal/walk-paginate.js";
 
 // `ssh2-sftp-client` 12 takes its types from `@types/ssh2-sftp-client`, which
 // hangs them off the class as a namespace (`SftpClient.ConnectOptions`); 13
@@ -712,6 +716,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
     },
     list(options?: ListOptions): Promise<ListResult> {
       return run(options?.signal, async (client) => {
+        const wanted = options?.prefix ?? "";
         const keys: string[] = [];
         const meta = new Map<string, { size: number; modifyTime: number }>();
 
@@ -743,8 +748,10 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
               dir === "/" ? `/${entry.name}` : `${dir}/${entry.name}`;
 
             if (entry.type === "d") {
-              // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- recursive walk over a single shared SFTP connection that cannot multiplex
-              await walk(childPath, childKey);
+              if (canHoldPrefix(childKey, wanted)) {
+                // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- recursive walk over a single shared SFTP connection that cannot multiplex
+                await walk(childPath, childKey);
+              }
             } else if (isStagingPath(entry.name)) {
               // An in-progress resumable upload's partial, not an object.
               continue;
