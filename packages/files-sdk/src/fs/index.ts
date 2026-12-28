@@ -405,6 +405,36 @@ const openPartial = async (
   return await fsp.open(partPath, flags | O_NOFOLLOW);
 };
 
+// Write all of `data` at `offset`, and return how much of it went in. One write
+// can stop short, which is how a disk that is filling up answers: the next write
+// is the one that fails, with the reason. One that takes nothing and gives no
+// reason ends the loop, and the caller sees an offset that didn't move.
+const writeFully = async (
+  handle: fsp.FileHandle,
+  data: Uint8Array,
+  offset: number
+): Promise<number> => {
+  let written = 0;
+
+  while (written < data.byteLength) {
+    // eslint-disable-next-line no-await-in-loop -- each write starts where the last one stopped.
+    const { bytesWritten } = await handle.write(
+      data,
+      written,
+      data.byteLength - written,
+      offset + written
+    );
+
+    if (bytesWritten === 0) {
+      break;
+    }
+
+    written += bytesWritten;
+  }
+
+  return written;
+};
+
 const readPartial = async (
   partPath: string,
   key: string
@@ -1408,15 +1438,15 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
                 return { nextOffset: size };
               }
 
-              await handle.write(data, 0, data.byteLength, offset);
+              return {
+                nextOffset: offset + (await writeFully(handle, data, offset)),
+              };
             } finally {
               await handle.close();
             }
           } catch (error) {
             throw mapFsError(error);
           }
-
-          return { nextOffset: offset + data.byteLength };
         },
       };
     },

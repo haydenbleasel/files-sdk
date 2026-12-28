@@ -2523,6 +2523,40 @@ const adoptedDriver = (root: string, key: string) => {
   return driver;
 };
 
+// Answer every positional write to a partial with `write`, which gets the real
+// one to call with fewer bytes.
+const onPartialWrite = (
+  write: (
+    take: (bytes: number) => Promise<{ bytesWritten: number }>,
+    length: number
+  ) => Promise<{ bytesWritten: number }>
+) => {
+  const originalOpen = fsp.open;
+
+  return spyOn(fsp, "open").mockImplementation((async (
+    ...args: Parameters<typeof fsp.open>
+  ) => {
+    const handle = await originalOpen(...args);
+
+    if (String(args[0]).endsWith(".fls-part")) {
+      const original = handle.write.bind(handle);
+
+      spyOn(handle, "write").mockImplementation(((
+        data: Uint8Array,
+        start: number,
+        length: number,
+        position: number
+      ) =>
+        write(
+          (bytes) => original(data, start, bytes, position),
+          length
+        )) as unknown as typeof handle.write);
+    }
+
+    return handle;
+  }) as typeof fsp.open);
+};
+
 describe("fs resumable uploads", () => {
   test("fresh upload writes the file and a sidecar", async () => {
     const root = await makeRoot();
@@ -2545,6 +2579,82 @@ describe("fs resumable uploads", () => {
     await expect(
       fsp.stat(path.join(root, "big.bin.fls-part"))
     ).rejects.toThrow();
+  });
+
+  test("a write that stops short is carried on from where it stopped", async () => {
+    const root = await makeRoot();
+    const files = new Files({ adapter: fsAdapter({ root }) });
+
+    const open = onPartialWrite((take, length) => take(Math.min(length, 3)));
+
+    try {
+      const result = await files.upload("short.bin", "abcdefghijkl", {
+        control: new UploadControl(),
+        multipart: { partSize: 8 },
+      });
+
+      expect(result.size).toBe(12);
+    } finally {
+      open.mockRestore();
+    }
+
+    const stored = await files.download("short.bin");
+    expect(await stored.text()).toBe("abcdefghijkl");
+  });
+
+  test("a disk that fills up mid-chunk fails the upload and keeps the old file", async () => {
+    const root = await makeRoot();
+    const files = new Files({ adapter: fsAdapter({ root }), retries: 0 });
+    await files.upload("full.bin", "previous");
+    let room = 6;
+
+    const open = onPartialWrite(async (take, length) => {
+      if (room === 0) {
+        throw Object.assign(new Error("ENOSPC: no space left on device"), {
+          code: "ENOSPC",
+        });
+      }
+
+      const bytes = Math.min(length, room);
+      room -= bytes;
+
+      return await take(bytes);
+    });
+
+    try {
+      await expect(
+        files.upload("full.bin", "abcdefghijkl", {
+          control: new UploadControl(),
+          multipart: { partSize: 4 },
+        })
+      ).rejects.toMatchObject({
+        cause: { code: "ENOSPC" },
+        code: "Provider",
+      });
+    } finally {
+      open.mockRestore();
+    }
+
+    const stored = await files.download("full.bin");
+    expect(await stored.text()).toBe("previous");
+  });
+
+  test("a write that takes nothing fails instead of looping", async () => {
+    const root = await makeRoot();
+    const files = new Files({ adapter: fsAdapter({ root }), retries: 0 });
+    const open = onPartialWrite((take) => take(0));
+
+    try {
+      await expect(
+        files.upload("stuck.bin", "abcdefghijkl", {
+          control: new UploadControl(),
+        })
+      ).rejects.toThrow("made no progress");
+    } finally {
+      open.mockRestore();
+    }
+
+    expect(await files.exists("stuck.bin")).toBe(false);
   });
 
   test("resumes in a new adapter instance from the persisted token", async () => {
