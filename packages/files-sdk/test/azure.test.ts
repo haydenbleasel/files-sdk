@@ -30,13 +30,20 @@ const conditionNotMet = () =>
     statusCode: 412,
   });
 
-const drainStream = async (stream: Readable): Promise<void> => {
+const drainStream = async (stream: Readable, opts: unknown): Promise<void> => {
+  let loadedBytes = 0;
+
   // for-await over a Readable is the lint-clean way to consume a stream
   // without `new Promise(...)`. The mock uses this so tests don't deadlock
   // on the writer-side promise the real SDK returns.
-  for await (const _chunk of stream) {
-    // discard
+  for await (const chunk of stream) {
+    loadedBytes += (chunk as Uint8Array).byteLength;
   }
+
+  // The SDK reports the running total as each block lands.
+  (
+    opts as { onProgress?: (event: { loadedBytes: number }) => void }
+  ).onProgress?.({ loadedBytes });
 };
 
 const uploadDataResponse = () => ({
@@ -58,9 +65,9 @@ const uploadStreamMock = mock(
     stream: Readable,
     _bufferSize: unknown,
     _maxConcurrency: unknown,
-    _opts: unknown
+    opts: unknown
   ) => {
-    await drainStream(stream);
+    await drainStream(stream, opts);
 
     return uploadStreamResponse();
   }
@@ -537,9 +544,9 @@ beforeEach(() => {
       stream: Readable,
       _bufferSize: unknown,
       _maxConcurrency: unknown,
-      _opts: unknown
+      opts: unknown
     ) => {
-      await drainStream(stream);
+      await drainStream(stream, opts);
 
       return uploadStreamResponse();
     }
@@ -1181,7 +1188,7 @@ describe("azure adapter", () => {
       expect(result.contentType).toBe("application/octet-stream");
     });
 
-    test("ReadableStream goes through uploadStream and reports size from getProperties", async () => {
+    test("ReadableStream goes through uploadStream and reports the bytes sent", async () => {
       const adapter = azure({
         accountKey: "k",
         accountName: ACCOUNT,
@@ -1200,23 +1207,11 @@ describe("azure adapter", () => {
       expect(uploadDataMock).not.toHaveBeenCalled();
       expect(result.size).toBe(5);
       expect(result.etag).toBe("etag-stream");
+      // A lookup could be refused, or find another writer's blob.
+      expect(getPropertiesMock).not.toHaveBeenCalled();
     });
 
-    test("ReadableStream progress has no total, and a failed size lookup reports 0", async () => {
-      uploadStreamMock.mockImplementationOnce(
-        async (stream, _bufferSize, _maxConcurrency, opts) => {
-          await drainStream(stream);
-          (
-            opts as { onProgress?: (e: { loadedBytes: number }) => void }
-          ).onProgress?.({ loadedBytes: 5 });
-
-          return uploadStreamResponse();
-        }
-      );
-      getPropertiesMock.mockImplementationOnce(() =>
-        Promise.reject(Object.assign(new Error("gone"), { statusCode: 404 }))
-      );
-
+    test("ReadableStream progress has no total", async () => {
       const adapter = azure({
         accountKey: "k",
         accountName: ACCOUNT,
@@ -1237,7 +1232,7 @@ describe("azure adapter", () => {
       });
 
       expect(events).toEqual([{ loaded: 5 }]);
-      expect(result.size).toBe(0);
+      expect(result.size).toBe(5);
     });
   });
 

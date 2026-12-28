@@ -322,7 +322,8 @@ const bufferToUint8 = (buf: Buffer): Uint8Array =>
  * Upload a body via the block-blob client. Streams go through `uploadStream`
  * (bufferSize/maxConcurrency are positional); buffered bodies through
  * `uploadData`, where `multipart` maps to `blockSize`/`concurrency`. Both
- * already split large bodies into parallel blocks.
+ * already split large bodies into parallel blocks. `size` is the bytes sent,
+ * which for a stream is known only once it's done.
  */
 const runAzureUpload = async (
   blockBlob: BlockBlobClient,
@@ -331,20 +332,28 @@ const runAzureUpload = async (
   blockSize: number | undefined,
   concurrency: number | undefined,
   signal: AbortSignal | undefined
-): Promise<{ etag?: string; lastModified?: number }> => {
+): Promise<{ etag?: string; lastModified?: number; size: number }> => {
   if (data instanceof ReadableStream) {
     const node = toNodeReadable(data, signal);
+    let size = 0;
 
     const streamed = await blockBlob.uploadStream(
       node,
       blockSize,
       concurrency,
-      writeOpts
+      {
+        ...writeOpts,
+        onProgress: (progress) => {
+          size = progress.loadedBytes;
+          writeOpts.onProgress?.(progress);
+        },
+      }
     );
 
     return {
       etag: stripEtag(streamed.etag),
       lastModified: streamed.lastModified?.getTime(),
+      size,
     };
   }
 
@@ -357,6 +366,7 @@ const runAzureUpload = async (
   return {
     etag: stripEtag(uploaded.etag),
     lastModified: uploaded.lastModified?.getTime(),
+    size: data.byteLength,
   };
 };
 
@@ -1575,7 +1585,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         }),
       };
 
-      const { etag, lastModified } = await runAzureUpload(
+      const { etag, lastModified, size } = await runAzureUpload(
         blockBlob,
         data,
         writeOpts,
@@ -1583,23 +1593,6 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         concurrency,
         signal
       );
-
-      let size = contentLength;
-
-      // Stream bodies have no locally computed length; uploadStream's
-      // response doesn't carry one either. Do a follow-up getProperties
-      // to surface the authoritative size instead of returning 0.
-      if (size === undefined) {
-        try {
-          const props = await blockBlob.getProperties(
-            abortOpts(options?.signal)
-          );
-
-          size = Number(props.contentLength ?? 0);
-        } catch {
-          size = 0;
-        }
-      }
 
       return {
         contentType,
