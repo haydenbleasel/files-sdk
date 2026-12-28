@@ -89,6 +89,15 @@ const drain = async (
   return { keys, truncated: step.value.truncated };
 };
 
+// An adapter method that runs into its `timeout`.
+const timeOut = () =>
+  Promise.reject(
+    new FilesError("Provider", "too slow", undefined, {
+      aborted: true,
+      timedOut: true,
+    })
+  );
+
 describe("createFilesClient — round-trip", () => {
   let adapter: Adapter;
   beforeEach(() => {
@@ -110,6 +119,26 @@ describe("createFilesClient — round-trip", () => {
     const file = await client.download(outcome.key);
     expect(await file.text()).toBe("hello world");
     expect((await file.blob()).size).toBe(11);
+  });
+
+  test("a storage call that times out on the server says so, single or bulk", async () => {
+    const client = clientFor({ ...adapter, head: timeOut, upload: timeOut });
+    const flags = { aborted: true, code: "Provider", timedOut: true };
+    await expect(client.head("a.txt")).rejects.toMatchObject(flags);
+    expect((await client.head(["a.txt"])).errors?.[0]?.error).toMatchObject(
+      flags
+    );
+
+    // Nobody cancelled the upload, so it ends as failed.
+    const statuses: string[] = [];
+    await expect(
+      client.upload("a.txt", "x", {
+        onProgress: (_total, files) => {
+          statuses.push(files[0]?.status ?? "");
+        },
+      })
+    ).rejects.toMatchObject(flags);
+    expect(statuses.at(-1)).toBe("error");
   });
 
   test("explicit-key upload + head + url + exists + delete", async () => {

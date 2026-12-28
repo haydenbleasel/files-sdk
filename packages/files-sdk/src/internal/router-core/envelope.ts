@@ -291,7 +291,12 @@ export const toErrorResult = (
 
     return {
       body: {
-        error: { code, message: clientErrorMessage(cause, redactions) },
+        error: {
+          code,
+          message: clientErrorMessage(cause, redactions),
+          ...(cause.aborted && { aborted: true }),
+          ...(cause.timedOut && { timedOut: true }),
+        },
       },
       status: httpStatus(code),
     };

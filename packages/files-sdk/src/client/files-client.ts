@@ -356,12 +356,14 @@ const toBody = (
 
 // --- upload state lifecycle ---
 
+// A `timeout` on the server also marks its error `aborted`, but nobody
+// cancelled that upload: it failed.
 const isAbortFailure = (
   cause: unknown,
   signal: AbortSignal | undefined
 ): boolean =>
   signal?.aborted === true ||
-  (cause instanceof FilesError && cause.aborted) ||
+  (cause instanceof FilesError && cause.aborted && !cause.timedOut) ||
   (isObject(cause) && "name" in cause && cause.name === "AbortError");
 
 const settleFailed = (

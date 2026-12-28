@@ -2404,7 +2404,13 @@ interface Uploads {
 }
 
 interface Envelope {
-  error: { code: string; message: string; reason?: string };
+  error: {
+    aborted?: true;
+    code: string;
+    message: string;
+    reason?: string;
+    timedOut?: true;
+  };
 }
 
 const tokenOf = (url: string): string =>
@@ -2995,6 +3001,11 @@ describe("createFilesRouter — error messages stay on the server", () => {
       // oxlint-disable-next-line no-await-in-loop -- one router per case
       const body = await readJson<Envelope>(res);
       expect(body.error.message).toBe(message);
+      // Sent only when set.
+      expect([body.error.aborted, body.error.timedOut]).toEqual([
+        error.aborted || undefined,
+        error.timedOut || undefined,
+      ]);
       expect(JSON.stringify(body)).not.toContain("/var/app");
       expect(reported).toEqual(isReported ? [error] : []);
     }

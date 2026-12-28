@@ -315,6 +315,9 @@ export interface WireError {
     code: WireErrorCode;
     reason?: WireErrorReason;
     message: string;
+    /** `FilesError`'s own flags, sent only when set. */
+    aborted?: true;
+    timedOut?: true;
   };
 }
 
