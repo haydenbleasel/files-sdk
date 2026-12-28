@@ -3036,6 +3036,7 @@ describe("azure adapter", () => {
   });
 });
 
+// The IDs of an upload whose token has no `uploadId`, as older versions saved it.
 const azureBlockId = (n: number): string =>
   Buffer.from(`fls-${String(n).padStart(8, "0")}`).toString("base64");
 
@@ -3056,10 +3057,56 @@ describe("azure resumable uploads", () => {
 
     expect(result.etag).toBe("etag-committed");
     expect(control.status).toBe("completed");
-    expect(stageBlockMock).toHaveBeenCalledTimes(3);
+    const staged = stageBlockMock.mock.calls.map(([id]) => id).toSorted();
+    expect(new Set(staged).size).toBe(3);
     const [committed] = commitBlockListMock.mock.calls.at(-1) ?? [];
-    expect(committed).toEqual([blockId(1), blockId(2), blockId(3)]);
+    expect(committed).toEqual(staged);
     expect(control.session?.provider).toBe("azure");
+  });
+
+  test("a resume keeps its own blocks and none an abandoned upload staged", async () => {
+    const files = new Files({ adapter: resumableAdapter() });
+
+    const stagedBy = async (control: UploadControl) => {
+      stageBlockMock.mockClear();
+      await files.upload("big.bin", new Uint8Array(12), {
+        control,
+        multipart: { partSize: 4 },
+      });
+
+      return stageBlockMock.mock.calls.map(([name]) => ({ name, size: 4 }));
+    };
+
+    const abandoned = await stagedBy(new UploadControl());
+    const control = new UploadControl();
+    const own = await stagedBy(control);
+
+    // Azure lists both uploads' blocks, all the same size.
+    getBlockListMock.mockImplementation(() =>
+      Promise.resolve({
+        uncommittedBlocks: [...abandoned, ...own.slice(0, 1)],
+      })
+    );
+
+    // Saved and loaded in between, as a caller would.
+    const saved = JSON.stringify(control.toJSON());
+    await stagedBy(UploadControl.from(JSON.parse(saved)));
+    expect(stageBlockMock).toHaveBeenCalledTimes(2);
+    const [committed] = commitBlockListMock.mock.calls.at(-1) ?? [];
+    expect(committed).toEqual(own.map(({ name }) => name).toSorted());
+  });
+
+  test("block IDs are as long as the ones the Azure SDK's own uploads stage", async () => {
+    // Azure refuses a block whose ID differs in length from the blocks already
+    // staged on the blob, and a streamed upload stages 64-character IDs.
+    await new Files({ adapter: resumableAdapter() }).upload(
+      "big.bin",
+      new Uint8Array(12),
+      { control: new UploadControl(), multipart: { partSize: 4 } }
+    );
+
+    const lengths = stageBlockMock.mock.calls.map(([id]) => id.length);
+    expect(lengths).toEqual([64, 64, 64]);
   });
 
   test("resume stages only blocks not already uncommitted", async () => {

@@ -362,30 +362,30 @@ const runAzureUpload = async (
 
 const AZURE_DEFAULT_BLOCK_SIZE = 8 * 1024 * 1024;
 
-// Block IDs must be equal-length, base64-encoded strings. Encode a fixed-width
-// index behind a prefix so every block ID is the same length and so we can tell
-// our staged blocks apart from any left by another writer on resume.
-const BLOCK_ID_PREFIX = "fls-";
-
-const azureBlockId = (partNumber: number): string =>
+// Azure keeps a staged block for about a week, whichever upload staged it, so
+// the ID carries the upload's own `uploadId`: a resume must not take a block of
+// the same size from an abandoned upload for its own. Every ID on a blob has to
+// be one length too, and 48 characters is what the Azure SDK's uploads use.
+// A token saved before `uploadId` existed resumes with the IDs it staged.
+const azureBlockId = (
+  partNumber: number,
+  uploadId: string | undefined
+): string =>
   Buffer.from(
-    `${BLOCK_ID_PREFIX}${String(partNumber).padStart(8, "0")}`
+    uploadId
+      ? `fls-${uploadId}${String(partNumber).padStart(12, "0")}`
+      : `fls-${String(partNumber).padStart(8, "0")}`
   ).toString("base64");
 
-const decodeBlockNumber = (blockId: string | undefined): number | undefined => {
-  if (!blockId) {
-    return;
-  }
+/** The part a staged block holds, or `undefined` if another upload staged it. */
+const partNumberOf = (
+  blockId: string | undefined,
+  uploadId: string | undefined
+): number | undefined => {
+  const raw = Buffer.from(blockId ?? "", "base64").toString();
+  const partNumber = Number(raw.slice(-8));
 
-  const raw = Buffer.from(blockId, "base64").toString();
-
-  if (!raw.startsWith(BLOCK_ID_PREFIX)) {
-    return;
-  }
-
-  const partNumber = Number(raw.slice(BLOCK_ID_PREFIX.length));
-
-  return Number.isInteger(partNumber) && partNumber > 0
+  return partNumber > 0 && azureBlockId(partNumber, uploadId) === blockId
     ? partNumber
     : undefined;
 };
@@ -409,6 +409,7 @@ const createAzureResumableDriver = (
       : AZURE_DEFAULT_BLOCK_SIZE;
 
   let contentType = DEFAULT_CONTENT_TYPE;
+  let uploadId: string | undefined;
 
   return {
     adopt(session: ResumableUploadSession) {
@@ -427,10 +428,11 @@ const createAzureResumableDriver = (
       }
 
       ({ blockSize } = session);
-      ({ contentType } = session);
+      ({ contentType, uploadId } = session);
     },
     begin(meta): Promise<ResumableUploadSession> {
       ({ contentType } = meta);
+      uploadId = crypto.randomUUID().replaceAll("-", "");
 
       return Promise.resolve({
         blob: key,
@@ -438,12 +440,13 @@ const createAzureResumableDriver = (
         container,
         contentType,
         provider: "azure",
+        uploadId,
       });
     },
     async complete(parts: PartMeta[]): Promise<UploadResult> {
       try {
         const committed = await blockBlob.commitBlockList(
-          parts.map((part) => azureBlockId(part.partNumber)),
+          parts.map((part) => azureBlockId(part.partNumber, uploadId)),
           {
             blobHTTPHeaders: {
               blobContentType: contentType,
@@ -487,7 +490,7 @@ const createAzureResumableDriver = (
         const committedParts: PartMeta[] = [];
 
         for (const block of list.uncommittedBlocks ?? []) {
-          const partNumber = decodeBlockNumber(block.name);
+          const partNumber = partNumberOf(block.name, uploadId);
 
           if (partNumber !== undefined) {
             committedParts.push({ partNumber, size: block.size ?? 0 });
@@ -511,7 +514,7 @@ const createAzureResumableDriver = (
     async uploadPart({ partNumber, data, signal }): Promise<PartMeta> {
       try {
         await blockBlob.stageBlock(
-          azureBlockId(partNumber),
+          azureBlockId(partNumber, uploadId),
           uint8ToBuffer(data),
           data.byteLength,
           signal ? { abortSignal: signal } : undefined

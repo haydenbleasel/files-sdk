@@ -63,6 +63,8 @@ export type ResumableUploadSession =
       blob: string;
       blockSize: number;
       contentType: string;
+      // Marks this upload's own blocks. Tokens saved by older versions lack it.
+      uploadId?: string;
     }
   | { provider: "onedrive"; itemPath: string; uploadUrl: string }
   | {
