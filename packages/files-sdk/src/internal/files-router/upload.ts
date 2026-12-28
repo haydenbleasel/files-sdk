@@ -201,22 +201,27 @@ const proxyTarget = (
   url: cfg.proxyUrl(token),
 });
 
-interface LimitedBody {
+interface GuardedBody {
   body: ReadableStream<Uint8Array>;
-  /** The size-limit error once the stream has tripped it, else `undefined`. */
-  getError: () => RouterError | undefined;
+  /** What stopped the body, once something has: the size limit or `beforeEnd`. */
+  getFailure: () => { cause: unknown } | undefined;
 }
 
-const limitBody = (
+/**
+ * Hold a body to `maxSize`, and run `beforeEnd` once the last byte has arrived
+ * but before the stream ends, so a rejection still keeps it from being stored.
+ */
+const guardBody = (
   body: ReadableStream<Uint8Array>,
   maxSize: number | undefined,
-  message: string
-): LimitedBody => {
-  let limitError: RouterError | undefined;
-  const getError = () => limitError;
+  message: string,
+  beforeEnd?: () => Promise<void>
+): GuardedBody => {
+  let failure: { cause: unknown } | undefined;
+  const getFailure = () => failure;
 
-  if (maxSize === undefined) {
-    return { body, getError };
+  if (maxSize === undefined && !beforeEnd) {
+    return { body, getFailure };
   }
 
   let total = 0;
@@ -224,12 +229,21 @@ const limitBody = (
   return {
     body: body.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
+        async flush(controller) {
+          try {
+            await beforeEnd?.();
+          } catch (error) {
+            failure = { cause: error };
+            controller.error(error);
+          }
+        },
         transform(chunk, controller) {
           total += chunk.byteLength;
 
-          if (total > maxSize) {
-            limitError = new RouterError("Validation", message, "size");
-            controller.error(limitError);
+          if (maxSize !== undefined && total > maxSize) {
+            const cause = new RouterError("Validation", message, "size");
+            failure = { cause };
+            controller.error(cause);
 
             return;
           }
@@ -238,7 +252,7 @@ const limitBody = (
         },
       })
     ),
-    getError,
+    getFailure,
   };
 };
 
@@ -692,10 +706,15 @@ export const handleProxyUpload = async (
   // `completions` store can tell — without one the token stays writable until
   // it expires, like a presigned URL.
   const store = cfg.lifecycle?.completions;
+  const uploadId = await uploadIdFor(token);
 
-  if (store && (await store.get(await uploadIdFor(token)))) {
-    throw new RouterError("Conflict", "upload was already completed");
-  }
+  const assertNotCompleted = async (): Promise<void> => {
+    if (await store?.get(uploadId)) {
+      throw new RouterError("Conflict", "upload was already completed");
+    }
+  };
+
+  await assertNotCompleted();
 
   if (!body) {
     throw new RouterError("Validation", "missing request body");
@@ -709,15 +728,22 @@ export const handleProxyUpload = async (
     throw new RouterError("Validation", "upload exceeds maxSize", "size");
   }
 
-  const limited = limitBody(body, maxSize, "upload exceeds maxSize");
+  // The client decides how long the body takes, so `complete` can accept the
+  // upload while this PUT is still open. Ask again before the bytes land.
+  const guarded = guardBody(
+    body,
+    maxSize,
+    "upload exceeds maxSize",
+    store && assertNotCompleted
+  );
 
   try {
-    await cfg.files.upload(key, limited.body, {
+    await cfg.files.upload(key, guarded.body, {
       signal: cfg.signal,
       ...(contentType && { contentType }),
     });
   } catch (error) {
-    throw limited.getError() ?? FilesError.wrap(error);
+    throw guarded.getFailure()?.cause ?? FilesError.wrap(error);
   }
 
   return { body: { ok: true }, kind: "json", status: 200 };
@@ -743,7 +769,7 @@ export const handleExplicitUpload = async (
     throw new RouterError("Validation", "upload exceeds maxUploadSize", "size");
   }
 
-  const limited = limitBody(
+  const guarded = guardBody(
     body,
     cfg.maxUploadSize,
     "upload exceeds maxUploadSize"
@@ -752,12 +778,12 @@ export const handleExplicitUpload = async (
   let result: UploadResult;
 
   try {
-    result = await cfg.files.upload(storageKey, limited.body, {
+    result = await cfg.files.upload(storageKey, guarded.body, {
       signal: cfg.signal,
       ...(contentType && { contentType }),
     });
   } catch (error) {
-    throw limited.getError() ?? FilesError.wrap(error);
+    throw guarded.getFailure()?.cause ?? FilesError.wrap(error);
   }
 
   const wire = fileInfoToWire({ ...result, key: unscopedKey }, (key) => key);

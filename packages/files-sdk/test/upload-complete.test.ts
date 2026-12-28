@@ -501,6 +501,88 @@ describe("completion replay", () => {
     expect(await complete(r, upload)).toEqual(accepted);
   });
 
+  test.each([
+    ["with a declared size", { size: 9 }],
+    ["with no size limit", {}],
+  ])(
+    "a PUT still open when complete accepts the upload is refused at its end, %s",
+    async (_name, declared) => {
+      const store = new Map<string, CompletionRecord>();
+
+      const { files, r } = setup({
+        completions: {
+          get: (id) => store.get(id),
+          set: (id, record) => {
+            store.set(id, record);
+          },
+        },
+        onUploadComplete: () => "ok",
+      });
+
+      const presigned = await r.handle(
+        post({
+          files: [{ name: "photo.png", type: "image/png", ...declared }],
+          op: "presign",
+        })
+      );
+
+      const { uploads } = (await presigned.json()) as { uploads: Presigned[] };
+      const upload = uploads[0] as Presigned;
+      await proxyPut(r, upload, "clean");
+
+      const slow = new TransformStream<Uint8Array, Uint8Array>();
+      const writer = slow.writable.getWriter();
+
+      const held = r.handle(
+        new Request(upload.target.url, { body: slow.readable, method: "PUT" })
+      );
+
+      await writer.write(new TextEncoder().encode("EVIL"));
+
+      const accepted = await complete(r, upload);
+      expect(accepted.files).toHaveLength(1);
+      await Promise.all([
+        writer.write(new TextEncoder().encode("BYTES")),
+        writer.close(),
+      ]);
+
+      const res = await held;
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        error: { code: "Conflict", message: "upload was already completed" },
+      });
+      expect(
+        await (await files.download(`users/u1/${upload.key}`)).text()
+      ).toBe("clean");
+    }
+  );
+
+  test("a store that fails while the body arrives refuses the PUT", async () => {
+    const kvDown = new Error("kv down");
+    const reported: unknown[] = [];
+    let reads = 0;
+
+    const { files, r } = setup({
+      completions: {
+        get: () => {
+          reads += 1;
+
+          return reads === 1 ? undefined : Promise.reject(kvDown);
+        },
+        set: () => {},
+      },
+      onError: (error) => {
+        reported.push(error);
+      },
+      onUploadComplete: () => "ok",
+    });
+
+    const upload = await presign(r);
+    expect((await proxyPut(r, upload)).status).toBe(500);
+    expect(reported).toEqual([kvDown]);
+    expect(await files.exists(`users/u1/${upload.key}`)).toBe(false);
+  });
+
   test("another spelling of a completed token doesn't reopen the upload", async () => {
     const store = new Map<string, CompletionRecord>();
 
