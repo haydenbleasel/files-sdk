@@ -22,6 +22,7 @@ import {
   intersectCapabilities,
   noteBackends,
 } from "../internal/capabilities.js";
+import { emitHook } from "../internal/emit-hook.js";
 import { FilesError } from "../internal/errors.js";
 import { perInstance } from "../internal/per-instance.js";
 
@@ -311,18 +312,6 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
   // primary is instead of stalling the chain forever after a failover.
   let secondaryRunners: readonly BackendRunner[] = [];
 
-  const notify = (event: FailoverEvent): void => {
-    if (!onFailover) {
-      return;
-    }
-
-    try {
-      onFailover(event);
-    } catch {
-      // Observability is fire-and-forget — never let a reporting error mask the op.
-    }
-  };
-
   /**
    * Try each backend in order, failing over while {@link shouldFailover} allows
    * and a next backend exists. Recursive (not a loop) so there's no unreachable
@@ -346,7 +335,7 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
         throw error;
       }
 
-      notify({
+      emitHook(onFailover, {
         error: wrapped,
         failed: index,
         next: index + 1,

@@ -113,7 +113,7 @@ failover({
 });
 ```
 
-`failed` and `next` are indices into `[primary, ...secondaries]` - `0` is the primary, `1` the first secondary, and so on. A throw from the handler is swallowed, so it can never break the operation.
+`failed` and `next` are indices into `[primary, ...secondaries]` - `0` is the primary, `1` the first secondary, and so on. A throw from the handler, or a rejected promise from an async one, is swallowed, so it can never break the operation.
 
 ## Consistency: availability, not convergence
 

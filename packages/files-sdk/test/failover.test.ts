@@ -665,6 +665,27 @@ describe("failover — onFailover", () => {
   });
 });
 
+describe("failover — an async onFailover", () => {
+  test("a rejection from the handler is swallowed", async () => {
+    const secondary = await seeded({ "a.txt": "backup" });
+    let calls = 0;
+
+    const files = downPrimary(secondary, {
+      onFailover: () => {
+        calls += 1;
+
+        return Promise.reject(new Error("boom"));
+      },
+    });
+
+    const file = await files.download("a.txt");
+    expect(await file.text()).toBe("backup");
+    expect(calls).toBe(1);
+    // An unhandled rejection here would fail the test.
+    await Bun.sleep(5);
+  });
+});
+
 describe("failover — a single secondary passed directly", () => {
   test("normalizes a lone adapter into a one-element chain", async () => {
     const secondary = await seeded({ "a.txt": "solo" });
