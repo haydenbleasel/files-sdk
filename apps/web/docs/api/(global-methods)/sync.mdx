@@ -51,7 +51,7 @@ With `prune: true`, after the uploads `sync` deletes every destination key (with
 > Prune is destructive. An **empty source** with `prune: true` deletes the entire destination scope. Scope it deliberately with `prefix` / `destPrefix`, and `dryRun` it first.
 
 :::warning
-**Don't use `prune` when the source is Box, OneDrive, SharePoint, or Bunny Storage.** These adapters list one folder without its subfolders, so `prune: true` deletes every file in the mirror that belongs to a deeper folder, even though the source still has it. Setting `prefix` doesn't prevent it: pruning with `prefix: "photos/"` deletes everything under `photos/2024/`. [Mirror each folder](#mirroring-a-source-that-lists-one-folder) instead.
+**From Box, OneDrive, SharePoint, or Bunny Storage, `prune` only works on one flat folder.** These adapters list one folder without its subfolders, so `sync` can't tell whether a deeper file is gone from the source. With `prune: true`, it throws `Unsupported` before it uploads or deletes anything if the prune would delete a key in a subfolder, such as `photos/2024/a.jpg` with `prefix: "photos/"`. With a `transformKey` that renames keys, it throws if there is anything to prune. To mirror a whole tree, [sync each folder](#mirroring-a-source-that-lists-one-folder) instead.
 :::
 
 When `transformKey` re-homes keys under a different namespace, set `destPrefix` so prune only ever considers the mirror's own keys (it defaults to `prefix`).

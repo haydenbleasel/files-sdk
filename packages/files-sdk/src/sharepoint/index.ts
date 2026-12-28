@@ -15,6 +15,7 @@ import type {
   UploadResult,
   UrlOptions,
 } from "../index.js";
+import { noteOneFolderListing } from "../internal/capabilities.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
 import { isString } from "../internal/is.js";
@@ -480,7 +481,7 @@ export const sharepoint = (
     };
   };
 
-  return {
+  return noteOneFolderListing({
     // Hand-mirrors the inner onedrive adapter's declaration: that adapter is
     // only built once the site's drive is resolved, so it can't be read here.
     capabilities: {
@@ -531,5 +532,5 @@ export const sharepoint = (
       call((inner) => inner.upload(key, body, uploadOpts)),
     url: (key: string, urlOpts?: UrlOptions) =>
       call((inner) => inner.url(key, urlOpts)),
-  };
+  });
 };

@@ -5,6 +5,7 @@
 // operation lands there (after a failover, or on a cold-routed key).
 
 import type {
+  Adapter,
   AdapterCapabilities,
   DelimiterSupport,
   Files,
@@ -112,11 +113,33 @@ export const intersectCapabilities = (
 });
 
 const SIGNING_BACKEND = Symbol.for("files-sdk.signingBackend");
+const ONE_FOLDER_LISTING = Symbol.for("files-sdk.oneFolderListing");
+
+/**
+ * Note on `adapter` that its `list()` covers one folder and leaves out the
+ * subfolders, for {@link listsOneFolder}.
+ */
+export const noteOneFolderListing = <Listing extends Adapter<unknown>>(
+  adapter: Listing
+): Listing =>
+  Object.defineProperty(adapter, ONE_FOLDER_LISTING, {
+    // Wrappers spread an adapter, and a copy lists the same way.
+    enumerable: true,
+    value: true,
+  });
+
+/**
+ * Whether a listing of `files` can leave out what is in subfolders, without
+ * saying so: the adapter's own, or that of any backend behind a plugin.
+ */
+export const listsOneFolder = (files: Files): boolean =>
+  Object.hasOwn(files.adapter, ONE_FOLDER_LISTING) ||
+  Object.hasOwn(files, ONE_FOLDER_LISTING);
 
 /**
  * Note on `files` that a plugin sends some of its calls to `backends`, for
- * {@link signsSomeUrls}. A registry symbol, so it's found when the two plugins
- * come from different bundles.
+ * {@link signsSomeUrls} and {@link listsOneFolder}. Registry symbols, so
+ * they're found when the two sides come from different bundles.
  */
 export const noteBackends = (
   files: Files,
@@ -124,6 +147,10 @@ export const noteBackends = (
 ): void => {
   if (backends.some((backend) => backend.capabilities.signedUrl.supported)) {
     Object.defineProperty(files, SIGNING_BACKEND, { value: true });
+  }
+
+  if (backends.some(listsOneFolder)) {
+    Object.defineProperty(files, ONE_FOLDER_LISTING, { value: true });
   }
 };
 

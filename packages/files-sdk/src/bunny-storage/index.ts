@@ -11,6 +11,7 @@ import type {
   UploadResult,
   UrlOptions,
 } from "../index.js";
+import { noteOneFolderListing } from "../internal/capabilities.js";
 import {
   countSent,
   joinPublicUrl,
@@ -432,7 +433,7 @@ export const bunnyStorage = (
   const zone = BunnyStorageSDK.zone.name(client);
   const { publicBaseUrl } = opts;
 
-  return defineAdapter<BunnyStorageAdapter>(mapBunnyStorageError, {
+  const adapter = defineAdapter<BunnyStorageAdapter>(mapBunnyStorageError, {
     capabilities: {
       // With `publicBaseUrl`, `url()` returns a permanent Pull Zone / CDN link.
       publicUrl: Boolean(publicBaseUrl),
@@ -658,4 +659,6 @@ export const bunnyStorage = (
     },
     zone,
   });
+
+  return noteOneFolderListing(adapter);
 };

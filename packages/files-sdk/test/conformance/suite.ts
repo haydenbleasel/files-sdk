@@ -17,8 +17,9 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { FilesError } from "../../src/index.js";
-import type { Body, Files } from "../../src/index.js";
+import { Files, FilesError, sync } from "../../src/index.js";
+import type { Body } from "../../src/index.js";
+import { memory } from "../../src/memory/index.js";
 
 export interface Backend {
   files: Files;
@@ -506,6 +507,27 @@ export const describeAdapter = (
 
       expect(cursor).toBeUndefined();
       expect(seen.toSorted()).toEqual(keys);
+    });
+
+    // An adapter whose `list()` leaves out subfolders has to say so with
+    // `noteOneFolderListing`, or a prune takes the keys in them for deleted.
+    check("never has a pruning sync delete a key it still holds", async () => {
+      const keys = ["docs/a.txt", "docs/b/c.txt"];
+      const mirror = new Files({ adapter: memory() });
+      await seed(keys);
+      await Promise.all(keys.map((key) => mirror.upload(key, key)));
+
+      try {
+        await sync(files, mirror, {
+          compare: "size",
+          prefix: "docs/",
+          prune: true,
+        });
+      } catch (error) {
+        expect(error).toMatchObject({ code: "Unsupported" });
+      }
+
+      expect(await listKeys(mirror)).toEqual(keys);
     });
 
     check("groups by delimiter, or refuses one", async () => {

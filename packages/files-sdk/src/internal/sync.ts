@@ -19,8 +19,10 @@ import type {
   Files,
   ListOptions,
 } from "../index.js";
+import { listsOneFolder } from "./capabilities.js";
 import { mapMany } from "./core.js";
 import { emitHook } from "./emit-hook.js";
+import { FilesError } from "./errors.js";
 import { isFunction } from "./is.js";
 import { resolvedKeySegments } from "./key-prefix.js";
 import { abortError } from "./retry.js";
@@ -100,6 +102,10 @@ export interface SyncOptions extends BulkOptions {
    * Mirror mode: after uploading, delete destination keys that no source key
    * maps onto. **Destructive** — an empty source prunes the entire destination
    * scope. Defaults to `false`.
+   *
+   * Box, OneDrive, SharePoint, and Bunny Storage list one folder without its
+   * subfolders. With one of them as the source, `sync` throws `Unsupported`
+   * rather than delete a key that may be in a folder it didn't list.
    */
   prune?: boolean;
   /**
@@ -267,6 +273,36 @@ const extraneousKeys = (
   return [...destIndex.keys()].filter(
     (key) => !(wanted.has(key) || unlisted.has(resolvedPath(key)))
   );
+};
+
+/**
+ * Refuse a prune the source's listing can't vouch for. An adapter that lists
+ * one folder says nothing about the files in its subfolders, so a destination
+ * key in one of them looks deleted while the source still has it. A key right
+ * in the listed folder is safe to judge, unless `transformKey` renames: then an
+ * unlisted file could map onto any key.
+ */
+const assertPruneIsKnown = (
+  keys: string[],
+  prefix: string,
+  renames: boolean
+): void => {
+  const folder = prefix.slice(0, prefix.lastIndexOf("/") + 1);
+
+  const unknown = keys.filter(
+    (key) => renames || key.slice(folder.length).includes("/")
+  );
+
+  const [first] = unknown;
+
+  if (first !== undefined) {
+    const more = unknown.length > 1 ? ` and ${unknown.length - 1} more` : "";
+
+    throw new FilesError(
+      "Unsupported",
+      `sync: \`prune\` would delete ${JSON.stringify(first)}${more}, which the source may still have: it lists one folder and leaves out the subfolders. Nothing was uploaded or deleted. Sync each folder without \`prune\`, then delete the keys that none of them had.`
+    );
+  }
 };
 
 interface UploadContext {
@@ -506,6 +542,10 @@ export const sync = async (
   const deleteKeys = prune
     ? extraneousKeys(sources, destIndex, transformKey)
     : [];
+
+  if (listsOneFolder(source)) {
+    assertPruneIsKnown(deleteKeys, prefix ?? "", rename !== identity);
+  }
 
   if (dryRun) {
     const { uploads, skips } = partition(

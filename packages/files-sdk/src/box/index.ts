@@ -24,6 +24,7 @@ import type {
   UploadOptions,
   UploadResult,
 } from "../index.js";
+import { noteOneFolderListing } from "../internal/capabilities.js";
 import {
   assertRangeSatisfiable,
   assertResponseRangeHonored,
@@ -1542,5 +1543,5 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
     value: authHandle,
   });
 
-  return adapter;
+  return noteOneFolderListing(adapter);
 };

@@ -3,9 +3,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { failover } from "../src/failover/index.js";
 import { fs } from "../src/fs/index.js";
 import { Files, FilesError, sync } from "../src/index.js";
-import type { ListResult, StoredFile, SyncProgress } from "../src/index.js";
+import type {
+  Adapter,
+  ListResult,
+  StoredFile,
+  SyncProgress,
+} from "../src/index.js";
+import { noteOneFolderListing } from "../src/internal/capabilities.js";
+import { tiering } from "../src/tiering/index.js";
 import { fakeAdapter, withCapabilities } from "./fake-adapter.js";
 
 const newFiles = (): Files => new Files({ adapter: fakeAdapter() });
@@ -14,6 +22,46 @@ const textOf = async (files: Files, key: string): Promise<string> => {
   const file = await files.download(key);
 
   return file.text();
+};
+
+// Like Box: `list()` reads the folder the prefix points into.
+const oneFolder = (): Adapter => {
+  const adapter = fakeAdapter();
+  const listTree = adapter.list.bind(adapter);
+
+  return noteOneFolderListing({
+    ...adapter,
+    list: async (options) => {
+      const page = await listTree(options);
+      const prefix = options?.prefix ?? "";
+      const folder = prefix.slice(0, prefix.lastIndexOf("/") + 1);
+
+      return {
+        ...page,
+        items: page.items.filter(
+          ({ key }) => !key.slice(folder.length).includes("/")
+        ),
+      };
+    },
+  });
+};
+
+const keysIn = (files: Files) =>
+  Array.fromAsync(files.listAll(), ({ key }) => key);
+
+const mirrorOf = async (source: Files) => {
+  const dest = newFiles();
+
+  for (const key of ["photos/a.jpg", "photos/2024/b.jpg"]) {
+    // eslint-disable-next-line no-await-in-loop -- one key at a time
+    await source.upload(key, key);
+    // eslint-disable-next-line no-await-in-loop -- see above
+    await dest.upload(key, key);
+  }
+
+  await source.upload("photos/new.jpg", "new");
+
+  return dest;
 };
 
 describe("sync", () => {
@@ -469,6 +517,80 @@ describe("sync", () => {
     expect(result.deleted).toEqual(["a.txt", "b.txt"]);
     expect(await dest.exists("a.txt")).toBe(false);
     expect(await dest.exists("b.txt")).toBe(false);
+  });
+
+  describe("from a source that lists one folder", () => {
+    test.each([
+      ["without a prefix", { prune: true }],
+      ["with a prefix", { prefix: "photos/", prune: true }],
+      ["in a dry run", { dryRun: true, prefix: "photos/", prune: true }],
+    ])("prune refuses to delete nested keys %s", async (_name, options) => {
+      const source = new Files({ adapter: oneFolder() });
+      const dest = await mirrorOf(source);
+
+      await expect(sync(source, dest, options)).rejects.toMatchObject({
+        code: "Unsupported",
+        message: expect.stringContaining('"photos/2024/b.jpg"'),
+      });
+      expect(await keysIn(dest)).toEqual(["photos/2024/b.jpg", "photos/a.jpg"]);
+    });
+
+    test("prune still trims the folder it listed", async () => {
+      const source = new Files({ adapter: oneFolder() });
+      const dest = newFiles();
+      await source.upload("photos/a.jpg", "a");
+      await dest.upload("photos/gone.jpg", "gone");
+
+      const { deleted, uploaded } = await sync(source, dest, {
+        prefix: "photos/",
+        prune: true,
+      });
+
+      expect(uploaded).toEqual(["photos/a.jpg"]);
+      expect(deleted).toEqual(["photos/gone.jpg"]);
+    });
+
+    test("prune can't judge any key when transformKey renames", async () => {
+      const source = new Files({ adapter: oneFolder() });
+      const dest = newFiles();
+      await source.upload("photos/2024/b.jpg", "b");
+      await dest.upload("b.jpg", "b");
+
+      await expect(
+        sync(source, dest, {
+          prune: true,
+          transformKey: (key) => key.slice(key.lastIndexOf("/") + 1),
+        })
+      ).rejects.toMatchObject({ code: "Unsupported" });
+    });
+
+    test("prune refuses when only a backend behind a plugin lists one folder", async () => {
+      for (const plugin of [
+        failover({ secondaries: [oneFolder()] }),
+        tiering({ cold: oneFolder(), route: () => "hot" }),
+      ]) {
+        const source = new Files({
+          adapter: fakeAdapter(),
+          plugins: [plugin],
+        });
+
+        const dest = newFiles();
+        // eslint-disable-next-line no-await-in-loop -- one plugin at a time
+        await dest.upload("photos/2024/b.jpg", "b");
+        // eslint-disable-next-line no-await-in-loop -- see above
+        await expect(sync(source, dest, { prune: true })).rejects.toMatchObject(
+          { code: "Unsupported" }
+        );
+      }
+    });
+
+    test("without prune, nested keys in the destination stay", async () => {
+      const source = new Files({ adapter: oneFolder() });
+      const dest = await mirrorOf(source);
+      const { uploaded } = await sync(source, dest, { prefix: "photos/" });
+      expect(uploaded).toEqual(["photos/new.jpg"]);
+      expect(await dest.exists("photos/2024/b.jpg")).toBe(true);
+    });
   });
 
   test("a throwing onProgress never fails a settled key or the prune", async () => {

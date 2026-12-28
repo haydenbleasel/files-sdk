@@ -30,6 +30,7 @@ import type {
   SignedUpload,
   UploadResult,
 } from "../index.js";
+import { noteOneFolderListing } from "../internal/capabilities.js";
 import {
   assertSlashDelimiter,
   basename,
@@ -1417,7 +1418,7 @@ export const onedrive = (
     return url;
   };
 
-  return defineAdapter<OneDriveAdapter>(mapGraphError, {
+  const adapter = defineAdapter<OneDriveAdapter>(mapGraphError, {
     basePath,
     capabilities: {
       delimiter: "slash",
@@ -1850,4 +1851,6 @@ export const onedrive = (
       return await createAnonymousLink(key);
     },
   });
+
+  return noteOneFolderListing(adapter);
 };
