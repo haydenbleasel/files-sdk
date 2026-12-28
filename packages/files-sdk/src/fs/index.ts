@@ -39,6 +39,7 @@ import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { foldName } from "../internal/fold-name.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
+import { createKeyedQueue } from "../internal/keyed-queue.js";
 import { toWebStream } from "../internal/node-stream";
 import { throwIfAborted } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
@@ -788,24 +789,15 @@ const tempPathFor = (finalPath: string): string =>
 // so two same-key writes can't interleave their renames and leave one call's
 // body beside the other's sidecar/etag. `delete()` and `move()` touch the same
 // pair of files, so they take the lock too. Only the renames are held — the
-// (slow) staging writes still run concurrently. The map queues the writers in
+// (slow) staging writes still run concurrently. The queue is for the writers in
 // this process, and the lock file keeps out the ones in others.
-const commitLocks = new Map<string, Promise<unknown>>();
+const inCommitTurn = createKeyedQueue();
 
-const withCommitLock = async <T>(
+const withCommitLock = <T>(
   bodyPath: string,
   fn: () => Promise<T>
-): Promise<T> => {
-  const previous = commitLocks.get(bodyPath);
-
-  const run = async (): Promise<T> => {
-    try {
-      await previous;
-    } catch {
-      // The previous holder's failure is its own to report — we only wait
-      // for it to finish before taking our turn.
-    }
-
+): Promise<T> =>
+  inCommitTurn(bodyPath, async () => {
     const unlock = await lockFile(bodyPath);
 
     try {
@@ -813,19 +805,7 @@ const withCommitLock = async <T>(
     } finally {
       await unlock();
     }
-  };
-
-  const current = run();
-  commitLocks.set(bodyPath, current);
-
-  try {
-    return await current;
-  } finally {
-    if (commitLocks.get(bodyPath) === current) {
-      commitLocks.delete(bodyPath);
-    }
-  }
-};
+  });
 
 const isSameFile = async (a: string, b: string): Promise<boolean> => {
   try {

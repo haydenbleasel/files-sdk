@@ -34,6 +34,7 @@ import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonArray, isJsonObject } from "../internal/json.js";
 import type { JsonObject } from "../internal/json.js";
+import { createKeyedQueue } from "../internal/keyed-queue.js";
 import { toNodeReadable, toWebStream } from "../internal/node-stream";
 import { createOffsetHttpDriver } from "../internal/resumable-offset-http.js";
 import { trustedHttpsSessionUrl } from "../internal/resumable-session-url.js";
@@ -684,6 +685,11 @@ export const googleDrive = (
     opts.fileIdCacheSize ?? DEFAULT_CACHE_SIZE
   );
 
+  // Drive lets several files carry one key. Two writes that both look for the
+  // key before either has created it would each create a file, and every later
+  // call for the key would fail with a Conflict, so they take turns.
+  const inWriteTurn = createKeyedQueue();
+
   const sharedDriveParams: SharedDriveParams = {
     includeItemsFromAllDrives: true,
     supportsAllDrives: true,
@@ -865,6 +871,52 @@ export const googleDrive = (
           },
           signalOpts(options?.signal)
         );
+  };
+
+  const copyFile = async (
+    fromId: string,
+    to: string,
+    signal: AbortSignal | undefined
+  ): Promise<void> => {
+    // Drive copies always create a new file; capture the id currently
+    // holding `to` so overwrite semantics hold (the stale file would
+    // otherwise duplicate the key and wedge later reads with a
+    // Conflict).
+    const clobberedId = await lookupFileId(to, signal);
+
+    const copied = await driveClient.files.copy(
+      {
+        ...sharedDriveParams,
+        fields: "id",
+        fileId: fromId,
+        requestBody: {
+          appProperties: { [KEY_PROP]: to },
+          name: basename(to),
+          parents: [rootFolderId],
+        },
+      },
+      signalOpts(signal)
+    );
+
+    const newId = copied.data.id;
+
+    if (clobberedId && clobberedId !== newId) {
+      try {
+        await driveClient.files.delete(
+          { ...sharedDriveParams, fileId: clobberedId },
+          signalOpts(signal)
+        );
+      } catch (error) {
+        // Already gone is fine — the duplicate resolved itself.
+        if (mapDriveError(error).code !== "NotFound") {
+          throw error;
+        }
+      }
+    }
+
+    if (newId) {
+      fileIdCache.set(to, newId);
+    }
   };
 
   // The adapter-wide `anyone, reader` grant behind `publicByDefault`. Drive
@@ -1067,47 +1119,7 @@ export const googleDrive = (
       await withFileId(
         from,
         signal,
-        async (fromId) => {
-          // Drive copies always create a new file; capture the id currently
-          // holding `to` so overwrite semantics hold (the stale file would
-          // otherwise duplicate the key and wedge later reads with a
-          // Conflict).
-          const clobberedId = await lookupFileId(to, signal);
-
-          const copied = await driveClient.files.copy(
-            {
-              ...sharedDriveParams,
-              fields: "id",
-              fileId: fromId,
-              requestBody: {
-                appProperties: { [KEY_PROP]: to },
-                name: basename(to),
-                parents: [rootFolderId],
-              },
-            },
-            signalOpts(signal)
-          );
-
-          const newId = copied.data.id;
-
-          if (clobberedId && clobberedId !== newId) {
-            try {
-              await driveClient.files.delete(
-                { ...sharedDriveParams, fileId: clobberedId },
-                signalOpts(signal)
-              );
-            } catch (error) {
-              // Already gone is fine — the duplicate resolved itself.
-              if (mapDriveError(error).code !== "NotFound") {
-                throw error;
-              }
-            }
-          }
-
-          if (newId) {
-            fileIdCache.set(to, newId);
-          }
-        },
+        (fromId) => inWriteTurn(to, () => copyFile(fromId, to, signal)),
         { verify: true }
       );
     },
@@ -1455,43 +1467,44 @@ export const googleDrive = (
       };
 
       assertAppPropertiesFit(appProperties);
-      // Drive has no unique-name constraint, so an unconditional create
-      // would strand a duplicate per overwrite and wedge every later read
-      // on that key with a Conflict. Look the key up fresh and update the
-      // existing file in place (`parents` is create-only).
-      const existing = await lookupFile(key, options?.signal);
 
-      let res: DriveWriteResponse;
+      const { data } = await inWriteTurn(key, async () => {
+        // Drive has no unique-name constraint, so an unconditional create
+        // would strand a duplicate per overwrite and wedge every later read
+        // on that key with a Conflict. Look the key up fresh and update the
+        // existing file in place (`parents` is create-only).
+        const existing = await lookupFile(key, options?.signal);
 
-      try {
-        res = await writeFile(
-          key,
-          normalized,
-          appProperties,
-          existing,
-          options
-        );
-      } catch (error) {
-        // The file was deleted between the lookup and the write, so it has to
-        // be created instead. A stream is already spent and can't be resent.
-        if (
-          existing === undefined ||
-          body instanceof ReadableStream ||
-          mapDriveError(error).code !== "NotFound"
-        ) {
-          throw error;
+        try {
+          return await writeFile(
+            key,
+            normalized,
+            appProperties,
+            existing,
+            options
+          );
+        } catch (error) {
+          // The file was deleted between the lookup and the write, so it has
+          // to be created instead. A stream is already spent and can't be
+          // resent.
+          if (
+            existing === undefined ||
+            body instanceof ReadableStream ||
+            mapDriveError(error).code !== "NotFound"
+          ) {
+            throw error;
+          }
+
+          return await writeFile(
+            key,
+            await normalizeBody(body, options?.contentType),
+            appProperties,
+            await lookupFile(key, options?.signal),
+            options
+          );
         }
+      });
 
-        res = await writeFile(
-          key,
-          await normalizeBody(body, options?.contentType),
-          appProperties,
-          await lookupFile(key, options?.signal),
-          options
-        );
-      }
-
-      const { data } = res;
       const fileId = data.id;
 
       if (fileId) {

@@ -49,7 +49,7 @@ const files = new Files({
 
 ## Limitations
 
-Two files with the same virtual key (created out-of-band) make resolution throw `Conflict` rather than picking one silently. User `metadata` keys starting with `fsdk` are reserved - the adapter uses that prefix on Drive's `appProperties` for bookkeeping.
+Two files with the same virtual key make resolution throw `Conflict` rather than picking one silently. Drive doesn't stop two writers from each creating a file for one new key. Uploads and copies through one adapter instance take turns per key, so they don't, but two processes can, and so can a resumable or `signedUploadUrl()` upload that finishes after another write has created the key. Delete one of the files through `raw` to recover. User `metadata` keys starting with `fsdk` are reserved - the adapter uses that prefix on Drive's `appProperties` for bookkeeping.
 
 The key-to-`fileId` cache is per instance, so another process (or someone in the Drive UI) can delete, trash, or replace a key behind it. When Drive reports a cached id gone, the adapter drops it and looks the key up again once, so the call acts on the file that carries the key now. A trashed file reads as missing, the same as a deleted one. `delete`, `copy`, and `url` check that a cached id isn't trashed before acting on it, so a `delete` never purges a trashed copy while the live file stays.
 

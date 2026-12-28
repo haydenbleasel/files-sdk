@@ -762,6 +762,26 @@ describe("google-drive adapter", () => {
     });
   });
 
+  test("writes racing to create one key leave one file", async () => {
+    const files = new Files({ adapter: googleDrive(baseOpts) });
+    await files.upload("source.txt", "copied");
+    await Promise.all([
+      files.upload("new.txt", "one"),
+      files.upload("new.txt", "two"),
+      files.copy("source.txt", "new.txt"),
+    ]);
+
+    // A fresh instance has no cached id to hide a duplicate behind.
+    const fresh = new Files({ adapter: googleDrive(baseOpts) });
+    const { items } = await fresh.list();
+    expect(items.map(({ key }) => key).toSorted()).toEqual([
+      "new.txt",
+      "source.txt",
+    ]);
+    await fresh.delete("new.txt");
+    expect(await fresh.exists("new.txt")).toBe(false);
+  });
+
   test("copy onto an existing key replaces it (no duplicate)", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts) });
     await files.upload("src.txt", "hi");
