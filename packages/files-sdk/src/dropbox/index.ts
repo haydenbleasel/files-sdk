@@ -1027,12 +1027,15 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
     return start.result.session_id;
   };
 
+  // An upload can outlast its access token, so each later request of a session
+  // makes sure it still has a valid one.
   const sessionAppend = async (
     sessionId: string,
     offset: number,
     contents: Buffer,
     signal?: AbortSignal
   ): Promise<void> => {
+    await authHandle.ensureAccessToken();
     await client.filesUploadSessionAppendV2(
       {
         close: false,
@@ -1050,6 +1053,8 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
     contents: Buffer,
     signal?: AbortSignal
   ): Promise<files.FileMetadata> => {
+    await authHandle.ensureAccessToken();
+
     const finish = await client.filesUploadSessionFinish(
       {
         commit: { mode: { ".tag": "overwrite" }, mute: true, path },
@@ -1274,7 +1279,6 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
         const current = requireSession();
 
         try {
-          await authHandle.ensureAccessToken();
           const buffer = uint8ToBuffer(data);
 
           if (isLast) {

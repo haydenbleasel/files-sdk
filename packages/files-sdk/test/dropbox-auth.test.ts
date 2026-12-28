@@ -1,8 +1,17 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test";
 
 import type { Dropbox } from "dropbox";
 
 import { dropbox } from "../src/dropbox/index.js";
+import { Files } from "../src/index.js";
 
 interface AuthHandleLike {
   ensureAccessToken: () => Promise<void>;
@@ -203,6 +212,77 @@ describe("dropbox auth construction", () => {
     expect(await handleOf(adapter).getAccessToken()).toBe("old-tok");
     expect(await handleOf(adapter).getAccessToken()).toBe("new-tok");
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  test("an upload that outlasts its access token carries on with a new one", async () => {
+    const lifetimeMs = 3_600_000;
+    let now = 1_800_000_000_000;
+    let minted = 0;
+    let mintedAt = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+
+    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+
+      if (url.includes("oauth2/token")) {
+        minted += 1;
+        mintedAt = now;
+
+        return Promise.resolve(
+          Response.json({
+            access_token: `tok-${minted}`,
+            expires_in: lifetimeMs / 1000,
+          })
+        );
+      }
+
+      const token = new Headers(init?.headers).get("authorization");
+
+      if (token !== `Bearer tok-${minted}` || now >= mintedAt + lifetimeMs) {
+        return Promise.resolve(
+          Response.json(
+            {
+              error: { ".tag": "expired_access_token" },
+              error_summary: "expired_access_token/",
+            },
+            { status: 401 }
+          )
+        );
+      }
+
+      // Every request takes longer than the token has left.
+      now += lifetimeMs;
+
+      return Promise.resolve(
+        Response.json({
+          name: "big.bin",
+          rev: "rev-1",
+          session_id: "sess-1",
+          size: 1,
+        })
+      );
+    }) as typeof fetch;
+
+    const partSize = 4 * 1024 * 1024;
+
+    const files = new Files({
+      adapter: dropbox({ appKey: "ak", refreshToken: "rt" }),
+      retries: 0,
+    });
+
+    try {
+      const result = await files.upload(
+        "big.bin",
+        new Blob([new Uint8Array(3 * partSize)]).stream(),
+        { multipart: { partSize } }
+      );
+
+      expect(result.etag).toBe("rev-1");
+      // Start, append, finish.
+      expect(minted).toBe(3);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("refreshToken throws Unauthorized when the token endpoint returns non-OK", async () => {
