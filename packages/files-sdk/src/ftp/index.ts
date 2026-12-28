@@ -352,6 +352,22 @@ const downloadToBuffer = async (
 
   return Buffer.concat(chunks);
 };
+
+// basic-ftp ends the stream it downloads into when the data connection closes,
+// which is before the server says whether it sent the whole file. This feeds
+// `pass` without ending it, so that the caller can wait for the reply.
+const feed = (pass: PassThrough): Writable => {
+  const sink = new Writable({
+    write(chunk: Buffer, encoding, cb) {
+      pass.write(chunk, encoding, cb);
+    },
+  });
+
+  // A reader that goes away has to fail the transfer too.
+  pass.once("close", () => sink.destroy());
+
+  return sink;
+};
 /* oxlint-enable promise/prefer-await-to-callbacks */
 
 // Remote path to list a child directory during the walk (the recovered key is
@@ -819,10 +835,12 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
 
           // Kick off the transfer without awaiting; basic-ftp pipes the data
           // socket into `pass` and resolves when it completes. It rejects with
-          // `FTPError` or a Node system error, both `Error` instances.
+          // `FTPError` or a Node system error, both `Error` instances. The
+          // reader only sees the end of the file once the server confirms it.
           const transfer = async (): Promise<void> => {
             try {
-              await client.downloadTo(pass, remote);
+              await client.downloadTo(feed(pass), remote);
+              pass.end();
             } catch (error) {
               pass.destroy(error instanceof Error ? error : undefined);
             } finally {

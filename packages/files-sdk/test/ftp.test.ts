@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
-import type { Readable, Writable } from "node:stream";
+import { Readable } from "node:stream";
+import type { Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { Client } from "basic-ftp";
@@ -1331,6 +1333,59 @@ describe("ftp edge cases (injected client)", () => {
     expect(got.size).toBe(10);
     const reader = (got.stream() as ReadableStream<Uint8Array>).getReader();
     await expect(reader.read()).rejects.toThrow(/transfer aborted/u);
+  });
+
+  test("a streamed download cut short by the server fails instead of ending", async () => {
+    // Like basic-ftp, the data connection closes and ends the destination
+    // before the reply that says the file is incomplete.
+    const client = {
+      ...makeFakeClient(),
+      async downloadTo(dest: Writable) {
+        await pipeline(Readable.from([Buffer.from("part")]), dest);
+        await sleep(5);
+        throw ftpError(426, "426 Connection closed; transfer aborted.");
+      },
+    } as unknown as Client;
+
+    store.set("a.txt", Buffer.from("part of the file"));
+    const files = new Files({ adapter: ftp({ client }), retries: 0 });
+    const got = await files.download("a.txt", { as: "stream" });
+    await expect(got.text()).rejects.toThrow(/426/u);
+
+    // Nobody has to read the stream for the failure to be handled, and a late
+    // reader still gets it.
+    const unread = await files.download("a.txt", { as: "stream" });
+    await sleep(20);
+    await expect(unread.text()).rejects.toThrow(/426/u);
+  });
+
+  test("cancelling a streamed download part way gives the client back", async () => {
+    let failure: unknown;
+
+    const client = {
+      ...makeFakeClient(),
+      async downloadTo(dest: Writable) {
+        try {
+          await pipeline(
+            Readable.from(Array.from({ length: 64 }, () => Buffer.alloc(9000))),
+            dest
+          );
+        } catch (error) {
+          failure = error;
+          throw error;
+        }
+      },
+    } as unknown as Client;
+
+    store.set("a.txt", Buffer.alloc(64 * 9000));
+    const files = new Files({ adapter: ftp({ client }), retries: 0 });
+    const got = await files.download("a.txt", { as: "stream" });
+    const reader = got.stream().getReader();
+    await reader.read();
+    await reader.cancel();
+    const head = await files.head("a.txt", { timeout: 500 });
+    expect(head.size).toBe(64 * 9000);
+    expect(failure).toBeInstanceOf(Error);
   });
 
   test("list of a missing root returns an empty page", async () => {
