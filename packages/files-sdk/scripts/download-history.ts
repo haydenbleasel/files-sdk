@@ -62,17 +62,21 @@ const get = async (
   url: string,
   { fetch, sleep }: Pick<RecordOptions, "fetch" | "sleep">
 ): Promise<Response> => {
-  let status = 0;
+  let failure: Error | undefined;
 
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-    // oxlint-disable-next-line no-await-in-loop -- each attempt depends on the one before failing
-    const response = await fetch(url);
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- each attempt depends on the one before failing
+      const response = await fetch(url);
 
-    if (response.ok) {
-      return response;
+      if (response.ok) {
+        return response;
+      }
+
+      failure = new Error(`${url} answered ${response.status}`);
+    } catch (error) {
+      failure = new Error(`${url} couldn't be reached`, { cause: error });
     }
-
-    ({ status } = response);
 
     if (attempt < ATTEMPTS) {
       // oxlint-disable-next-line no-await-in-loop -- the wait is the point
@@ -80,7 +84,7 @@ const get = async (
     }
   }
 
-  throw new Error(`${url} answered ${status}`);
+  throw failure;
 };
 
 const parseCount = (html: string, label: string): number | undefined => {

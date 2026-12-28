@@ -62,6 +62,10 @@ const routes = (overrides: Record<string, Route> = {}) => {
   };
 };
 
+const offline = (): never => {
+  throw new TypeError("Unable to connect");
+};
+
 const snapshot = (overrides: Partial<Snapshot> = {}): Snapshot => ({
   dependents: { packages: 51, repositories: 88 },
   end: "2026-12-19",
@@ -178,6 +182,30 @@ describe("download history", () => {
 
     await expect(recordSnapshot({ ...down, file })).rejects.toThrow(
       "/versions/files-sdk/last-week answered 503"
+    );
+    expect(down.waits).toEqual([2000, 4000]);
+  });
+
+  test("retries a request that never got an answer", async () => {
+    let failures = 1;
+
+    const flaky = routes({
+      "/versions/": () => {
+        failures -= 1;
+
+        return failures < 0
+          ? Response.json({ downloads: { "3.3.0": 100 } })
+          : offline();
+      },
+    });
+
+    await recordSnapshot({ ...flaky, file });
+    expect(flaky.waits).toEqual([2000]);
+
+    const down = routes({ "/versions/": offline });
+
+    await expect(recordSnapshot({ ...down, file })).rejects.toThrow(
+      "/versions/files-sdk/last-week couldn't be reached"
     );
     expect(down.waits).toEqual([2000, 4000]);
   });
