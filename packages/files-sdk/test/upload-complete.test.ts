@@ -501,6 +501,43 @@ describe("completion replay", () => {
     expect(await complete(r, upload)).toEqual(accepted);
   });
 
+  test("another spelling of a completed token doesn't reopen the upload", async () => {
+    const store = new Map<string, CompletionRecord>();
+
+    const { calls, files, r } = setup({
+      completions: {
+        get: (id) => store.get(id),
+        set: (id, record) => {
+          store.set(id, record);
+        },
+      },
+      onUploadComplete: () => "ok",
+    });
+
+    const upload = await presign(r);
+    await proxyPut(r, upload, "clean");
+    await complete(r, upload);
+
+    // Base64 padding decodes to the same signature bytes.
+    const url = new URL(upload.target.url);
+    url.searchParams.set("token", `${url.searchParams.get("token")}=`);
+
+    const respelled = {
+      ...upload,
+      id: `${upload.id}=`,
+      target: { ...upload.target, url: url.toString() },
+    };
+
+    expect((await proxyPut(r, respelled, "EVIL!")).status).toBe(401);
+    const replayed = await complete(r, respelled);
+    expect(replayed.files).toEqual([]);
+    expect(replayed.errors?.[0]?.error.code).toBe("Unauthorized");
+    expect(calls).toHaveLength(1);
+    expect(await (await files.download(`users/u1/${upload.key}`)).text()).toBe(
+      "clean"
+    );
+  });
+
   test("without a completions store the proxy token stays writable until it expires", async () => {
     const { r } = setup({ onUploadComplete: () => "ok" });
     const upload = await presign(r);

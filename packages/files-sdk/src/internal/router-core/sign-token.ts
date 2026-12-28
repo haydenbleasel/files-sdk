@@ -129,11 +129,21 @@ export const verifyToken = async (
   let valid: boolean;
 
   try {
+    const mac = fromBase64Url(signature);
+
+    // `atob` reads several spellings of the same bytes (padding, whitespace,
+    // spare low bits). A completed upload is remembered by its token's text,
+    // so only the spelling `signToken` wrote may pass. The payload half needs
+    // no check: the signature covers its text.
+    if (toBase64Url(mac) !== signature) {
+      return { failure: "malformed", ok: false };
+    }
+
     const key = await importKey(secret);
     valid = await crypto.subtle.verify(
       "HMAC",
       key,
-      bytes(fromBase64Url(signature)),
+      bytes(mac),
       bytes(encoder.encode(body))
     );
   } catch {

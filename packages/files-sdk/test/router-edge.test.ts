@@ -65,6 +65,32 @@ const put = (
     method: "PUT",
   });
 
+const BASE64URL =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+// Other spellings `atob` reads as the same bytes: padding, whitespace, and a
+// last character that differs only in the bits the decoder throws away.
+const respellings = (value: string): string[] => {
+  const spareBits = { 0: 0, 2: 4, 3: 2 }[value.length % 4] ?? 0;
+  const last = BASE64URL.indexOf(value.at(-1) ?? "");
+
+  const spare = Array.from(
+    { length: 2 ** spareBits - 1 },
+    (_, i) => `${value.slice(0, -1)}${BASE64URL.charAt(last + i + 1)}`
+  );
+
+  const padding = "=".repeat((4 - (value.length % 4)) % 4);
+  const middle = value.length / 2;
+
+  return [
+    ...spare,
+    ...(padding ? [`${value}${padding}`] : []),
+    `${value} `,
+    ` ${value}`,
+    `${value.slice(0, middle)}\n${value.slice(middle)}`,
+  ];
+};
+
 describe("sign-token", () => {
   test("valid round-trip", async () => {
     const token = await signToken({ exp: NOW + 1000, key: "k" }, SECRET);
@@ -91,6 +117,33 @@ describe("sign-token", () => {
     expect(await verifyToken(tampered, SECRET, NOW)).toMatchObject({
       failure: "signature",
     });
+  });
+
+  test("a respelled token fails, in either half", async () => {
+    const token = await signToken({ exp: NOW + 1000, key: "k" }, SECRET);
+    const [body = "", signature = ""] = token.split(".");
+
+    const signatures = await Promise.all(
+      respellings(signature).map((respelled) =>
+        verifyToken(`${body}.${respelled}`, SECRET, NOW)
+      )
+    );
+
+    const bodies = await Promise.all(
+      respellings(body).map((respelled) =>
+        verifyToken(`${respelled}.${signature}`, SECRET, NOW)
+      )
+    );
+
+    // Three spare-bit spellings, padding, and three with whitespace.
+    expect(signatures).toHaveLength(7);
+    expect(new Set(signatures.map((r) => !r.ok && r.failure))).toEqual(
+      new Set(["malformed"])
+    );
+    expect(new Set(bodies.map((r) => !r.ok && r.failure))).toEqual(
+      new Set(["signature"])
+    );
+    expect(await verifyToken(token, SECRET, NOW)).toMatchObject({ ok: true });
   });
 
   test("expired", async () => {
