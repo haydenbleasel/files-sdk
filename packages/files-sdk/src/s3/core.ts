@@ -28,6 +28,7 @@ import type {
   UrlOptions,
 } from "../index.js";
 import {
+  cancelOnAbort,
   DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
@@ -155,6 +156,15 @@ export interface S3AdapterOptions {
     secretAccessKey: string;
     sessionToken?: string;
   };
+  /**
+   * How the client sends its requests, passed to the AWS SDK's `S3Client`
+   * unchanged: options for its default HTTP handler, or a handler of your own.
+   * Use it to raise the limit of 50 connections, set timeouts, or go through
+   * a proxy. For more connections:
+   * `{ httpsAgent: { maxSockets: 200 } }` (`httpAgent` for an `http://`
+   * endpoint).
+   */
+  requestHandler?: S3ClientConfig["requestHandler"];
   /**
    * Origin used to build URLs from `url()`. When set, `url(key)` returns
    * `${publicBaseUrl}/${key}` and skips signing — appropriate for buckets
@@ -1093,6 +1103,7 @@ export const createS3Adapter = (
       forcePathStyle: opts.forcePathStyle,
     }),
     ...(opts.credentials && { credentials: opts.credentials }),
+    ...(opts.requestHandler && { requestHandler: opts.requestHandler }),
     ...(checksumsWhenRequired &&
       readEnv("AWS_REQUEST_CHECKSUM_CALCULATION") === undefined && {
         requestChecksumCalculation: "WHEN_REQUIRED",
@@ -1895,13 +1906,17 @@ export const createS3Adapter = (
         let etag: string | undefined;
 
         if (useUpload) {
-          etag = await runLibStorageUpload(
-            sdk.clientS3,
-            client,
-            params,
-            multipart,
-            onProgress,
-            signal
+          // lib-storage discards an aborted multipart upload's parts only once
+          // its reads of the body settle, so the abort has to end those too.
+          etag = await cancelOnAbort(data, signal, (source) =>
+            runLibStorageUpload(
+              sdk.clientS3,
+              client,
+              { ...params, Body: source },
+              multipart,
+              onProgress,
+              signal
+            )
           );
         } else {
           const result = await client.send(

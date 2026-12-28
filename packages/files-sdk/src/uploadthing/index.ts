@@ -13,6 +13,7 @@ import {
   assertResponseRangeHonored,
   basename,
   byteLengthOf,
+  collectStream,
   DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   deleteManyWithFallback,
@@ -173,7 +174,8 @@ const decodeToken = (token: string): DecodedToken => {
 
 const bodyToBlob = async (
   body: Body,
-  contentType: string | undefined
+  contentType: string | undefined,
+  signal: AbortSignal | undefined
 ): Promise<Blob> => {
   const type = contentType ?? DEFAULT_CONTENT_TYPE;
 
@@ -212,10 +214,10 @@ const bodyToBlob = async (
 
   // ReadableStream — drain into a single buffer. UploadThing's uploadFiles
   // requires a Blob, so streaming uploads aren't possible without buffering.
-  const collected = new Uint8Array(await new Response(body).arrayBuffer());
+  const collected = await collectStream(body, signal);
 
-  // SAFETY: `Response#arrayBuffer` always allocates a plain `ArrayBuffer`, so
-  // the view over it satisfies `BlobPart`.
+  // SAFETY: `collectStream` always allocates a plain `ArrayBuffer`, so the view
+  // over it satisfies `BlobPart`.
   return new Blob([collected as BlobPart], { type });
 };
 
@@ -689,7 +691,7 @@ export const uploadthing = (
         options?.contentType ??
         ((body instanceof Blob && body.type) || undefined);
 
-      const blob = await bodyToBlob(body, contentType);
+      const blob = await bodyToBlob(body, contentType, options?.signal);
 
       const file = new UTFile([blob], basename(key), {
         customId: key,

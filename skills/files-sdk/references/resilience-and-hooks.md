@@ -55,7 +55,7 @@ try {
 }
 ```
 
-A constructor `signal` applies to every single-key op (handy for tearing down all in-flight work when a request/job ends); a constructor + per-call signal compose (either aborts). **Failing fast at the `Files` layer is guaranteed; cancelling the underlying provider request is not** — adapters whose SDK exposes cancellation forward the signal (S3 family, Vercel Blob, UploadThing reads), others reject at the `Files` layer while the provider request may run to completion in the background. Bulk forms take no per-call `signal`. Distinguish on the `aborted` flag, not the `code`.
+A constructor `signal` applies to every single-key op (handy for tearing down all in-flight work when a request/job ends); a constructor + per-call signal compose (either aborts). **Failing fast at the `Files` layer is guaranteed; cancelling the underlying provider request is not** — adapters whose SDK exposes cancellation forward the signal (S3 family, Vercel Blob, UploadThing reads), others reject at the `Files` layer while the provider request may run to completion in the background. Aborting an upload also cancels the `ReadableStream` body it was reading, except on the R2 Workers binding (`put()` takes no signal). Bulk forms take no per-call `signal`. Distinguish on the `aborted` flag, not the `code`.
 
 ## Prefix scoping
 

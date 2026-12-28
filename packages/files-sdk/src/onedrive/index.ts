@@ -34,6 +34,7 @@ import type {
 import {
   assertSlashDelimiter,
   basename,
+  collectStream,
   DEFAULT_CONTENT_TYPE,
   existsByProbe,
   httpRangeHeader,
@@ -47,7 +48,7 @@ import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonValue } from "../internal/json.js";
-import { toWebStream } from "../internal/node-stream";
+import { toWebStream, uint8ToBuffer } from "../internal/node-stream";
 import { trimSlashes } from "../internal/remote-path.js";
 import {
   assertSessionDiscarded,
@@ -437,41 +438,10 @@ interface NormalizedBody {
   contentType: string;
 }
 
-const collectStream = async (
-  stream: ReadableStream<Uint8Array>
-): Promise<Buffer> => {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = stream.getReader();
-
-  while (true) {
-    // eslint-disable-next-line no-await-in-loop -- stream reader: each read() pulls the next chunk sequentially
-    const { value, done } = await reader.read();
-
-    if (done) {
-      break;
-    }
-
-    if (value) {
-      chunks.push(value);
-      total += value.byteLength;
-    }
-  }
-
-  const out = Buffer.allocUnsafe(total);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return out;
-};
-
 const normalizeBody = async (
   body: Body,
-  contentTypeHint?: string
+  contentTypeHint?: string,
+  signal?: AbortSignal
 ): Promise<NormalizedBody> => {
   if (isString(body)) {
     return {
@@ -510,7 +480,7 @@ const normalizeBody = async (
 
   return {
     contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-    data: await collectStream(body),
+    data: uint8ToBuffer(await collectStream(body, signal)),
   };
 };
 
@@ -1832,7 +1802,12 @@ export const onedrive = (
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — Graph drive items have no native
       // arbitrary-metadata or cache-header field.
-      const normalized = await normalizeBody(body, options?.contentType);
+      const normalized = await normalizeBody(
+        body,
+        options?.contentType,
+        options?.signal
+      );
+
       const total = normalized.data.byteLength;
 
       const wantsMultipart =

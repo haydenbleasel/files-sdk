@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { once } from "node:events";
 import { PassThrough, Readable } from "node:stream";
 
-import { toWebStream } from "../src/internal/node-stream.js";
+import { toNodeReadable, toWebStream } from "../src/internal/node-stream.js";
 
 const ignoreError = (): void => {
   // The failure is asserted through the web stream instead.
@@ -34,5 +35,48 @@ describe("toWebStream", () => {
     await expect(toWebStream(pass).getReader().read()).rejects.toThrow(
       "stream closed before it was read"
     );
+  });
+});
+
+const stalled = (cancelled: (reason: unknown) => void) =>
+  new ReadableStream<Uint8Array>({ cancel: cancelled });
+
+describe("toNodeReadable", () => {
+  test("an abort cancels the source and fails the reader", async () => {
+    const controller = new AbortController();
+    const cancelled = Promise.withResolvers<unknown>();
+
+    const readable = toNodeReadable(
+      stalled(cancelled.resolve),
+      controller.signal
+    );
+
+    const failed = once(readable, "error");
+    controller.abort();
+    await cancelled.promise;
+    expect(await failed).toMatchObject([{ name: "AbortError" }]);
+  });
+
+  test("an abort nobody is listening for yet doesn't end the process", async () => {
+    // Without a listener, the `error` event is an uncaught exception, which
+    // fails this test from outside it.
+    const cancelled = Promise.withResolvers<unknown>();
+
+    const readable = toNodeReadable(
+      stalled(cancelled.resolve),
+      AbortSignal.abort()
+    );
+
+    await cancelled.promise;
+    await Bun.sleep(0);
+
+    // A client that starts reading afterwards still hears about it.
+    const read = async () => {
+      for await (const chunk of readable) {
+        expect(chunk).toBeUndefined();
+      }
+    };
+
+    await expect(read()).rejects.toMatchObject({ name: "AbortError" });
   });
 });

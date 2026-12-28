@@ -714,12 +714,10 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
 
     const controller = new AbortController();
     let enqueue!: (chunk: Uint8Array) => void;
-    let close!: () => void;
 
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
         enqueue = (chunk) => c.enqueue(chunk);
-        close = () => c.close();
       },
     });
 
@@ -731,10 +729,9 @@ describe("sftp connect-per-op (mocked ssh2-sftp-client)", () => {
     // having already registered its abort listener.
     enqueue(new TextEncoder().encode("partial"));
     await sleep(0);
-    // Abort fires the handler's release() (end once); completing the stream
-    // then drives the finally block's release() (a no-op via the guard).
+    // Abort fires the handler's release() (end once) and ends the stream,
+    // which then drives the finally block's release() (a no-op via the guard).
     controller.abort();
-    close();
     await expect(pending).rejects.toBeDefined();
     await sleep(0);
     expect(sftpEndCount).toBe(1);

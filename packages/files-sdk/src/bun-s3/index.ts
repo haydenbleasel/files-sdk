@@ -8,6 +8,7 @@ import type {
   UploadResult,
 } from "../index.js";
 import {
+  cancelOnAbort,
   DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   joinPublicUrl,
@@ -860,9 +861,10 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
         }
       }
 
-      const size = await client.write(key, toWritableBody(body), {
-        type: contentType,
-      });
+      // `write()` takes no signal, so an abort can only end the body.
+      const size = await cancelOnAbort(body, options?.signal, (source) =>
+        client.write(key, toWritableBody(source), { type: contentType })
+      );
 
       try {
         const stat = await client.stat(key);

@@ -981,7 +981,7 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
         // and overwrite is the expected upload semantics everywhere else.
         const input =
           data instanceof ReadableStream
-            ? toNodeReadable(data)
+            ? toNodeReadable(data, options?.signal)
             : uint8ToBuffer(data);
 
         await client.put(input, remote);

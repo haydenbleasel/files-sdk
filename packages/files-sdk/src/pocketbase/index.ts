@@ -186,7 +186,8 @@ interface UploadBlob {
 // Other Body shapes already arrive as `Uint8Array` from the shared helper.
 const toUploadBlob = async (
   body: Body,
-  contentTypeHint?: string
+  contentTypeHint?: string,
+  signal?: AbortSignal
 ): Promise<UploadBlob> => {
   if (!isSupportedBody(body)) {
     throw new FilesError(
@@ -198,7 +199,7 @@ const toUploadBlob = async (
   const { data, contentType } = await coreNormalizeBody(body, contentTypeHint);
 
   const bytes =
-    data instanceof ReadableStream ? await collectStream(data) : data;
+    data instanceof ReadableStream ? await collectStream(data, signal) : data;
 
   // SAFETY: `BlobPart` pins the view to `ArrayBuffer` backing (TS 5.7 widened
   // typed arrays to `ArrayBufferLike`). `bytes` is freshly allocated by
@@ -634,7 +635,8 @@ export const pocketbase = (
       // not arbitrary, and it exposes no cache-header field.
       const { blob, contentType, size } = await toUploadBlob(
         body,
-        uploadOpts?.contentType
+        uploadOpts?.contentType,
+        uploadOpts?.signal
       );
 
       await ensureAuth();

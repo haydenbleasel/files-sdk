@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   assertRangeHonored,
   assertRangeSatisfiable,
+  cancelOnAbort,
   collectStream,
   deleteManyWithFallback,
   httpRangeHeader,
@@ -55,6 +56,117 @@ const stalling = (cancelled: unknown[]) =>
       return Promise.withResolvers<undefined>().promise;
     },
   });
+
+const readText = (data: unknown): Promise<string> =>
+  // SAFETY: every body these tests pass is one `Response` accepts.
+  new Response(data as BodyInit).text();
+
+const chunksOf = (...parts: string[]): ReadableStream<Uint8Array> =>
+  new ReadableStream({
+    start(controller) {
+      for (const part of parts) {
+        controller.enqueue(new TextEncoder().encode(part));
+      }
+
+      controller.close();
+    },
+  });
+
+const echo = <T>(data: T): Promise<T> => Promise.resolve(data);
+
+describe("cancelOnAbort", () => {
+  test("hands over a body it has nothing to do for as it is", async () => {
+    const stream = chunksOf("a");
+    const { signal } = new AbortController();
+    expect(await cancelOnAbort("a", signal, echo)).toBe("a");
+    expect(await cancelOnAbort(stream, undefined, echo)).toBe(stream);
+  });
+
+  test("passes a stream's chunks through", async () => {
+    const { signal } = new AbortController();
+    expect(await cancelOnAbort(chunksOf("a", "b"), signal, readText)).toBe(
+      "ab"
+    );
+  });
+
+  test("passes a stream's own failure through", async () => {
+    const broken = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new Error("source broke"));
+      },
+    });
+
+    await expect(
+      cancelOnAbort(broken, new AbortController().signal, readText)
+    ).rejects.toThrow("source broke");
+  });
+
+  test("an abort cancels a stalled source and fails the read waiting on it", async () => {
+    const controller = new AbortController();
+    const reasons: unknown[] = [];
+
+    const stalled = new ReadableStream<Uint8Array>({
+      cancel(reason) {
+        reasons.push(reason);
+
+        // Nobody is told about this one.
+        throw new Error("cancel failed");
+      },
+    });
+
+    const pending = cancelOnAbort(stalled, controller.signal, readText);
+    setTimeout(() => controller.abort("stop"), 5);
+    await expect(pending).rejects.toMatchObject({ aborted: true });
+    expect(reasons).toEqual(["stop"]);
+  });
+
+  test("a signal that has already aborted cancels the source too", async () => {
+    const reasons: unknown[] = [];
+
+    const stalled = new ReadableStream<Uint8Array>({
+      cancel(reason) {
+        reasons.push(reason);
+      },
+    });
+
+    await expect(
+      cancelOnAbort(stalled, AbortSignal.abort("early"), readText)
+    ).rejects.toMatchObject({ aborted: true });
+    expect(reasons).toEqual(["early"]);
+  });
+
+  test("a client that gives up on the body cancels the source", async () => {
+    const reasons: unknown[] = [];
+
+    const source = new ReadableStream<Uint8Array>({
+      cancel(reason) {
+        reasons.push(reason);
+      },
+    });
+
+    await cancelOnAbort(source, new AbortController().signal, async (data) => {
+      await data.cancel("rejected");
+    });
+    expect(reasons).toEqual(["rejected"]);
+  });
+
+  test("an abort after the upload settled leaves the source alone", async () => {
+    const controller = new AbortController();
+    let cancels = 0;
+
+    const source = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancels += 1;
+      },
+    });
+
+    // It never read the stream, so the caller can still use it.
+    await cancelOnAbort(source, controller.signal, () => Promise.resolve(null));
+    controller.abort();
+    expect(cancels).toBe(0);
+    expect(source.locked).toBe(false);
+  });
+});
 
 describe("collectStream", () => {
   test("aborting mid-read cancels the stream instead of returning a cut-off body", async () => {

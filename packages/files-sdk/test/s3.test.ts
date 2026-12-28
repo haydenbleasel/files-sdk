@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test";
 import { Readable } from "node:stream";
 
 import {
@@ -2148,6 +2156,65 @@ describe("s3 adapter", () => {
     });
     expect(events.length).toBeGreaterThan(0);
     expect(FakeUpload.aborted).toBe(1);
+  });
+
+  test("aborting a lib-storage upload ends the body it is waiting on", async () => {
+    // lib-storage discards the parts it has sent only once its reads of the
+    // body settle. Left waiting on a source that has stalled, it never did, and
+    // the bucket kept (and billed for) the unfinished upload.
+    const controller = new AbortController();
+    const cancelled = Promise.withResolvers<unknown>();
+    const done = spyOn(FakeUpload.prototype, "done");
+    let readError: unknown;
+    done.mockImplementation(async () => {
+      try {
+        // SAFETY: the adapter was given a stream, so that is what it hands on.
+        await new Response(
+          FakeUpload.lastOptions?.params?.Body as BodyInit
+        ).text();
+      } catch (error) {
+        readError = error;
+      }
+
+      throw new Error("Upload aborted.");
+    });
+
+    try {
+      const pending = s3({ bucket: "b", region: "us-east-1" }).upload(
+        "big.bin",
+        new ReadableStream<Uint8Array>({
+          cancel: cancelled.resolve,
+          start(stream) {
+            stream.enqueue(new TextEncoder().encode("partial"));
+            setTimeout(() => controller.abort("stop"), 5);
+          },
+        }),
+        { signal: controller.signal }
+      );
+
+      await expect(pending).rejects.toBeInstanceOf(FilesError);
+    } finally {
+      done.mockRestore();
+    }
+
+    expect(readError).toMatchObject({ aborted: true });
+    expect(await cancelled.promise).toBe("stop");
+    expect(FakeUpload.aborted).toBe(1);
+  });
+
+  test("requestHandler reaches the SDK client", () => {
+    const requestHandler = {
+      handle: () => Promise.reject(new Error("not reached")),
+    };
+
+    const { config } = s3({
+      bucket: "b",
+      region: "us-east-1",
+      requestHandler,
+    }).raw;
+
+    // SAFETY: a handler of the caller's own is used as it is.
+    expect(config.requestHandler as unknown).toBe(requestHandler);
   });
 
   test("a lib-storage upload's data requests carry the abort signal", async () => {

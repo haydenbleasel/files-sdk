@@ -25,6 +25,7 @@ import {
   assertRangeSatisfiable,
   assertResponseRangeHonored,
   assertSlashDelimiter,
+  cancelOnAbort,
   DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
@@ -1639,11 +1640,8 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
 
       if (body instanceof ReadableStream) {
         contentType = options?.contentType ?? DEFAULT_CONTENT_TYPE;
-        ({ item, size } = await uploadSessionFromStream(
-          path,
-          body,
-          chunkBytes,
-          options?.signal
+        ({ item, size } = await cancelOnAbort(body, options?.signal, (source) =>
+          uploadSessionFromStream(path, source, chunkBytes, options?.signal)
         ));
       } else {
         const normalized = await normalizeBody(body, options?.contentType);

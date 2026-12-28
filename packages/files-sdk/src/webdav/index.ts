@@ -783,7 +783,9 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
       // Unknown-length streams are buffered: WebDAV PUT needs a length up
       // front, and this adapter has no resumable/chunked path.
       const bytes =
-        data instanceof ReadableStream ? await collectStream(data) : data;
+        data instanceof ReadableStream
+          ? await collectStream(data, options?.signal)
+          : data;
 
       await ensureParentDir(remote, options?.signal);
 

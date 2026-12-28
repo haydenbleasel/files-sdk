@@ -691,6 +691,82 @@ export const countingStream = (
 };
 
 /**
+ * Call `send` with `data`. While it runs, aborting `signal` cancels a stream
+ * and fails what `send` is reading from it.
+ *
+ * A client that is told to abort stops sending, but one that is waiting for
+ * the stream's next chunk goes on waiting: the source stays open, and any
+ * cleanup the client does once its reads settle never starts.
+ *
+ * The listener goes when `send` settles, so a long-lived signal doesn't keep
+ * finished uploads reachable. The source's reader is taken on the first read,
+ * so an upload that fails before that leaves the caller's stream unlocked.
+ */
+export const cancelOnAbort = async <Data, Result>(
+  data: Data | ReadableStream<Uint8Array>,
+  signal: AbortSignal | undefined,
+  send: (data: Data | ReadableStream<Uint8Array>) => Promise<Result>
+): Promise<Result> => {
+  if (!signal || !(data instanceof ReadableStream)) {
+    return await send(data);
+  }
+
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+
+  const source = new ReadableStream<Uint8Array>(
+    {
+      async cancel(reason) {
+        await (reader ?? data).cancel(reason);
+      },
+      async pull(out) {
+        reader ??= data.getReader();
+        const { done, value } = await reader.read();
+
+        // Cancelling settles a pending read as `done`. Closing here would pass
+        // a cut-off body as the whole thing; `onAbort` has failed it already.
+        if (signal.aborted) {
+          return;
+        }
+
+        if (done) {
+          out.close();
+        } else {
+          out.enqueue(value);
+        }
+      },
+      start(out) {
+        controller = out;
+      },
+    },
+    { highWaterMark: 0 }
+  );
+
+  const onAbort = async () => {
+    controller?.error(abortError(signal.reason));
+
+    try {
+      await (reader ?? data).cancel(signal.reason);
+    } catch {
+      // The abort, not a failure cancelling the source, is what the caller sees.
+    }
+  };
+
+  if (signal.aborted) {
+    // The event has been and gone.
+    void onAbort();
+  } else {
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
+
+  try {
+    return await send(source);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+};
+
+/**
  * Whether an upload caller opted into multipart — a truthy boolean or a
  * {@link MultipartOptions} object. Shared by the adapters that branch on it.
  */

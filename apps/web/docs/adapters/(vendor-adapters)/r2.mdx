@@ -114,6 +114,8 @@ For any other S3-compatible endpoint on this engine - AWS S3, MinIO, Tigris, ...
 
 The binding's `put()` needs an upload's length up front. Strings, bytes, `Blob`s, and `File`s always work. A `ReadableStream` works only when workerd knows its length: a `request.body` or `response.body` with a `Content-Length`, or the readable side of a [`FixedLengthStream`](https://developers.cloudflare.com/workers/runtime-apis/streams/transformstream/#fixedlengthstream). workerd rejects a stream of unknown length (one you built yourself, or a `TransformStream`'s output), so wrap it in a `FixedLengthStream` or buffer it first.
 
+`put()` takes no abort signal either. Aborting an upload rejects your call at once, but the binding goes on reading the stream you gave it, so end or cancel the stream's source yourself.
+
 ## Hybrid: binding + HTTP credentials
 
 Inside a Worker, you can pass _both_ a binding and HTTP credentials (`bucket`, `accountId` or `endpoint`, `accessKeyId`, and `secretAccessKey`). Reads and writes go through the binding (no egress, no extra round trip); `url()` and `signedUploadUrl()` route through an S3-compatible SigV4 signer because a Worker binding has no signing primitive. Hybrid signing runs on [aws4fetch](https://github.com/mhart/aws4fetch) (Web Crypto only), so neither the binding path nor hybrid mode needs the `@aws-sdk/*` packages - leave them uninstalled to keep them out of the Worker bundle ([details](#bundling-for-workers)).

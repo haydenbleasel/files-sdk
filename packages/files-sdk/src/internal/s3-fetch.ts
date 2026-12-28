@@ -925,7 +925,9 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
       // front, and the multipart API this would otherwise chunk through is
       // aws-sdk-client territory.
       const bytes =
-        data instanceof ReadableStream ? await collectStream(data) : data;
+        data instanceof ReadableStream
+          ? await collectStream(data, uploadOpts?.signal)
+          : data;
 
       const metadataHeaders = Object.fromEntries(
         Object.entries(uploadOpts?.metadata ?? {}).map(([name, value]) => [

@@ -328,10 +328,11 @@ const runAzureUpload = async (
   data: Uint8Array | ReadableStream<Uint8Array>,
   writeOpts: BlockBlobParallelUploadOptions,
   blockSize: number | undefined,
-  concurrency: number | undefined
+  concurrency: number | undefined,
+  signal: AbortSignal | undefined
 ): Promise<{ etag?: string; lastModified?: number }> => {
   if (data instanceof ReadableStream) {
-    const node = toNodeReadable(data);
+    const node = toNodeReadable(data, signal);
 
     const streamed = await blockBlob.uploadStream(
       node,
@@ -1550,7 +1551,8 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         data,
         writeOpts,
         blockSize,
-        concurrency
+        concurrency,
+        signal
       );
 
       let size = contentLength;

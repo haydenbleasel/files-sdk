@@ -368,7 +368,12 @@ export const TARGETS = new Map<string, ConformanceTarget>([
   ["r2 (fetch)", { open: overS3((endpoint) => r2(fetchOptions(endpoint))) }],
   [
     "r2 (binding)",
-    { open: () => over(r2({ binding: fakeBinding().bucket as never })) },
+    {
+      // `put()` takes no signal, and accepts only a stream whose length it
+      // knows: the caller's own, not one that wraps it to end it early.
+      limits: { noSourceCancel: true },
+      open: () => over(r2({ binding: fakeBinding().bucket as never })),
+    },
   ],
   [
     "minio (fetch)",

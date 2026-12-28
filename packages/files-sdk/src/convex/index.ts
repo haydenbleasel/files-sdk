@@ -373,7 +373,7 @@ export const convex = (opts: ConvexAdapterOptions): ConvexAdapter => {
 
       const bytes =
         normalized.data instanceof ReadableStream
-          ? await collectStream(normalized.data)
+          ? await collectStream(normalized.data, options?.signal)
           : normalized.data;
 
       // SAFETY: `BlobPart` pins the view to `ArrayBuffer` backing (TS 5.7

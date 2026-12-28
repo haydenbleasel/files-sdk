@@ -392,7 +392,8 @@ interface NormalizedBody {
 
 const normalizeBody = async (
   body: Body,
-  contentTypeHint?: string
+  contentTypeHint?: string,
+  signal?: AbortSignal
 ): Promise<NormalizedBody> => {
   if (isString(body)) {
     const buf = Buffer.from(body, "utf-8");
@@ -446,7 +447,7 @@ const normalizeBody = async (
 
   return {
     contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-    stream: toNodeReadable(body),
+    stream: toNodeReadable(body, signal),
   };
 };
 
@@ -1441,7 +1442,11 @@ export const googleDrive = (
     async upload(key, body, options): Promise<UploadResult> {
       assertNoReservedMetadata(options?.metadata);
 
-      const normalized = await normalizeBody(body, options?.contentType);
+      const normalized = await normalizeBody(
+        body,
+        options?.contentType,
+        options?.signal
+      );
 
       const appProperties = {
         [KEY_PROP]: key,

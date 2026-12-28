@@ -128,7 +128,8 @@ const isSupportedBody = (body: Body): boolean =>
 // the shared helper.
 const toInputFile = async (
   body: Body,
-  filename: string
+  filename: string,
+  signal?: AbortSignal
 ): Promise<InputFile> => {
   if (!isSupportedBody(body)) {
     throw new FilesError(
@@ -140,7 +141,7 @@ const toInputFile = async (
   const { data } = await coreNormalizeBody(body);
 
   const bytes =
-    data instanceof ReadableStream ? await collectStream(data) : data;
+    data instanceof ReadableStream ? await collectStream(data, signal) : data;
 
   return InputFile.fromBuffer(Buffer.from(bytes), filename);
 };
@@ -610,13 +611,13 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
           "appwrite: signedUploadUrl is not supported. Appwrite has no presigned upload primitive — use a JWT or the client SDK for direct uploads."
         )
       ),
-    upload: async (key: string, body: Body, _uploadOpts?: UploadOptions) => {
+    upload: async (key: string, body: Body, uploadOpts?: UploadOptions) => {
       assertAppwriteKey(key);
 
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — Appwrite's `createFile` has no
       // arbitrary-metadata or cache-header field.
-      const inputFile = await toInputFile(body, key);
+      const inputFile = await toInputFile(body, key, uploadOpts?.signal);
       const response = await createOrReplace(key, inputFile);
 
       return {

@@ -16,11 +16,13 @@ const adapter = s3({
   // endpoint, forcePathStyle,                                     // for self-hosted/S3-compatible
   // publicBaseUrl: "https://cdn.example.com",                     // plain url(key) returns the CDN link
   // defaultUrlExpiresIn: 3600,
+  // requestHandler: { httpsAgent: { maxSockets: 200 } },          // SDK default is 50; also timeouts, proxies
 });
 ```
 
 Gotchas:
 
+- `requestHandler` goes to the AWS SDK's `S3Client` unchanged. It's on `s3()` only: for another S3-compatible service, use `s3()` with its `endpoint` (and `httpAgent` if that is `http://`).
 - No `credentials`? The AWS SDK's default credential chain (env, shared config, EC2/ECS/EKS metadata) runs. That's usually what you want in production.
 - `publicBaseUrl` flips a plain `url(key)` to return `${publicBaseUrl}/${key}` without signing — set this when you've put CloudFront in front of the bucket.
 - Passing `expiresIn`, `responseContentDisposition`, or `responseContentType` always forces signing, even with `publicBaseUrl` set, because a permanent CDN URL can't expire and has no signature to bind the override to.
@@ -188,6 +190,7 @@ const adapter = fs({
 Notes:
 
 - Paths that resolve outside `root` (e.g. `../etc/passwd`) throw `Invalid`.
+- Body and metadata are two files (`<key>` and `<key>.meta.json`), but a read never mixes two uploads, even with several processes writing to one `root` (all on 3.3.1 or later). There's still no conditional write.
 - Without `urlBaseUrl`, `url()` returns a `file://` URL — fine for CLIs/tests, not for browsers. Either way the link is permanent, so `url(key, { expiresIn })` throws `Unsupported`. Only `urlBaseUrl` makes `capabilities.publicUrl` `true`, so the gateway proxies downloads instead of redirecting to `file://`.
 - Directories aren't objects: `head`/`exists`/`download`/`copy`/`move` on a directory key report `NotFound`, `delete` on one is a no-op, and `EISDIR`/`ENOTEMPTY` map to `Conflict`. A key ending in `/` (or a `.`/`..` segment) throws `Invalid` rather than aliasing the file (`dir/` → `dir`).
 - `signedUploadUrl()` throws `Unsupported` — the fs adapter has no upload server or signer to enforce expiry, size, or content type. Upload through `files.upload()` or your own route.

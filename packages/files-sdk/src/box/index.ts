@@ -28,6 +28,7 @@ import {
   assertRangeSatisfiable,
   assertResponseRangeHonored,
   assertSlashDelimiter,
+  collectStream,
   DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
@@ -41,6 +42,7 @@ import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
+import { uint8ToBuffer } from "../internal/node-stream.js";
 import { createStoredFile } from "../internal/stored-file.js";
 
 /**
@@ -335,38 +337,6 @@ const splitKey = (key: string): SplitKey => {
   return { leaf, parents };
 };
 
-const collectStream = async (
-  stream: ReadableStream<Uint8Array>
-): Promise<Buffer> => {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = stream.getReader();
-
-  while (true) {
-    // eslint-disable-next-line no-await-in-loop -- stream reader: each read() pulls the next chunk sequentially
-    const { value, done } = await reader.read();
-
-    if (done) {
-      break;
-    }
-
-    if (value) {
-      chunks.push(value);
-      total += value.byteLength;
-    }
-  }
-
-  const out = Buffer.allocUnsafe(total);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return out;
-};
-
 interface NormalizedBody {
   data: Buffer;
   contentType: string;
@@ -374,7 +344,8 @@ interface NormalizedBody {
 
 const normalizeBody = async (
   body: Body,
-  contentTypeHint?: string
+  contentTypeHint?: string,
+  signal?: AbortSignal
 ): Promise<NormalizedBody> => {
   if (isString(body)) {
     return {
@@ -413,7 +384,7 @@ const normalizeBody = async (
 
   return {
     contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-    data: await collectStream(body),
+    data: uint8ToBuffer(await collectStream(body, signal)),
   };
 };
 
@@ -1083,7 +1054,13 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
     // arbitrary-metadata or cache-header field.
     try {
       await authHandle.ensureReady();
-      const normalized = await normalizeBody(body, options?.contentType);
+
+      const normalized = await normalizeBody(
+        body,
+        options?.contentType,
+        options?.signal
+      );
+
       const { parents, leaf } = splitKey(key);
 
       const item = await withFreshIds(

@@ -46,6 +46,8 @@ export interface ConformanceTarget {
     noHeadDetails?: boolean;
     /** `list()` reports no sizes. */
     noListSizes?: boolean;
+    /** An abort reaches the caller, but not the stream being uploaded. */
+    noSourceCancel?: boolean;
   };
 }
 
@@ -670,8 +672,12 @@ export const describeAdapter = (
 
     check("stops an upload that is aborted midway", async () => {
       const controller = new AbortController();
+      const cancelled = Promise.withResolvers<string>();
 
       const body = new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelled.resolve("cancelled");
+        },
         // Sends one chunk, then stalls until the abort.
         start(stream) {
           stream.enqueue(encoder.encode("partial"));
@@ -684,6 +690,16 @@ export const describeAdapter = (
           files.upload("a.txt", body, { signal: controller.signal })
         )
       ).toMatchObject({ aborted: true });
+
+      // Whatever feeds the stream has to hear about it, or it stays open.
+      if (!limits.noSourceCancel) {
+        expect(
+          await Promise.race([
+            cancelled.promise,
+            Bun.sleep(500).then(() => "left open"),
+          ])
+        ).toBe("cancelled");
+      }
 
       // The connection has to be usable again.
       await files.upload("b.txt", "after");

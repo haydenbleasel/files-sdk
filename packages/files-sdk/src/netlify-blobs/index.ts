@@ -18,6 +18,7 @@ import type {
 import {
   assertSlashDelimiter,
   byteLengthOf,
+  collectStream,
   DEFAULT_CONTENT_TYPE,
   survivesRawUrlPath,
 } from "../internal/core.js";
@@ -147,7 +148,8 @@ const copyToArrayBuffer = (view: ArrayBufferView): ArrayBuffer => {
 // stream — there's no way to avoid materializing the body.
 const bodyToStorable = async (
   body: Body,
-  contentType: string | undefined
+  contentType: string | undefined,
+  signal: AbortSignal | undefined
 ): Promise<StorableBody> => {
   if (isString(body)) {
     return {
@@ -182,10 +184,11 @@ const bodyToStorable = async (
   }
 
   // ReadableStream — buffer it. Netlify's set() has no streaming form.
-  // `Response#arrayBuffer` already yields a fresh, exactly-sized buffer.
-  const ab = await new Response(body).arrayBuffer();
+  const bytes = await collectStream(body, signal);
 
-  return { data: ab, size: ab.byteLength };
+  // SAFETY: `collectStream` returns a view over the whole of an `ArrayBuffer`
+  // it has just allocated.
+  return { data: bytes.buffer as ArrayBuffer, size: bytes.byteLength };
 };
 
 // Netlify throws `BlobsInternalError` with the upstream HTTP status on
@@ -665,7 +668,8 @@ export const netlifyBlobs = (
     async upload(key, body, options): Promise<UploadResult> {
       assertAddressableKey(key);
       const contentType = inferContentType(body, options?.contentType);
-      const storable = await bodyToStorable(body, contentType);
+
+      const storable = await bodyToStorable(body, contentType, options?.signal);
 
       // Prefer the locally-known size for known-size bodies; fall back to
       // the buffered length for streams/views.

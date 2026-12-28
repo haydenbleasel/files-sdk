@@ -220,12 +220,12 @@ const clientCanSign = (client: typeof cloudinary): boolean => {
   );
 };
 
-const toBuffer = async (body: Body): Promise<Buffer> => {
+const toBuffer = async (body: Body, signal?: AbortSignal): Promise<Buffer> => {
   const normalized = await normalizeBody(body);
 
   const bytes =
     normalized.data instanceof ReadableStream
-      ? await collectStream(normalized.data)
+      ? await collectStream(normalized.data, signal)
       : normalized.data;
 
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -911,7 +911,7 @@ export const cloudinaryAdapter = (
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — Cloudinary exposes no HTTP
       // cache-header or arbitrary-metadata field on asset content.
-      const buf = await toBuffer(body);
+      const buf = await toBuffer(body, uploadOpts?.signal);
 
       const response = await uploadBuffer(buf, {
         invalidate: true,

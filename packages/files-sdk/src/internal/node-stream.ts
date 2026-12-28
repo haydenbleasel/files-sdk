@@ -33,13 +33,32 @@ export const toWebStream = (readable: Readable): ReadableStream<Uint8Array> => {
   return stream as ReadableStream<Uint8Array>;
 };
 
-/** Wrap a web `ReadableStream` as a Node `Readable` so it can be piped. */
-export const toNodeReadable = (web: ReadableStream<Uint8Array>): Readable => {
+const ignore = (): void => {
+  // Reported by whatever reads the stream.
+};
+
+/**
+ * Wrap a web `ReadableStream` as a Node `Readable` so it can be piped.
+ * Aborting `signal` destroys it, which cancels `web`: a client that is told to
+ * abort doesn't always let go of the body it was reading.
+ */
+export const toNodeReadable = (
+  web: ReadableStream<Uint8Array>,
+  signal?: AbortSignal
+): Readable => {
   const stream: AsyncIterable<Uint8Array> = web;
 
   // SAFETY: `stream` is the platform `ReadableStream` `Readable.fromWeb`
   // consumes (see above); only its declared type differs.
-  return Readable.fromWeb(stream as NodeReadableStream<Uint8Array>);
+  const readable = Readable.fromWeb(
+    stream as NodeReadableStream<Uint8Array>,
+    signal && { signal }
+  );
+
+  // The abort can come before the client listens for errors, and an `error`
+  // event nobody listens for ends the process. The client still gets the error
+  // when it reads.
+  return readable.on("error", ignore);
 };
 
 /** View bytes as a `Buffer` without copying them. */

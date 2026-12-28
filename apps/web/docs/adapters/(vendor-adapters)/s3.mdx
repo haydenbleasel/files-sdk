@@ -55,6 +55,22 @@ Conditional copy needs `@aws-sdk/client-s3` 3.919.0 or newer, where `CopyObject`
 
 `defaultProviderMessage` is internal: the S3-compatible wrappers set it so their errors read "Wasabi error" rather than "S3 error". You don't need to pass it.
 
+### More connections
+
+The AWS SDK opens at most 50 connections to a host, and requests past that wait for a free one. A server that handles many transfers at once can raise it with `requestHandler`, which goes to the SDK's `S3Client` unchanged:
+
+```ts lineNumbers
+const files = new Files({
+  adapter: s3({
+    bucket: "uploads",
+    region: "us-east-1",
+    requestHandler: { httpsAgent: { maxSockets: 200 } },
+  }),
+});
+```
+
+Use `httpAgent` for an `http://` endpoint. The same option sets timeouts (`connectionTimeout`, `requestTimeout`), and takes a request handler of your own, for example one that goes through a proxy.
+
 ## Limits
 
 These come from S3 itself, so they apply to [`s3Fetch()`](/docs/adapters/s3-fetch) and every S3-compatible wrapper as well:
