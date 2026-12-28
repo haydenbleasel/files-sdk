@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
+import type { Stats } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
@@ -119,6 +120,76 @@ const filesIn = async (root: string): Promise<string[]> => {
   const names = await fsp.readdir(root);
 
   return names.toSorted();
+};
+
+// Hand the first `lstat` of `target` to `during`, which can change the file
+// before and after it looks.
+const onFirstLstat = (
+  target: string,
+  during: (look: () => Promise<Stats>) => Promise<Stats>
+) => {
+  const originalLstat = fsp.lstat;
+  let looks = 0;
+
+  return spyOn(fsp, "lstat").mockImplementation((async (at: string) => {
+    const look = () => originalLstat(at);
+    looks += at === target ? 1 : 0;
+
+    return await (at === target && looks === 1 ? during(look) : look());
+  }) as typeof fsp.lstat);
+};
+
+// `pending` leaves the lock at `lock` alone, and settles once it is let go.
+const expectToWaitFor = async (lock: string, pending: Promise<unknown>) => {
+  const isDone = async () => {
+    await pending;
+
+    return true;
+  };
+
+  const isEarly = await Promise.race([isDone(), delay(40, false)]);
+  expect(isEarly).toBe(false);
+  await fsp.rm(lock);
+  await pending;
+};
+
+const bodyIdIn = ({ ino, mtimeMs, size }: Stats) =>
+  `${ino}-${size}-${Math.trunc(mtimeMs)}`;
+
+const writeSidecar = (root: string, key: string, body: string, of: string) =>
+  fsp.writeFile(
+    path.join(root, `${key}.meta.json`),
+    JSON.stringify({
+      body,
+      contentType: "text/plain",
+      etag: `"${of}"`,
+      lastModified: 1,
+      metadata: { of },
+    })
+  );
+
+// Run one of `steps` after each read of `key`'s sidecar, as if an upload landed
+// right then.
+const afterSidecarReads = (
+  root: string,
+  key: string,
+  steps: (() => Promise<void>)[]
+) => {
+  const originalReadFile = fsp.readFile;
+  const sidecarPath = path.join(root, `${key}.meta.json`);
+  const left = [...steps];
+
+  return spyOn(fsp, "readFile").mockImplementation((async (
+    ...args: Parameters<typeof fsp.readFile>
+  ) => {
+    const read = await originalReadFile(...args);
+
+    if (args[0] === sidecarPath) {
+      await left.shift()?.();
+    }
+
+    return read;
+  }) as typeof fsp.readFile);
 };
 
 // Has `realpath` report `target` as missing the first `times` it is asked.
@@ -2091,6 +2162,99 @@ describe("fs adapter", () => {
       await fsp.utimes(lockOf(root, "k"), longAgo, longAgo);
       await files.upload("k", "body");
       expect(await filesIn(root)).toEqual(["k", "k.meta.json"]);
+    });
+
+    test("a lock let go during a look isn't taken from its next holder", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      const lock = lockOf(root, "k");
+      await fsp.writeFile(lock, "");
+
+      const lstatSpy = onFirstLstat(lock, async (look) => {
+        await fsp.rm(lock);
+
+        try {
+          return await look();
+        } finally {
+          await fsp.writeFile(lock, "");
+        }
+      });
+
+      try {
+        await expectToWaitFor(lock, files.upload("k", "body"));
+      } finally {
+        lstatSpy.mockRestore();
+      }
+
+      expect(await filesIn(root)).toEqual(["k", "k.meta.json"]);
+    });
+
+    test("a dead lock that another process took over isn't taken from it", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      const lock = lockOf(root, "k");
+      await fsp.writeFile(lock, "");
+      const longAgo = new Date(Date.now() - 60_000);
+      await fsp.utimes(lock, longAgo, longAgo);
+
+      const lstatSpy = onFirstLstat(lock, async (look) => {
+        const stats = await look();
+        await fsp.rm(lock);
+        await fsp.writeFile(lock, "");
+
+        return stats;
+      });
+
+      try {
+        await expectToWaitFor(lock, files.upload("k", "body"));
+      } finally {
+        lstatSpy.mockRestore();
+      }
+
+      expect(await filesIn(root)).toEqual(["k", "k.meta.json"]);
+    });
+
+    test("a new body with a deleted one's inode number doesn't get its metadata", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await fsp.writeFile(path.join(root, "k"), "one");
+      await fsp.writeFile(path.join(root, "next"), "two");
+      const next = bodyIdIn(await fsp.stat(path.join(root, "next")));
+      await writeSidecar(root, "k", next, "one");
+
+      const readSpy = afterSidecarReads(root, "k", [
+        async () => {
+          await fsp.rename(path.join(root, "next"), path.join(root, "k"));
+          await writeSidecar(root, "k", next, "two");
+        },
+      ]);
+
+      try {
+        const got = await files.download("k");
+        expect([await got.text(), got.metadata?.of]).toEqual(["two", "two"]);
+      } finally {
+        readSpy.mockRestore();
+      }
+    });
+
+    test("metadata that changed between two reads is read again", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await fsp.writeFile(path.join(root, "k"), "body");
+      const id = bodyIdIn(await fsp.stat(path.join(root, "k")));
+      await writeSidecar(root, "k", "earlier", "earlier");
+
+      const readSpy = afterSidecarReads(root, "k", [
+        () => writeSidecar(root, "k", "previous", "previous"),
+        () => writeSidecar(root, "k", id, "body"),
+      ]);
+
+      try {
+        const info = await files.head("k");
+        expect(info.metadata).toEqual({ of: "body" });
+      } finally {
+        readSpy.mockRestore();
+      }
     });
 
     test("something in the way of the lock doesn't block uploads", async () => {

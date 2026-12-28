@@ -528,13 +528,30 @@ const bodyIdOf = ({ ino, mtimeMs, size }: Stats): string =>
 const lockPathOf = (bodyPath: string): string =>
   `${bodyPath}.lock${TEMP_SUFFIX}`;
 
-const isLocked = async (lockPath: string): Promise<boolean> => {
+const lockStateOf = async (
+  lockPath: string
+): Promise<"free" | "held" | "stale"> => {
   try {
     const { mtimeMs } = await fsp.lstat(lockPath);
 
-    return Date.now() - mtimeMs < LOCK_STALE_MS;
+    return Date.now() - mtimeMs < LOCK_STALE_MS ? "held" : "stale";
   } catch {
-    return false;
+    return "free";
+  }
+};
+
+// Remove a lock whose process died. Others may have found it too, and by the
+// time this gets to it one of them may hold a new lock at the same path. So
+// only one at a time may remove it, under a lock of its own, after another look.
+const removeStaleLock = async (lockPath: string): Promise<void> => {
+  const unlock = await lockFile(lockPath);
+
+  try {
+    if ((await lockStateOf(lockPath)) === "stale") {
+      await fsp.rm(lockPath, { force: true });
+    }
+  } finally {
+    await unlock();
   }
 };
 
@@ -565,23 +582,38 @@ const lockFile = async (bodyPath: string): Promise<() => Promise<void>> => {
       }
     }
 
+    // One that is free by now was let go in the meantime: try again, and leave
+    // the path alone, since the next holder's lock may already be there.
     // eslint-disable-next-line no-await-in-loop -- see above
-    if (await isLocked(lockPath)) {
+    const state = await lockStateOf(lockPath);
+
+    if (state === "held") {
       // Spread out, so that waiting processes don't retry in step.
       // eslint-disable-next-line no-await-in-loop -- see above
       await delay(1 + Math.random() * 4);
-    } else {
-      // Not `bestEffortRm`: something that can't be removed (a folder) would
-      // keep this loop going forever.
+    } else if (state === "stale") {
+      // Something that can't be removed (a folder) would keep this loop going
+      // forever.
       try {
         // eslint-disable-next-line no-await-in-loop -- see above
-        await fsp.rm(lockPath, { force: true });
+        await removeStaleLock(lockPath);
       } catch {
         return () => Promise.resolve();
       }
     }
   }
 };
+
+// Tells one pair from another. The body alone isn't enough: Linux gives a new
+// file the inode number of one just deleted, and its clock ticks every few
+// milliseconds, so two bodies of one size can have the same id in turn.
+const pairIdOf = ({
+  sidecar,
+  stat,
+}: {
+  sidecar: Sidecar | undefined;
+  stat: Stats;
+}): string => JSON.stringify([bodyIdOf(stat), sidecar]);
 
 // Read a body and the sidecar written for it. They are two files, renamed into
 // place one after the other, so a read during a commit can find one from before
@@ -590,9 +622,8 @@ const lockFile = async (bodyPath: string): Promise<() => Promise<void>> => {
 //
 // A sidecar that names another body isn't always half of a commit. One from an
 // older version names none, and in a restored backup or a checkout every body
-// is a new file. So the pair stands once the same body is there on both sides
-// of a moment without a lock: a commit replaces the body first, and holds the
-// lock until its sidecar has landed too.
+// is a new file. So the pair stands once the same two files are there on both
+// sides of a moment without a lock, which a commit holds until both are in place.
 const readPair = async <Seen extends { stat: Stats }>(
   bodyPath: string,
   look: () => Promise<Seen>,
@@ -602,22 +633,37 @@ const readPair = async <Seen extends { stat: Stats }>(
   let settled: string | undefined;
 
   for (let reads = 1; ; reads += 1) {
-    // Sidecar first: the body seen after it is still the one it was read for.
+    // Body first. No other file gets its inode number while it's open, so a
+    // sidecar read after that and naming it can only be its own.
     // eslint-disable-next-line no-await-in-loop -- each read depends on what the last one found
-    const sidecar = await readSidecar(bodyPath);
-    // eslint-disable-next-line no-await-in-loop -- see above
     const seen = await look();
-    const id = bodyIdOf(seen.stat);
+    let sidecar: Sidecar | undefined;
 
-    if (sidecar?.body === id || settled === id || reads === MAX_PAIR_READS) {
-      return { ...seen, sidecar };
+    try {
+      // eslint-disable-next-line no-await-in-loop -- see above
+      sidecar = await readSidecar(bodyPath);
+    } catch (error) {
+      // eslint-disable-next-line no-await-in-loop -- see above
+      await discard?.(seen);
+      throw error;
+    }
+
+    const pair = { ...seen, sidecar };
+    const id = pairIdOf(pair);
+
+    if (
+      sidecar?.body === bodyIdOf(seen.stat) ||
+      settled === id ||
+      reads === MAX_PAIR_READS
+    ) {
+      return pair;
     }
 
     // eslint-disable-next-line no-await-in-loop -- see above
     await discard?.(seen);
 
     // eslint-disable-next-line no-await-in-loop -- see above
-    if (await isLocked(lockPath)) {
+    if ((await lockStateOf(lockPath)) === "held") {
       settled = undefined;
       // eslint-disable-next-line no-await-in-loop -- see above
       await delay(1);
@@ -956,11 +1002,11 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         for (let copies = 1; ; copies += 1) {
           // eslint-disable-next-line no-await-in-loop -- each copy is checked before the next
           await fsp.copyFile(realFromPath, stagedBodyPath);
-          const copied = bodyIdOf(source.stat);
+          const copied = pairIdOf(source);
           // eslint-disable-next-line no-await-in-loop -- see above
           source = await readPair(fromPath, lookAtSource);
 
-          if (bodyIdOf(source.stat) === copied || copies === MAX_PAIR_READS) {
+          if (pairIdOf(source) === copied || copies === MAX_PAIR_READS) {
             break;
           }
         }
