@@ -314,6 +314,23 @@ describe("transfer", () => {
     expect(await textOf(dest, "a.txt")).toBe("alpha");
   });
 
+  test("an async onProgress that rejects stays out of the run", async () => {
+    const source = newFiles();
+    const dest = newFiles();
+    await source.upload("a.txt", "alpha");
+
+    const result = await transfer(source, dest, {
+      onProgress: async () => {
+        await Bun.sleep(0);
+        throw new Error("db down");
+      },
+    });
+
+    // An unhandled rejection here would fail the test.
+    await Bun.sleep(2);
+    expect(result).toEqual({ transferred: ["a.txt"] });
+  });
+
   test("drops metadata for a destination without metadata support", async () => {
     const source = newFiles();
 

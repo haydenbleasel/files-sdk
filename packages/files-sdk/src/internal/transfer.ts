@@ -8,6 +8,7 @@
 
 import type { BulkError, BulkOptions, Files, ListOptions } from "../index.js";
 import { mapMany } from "./core.js";
+import { emitHook } from "./emit-hook.js";
 
 /**
  * A single per-key report, delivered to {@link TransferOptions.onProgress}
@@ -150,13 +151,7 @@ export const transfer = async (
 
   const report = (key: string, status: TransferProgress["status"]): void => {
     done += 1;
-
-    try {
-      onProgress?.({ done, key, status, total });
-    } catch {
-      // Progress is fire-and-forget — a throwing reporter can't fail a key
-      // that already landed.
-    }
+    emitHook(onProgress, { done, key, status, total });
   };
 
   // A destination that can't store user metadata would reject every

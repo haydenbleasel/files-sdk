@@ -19,6 +19,7 @@ import type {
   UploadProgress,
   UploadResult,
 } from "../index.js";
+import { emitHook } from "./emit-hook.js";
 import { FilesError } from "./errors.js";
 import { isObject, isString } from "./is.js";
 import {
@@ -504,26 +505,6 @@ const assertPartSize = (partSize: number): void => {
 };
 
 /**
- * Deliver an upload progress event to an optional listener. Fire-and-forget:
- * a throwing reporter can never fail (or, after a commit, retry) the upload
- * it observes. Shared by the resumable driver and the S3 conditional path.
- */
-export const reportProgress = (
-  onProgress: ((progress: UploadProgress) => void) | undefined,
-  progress: UploadProgress
-): void => {
-  if (!onProgress) {
-    return;
-  }
-
-  try {
-    onProgress(progress);
-  } catch {
-    // Progress is fire-and-forget — a throwing reporter can't fail the upload.
-  }
-};
-
-/**
  * Park until `resume()` / `abort()` wakes the control or any of `signals`
  * aborts. The abort listeners are detached once woken, so a long pause/resume
  * cycle doesn't pile listeners onto a long-lived caller signal.
@@ -813,7 +794,7 @@ const runParts = async (
 
   let loaded = results.reduce((sum, p) => sum + p.size, 0);
   state.loaded = loaded;
-  reportProgress(opts.onProgress, { loaded, total });
+  emitHook(opts.onProgress, { loaded, total });
 
   let next = 1;
   // The first part to fail permanently fails the whole run. Without a shared
@@ -886,7 +867,7 @@ const runParts = async (
         results.push(meta);
         loaded += data.byteLength;
         state.loaded = loaded;
-        reportProgress(opts.onProgress, { loaded, total });
+        emitHook(opts.onProgress, { loaded, total });
       } catch (error) {
         failure ??= FilesError.wrap(error);
         runAbort.abort();
@@ -974,7 +955,7 @@ const runOffset = async (
   // progress must never report more than `total` loaded.
   let offset = Math.min(startOffset, total);
   state.loaded = offset;
-  reportProgress(opts.onProgress, { loaded: offset, total });
+  emitHook(opts.onProgress, { loaded: offset, total });
 
   while (offset < total) {
     // eslint-disable-next-line no-await-in-loop -- chunks are offset-chained; each depends on the prior nextOffset.
@@ -1016,7 +997,7 @@ const runOffset = async (
 
     offset = nextOffset;
     state.loaded = offset;
-    reportProgress(opts.onProgress, { loaded: offset, total });
+    emitHook(opts.onProgress, { loaded: offset, total });
   }
 
   return finalize(driver, [], opts, signals);
@@ -1132,7 +1113,7 @@ export const runResumableUpload = async (
     assertNotAborted(state);
     state.status = "completed";
     state.loaded = total;
-    reportProgress(opts.onProgress, { loaded: total, total });
+    emitHook(opts.onProgress, { loaded: total, total });
 
     return result;
   } catch (error) {

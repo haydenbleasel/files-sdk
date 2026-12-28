@@ -6,6 +6,7 @@ import {
   isMultipartRequested,
   mapMany,
 } from "./internal/core.js";
+import { emitHook } from "./internal/emit-hook.js";
 import { FilesError, contentTypeUnsupported } from "./internal/errors.js";
 import type { EventCapability, FileEvent } from "./internal/events.js";
 import { FOLD_PROVIDER_EVENT } from "./internal/events.js";
@@ -2128,48 +2129,6 @@ interface ConditionalSettlement {
 interface MoveProgress {
   copied: boolean;
 }
-
-const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
-  (isObject(value) || isFunction(value)) &&
-  "then" in value &&
-  isFunction(value.then);
-
-const consumeHookOutcome = async (
-  outcome: PromiseLike<unknown>
-): Promise<void> => {
-  try {
-    await outcome;
-  } catch {
-    // Observability must not break the operation.
-  }
-};
-
-/**
- * Invoke a hook without letting it affect the operation it observes: a thrown
- * error is swallowed, and the return value is ignored — hooks are
- * fire-and-forget, like {@link UploadOptions.onProgress}.
- */
-const emitHook = <E>(
-  hook: ((event: E) => void) | undefined,
-  event: E
-): void => {
-  if (!hook) {
-    return;
-  }
-
-  try {
-    // Hooks are typed `void`, but an async observer returns a promise.
-    const outcome: unknown = hook(event);
-
-    if (isPromiseLike(outcome)) {
-      // Hooks are deliberately not awaited, but an async observer still needs
-      // a rejection handler so it cannot escape after the provider settles.
-      void consumeHookOutcome(outcome);
-    }
-  } catch {
-    // Observability must not break the operation.
-  }
-};
 
 const bindFileUpload = <A extends Adapter>(
   files: Files<A>,

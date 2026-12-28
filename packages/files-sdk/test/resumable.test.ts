@@ -361,6 +361,23 @@ describe("resumable orchestrator (parts mode)", () => {
     expect(control.status).toBe("completed");
   });
 
+  test("an async onProgress that rejects stays out of the upload", async () => {
+    const files = makeFiles(newServer(), "parts");
+
+    const result = await files.upload("p.bin", new Uint8Array(8), {
+      control: new UploadControl(),
+      multipart: { partSize: 4 },
+      onProgress: async () => {
+        await Bun.sleep(0);
+        throw new Error("db down");
+      },
+    });
+
+    // An unhandled rejection here would fail the test.
+    await Bun.sleep(2);
+    expect(result.size).toBe(8);
+  });
+
   test("a pause during the last part holds the commit", async () => {
     const server = newServer();
     const files = makeFiles(server, "parts");

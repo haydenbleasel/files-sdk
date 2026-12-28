@@ -20,6 +20,7 @@ import type {
   ListOptions,
 } from "../index.js";
 import { mapMany } from "./core.js";
+import { emitHook } from "./emit-hook.js";
 import { isFunction } from "./is.js";
 import { resolvedKeySegments } from "./key-prefix.js";
 import { abortError } from "./retry.js";
@@ -528,13 +529,7 @@ export const sync = async (
 
   const report = (key: string, status: SyncProgress["status"]): void => {
     done += 1;
-
-    try {
-      onProgress?.({ done, key, status, total });
-    } catch {
-      // Progress is fire-and-forget — a throwing reporter can't fail a key
-      // that already settled (or reject a run whose prune already landed).
-    }
+    emitHook(onProgress, { done, key, status, total });
   };
 
   const { uploaded, skipped, errors } = await runUploads(

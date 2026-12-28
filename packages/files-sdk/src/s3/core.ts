@@ -42,12 +42,12 @@ import {
   unsatisfiableRange,
 } from "../internal/core.js";
 import type { ErrorExtract } from "../internal/core.js";
+import { emitHook } from "../internal/emit-hook.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { isObject } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
-import { reportProgress } from "../internal/resumable.js";
 import { abortError } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
 import {
@@ -1385,7 +1385,7 @@ export const createS3Adapter = (
     }
 
     const total = normalized.contentLength ?? 0;
-    reportProgress(options?.onProgress, { loaded: 0, total });
+    emitHook(options?.onProgress, { loaded: 0, total });
 
     try {
       const result = await client.send(
@@ -1402,7 +1402,7 @@ export const createS3Adapter = (
         true
       );
 
-      reportProgress(options?.onProgress, { loaded: total, total });
+      emitHook(options?.onProgress, { loaded: total, total });
 
       return { contentType: normalized.contentType, etag, key, size: total };
     } catch (error) {

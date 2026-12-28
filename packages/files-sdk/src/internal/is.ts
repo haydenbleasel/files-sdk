@@ -23,5 +23,7 @@ export const isObject = (value: unknown): value is object =>
   typeof value === "object" && value !== null;
 
 /** A thenable — anything `await` would unwrap. */
-export const isPromiseLike = (value: unknown): value is PromiseLike<void> =>
-  isObject(value) && "then" in value && isFunction(value.then);
+export const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
+  (isObject(value) || isFunction(value)) &&
+  "then" in value &&
+  isFunction(value.then);
