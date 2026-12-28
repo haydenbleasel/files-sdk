@@ -133,6 +133,99 @@ describe("failover — reads fall over when the primary is down", () => {
   });
 });
 
+/** Pages with an opaque token, as S3 does, that no other backend can read. */
+const opaqueCursors = (inner: Adapter, state: { down: boolean }): Adapter => ({
+  ...inner,
+  async list(opts) {
+    if (state.down) {
+      throw new FilesError("Provider", "primary down", undefined, {
+        permanent: true,
+      });
+    }
+
+    const page = await inner.list({
+      ...opts,
+      ...(opts?.cursor !== undefined && {
+        cursor: atob(opts.cursor.replace("token-", "")),
+      }),
+    });
+
+    return {
+      ...page,
+      ...(page.cursor !== undefined && {
+        cursor: `token-${btoa(page.cursor)}`,
+      }),
+    };
+  },
+});
+
+/** Every key a listing finds, from `cursor` on. */
+const keysFrom = async (files: Files, cursor?: string): Promise<string[]> => {
+  const found: string[] = [];
+
+  for await (const file of files.listAll({ cursor, limit: 2 })) {
+    found.push(file.key);
+  }
+
+  return found;
+};
+
+describe("failover — a listing stays on one backend", () => {
+  const keys = ["01.txt", "02.txt", "03.txt", "04.txt", "05.txt"];
+  const all = Object.fromEntries(keys.map((key) => [key, key]));
+
+  const pair = async (down: boolean) => {
+    const state = { down };
+
+    const files = new Files({
+      adapter: opaqueCursors(await seeded(all), state),
+      plugins: [
+        failover({
+          secondaries: await seeded(all),
+          shouldFailover: (error) => error.code === "Provider",
+        }),
+      ],
+    });
+
+    return { files, state };
+  };
+
+  test("pages through a healthy primary", async () => {
+    const { files } = await pair(false);
+    expect(await keysFrom(files)).toEqual(keys);
+  });
+
+  test("pages through the secondary, even once the primary is back", async () => {
+    const { files, state } = await pair(true);
+    const { cursor, items } = await files.list({ limit: 2 });
+    state.down = false;
+    expect(items.map((file) => file.key)).toEqual(keys.slice(0, 2));
+    expect(await keysFrom(files, cursor)).toEqual(keys.slice(2));
+  });
+
+  test("fails when the primary goes down partway", async () => {
+    const { files, state } = await pair(false);
+    const { cursor } = await files.list({ limit: 2 });
+    state.down = true;
+    // The secondary would read the token as a key and skip what's left.
+    await expect(keysFrom(files, cursor)).rejects.toThrow(/primary down/u);
+  });
+
+  test("reads an unmarked cursor as the primary's", async () => {
+    const { files } = await pair(false);
+    expect(await keysFrom(files, `token-${btoa("02.txt")}`)).toEqual(
+      keys.slice(2)
+    );
+  });
+
+  test("refuses a cursor from a backend that isn't configured", async () => {
+    const { files } = await pair(false);
+    await expect(keysFrom(files, "failover:2:02.txt")).rejects.toMatchObject({
+      code: "Invalid",
+    });
+  });
+});
+
 describe("failover — writes fall over when the primary is down", () => {
   test("upload lands on the secondary", async () => {
     const secondary = await seeded({});

@@ -169,6 +169,34 @@ const defaultShouldFailover: ShouldFailover = (error) =>
   !error.permanent &&
   (!error.aborted || error.timedOut);
 
+/**
+ * A list cursor names the backend that issued it (`failover:<index>:<cursor>`,
+ * indexed into `[primary, ...secondaries]`), since only that one can read it.
+ */
+const LIST_CURSOR = /^failover:(?<index>\d+):(?<cursor>.*)$/su;
+
+/** One backend's page, its cursor marked with the backend's index. */
+const listFrom = async (
+  runners: readonly BackendRunner[],
+  index: number,
+  options?: ListOptions
+): Promise<ListResult> => {
+  const runner = runners[index];
+
+  if (!runner) {
+    throw new FilesError(
+      "Invalid",
+      `failover: this list cursor came from backend ${index}, and there are only ${runners.length}. Start the listing again.`
+    );
+  }
+
+  const page = await runner.list(options);
+
+  return page.cursor === undefined
+    ? page
+    : { ...page, cursor: `failover:${index}:${page.cursor}` };
+};
+
 const normalizeSecondaries = (
   secondaries: Adapter | Adapter[] | undefined
 ): Adapter[] => {
@@ -201,7 +229,9 @@ const normalizeSecondaries = (
  * data by key/size) — failover treats each secondary as a full replica of one
  * namespace, so it never splits or merges across backends:
  * - **reads** (`download` / `head` / `exists` / `url` / `list`) return the first
- *   reachable backend's answer; `list` is **not** merged (no composite cursor).
+ *   reachable backend's answer; `list` is **not** merged. Later pages of a
+ *   listing come from the backend that served the first one, and fail with its
+ *   error if it goes down.
  * - **writes** (`upload` / `delete` / `copy` / `move`) land on the first
  *   reachable backend — it does **not** fan out to every backend; a write that
  *   fails over during a primary outage lands only on the secondary.
@@ -344,6 +374,29 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
     return (runners[0] as BackendRunner).upload(op.key, op.body, op.options);
   };
 
+  const listFailover = (
+    op: Extract<FilesOperation, { kind: "list" }>,
+    runners: readonly BackendRunner[]
+  ): Promise<ListResult> => {
+    const cursor = op.options?.cursor;
+
+    if (!cursor) {
+      return runChain(op, runners, (r) =>
+        listFrom(runners, runners.indexOf(r), op.options)
+      );
+    }
+
+    // Another backend would reject this cursor, or read it as one of its own
+    // and skip or repeat keys, so the backend that issued it answers or the
+    // listing fails. An unmarked cursor predates the marks: the primary's.
+    const issued = LIST_CURSOR.exec(cursor)?.groups;
+
+    return listFrom(runners, Number(issued?.index ?? 0), {
+      ...op.options,
+      cursor: issued?.cursor ?? cursor,
+    });
+  };
+
   const dispatch = async (
     op: FilesOperation,
     runners: readonly BackendRunner[]
@@ -389,7 +442,7 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
       }
 
       case "list": {
-        return runChain(op, runners, (r) => r.list(op.options));
+        return listFailover(op, runners);
       }
 
       default: {

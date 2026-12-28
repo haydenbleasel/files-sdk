@@ -88,7 +88,7 @@ Failing over on `NotFound` means a `delete` that only reached one backend can be
 
 - **`download` / `head` / `url` / `exists`** read from the first reachable backend.
 - **`upload` / `delete` / `copy` / `move`** run against the first reachable backend. They are **not** fanned out to every backend.
-- **`list`** returns the first reachable backend's page. It is **not** merged across backends (each secondary is a full replica, so there's nothing to interleave).
+- **`list`** returns the first reachable backend's page. It is **not** merged across backends (each secondary is a full replica, so there's nothing to interleave). A page's `cursor` only means something to the backend that issued it, so later pages come from that one. If it goes down partway, `list()`, `listAll()`, and `search()` reject with its error: start the listing again to read from the next backend.
 - **`signedUploadUrl`** signs against the first reachable backend.
 
 [Bulk](/docs/plugins#bulk-operations-too) calls fan out to one operation per item, so each element fails over independently.
