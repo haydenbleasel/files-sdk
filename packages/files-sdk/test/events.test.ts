@@ -417,6 +417,21 @@ describe("dedupe", () => {
 });
 
 describe("the sdk source", () => {
+  test("a move onto the same key raises nothing", async () => {
+    const files = createFiles({
+      adapter: fakeAdapter(),
+      plugins: [events({ sdk: true })],
+    });
+
+    const { handler, seen } = collect();
+    files.events.on("*", handler);
+    await files.upload("a.txt", "abcd");
+    await files.move("a.txt", "a.txt");
+    await files.events.settled();
+    expect(keyed(seen)).toEqual(["sdk:created:a.txt"]);
+    expect(await files.exists("a.txt")).toBe(true);
+  });
+
   test("writes through the instance raise events after they settle", async () => {
     const files = createFiles({
       adapter: fakeAdapter(),

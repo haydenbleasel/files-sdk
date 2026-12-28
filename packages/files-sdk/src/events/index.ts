@@ -297,7 +297,11 @@ const sdkEvents = (
     }
 
     case "move": {
-      return [event("deleted", op.from), event("created", op.to)];
+      // A move onto itself changes nothing, and a `deleted` would say the
+      // object is gone.
+      return op.from === op.to
+        ? []
+        : [event("deleted", op.from), event("created", op.to)];
     }
 
     default: {
