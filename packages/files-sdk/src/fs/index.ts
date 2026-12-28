@@ -1243,11 +1243,16 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         writePathUnderRoot(root, resolveKeyPath(root, to), to),
       ]);
 
+      // Only a file moves: `rename` on a directory would carry the whole
+      // tree under it, which no other adapter's `move(key)` does.
+      await statFile(fromPath, from);
+      // The destination's lock file goes in this folder. Without it the move
+      // would go ahead unlocked, beside another process writing the same key.
+      await ensureDirFor(toPath);
+
       await withMoveLocks(fromPath, toPath, async () => {
-        // Only a file moves: `rename` on a directory would carry the whole
-        // tree under it, which no other adapter's `move(key)` does.
+        // Look again: another write may have taken the file while this waited.
         await statFile(fromPath, from);
-        await ensureDirFor(toPath);
         const fromSidecarPath = sidecarPathOf(fromPath);
         const toSidecarPath = sidecarPathOf(toPath);
 

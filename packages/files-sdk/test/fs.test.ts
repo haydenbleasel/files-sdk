@@ -964,9 +964,10 @@ describe("fs adapter", () => {
     test("throws NotFound when source is missing", async () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
-      await expect(files.move("nope", "dst")).rejects.toMatchObject({
+      await expect(files.move("nope", "new/dst")).rejects.toMatchObject({
         code: "NotFound",
       });
+      expect(await filesIn(root)).toEqual([]);
     });
 
     test("refuses a directory source as NotFound instead of moving the tree", async () => {
@@ -2008,6 +2009,36 @@ describe("fs adapter", () => {
       const got = await files.download("k");
       expect(await got.text()).toBe("uploaded");
       expect(got.type).toBe("text/html");
+    });
+
+    test("a move into a folder that doesn't exist yet holds its key's lock", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("src", "moved");
+      const originalRename = fsp.rename;
+      const renameSpy = spyOn(fsp, "rename");
+      const locked: boolean[] = [];
+
+      renameSpy.mockImplementation((async (
+        ...args: Parameters<typeof fsp.rename>
+      ) => {
+        const names = await filesIn(path.join(root, "new"));
+        locked.push(names.includes("k.lock.fls-tmp"));
+        await originalRename(...args);
+      }) as typeof fsp.rename);
+
+      try {
+        await files.move("src", "new/k");
+      } finally {
+        renameSpy.mockRestore();
+      }
+
+      // The body's rename, then the sidecar's.
+      expect(locked).toEqual([true, true]);
+      expect(await filesIn(path.join(root, "new"))).toEqual([
+        "k",
+        "k.meta.json",
+      ]);
     });
 
     test("opposite moves and a move onto itself don't deadlock", async () => {
