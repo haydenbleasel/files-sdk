@@ -383,6 +383,28 @@ describe("s3-fetch core — copy", () => {
     await expectCode(adapter.copy("a.txt", "b.txt"), "Provider");
   });
 
+  test("a 200 without a whole CopyObjectResult isn't a copy, so move() keeps the source", async () => {
+    for (const body of ["", "<CopyObjectResult><ETag>"]) {
+      const fake = makeFakeS3();
+      fake.seed("a.txt", "keep me");
+
+      const adapter = makeAdapter({
+        fetch: (request) =>
+          request.headers.has("x-amz-copy-source")
+            ? Promise.resolve(new Response(body))
+            : fake.fetchImpl(request),
+      });
+
+      const files = new Files({ adapter });
+      // oxlint-disable-next-line no-await-in-loop -- each case has its own server
+      const error = await expectCode(files.copy("a.txt", "b.txt"), "Provider");
+      expect(error.message).toMatch(/CopyObject ended without a result/u);
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await expectCode(files.move("a.txt", "b.txt"), "Provider");
+      expect(fake.store.has("a.txt")).toBe(true);
+    }
+  });
+
   test("copy detects the 200-with-<Error>-body failure mode", async () => {
     const { adapter, fake } = withFake();
     await adapter.upload("from.txt", "x");
@@ -1794,6 +1816,7 @@ describe("s3-fetch core — resumable uploads", () => {
     const cutOff = [
       () => new Response(erroringBody()),
       () => new Response('<?xml version="1.0" encoding="UTF-8"?>\n  \n'),
+      () => new Response("<CompleteMultipartUploadResult><Location>https://"),
     ];
 
     for (const respond of cutOff) {

@@ -156,7 +156,10 @@ const XML_NEXT_TOKEN_RE =
 
 const XML_ERROR_RE = /<Error>/u;
 const XML_UPLOAD_ID_RE = /<UploadId>(?<value>[^<]*)<\/UploadId>/u;
-const XML_COMPLETE_RESULT_RE = /<CompleteMultipartUploadResult/u;
+
+// The closing tags: a body cut off partway through still has the opening one.
+const XML_COMPLETE_RESULT_RE = /<\/CompleteMultipartUploadResult>/u;
+const XML_COPY_RESULT_RE = /<\/CopyObjectResult>/u;
 const XML_PART_RE = /<Part>(?<block>[\s\S]*?)<\/Part>/gu;
 const XML_PART_NUMBER_RE = /<PartNumber>(?<value>\d+)<\/PartNumber>/u;
 
@@ -994,7 +997,16 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
       // CopyObject can fail *after* returning 200 — S3 streams whitespace
       // while copying and reports late failures as an <Error> body. Always
       // read the body and check.
-      await readWriteResult(res);
+      const xml = await readWriteResult(res);
+
+      // Nor is a body without a result a copy: `move()` deletes the source on
+      // the strength of it.
+      if (!XML_COPY_RESULT_RE.test(xml)) {
+        throw new FilesError(
+          "Provider",
+          `${providerLabel}: CopyObject ended without a result, so the object may not have been copied`
+        );
+      }
     },
     async delete(key, operationOpts) {
       const res = await send("DELETE", objectUrl(key), {
