@@ -12,7 +12,7 @@ import type { EventCapability } from "./events.js";
 import { isFunction } from "./is.js";
 
 // Shared plumbing for the S3-compatible adapters that offer both HTTP engines
-// (`r2()`, `minio()`, `rustfs()`): which engine to pick when the caller
+// (`r2()` and the `s3Server()` ones): which engine to pick when the caller
 // didn't, and a lazily-loaded `@aws-sdk/client-s3` adapter for the `"aws-sdk"`
 // engine that keeps the SDK out of Worker bundles running on the `"fetch"`
 // engine.

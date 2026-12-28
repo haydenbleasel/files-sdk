@@ -71,8 +71,8 @@ import {
  * module only ever imports the SDK's *types* — the runtime values arrive
  * through this bundle, so nothing here puts `@aws-sdk/*` in the static import
  * graph. `files-sdk/s3` fills it from ordinary static imports (its consumers
- * install the SDK anyway); the lazy aws-sdk engine behind r2, minio, and
- * rustfs (`internal/s3-engine.ts`) fills it from dynamic imports, because
+ * install the SDK anyway); the lazy aws-sdk engine behind r2 and `s3Server()`
+ * (`internal/s3-engine.ts`) fills it from dynamic imports, because
  * consumer bundlers resolve even dynamically-reached chunks at build time and
  * hard-error on a *static* import of an absent optional peer (rolldown-vite's
  * optional-peer-dep placeholder, #105).

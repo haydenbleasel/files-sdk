@@ -326,7 +326,6 @@ export interface NormalizedBody {
 }
 
 /** Fallback MIME type for binary bodies with no caller-supplied hint. */
-/** What an object is served as when nobody said. */
 export const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
 /**

@@ -261,9 +261,10 @@ export interface UploadOptions extends OperationOptions {
    * **auto-engaged for unknown-length streams** even when this flag is unset.
    * OneDrive, GCS, Firebase, and Azure map it to their native chunking; other
    * adapters already stream or chunk transparently and ignore it. The one
-   * exception is the S3 `fetch` client (`s3Fetch()`, and R2 / MinIO / RustFS
-   * with `client: "fetch"`), which **throws** unless a {@link control} is passed
-   * too, rather than silently buffering the body into a single PUT.
+   * exception is the S3 `fetch` client (`s3Fetch()`, and R2 / MinIO / RustFS /
+   * Garage / SeaweedFS with `client: "fetch"`), which **throws** unless a
+   * {@link control} is passed too, rather than silently buffering the body into
+   * a single PUT.
    */
   multipart?: boolean | MultipartOptions;
   /**
