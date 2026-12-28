@@ -330,6 +330,14 @@ const randomFileKey = (): string => {
   return out;
 };
 
+// A key is one segment of the file URL, so its `/` is encoded with the rest.
+// Encoding leaves a key of `.` or `..` alone, and URL parsing would resolve it
+// away, so its dots are escaped the way `joinPublicUrl` escapes a dot segment.
+const encodeKey = (key: string): string =>
+  encodeURIComponent(
+    key === "." || key === ".." ? key.replaceAll(".", "%2E") : key
+  );
+
 export const uploadthing = (
   config: UploadThingAdapterOptions = {}
 ): UploadThingAdapter => {
@@ -361,14 +369,16 @@ export const uploadthing = (
   });
 
   const publicUrl = (key: string): string =>
-    `https://${appId}.ufs.sh/f/${encodeURIComponent(key)}`;
+    `https://${appId}.ufs.sh/f/${encodeKey(key)}`;
 
-  // Mint a private file's signed URL, checking the 7-day cap first.
+  // Mint a private file's signed URL, checking the 7-day cap first. The SDK
+  // puts the key into the URL as given, where a `#`, `?`, `%` or `..` would
+  // sign a different file.
   const signedUrl = async (key: string, expiresIn: number): Promise<string> => {
     assertSignedUrlExpiresIn(expiresIn);
 
     try {
-      const { ufsUrl } = await utapi.generateSignedURL(key, {
+      const { ufsUrl } = await utapi.generateSignedURL(encodeKey(key), {
         expiresIn,
         keyType: "customId",
       });

@@ -689,6 +689,28 @@ describe("uploadthing adapter", () => {
     expect(generateSignedURLMock).toHaveBeenCalledTimes(1);
   });
 
+  test.each([
+    ["docs/a.txt", "docs%2Fa.txt"],
+    ["Invoice #42.pdf", "Invoice%20%2342.pdf"],
+    ["what?.txt", "what%3F.txt"],
+    ["100%25.txt", "100%2525.txt"],
+    ["mine/../yours.txt", "mine%2F..%2Fyours.txt"],
+    ["..", "%252E%252E"],
+  ])(
+    "a private file's signed URL names %j, like its public URL",
+    async (key, encoded) => {
+      const signed = await new Files({
+        adapter: uploadthing({ acl: "private" }),
+      }).url(key);
+
+      const open = await new Files({ adapter: uploadthing() }).url(key);
+
+      // Parsed, because that is what the SDK does before it signs.
+      expect(new URL(signed).pathname).toBe(`/f/${encoded}`);
+      expect(new URL(open).pathname).toBe(`/f/${encoded}`);
+    }
+  );
+
   test("url honors per-call expiresIn override", async () => {
     const files = new Files({ adapter: uploadthing({ acl: "private" }) });
     await files.url("a.txt", { expiresIn: 120 });
