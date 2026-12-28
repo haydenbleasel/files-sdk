@@ -1520,11 +1520,11 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
     },
     async list(options): Promise<ListResult> {
       // With a delimiter, list one folder level (recursive: false) and surface
-      // subfolders as common prefixes; otherwise walk the whole tree
-      // recursively as before. The folded listing reads the folder the prefix
-      // points into — the part up to its last "/" — and the whole prefix then
-      // filters that folder's children, so `photos/20` lists `photos` and keeps
-      // `photos/2024/`, and `photos` lists the root and yields `photos/`.
+      // subfolders as common prefixes; otherwise walk the tree recursively.
+      // Either starts at the folder the prefix points into — the part up to
+      // its last "/" — and the whole prefix then filters what's in it, so
+      // `photos/20` lists `photos` and keeps `photos/2024/`, and `photos` lists
+      // the root and yields `photos/`.
       const folded = options?.delimiter !== undefined;
 
       if (options?.delimiter) {
@@ -1532,6 +1532,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
       }
 
       const prefix = options?.prefix ?? "";
+      const folder = prefix.slice(0, Math.max(prefix.lastIndexOf("/"), 0));
 
       try {
         await authHandle.ensureAccessToken();
@@ -1549,11 +1550,7 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
                   options?.limit === undefined
                     ? undefined
                     : Math.min(options.limit, MAX_LIST_LIMIT),
-                path: keyToPath(
-                  folded
-                    ? prefix.slice(0, Math.max(prefix.lastIndexOf("/"), 0))
-                    : ""
-                ),
+                path: keyToPath(folder),
                 recursive: !folded,
               },
               req(options?.signal)
@@ -1602,8 +1599,9 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
       } catch (error) {
         const mapped = mapDropboxError(error);
 
-        // A folded listing of a folder that doesn't exist is an empty folder.
-        if (folded && mapped.code === "NotFound") {
+        // A folder that doesn't exist lists as empty. The adapter's own root
+        // is a misconfiguration, which a recursive listing reports.
+        if ((folded || folder) && mapped.code === "NotFound") {
           return { items: [] };
         }
 

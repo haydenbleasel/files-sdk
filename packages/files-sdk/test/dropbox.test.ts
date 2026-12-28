@@ -142,6 +142,14 @@ afterEach(() => {
   // No-op — fetch is restored per-test where used.
 });
 
+const refuseMissingFolder = () =>
+  Promise.reject(
+    responseError(409, {
+      error: { ".tag": "path", path: { ".tag": "not_found" } },
+      error_summary: "path/not_found/",
+    })
+  );
+
 const listedEntry = (path: string, tag: "file" | "folder" = "file") => ({
   ".tag": tag,
   client_modified: STABLE_MODIFIED,
@@ -624,16 +632,51 @@ describe("dropbox adapter", () => {
 
   test("a delimiter on a missing folder returns an empty page", async () => {
     const files = new Files({ adapter: dropbox(baseOpts) });
-    filesListFolderMock.mockImplementationOnce(() =>
-      Promise.reject(
-        responseError(409, {
-          error: { ".tag": "path", path: { ".tag": "not_found" } },
-          error_summary: "path/not_found/",
-        })
-      )
-    );
+    filesListFolderMock.mockImplementationOnce(refuseMissingFolder);
     const r = await files.list({ delimiter: "/", prefix: "missing/" });
     expect(r.items).toEqual([]);
+  });
+
+  test("a prefix lists only the folder it points into", async () => {
+    const files = new Files({
+      adapter: dropbox({ ...baseOpts, rootFolderPath: "app" }),
+    });
+
+    await files.upload("photos/2024/a.jpg", "x");
+    await files.upload("photos/2025/b.jpg", "x");
+    await files.upload("other/c.txt", "x");
+
+    for (const [prefix, path, keys] of [
+      ["photos/2024/", "/app/photos/2024", ["photos/2024/a.jpg"]],
+      ["photos/20", "/app/photos", ["photos/2024/a.jpg", "photos/2025/b.jpg"]],
+      ["oth", "/app", ["other/c.txt"]],
+    ] as const) {
+      // eslint-disable-next-line no-await-in-loop -- each listing's request is checked before the next
+      const { items } = await files.list({ prefix });
+      expect(items.map(({ key }) => key)).toEqual([...keys]);
+      expect(filesListFolderMock.mock.calls.at(-1)?.[0]).toMatchObject({
+        path,
+        recursive: true,
+      });
+    }
+  });
+
+  test("a prefix into a missing folder lists nothing, a missing root fails", async () => {
+    const files = new Files({
+      adapter: dropbox({ ...baseOpts, rootFolderPath: "app" }),
+    });
+
+    filesListFolderMock.mockImplementationOnce(refuseMissingFolder);
+    const { items } = await files.list({ prefix: "missing/" });
+    expect(items).toEqual([]);
+
+    for (const prefix of [undefined, "mis"]) {
+      filesListFolderMock.mockImplementationOnce(refuseMissingFolder);
+      // eslint-disable-next-line no-await-in-loop -- each call takes the next mocked reply
+      await expect(files.list({ prefix })).rejects.toMatchObject({
+        code: "NotFound",
+      });
+    }
   });
 
   test("dropbox only supports the / delimiter", async () => {
