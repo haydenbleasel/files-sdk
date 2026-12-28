@@ -29,7 +29,7 @@ export function BulkUploader() {
 }
 ```
 
-Cancel calls `files.abort()`, aborting every in-flight request the hook started. Files that were mid-upload show as cancelled, files that hadn't started stay queued, and the next **Upload** retries both; the hook re-arms automatically. Removing a queued file mid-run takes it out of the run too.
+Cancel aborts the uploads this component has in flight; other calls made through the same `useFiles()` instance carry on. Files that were mid-upload show as cancelled, files that hadn't started stay queued, and the next **Upload** retries both. Removing a queued file mid-run takes it out of the run too.
 
 ## Props
 

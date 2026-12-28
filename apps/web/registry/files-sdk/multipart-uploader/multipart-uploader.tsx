@@ -45,8 +45,9 @@ export interface MultipartUploaderProps {
  * per-file progress. With `prefix` set, each file streams through the gateway
  * into `files.upload(key, stream)`, which the S3-family adapters split into a
  * multipart upload once the file is large enough; without one, each file goes
- * up in a single request. Cancel aborts everything in flight (those files show
- * "Cancelled" and can be retried) and leaves files that hadn't started queued.
+ * up in a single request. Cancel aborts this uploader's files in flight (they
+ * show "Cancelled" and can be retried), leaves files that hadn't started queued,
+ * and doesn't touch other calls made through the same `useFiles()` instance.
  */
 export const MultipartUploader = ({
   files,
@@ -60,11 +61,9 @@ export const MultipartUploader = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [isUploading, setIsUploading] = useState(false);
-  // Each start() is a run; cancel() stops the current one. Workers check both
-  // before pulling the next file, so a cancelled run never starts another
-  // upload against the aborted hook.
-  const runRef = useRef(0);
-  const cancelledRef = useRef(false);
+  // Each start() is a run with its own controller, which cancel() aborts.
+  // Workers check it before pulling the next file.
+  const runRef = useRef<AbortController>(null);
   // Ids removed while a run is in progress — workers pull from a snapshot, so
   // they skip these instead of uploading a file the user took off the list.
   const removedRef = useRef(new Set<number>());
@@ -99,20 +98,17 @@ export const MultipartUploader = ({
       return;
     }
 
-    // Re-arm the hook in case a previous run was cancelled (aborted) controller.
-    files.reset();
     // Anything removed before now is already out of this run's snapshot.
     removedRef.current.clear();
-    runRef.current += 1;
-    const run = runRef.current;
-    cancelledRef.current = false;
-    const stopped = () => cancelledRef.current || run !== runRef.current;
+    const run = new AbortController();
+    runRef.current = run;
+    const { signal } = run;
     setIsUploading(true);
 
     let cursor = 0;
 
     const worker = async () => {
-      while (!stopped() && cursor < pending.length) {
+      while (!signal.aborted && cursor < pending.length) {
         const item = pending[cursor];
         cursor += 1;
 
@@ -131,9 +127,10 @@ export const MultipartUploader = ({
               await files.upload(`${prefix}${item.file.name}`, item.file, {
                 contentType: item.file.type,
                 onProgress,
+                signal,
               })
             : // eslint-disable-next-line no-await-in-loop -- bounded-concurrency worker pulls items from a shared queue; each upload runs in order within its worker
-              await files.upload(item.file, { onProgress });
+              await files.upload(item.file, { onProgress, signal });
 
           patch(item.id, { key: result.key, progress: 1, status: "success" });
           onUploaded?.({
@@ -146,7 +143,7 @@ export const MultipartUploader = ({
           // retryable) rather than reporting the abort as a failure.
           patch(
             item.id,
-            stopped()
+            signal.aborted
               ? { error: undefined, progress: 0, status: "cancelled" }
               : {
                   error:
@@ -168,8 +165,7 @@ export const MultipartUploader = ({
   }, [concurrency, files, onUploaded, patch, prefix, queue]);
 
   const cancel = useCallback(() => {
-    cancelledRef.current = true;
-    files.abort();
+    runRef.current?.abort();
     setIsUploading(false);
     setQueue((prev) =>
       prev.map((item) =>
@@ -178,7 +174,7 @@ export const MultipartUploader = ({
           : item
       )
     );
-  }, [files]);
+  }, []);
 
   const remove = useCallback((id: number) => {
     removedRef.current.add(id);
