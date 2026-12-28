@@ -36,6 +36,32 @@ export const toWebStream = (readable: Readable): ReadableStream<Uint8Array> => {
   return stream as ReadableStream<Uint8Array>;
 };
 
+const ignore = (): void => {
+  // Reported by whatever reads the stream.
+};
+
+/**
+ * Let a `Readable` fail before anyone reads it. An `error` event nobody listens
+ * for ends the process, and a lazily read body has no listener until it's
+ * read. Whoever reads it afterwards still gets the error.
+ */
+export const holdErrors = (readable: Readable): Readable =>
+  readable.on("error", ignore);
+
+const holdBody = async <Opened>(
+  opening: Promise<Opened>,
+  bodyOf: (opened: Opened) => Readable | ReadableStream<Uint8Array>
+): Promise<Opened> => {
+  const opened = await opening;
+  const body = bodyOf(opened);
+
+  if (body instanceof Readable) {
+    holdErrors(body);
+  }
+
+  return opened;
+};
+
 const closeBody = async <Opened>(
   opening: Promise<Opened>,
   bodyOf: (opened: Opened) => Readable | ReadableStream<Uint8Array>
@@ -57,32 +83,23 @@ const closeBody = async <Opened>(
  * Wait for the two halves of a streamed download, its metadata and its body. If
  * the metadata fails, nobody will read the body, and an unread body keeps its
  * connection open. So it is closed, also when it only opens later: the caller
- * gets the metadata's error without waiting for that.
+ * gets the metadata's error without waiting for that. A body that breaks before
+ * anyone reads it reports that to its reader (see `holdErrors`).
  */
 export const withMetadata = async <Metadata, Opened>(
   metadata: Promise<Metadata>,
   opening: Promise<Opened>,
   bodyOf: (opened: Opened) => Readable | ReadableStream<Uint8Array>
 ): Promise<[Metadata, Opened]> => {
+  const held = holdBody(opening, bodyOf);
+
   try {
-    return await Promise.all([metadata, opening]);
+    return await Promise.all([metadata, held]);
   } catch (error) {
-    void closeBody(opening, bodyOf);
+    void closeBody(held, bodyOf);
     throw error;
   }
 };
-
-const ignore = (): void => {
-  // Reported by whatever reads the stream.
-};
-
-/**
- * Let a `Readable` fail before anyone reads it. An `error` event nobody listens
- * for ends the process, and a lazily read body has no listener until it's
- * read. Whoever reads it afterwards still gets the error.
- */
-export const holdErrors = (readable: Readable): Readable =>
-  readable.on("error", ignore);
 
 /**
  * Wrap a web `ReadableStream` as a Node `Readable` so it can be piped.

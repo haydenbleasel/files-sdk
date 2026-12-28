@@ -592,6 +592,41 @@ describe("google-drive adapter", () => {
     }
   });
 
+  test("a stream download survives content that breaks before the metadata arrives", async () => {
+    const files = new Files({ adapter: googleDrive(baseOpts), retries: 0 });
+    await files.upload("a.txt", "0123456789");
+    const node = new Readable({ read: () => {} });
+    const meta = Promise.withResolvers<{ data: Readable; status: number }>();
+    const asked = Promise.withResolvers<unknown>();
+    filesGetMock.mockImplementation((params) => {
+      if ((params as { alt?: string }).alt === "media") {
+        return Promise.resolve({ data: node, status: 200 });
+      }
+
+      asked.resolve(params);
+
+      return meta.promise;
+    });
+
+    try {
+      const pending = files.download("a.txt", { as: "stream" });
+
+      const params = await asked.promise;
+      await Bun.sleep(1);
+      // An `error` event nobody listens for is an uncaught exception, which
+      // would fail this test from outside it.
+      node.destroy(new Error("connection reset"));
+      await Bun.sleep(1);
+      meta.resolve((await fake.client.files.get(params)) as never);
+      const file = await pending;
+      await expect(file.stream().getReader().read()).rejects.toThrow(
+        "connection reset"
+      );
+    } finally {
+      filesGetMock.mockImplementation(fake.client.files.get);
+    }
+  });
+
   test("a 416 is Invalid: the range starts past the end", async () => {
     const files = new Files({ adapter: googleDrive(baseOpts), retries: 0 });
     await files.upload("a.txt", "hi");
