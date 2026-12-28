@@ -312,6 +312,72 @@ describe("dedupe", () => {
     expect([...seen.values()]).toEqual([1000]);
   });
 
+  test("a store that fails is reported per event, and the rest still run", async () => {
+    // Regression: the first failure rejected the whole delivery without
+    // reaching `onError`, so the events after it were never tried.
+    const { seen, store } = storeOf();
+    const down = new Error("redis down");
+    const reported: string[] = [];
+
+    const files = createFiles({
+      adapter: providerAdapter("s3"),
+      plugins: [
+        events({
+          dedupe: {
+            add: (id, ttl) => {
+              if (id.includes("add")) {
+                throw down;
+              }
+
+              return store.add(id, ttl);
+            },
+            has: (id) =>
+              id.includes("has") ? Promise.reject(down) : store.has(id),
+          },
+          onError: (cause, event) => {
+            reported.push(`${event.key}: ${String(cause)}`);
+          },
+        }),
+      ],
+    });
+
+    const { handler, seen: handled } = collect();
+    files.events.on("created", handler);
+
+    await expect(
+      files.events.dispatch({
+        Records: ["has", "add", "ok"].map((key) => s3Record(key)),
+      })
+    ).rejects.toMatchObject({ code: "Provider" });
+
+    expect(reported).toEqual([
+      "has: Error: redis down",
+      "add: Error: redis down",
+    ]);
+    expect(handled.map(({ key }) => key)).toEqual(["add", "ok"]);
+    expect(seen.size).toBe(1);
+  });
+
+  test("a store that fails on an event nothing awaits is still reported", async () => {
+    const error = spyOn(console, "error").mockImplementation(() => {});
+
+    const files = createFiles({
+      adapter: memory(),
+      plugins: [
+        events({
+          dedupe: { add: () => {}, has: () => Promise.reject(new Error("x")) },
+        }),
+      ],
+    });
+
+    files.events.on("created", () => {});
+    await files.upload("a.txt", "a");
+    await files.events.settled();
+    expect(error.mock.calls).toEqual([
+      ["files-sdk/events: dedupe store failed"],
+    ]);
+  });
+
   test("the TTL defaults to a day", async () => {
     const { seen, store } = storeOf();
 

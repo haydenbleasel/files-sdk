@@ -69,8 +69,9 @@ export interface EventsWebhookOptions {
   /**
    * Called with a failure the response doesn't spell out: an unexpected error
    * while authenticating or parsing a delivery (answered with a generic
-   * `500`). A handler's error goes to `events({ onError })` instead. The default
-   * logger emits a generic failure message.
+   * `500`). An error from a handler or the `dedupe` store goes to
+   * `events({ onError })` instead. The default logger emits a generic failure
+   * message.
    */
   onError?: (cause: unknown, req: Request) => void;
 }
@@ -88,9 +89,8 @@ export interface WebhookDeps {
     parser: EventParser,
     deliveries: readonly Delivery[]
   ) => FileEvent[];
+  /** Rejects only with failures already reported to `events({ onError })`. */
   emit: (events: readonly FileEvent[]) => Promise<void>;
-  /** Whether `emit` rejected because handlers threw (they were already reported), not for another reason. */
-  isHandlerFailure: (cause: unknown) => boolean;
 }
 
 /**
@@ -324,12 +324,10 @@ export const createWebhook = (
 
     try {
       await deps.emit(events);
-    } catch (error) {
-      // Each handler's error already went to `events({ onError })`; it may
-      // carry your data, so the provider only learns that one failed.
-      return deps.isHandlerFailure(error)
-        ? errorResponse(500, "files-sdk/events: a handler failed")
-        : unexpected(error, req);
+    } catch {
+      // Each failure already went to `events({ onError })`; it may carry your
+      // data, so the provider only learns that one failed.
+      return errorResponse(500, "files-sdk/events: a handler failed");
     }
 
     return Response.json({ received: events.length });

@@ -252,6 +252,18 @@ describe("token verification", () => {
   });
 });
 
+// A plugin hook that throws a plain error while mapping a delivery.
+const boom: FilesPlugin = {
+  event: (event) => {
+    if (event.key !== "probe") {
+      throw new Error("internal detail");
+    }
+
+    return event;
+  },
+  name: "boom",
+};
+
 describe("status codes", () => {
   test("400 on a malformed delivery, 500 when a handler throws", async () => {
     const reported: unknown[] = [];
@@ -286,18 +298,6 @@ describe("status codes", () => {
       reported.push(`${new URL(req.url).pathname}: ${String(cause)}`);
     };
 
-    // A plugin hook that throws a plain error while mapping a delivery.
-    const boom: FilesPlugin = {
-      event: (event) => {
-        if (event.key !== "probe") {
-          throw new Error("internal detail");
-        }
-
-        return event;
-      },
-      name: "boom",
-    };
-
     const files = createFiles({
       adapter: providerAdapter("minio"),
       plugins: [events(), boom],
@@ -310,13 +310,18 @@ describe("status codes", () => {
       error: { message: "files-sdk/events: the delivery failed" },
     });
 
-    // A dedupe store that's down: not a handler failure, so it's reported.
+    // A dedupe store that's down is reported by the plugin, like a handler.
+    const storeErrors: unknown[] = [];
+
     const store = filesAs("minio", {
       dedupe: {
         add: () => {},
         has: () => {
           throw new Error("redis down");
         },
+      },
+      onError: (cause) => {
+        storeErrors.push(cause);
       },
     });
 
@@ -325,6 +330,7 @@ describe("status codes", () => {
       .handle(post(s3Body));
 
     expect(deduped.status).toBe(500);
+    expect(storeErrors).toEqual([new Error("redis down")]);
 
     // A JWKS that isn't JSON fails while authenticating.
     const garbled = filesAs("gcs").events.webhook({
@@ -349,7 +355,6 @@ describe("status codes", () => {
     expect(await auth.text()).not.toContain("html");
     expect(reported).toEqual([
       "/hooks/storage: Error: internal detail",
-      "/hooks/storage: Error: redis down",
       expect.stringContaining("/hooks/storage: SyntaxError"),
     ]);
   });
@@ -357,13 +362,9 @@ describe("status codes", () => {
   test("the default onError logs; a throwing onError is contained", async () => {
     const error = spyOn(console, "error").mockImplementation(() => {});
 
-    const failing = filesAs("minio", {
-      dedupe: {
-        add: () => {},
-        has: () => {
-          throw new Error("redis down");
-        },
-      },
+    const failing = createFiles({
+      adapter: providerAdapter("minio"),
+      plugins: [events(), boom],
     });
 
     const logged = await failing.events

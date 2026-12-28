@@ -104,10 +104,11 @@ export interface EventsOptions {
   /** How long a handled id is remembered, ms. Default 24 hours. */
   dedupeTtl?: number;
   /**
-   * Called for every handler that throws, whatever the source. `dispatch()`,
-   * `emit()` and the webhook still reject (so the provider redelivers); events
-   * nothing awaits (the memory adapter, the `sdk` source, gateway uploads) are
-   * reported only here. The default logger includes just the event type.
+   * Called for every handler that throws, whatever the source, and for every
+   * event the `dedupe` store fails on. `dispatch()`, `emit()` and the webhook
+   * still reject (so the provider redelivers); events nothing awaits (the
+   * memory adapter, the `sdk` source, gateway uploads) are reported only here.
+   * The default logger includes just the event type.
    */
   onError?: (cause: unknown, event: FileEvent) => void;
 }
@@ -182,9 +183,6 @@ interface Registration {
   handler: EventHandler;
 }
 
-/** The errors `emit()` rejects with because handlers threw (each one already reported to `onError`). */
-const handlerFailures = new WeakSet<object>();
-
 const decode = (text: string): JsonValue => {
   try {
     // SAFETY: `JSON.parse` returns exactly the `JsonValue` value space.
@@ -235,7 +233,7 @@ const handlerFailure = (failures: readonly unknown[]): FilesError => {
   const [first] = failures;
   const message = first instanceof Error ? first.message : String(first);
 
-  const error = new FilesError(
+  return new FilesError(
     "Provider",
     failures.length === 1
       ? `files-sdk/events: a handler failed: ${message}`
@@ -244,18 +242,12 @@ const handlerFailure = (failures: readonly unknown[]): FilesError => {
       ? first
       : new AggregateError(failures, "files-sdk/events: handlers failed")
   );
-
-  handlerFailures.add(error);
-
-  return error;
 };
 
-const defaultOnError: NonNullable<EventsOptions["onError"]> = (
-  _cause,
-  event
-) => {
-  // oxlint-disable-next-line no-console -- the default for a handler failure nothing else would see; override with `onError`.
-  console.error(`files-sdk/events: ${event.type} handler failed`);
+// What `onError` logs by default: neither the error nor the key.
+const logFailure = (what: string): void => {
+  // oxlint-disable-next-line no-console -- the default for a failure nothing else would see; override with `onError`.
+  console.error(`files-sdk/events: ${what} failed`);
 };
 
 // The events a successful write through the instance stands for.
@@ -390,11 +382,31 @@ export const events = (
 
   const registrations: Registration[] = [];
   const inflight = new Set<Promise<void>>();
-  const onError = options.onError ?? defaultOnError;
   const ttl = options.dedupeTtl ?? DAY;
 
+  const report = (cause: unknown, event: FileEvent, what: string): void => {
+    if (!options.onError) {
+      logFailure(what);
+
+      return;
+    }
+
+    try {
+      options.onError(cause, event);
+    } catch {
+      // a throwing reporter can't stop the delivery
+    }
+  };
+
   const run = async (event: FileEvent, failures: unknown[]): Promise<void> => {
-    if (await options.dedupe?.has(event.id)) {
+    try {
+      if (await options.dedupe?.has(event.id)) {
+        return;
+      }
+    } catch (error) {
+      failures.push(error);
+      report(error, event, "dedupe store");
+
       return;
     }
 
@@ -417,17 +429,19 @@ export const events = (
       } catch (error) {
         ok = false;
         failures.push(error);
-
-        try {
-          onError(error, event);
-        } catch {
-          // a throwing reporter can't stop the delivery
-        }
+        report(error, event, `${event.type} handler`);
       }
     }
 
-    if (ok) {
+    if (!ok) {
+      return;
+    }
+
+    try {
       await options.dedupe?.add(event.id, ttl);
+    } catch (error) {
+      failures.push(error);
+      report(error, event, "dedupe store");
     }
   };
 
@@ -624,8 +638,6 @@ export const events = (
       return createWebhook(opts, {
         decode: (body, headers) => flatten(decode(body), headers),
         emit,
-        isHandlerFailure: (error) =>
-          error instanceof Error && handlerFailures.has(error),
         normalize: (format, deliveries) => normalize(files, format, deliveries),
         parser,
       });

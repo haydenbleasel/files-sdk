@@ -62,7 +62,7 @@ The status tells the provider whether to try again:
 | `500` | A handler threw, or something else failed unexpectedly. The body is a generic message, since a handler's error may carry your data. | Redelivers. |
 | `502` | The SNS signing certificate or Google's keys couldn't be fetched. | Redelivers. |
 
-A handler's error goes to [`events({ onError })`](/docs/plugins/events#options). Any other unexpected failure, the kind answered with a generic `500`, goes to `webhook({ onError(cause, req) })`, which logs a generic message by default. Both hooks receive the original error, so redact sensitive fields before sending them to a log service.
+An error from a handler or from the [`dedupe`](/docs/events/delivery#dedupe-on-eventid) store goes to [`events({ onError })`](/docs/plugins/events#options). Any other unexpected failure, the kind answered with a generic `500`, goes to `webhook({ onError(cause, req) })`, which logs a generic message by default. Both hooks receive the original error, so redact sensitive fields before sending them to a log service.
 
 `webhook()` throws when it's created if the adapter has no [notification format](/docs/events#supported-providers) (including when a plugin turned it off, as [`tiering({ fallback: true })`](/docs/plugins/tiering) does), if `verify.sns.topicArn`, `verify.google.audience`, or `verify.google.email` is missing, if `verify: { secret }` is used for a format without a signature (Tigris, Supabase, Event Grid: use `{ token }`), if Appwrite's `url` is missing, or if an installed plugin can't map provider events (for example [`tiering({ fallback: true })`](/docs/plugins/tiering)), so a misconfigured endpoint fails at startup rather than on its first delivery.
 
