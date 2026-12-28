@@ -4,7 +4,13 @@
 // the request signal wired into `files.download` so a client disconnect aborts
 // the upstream fetch.
 
-import type { ByteRange, FileInfo, Files, UrlOptions } from "../../index.js";
+import type {
+  ByteRange,
+  FileInfo,
+  Files,
+  StoredFile,
+  UrlOptions,
+} from "../../index.js";
 import { attachmentDisposition } from "../content-disposition.js";
 import { FilesError, isDispositionUnsupported } from "../errors.js";
 import { mediaTypeEssence } from "../media-type.js";
@@ -98,11 +104,11 @@ export interface DownloadRequest extends RangeRequest {
   head: boolean;
 }
 
-const opaqueTag = (tag: string): string | undefined => {
-  const trimmed = tag.trim();
+const opaqueTag = (tag: string | undefined): string | undefined => {
+  const trimmed = tag?.trim();
 
   // A weak validator never satisfies If-Range (RFC 9110 §13.1.5).
-  if (trimmed.startsWith("W/")) {
+  if (trimmed === undefined || trimmed.startsWith("W/")) {
     return undefined;
   }
 
@@ -138,9 +144,8 @@ const ifRangeMatches = (
   // An entity-tag — quoted per spec, or echoed bare from an adapter whose
   // `etag` header carries no quotes.
   const wanted = opaqueTag(value);
-  const current = etag === undefined ? undefined : opaqueTag(etag);
 
-  return wanted !== undefined && wanted === current;
+  return wanted !== undefined && wanted === opaqueTag(etag);
 };
 
 /** The `Range` to honour: dropped when an `If-Range` validator is stale. */
@@ -460,6 +465,31 @@ const servedRange = (
     : whole;
 };
 
+/**
+ * Whether `file` is another version of the object than the one `meta`
+ * describes. Only two strong ETags can tell; without them the answer is no.
+ */
+const wasReplaced = (meta: FileInfo, file: StoredFile): boolean => {
+  const before = opaqueTag(meta.etag);
+  const after = opaqueTag(file.etag);
+
+  return before !== undefined && after !== undefined && before !== after;
+};
+
+/**
+ * The length of a whole body, by the read that opened it. A size of 0 there
+ * means empty only if `head()` agrees: a provider that decodes an object
+ * stored with `Content-Encoding: gzip` on the way out can't tell its length,
+ * and sending `head()`'s, the encoded one, would cut the body short.
+ */
+const wholeLength = (meta: FileInfo, file: StoredFile): number | undefined => {
+  if (file.size > 0) {
+    return file.size;
+  }
+
+  return meta.size > 0 ? undefined : 0;
+};
+
 /** The proxied response's headers for `served` of the object `meta` describes. */
 const proxyHeaders = (
   cfg: DownloadConfig,
@@ -566,18 +596,20 @@ export const handleDownload = async (
         ...(served.range && { range: served.range }),
       });
 
-  // A provider decodes an object stored with `Content-Encoding: gzip` on the
-  // way out and reports a size of 0, since `head()`'s is the encoded one.
-  // Sending that as the length would cut the decoded body short.
-  const isDecoded = served.status === 200 && file?.size === 0 && meta.size > 0;
+  // Another object can be written to the key between the two reads. A whole
+  // body is then described by the read it came from, not by the older one.
+  const sent =
+    file && served.status === 200 && wasReplaced(meta, file) ? file : meta;
 
   // `authorize`'s override replaces the stored type, and the sandbox check in
   // `proxyHeaders` judges the type actually sent.
   const headers = proxyHeaders(
     cfg,
-    meta,
+    sent,
     scope.responseContentType ?? sendableType((file ?? meta).contentType),
-    isDecoded ? { ...served, length: undefined } : served,
+    file && served.status === 200
+      ? { ...served, length: wholeLength(meta, file) }
+      : served,
     { disposition: sentDisposition, key: unscopedKey }
   );
 

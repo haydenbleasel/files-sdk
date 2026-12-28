@@ -1139,6 +1139,10 @@ describe("createFilesRouter — download", () => {
 
     const adapter: Adapter = {
       ...base,
+      download: async (key, opts) => ({
+        ...(await base.download(key, opts)),
+        etag: storedEtag,
+      }),
       head: async (key, opts) => ({
         ...(await base.head(key, opts)),
         etag: storedEtag,
@@ -2597,6 +2601,62 @@ describe("createFilesRouter — proxied download headers", () => {
     const empty = await r.handle(get("op=download&key=empty.txt"));
     expect(empty.headers.get("content-length")).toBe("0");
     expect(filesMeta(empty).size).toBe(0);
+  });
+
+  test.each(["a much longer body", "tiny"])(
+    "an object replaced between head() and download() is described as sent: %s",
+    async (replacement) => {
+      const base = withCapabilities(memory(), {
+        signedUrl: { supported: false },
+      });
+
+      await seed(base, "a.txt", "0123456789");
+      const old = await base.head("a.txt");
+
+      const adapter: Adapter = {
+        ...base,
+        head: async (key, opts) => {
+          const info = await base.head(key, opts);
+          await seed(base, "a.txt", replacement);
+
+          return info;
+        },
+      };
+
+      const r = router({ adapter, operations: ["download"] });
+      const res = await r.handle(get("op=download&key=a.txt"));
+      const current = await base.head("a.txt");
+      expect(current.etag).not.toBe(old.etag);
+      expect(res.headers.get("etag")).toBe(current.etag ?? "");
+      expect(res.headers.get("content-length")).toBe(
+        String(replacement.length)
+      );
+      expect(filesMeta(res)).toMatchObject({
+        etag: current.etag,
+        lastModified: current.lastModified,
+        size: replacement.length,
+      });
+      expect(await res.text()).toBe(replacement);
+    }
+  );
+
+  test("a body whose size only download() knows is sent with it", async () => {
+    const base = withCapabilities(fakeAdapter(), {
+      signedUrl: { supported: false },
+    });
+
+    await seed(base, "a.txt", "0123456789");
+
+    const adapter: Adapter = {
+      ...base,
+      // PocketBase's records carry no size.
+      head: async (key, opts) => ({ ...(await base.head(key, opts)), size: 0 }),
+    };
+
+    const r = router({ adapter, operations: ["download"] });
+    const res = await r.handle(get("op=download&key=a.txt"));
+    expect(res.headers.get("content-length")).toBe("10");
+    expect(filesMeta(res).size).toBe(10);
   });
 
   test("HEAD answers with the GET's headers and never opens the body", async () => {
