@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, statSync } from "node:fs";
 import { access, constants, mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -8,6 +8,7 @@ import { FilesError } from "../internal/errors.js";
 import { isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonObject, JsonValue } from "../internal/json.js";
+import { resolvedKeySegments } from "../internal/key-prefix.js";
 import { toNodeReadable, toWebStream } from "../internal/node-stream";
 import { PROVIDER_OPTION_KEYS } from "./loader.js";
 import type { GlobalCliOptions } from "./loader.js";
@@ -327,18 +328,13 @@ export const discardBody = async (file: StoredFile): Promise<void> => {
 };
 
 /**
- * Write a downloaded {@link StoredFile} into `dir`, at the path its key
- * implies (`dir/<key>`), creating intermediate directories. Refuses keys that
+ * The local path a key implies under `dir` (`dir/<key>`). Refuses keys that
  * would escape `dir` (`../`, absolute) so a hostile or malformed key can't
- * write outside the chosen output directory. A folder marker (an empty object
- * whose key ends in `/`) becomes a directory. Returns the path written.
+ * write outside the chosen output directory.
  */
-export const writeBodyToDir = async (
-  file: StoredFile,
-  dir: string
-): Promise<string> => {
+const pathInDir = (key: string, dir: string): string => {
   const root = path.resolve(dir);
-  const dest = path.resolve(root, file.key);
+  const dest = path.resolve(root, key);
   // A filesystem root (`/`, `C:\`) resolves with its separator already on the
   // end; appending another would refuse every key.
   const base = root.endsWith(path.sep) ? root : root + path.sep;
@@ -346,9 +342,23 @@ export const writeBodyToDir = async (
   if (dest !== root && !dest.startsWith(base)) {
     throw new FilesError(
       "Invalid",
-      `refusing to write key outside --out-dir: ${file.key}`
+      `refusing to write key outside --out-dir: ${key}`
     );
   }
+
+  return dest;
+};
+
+/**
+ * Write a downloaded {@link StoredFile} into `dir`, at the path its key
+ * implies, creating intermediate directories. A folder marker (an empty object
+ * whose key ends in `/`) becomes a directory. Returns the path written.
+ */
+export const writeBodyToDir = async (
+  file: StoredFile,
+  dir: string
+): Promise<string> => {
+  const dest = pathInDir(file.key, dir);
 
   // `path.resolve` dropped the slash, so a marker written as a file would take
   // the name its folder needs.
@@ -370,6 +380,67 @@ export const writeBodyToDir = async (
   await writeFile(file, dest);
 
   return dest;
+};
+
+/** A key written to disk, and where. */
+export interface WrittenKey {
+  key: string;
+  path: string;
+}
+
+const isSameFile = (a: string, b: string): boolean => {
+  const options = { bigint: true, throwIfNoEntry: false } as const;
+  const left = statSync(a, options);
+  const right = statSync(b, options);
+
+  return (
+    left !== undefined && left.dev === right?.dev && left.ino === right.ino
+  );
+};
+
+const writeUnlessTaken = async (
+  file: StoredFile,
+  dir: string,
+  earlier: readonly Promise<WrittenKey>[]
+): Promise<WrittenKey> => {
+  // Only the disk knows whether two spellings are one file, and only once the
+  // first of them is there.
+  for (const outcome of await Promise.allSettled(earlier)) {
+    if (
+      outcome.status === "fulfilled" &&
+      outcome.value.key !== file.key &&
+      // Two folders can share a directory.
+      !file.key.endsWith("/") &&
+      isSameFile(outcome.value.path, pathInDir(file.key, dir))
+    ) {
+      throw new FilesError(
+        "Invalid",
+        `refusing to overwrite ${outcome.value.path}: "${file.key}" and "${outcome.value.key}" are the same file there`
+      );
+    }
+  }
+
+  return { key: file.key, path: await writeBodyToDir(file, dir) };
+};
+
+/**
+ * {@link writeBodyToDir} for a download of many keys. Different keys can name
+ * one local file: `a//b` and `a/b` always do, `A.txt` and `a.txt` do on a disk
+ * that ignores case. The first one keeps it and the rest are refused.
+ */
+export const createDirWriter = (
+  dir: string
+): ((file: StoredFile) => Promise<WrittenKey>) => {
+  const writes = new Map<string, Promise<WrittenKey>[]>();
+
+  return (file) => {
+    const name = resolvedKeySegments(file.key).join("/");
+    const earlier = writes.get(name) ?? [];
+    const written = writeUnlessTaken(file, dir, earlier);
+    writes.set(name, [...earlier, written]);
+
+    return written;
+  };
 };
 
 export const parseKeyValuePairs = (

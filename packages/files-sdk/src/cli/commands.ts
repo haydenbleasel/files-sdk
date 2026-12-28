@@ -16,6 +16,7 @@ import { FilesError } from "../internal/errors.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import { memory } from "../memory/index.js";
 import {
+  createDirWriter,
   discardBody,
   emit,
   exitCode,
@@ -28,9 +29,8 @@ import {
   toFilesError,
   walkDir,
   writeBody,
-  writeBodyToDir,
 } from "./io.js";
-import type { OutputOpts } from "./io.js";
+import type { OutputOpts, WrittenKey } from "./io.js";
 import { describeProvider, loadFiles } from "./loader.js";
 import type { GlobalCliOptions } from "./loader.js";
 
@@ -376,7 +376,8 @@ const runDownloadMany = async (
     ...buildBulkOptions(opts),
   });
 
-  const downloaded: { key: string; path: string }[] = [];
+  const write = createDirWriter(opts.outDir);
+  const downloaded: WrittenKey[] = [];
   const errors = [...(result.errors ?? [])];
   let stopped = false;
 
@@ -390,8 +391,7 @@ const runDownloadMany = async (
     // A key that can't be written is that key's failure, like one that can't
     // be fetched: the rest are still written unless --stop-on-error.
     try {
-      const dest = await writeBodyToDir(file, opts.outDir);
-      downloaded.push({ key: file.key, path: dest });
+      downloaded.push(await write(file));
     } catch (error) {
       errors.push({ error: toFilesError(error), key: file.key });
       stopped = opts.stopOnError === true;

@@ -4,6 +4,7 @@ import * as os from "node:os";
 import path from "node:path";
 
 import {
+  createDirWriter,
   emit,
   fail,
   fileInfoToJson,
@@ -605,6 +606,97 @@ describe("cli/io writeBodyToDir", () => {
       writeBodyToDir(makeStoredFile("bytes", "photos/"), dir)
     ).rejects.toMatchObject({ code: "Invalid" });
     expect(await fsp.readdir(dir)).toEqual([]);
+  });
+});
+
+describe("cli/io createDirWriter", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-cli-dir-"));
+  });
+
+  afterEach(async () => {
+    await fsp.rm(dir, { force: true, recursive: true });
+  });
+
+  const writeAll = (...files: [key: string, body: string][]) => {
+    const write = createDirWriter(dir);
+
+    return Promise.allSettled(
+      files.map(([key, body]) => write(makeStoredFile(body, key)))
+    );
+  };
+
+  test("a second key for the same file is refused, not written over the first", async () => {
+    // Regression: both were reported as downloaded and only the last was there.
+    const outcomes = await writeAll(
+      ["a/b.txt", "first"],
+      ["a//b.txt", "second"],
+      ["./a/b.txt", "third"]
+    );
+
+    expect(outcomes.map(({ status }) => status)).toEqual([
+      "fulfilled",
+      "rejected",
+      "rejected",
+    ]);
+    expect(outcomes[1]).toMatchObject({
+      reason: {
+        code: "Invalid",
+        message: expect.stringContaining('"a//b.txt" and "a/b.txt"'),
+      },
+    });
+    expect(await fsp.readFile(path.join(dir, "a/b.txt"), "utf-8")).toBe(
+      "first"
+    );
+  });
+
+  test("keys that differ in case are refused only where the disk ignores case", async () => {
+    await fsp.writeFile(path.join(dir, "PROBE"), "");
+    const ignoresCase = await fsp.exists(path.join(dir, "probe"));
+
+    const outcomes = await writeAll(
+      ["Report.txt", "upper"],
+      ["report.txt", "lower"]
+    );
+
+    expect(outcomes.map(({ status }) => status)).toEqual([
+      "fulfilled",
+      ignoresCase ? "rejected" : "fulfilled",
+    ]);
+    expect(await fsp.readFile(path.join(dir, "Report.txt"), "utf-8")).toBe(
+      "upper"
+    );
+  });
+
+  test("the same key twice, and folders that share a directory, are fine", async () => {
+    const outcomes = await writeAll(
+      ["a.txt", "same"],
+      ["a.txt", "same"],
+      ["photos/", ""],
+      ["photos//", ""]
+    );
+
+    expect(outcomes.map(({ status }) => status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "fulfilled",
+      "fulfilled",
+    ]);
+  });
+
+  test("a key whose first claimant failed is written", async () => {
+    const write = createDirWriter(dir);
+    const { fail: breakBody, file, started } = makePausedFile();
+    const first = write(file);
+    const second = write(makeStoredFile("second", "./k"));
+    await started;
+    await breakBody();
+
+    await expect(first).rejects.toThrow("connection lost");
+    expect(await second).toEqual({ key: "./k", path: path.join(dir, "k") });
+    expect(await fsp.readFile(path.join(dir, "k"), "utf-8")).toBe("second");
   });
 });
 

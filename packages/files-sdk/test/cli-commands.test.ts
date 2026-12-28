@@ -1033,6 +1033,23 @@ describe("cli/commands new surface", () => {
     expect(takeExitCode()).toBe(1);
   });
 
+  test("download many refuses a second key for the same local file", async () => {
+    await writeObject("a.txt", "a");
+    const outDir = await makeRoot();
+
+    await runDownload({
+      ...baseOpts(),
+      keys: ["a.txt", "./a.txt", "a.txt"],
+      outDir,
+    });
+
+    expect(lastJson(cap.stdout)).toMatchObject({
+      errors: [{ error: { code: "Invalid" }, key: "./a.txt" }],
+      results: [{ key: "a.txt" }, { key: "a.txt" }],
+    });
+    expect(takeExitCode()).toBe(2);
+  });
+
   test("download many --stop-on-error stops at a local write failure", async () => {
     await writeObject("a.txt", "a");
     await writeObject("b.txt", "b");
