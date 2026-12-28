@@ -60,7 +60,8 @@ const headMock = mock((pathname: string, _opts?: unknown) =>
     contentDisposition: "",
     contentType: "text/plain",
     downloadUrl: `https://blob.test/${pathname}?download=1`,
-    etag: `"etag-${pathname}"`,
+    // The upload path looks a blob up by its URL; its etag is the same.
+    etag: `"etag-${pathname.replace("https://blob.test/", "")}"`,
     pathname,
     size: 5,
     uploadedAt: new Date(),
@@ -1435,10 +1436,36 @@ describe("vercel-blob adapter", () => {
 
     headMock.mockClear();
     const result = await adapter.upload("s.bin", stream);
-    // The streaming-body path must consult head() for the size that we
-    // can't compute locally — otherwise callers see a bogus size: 0.
+    // head() has the size and time Vercel stored; `put()` returns neither.
     expect(headMock).toHaveBeenCalledTimes(1);
     expect(result.size).toBe(5);
+  });
+
+  test("a stream upload ignores a lookup that finds another writer's blob", async () => {
+    const mine = await putMock("s.bin", undefined);
+    putMock.mockImplementationOnce(async (_pathname, body) => {
+      await new Response(body as ReadableStream).arrayBuffer();
+
+      return mine;
+    });
+
+    const theirs = await headMock("s.bin");
+    headMock.mockImplementationOnce(() =>
+      Promise.resolve({
+        ...theirs,
+        etag: '"theirs"',
+        size: 38,
+        uploadedAt: new Date(0),
+      })
+    );
+
+    const result = await vercelBlob().upload(
+      "s.bin",
+      new Blob(["abc"]).stream()
+    );
+
+    expect(result).toMatchObject({ etag: mine.etag, size: 3 });
+    expect(result.lastModified).not.toBe(0);
   });
 
   test("a stream upload survives a failed size lookup", async () => {

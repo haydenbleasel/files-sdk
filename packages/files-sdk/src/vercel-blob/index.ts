@@ -1108,13 +1108,16 @@ export const vercelBlob = (
 
       if (body instanceof ReadableStream) {
         try {
-          const { size: headSize, uploadedAt } = await blob.head(result.url, {
+          const head = await blob.head(result.url, {
             ...(options?.signal && { abortSignal: options.signal }),
             ...resolveAuth(),
           });
 
-          size = headSize;
-          lastModified = uploadedAt?.getTime() ?? lastModified;
+          // Another writer may have replaced the blob since.
+          if (head.etag === result.etag) {
+            ({ size } = head);
+            lastModified = head.uploadedAt?.getTime() ?? lastModified;
+          }
         } catch {
           // The bytes sent stand.
         }
