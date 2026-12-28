@@ -119,6 +119,7 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
             {trashed.length} in trash
           </p>
           <Button
+            disabled={busy !== undefined}
             onClick={() => setPending({})}
             size="sm"
             type="button"
