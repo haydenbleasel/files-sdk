@@ -2141,6 +2141,50 @@ describe("fs adapter", () => {
       const { items } = await adapter.list();
       expect(items).toHaveLength(1);
     });
+
+    test("opposite moves spelled in two cases take their locks in one order", async () => {
+      const root = await makeRoot();
+      const adapter = fsAdapter({ root });
+      const move = adapter.move?.bind(adapter);
+      const originalOpen = fsp.open;
+      const locked: string[] = [];
+
+      const seed = async () => {
+        // Two files on macOS and Windows, four on Linux.
+        for (const key of ["p", "q", "P", "Q"]) {
+          // eslint-disable-next-line no-await-in-loop -- one at a time is simplest
+          await adapter.upload(key, key);
+        }
+      };
+
+      await seed();
+
+      const openSpy = spyOn(fsp, "open").mockImplementation(((
+        ...args: Parameters<typeof fsp.open>
+      ) => {
+        locked.push(path.basename(String(args[0])).toLowerCase());
+
+        return originalOpen(...args);
+      }) as typeof fsp.open);
+
+      try {
+        await move?.("P", "q");
+        await move?.("Q", "p");
+      } finally {
+        openSpy.mockRestore();
+      }
+
+      expect(locked).toEqual([
+        "p.lock.fls-tmp",
+        "q.lock.fls-tmp",
+        "p.lock.fls-tmp",
+        "q.lock.fls-tmp",
+      ]);
+
+      // Waiting for each other's lock would outlast the test.
+      await seed();
+      await Promise.all([move?.("P", "q"), move?.("Q", "p")]);
+    });
   });
 
   describe("a body and its metadata", () => {
@@ -2382,13 +2426,41 @@ describe("fs adapter", () => {
       }
     });
 
-    test("something in the way of the lock doesn't block uploads", async () => {
+    test("a folder in the way of the lock doesn't block uploads", async () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
-      await fsp.mkdir(lockOf(root, "k"));
-      const longAgo = new Date(Date.now() - 60_000);
-      await fsp.utimes(lockOf(root, "k"), longAgo, longAgo);
+      // As new as a lock that is held.
+      await files.upload("k.lock.fls-tmp/x", "in the way");
       await files.upload("k", "body");
+      const got = await files.download("k");
+      expect(await got.text()).toBe("body");
+      expect(await files.exists("k.lock.fls-tmp/x")).toBe(true);
+    });
+
+    test("a dead lock that can't be removed doesn't block uploads", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      const lock = lockOf(root, "k");
+      await fsp.writeFile(lock, "");
+      const longAgo = new Date(Date.now() - 60_000);
+      await fsp.utimes(lock, longAgo, longAgo);
+      const originalRm = fsp.rm;
+
+      const rmSpy = spyOn(fsp, "rm").mockImplementation(((
+        ...args: Parameters<typeof fsp.rm>
+      ) =>
+        args[0] === lock
+          ? Promise.reject(
+              Object.assign(new Error("not permitted"), { code: "EPERM" })
+            )
+          : originalRm(...args)) as typeof fsp.rm);
+
+      try {
+        await files.upload("k", "body");
+      } finally {
+        rmSpy.mockRestore();
+      }
+
       const got = await files.download("k");
       expect(await got.text()).toBe("body");
     });

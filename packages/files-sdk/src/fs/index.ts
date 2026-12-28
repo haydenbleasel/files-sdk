@@ -39,6 +39,7 @@ import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { foldName } from "../internal/fold-name.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
+import { resolvedKeySegments } from "../internal/key-prefix.js";
 import { createKeyedQueue } from "../internal/keyed-queue.js";
 import { toWebStream } from "../internal/node-stream";
 import { throwIfAborted } from "../internal/retry.js";
@@ -568,11 +569,16 @@ const lockPathOf = (bodyPath: string): string =>
 
 const lockStateOf = async (
   lockPath: string
-): Promise<"free" | "held" | "stale"> => {
+): Promise<"blocked" | "free" | "held" | "stale"> => {
   try {
-    const { mtimeMs } = await fsp.lstat(lockPath);
+    const stats = await fsp.lstat(lockPath);
 
-    return Date.now() - mtimeMs < LOCK_STALE_MS ? "held" : "stale";
+    // Only a key like `a.txt.lock.fls-tmp/x` puts a folder there.
+    if (stats.isDirectory()) {
+      return "blocked";
+    }
+
+    return Date.now() - stats.mtimeMs < LOCK_STALE_MS ? "held" : "stale";
   } catch {
     return "free";
   }
@@ -625,13 +631,19 @@ const lockFile = async (bodyPath: string): Promise<() => Promise<void>> => {
     // eslint-disable-next-line no-await-in-loop -- see above
     const state = await lockStateOf(lockPath);
 
+    // While a folder is there nobody can take this lock, so there is no holder
+    // to wait for. Writers in this process still take turns, and a read still
+    // checks that a sidecar names the body beside it.
+    if (state === "blocked") {
+      return () => Promise.resolve();
+    }
+
     if (state === "held") {
       // Spread out, so that waiting processes don't retry in step.
       // eslint-disable-next-line no-await-in-loop -- see above
       await delay(1 + Math.random() * 4);
     } else if (state === "stale") {
-      // Something that can't be removed (a folder) would keep this loop going
-      // forever.
+      // One that can't be removed would keep this loop going forever.
       try {
         // eslint-disable-next-line no-await-in-loop -- see above
         await removeStaleLock(lockPath);
@@ -822,12 +834,15 @@ const isSameFile = async (a: string, b: string): Promise<boolean> => {
   }
 };
 
+const lockOrderOf = (bodyPath: string): string =>
+  resolvedKeySegments(bodyPath).join("/");
+
 // Hold the locks of both ends of a move. Always taken in the same order, so
 // two opposite moves (`a` to `b` and `b` to `a`) can't each hold the lock the
 // other waits for; a move onto itself takes its one lock once, since a nested
 // second turn would wait for the first forever. That goes for two spellings of
 // one path too (`a.txt` and `A.txt` on macOS and Windows), which share a lock
-// file.
+// file, so the order goes by the folded path and only then by the spelling.
 const withMoveLocks = (
   fromPath: string,
   toPath: string,
@@ -837,8 +852,11 @@ const withMoveLocks = (
     return withCommitLock(fromPath, fn);
   }
 
-  const [first, second] =
-    fromPath < toPath ? [fromPath, toPath] : [toPath, fromPath];
+  const order =
+    compareKeys(lockOrderOf(fromPath), lockOrderOf(toPath)) ||
+    compareKeys(fromPath, toPath);
+
+  const [first, second] = order < 0 ? [fromPath, toPath] : [toPath, fromPath];
 
   return withCommitLock(first, async () => {
     const isOnePath = await isSameFile(lockPathOf(first), lockPathOf(second));
