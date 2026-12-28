@@ -14,7 +14,6 @@ import {
   DEFAULT_MCP_DOWNLOAD_MAX_BYTES,
   MAX_MCP_DOWNLOAD_BYTES,
   mcpDownloadSize,
-  readMcpDownloadCapped,
   resolveMcpDownloadCap,
 } from "../src/cli/mcp.js";
 import { FilesError } from "../src/index.js";
@@ -865,23 +864,6 @@ describe("cli/mcp download byte cap", () => {
     } finally {
       await h.close();
     }
-  });
-});
-
-describe("cli/mcp capped read cleanup", () => {
-  test("a failing cancel still reports the size error", async () => {
-    const stream = new ReadableStream<Uint8Array>({
-      cancel() {
-        throw new Error("cancel failed");
-      },
-      pull(controller) {
-        controller.enqueue(new Uint8Array(8));
-      },
-    });
-
-    await expect(readMcpDownloadCapped(stream, "big.bin", 10)).rejects.toThrow(
-      /at least 16 bytes, exceeds maxBytes=10/u
-    );
   });
 });
 

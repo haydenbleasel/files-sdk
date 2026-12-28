@@ -7,6 +7,7 @@ import { sync, transfer } from "../index.js";
 import type { BulkOptions } from "../index.js";
 import { base64ToBytes } from "../internal/ai-tools/base64.js";
 import { toolError } from "../internal/ai-tools/errors.js";
+import { readCapped } from "../internal/ai-tools/read-capped.js";
 import { rangedSize } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
 import { inferTypeFromName } from "../internal/mime.js";
@@ -86,61 +87,6 @@ export const assertMcpDownloadFitsCap = (
   if (size > cap) {
     throw mcpDownloadTooLarge(key, size, cap);
   }
-};
-
-/**
- * Drain a download body into one buffer, refusing to hold more than `cap`
- * bytes. The `head()` pre-check can't be trusted on its own — the object can
- * be replaced between the two calls, or an adapter or plugin can report a size
- * that doesn't match the body it serves — so the cap is enforced on the bytes
- * actually read, cancelling the transfer as soon as it's exceeded.
- */
-export const readMcpDownloadCapped = async (
-  stream: ReadableStream<Uint8Array>,
-  key: string,
-  cap: number
-): Promise<Uint8Array> => {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  while (true) {
-    // eslint-disable-next-line no-await-in-loop -- single stream reader; chunks arrive sequentially.
-    const { done, value } = await reader.read();
-
-    if (done) {
-      break;
-    }
-
-    total += value.byteLength;
-
-    if (total > cap) {
-      break;
-    }
-
-    chunks.push(value);
-  }
-
-  if (total > cap) {
-    // Stop the transfer so the rest of the body is never pulled.
-    try {
-      await reader.cancel();
-    } catch {
-      // Best-effort cleanup — the size error is what matters.
-    }
-
-    throw mcpDownloadTooLarge(key, `at least ${total}`, cap);
-  }
-
-  const out = new Uint8Array(total);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return out;
 };
 
 const encodeUploadBody = (text?: string, base64?: string): Uint8Array => {
@@ -388,7 +334,9 @@ export const buildMcpServer = async (
           ...(condition && { condition }),
         });
 
-        const bytes = await readMcpDownloadCapped(file.stream(), key, cap);
+        const bytes = await readCapped(file.stream(), cap, (size) =>
+          mcpDownloadTooLarge(key, size, cap)
+        );
 
         return ok({
           ...fileInfoToJson(file),
