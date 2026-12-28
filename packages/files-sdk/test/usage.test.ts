@@ -42,6 +42,30 @@ describe("usage", () => {
     expect(stats.bytesDown).toBe(5);
   });
 
+  test("meters text() when the adapter doesn't report a size", async () => {
+    const inner = memory();
+
+    const files = createFiles({
+      adapter: {
+        ...inner,
+        download: async (key, opts) => {
+          const file = await inner.download(key, opts);
+
+          return createStoredFile(
+            { contentType: "text/plain", key, size: 0 },
+            { factory: () => file.stream(), kind: "stream" }
+          );
+        },
+      },
+      plugins: [usage()],
+    });
+
+    await files.upload("a.txt", bytes("héllo"));
+    const file = await files.download("a.txt");
+    expect(await file.text()).toBe("héllo");
+    expect(files.usage().bytesDown).toBe(6);
+  });
+
   test("meters download bytes read via arrayBuffer()", async () => {
     const files = metered();
     await files.upload("a.txt", bytes("hello world"));

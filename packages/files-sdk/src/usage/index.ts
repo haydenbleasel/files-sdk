@@ -162,7 +162,8 @@ const meterRead = (
     },
     text: async (signal) => {
       const text = await inner.text(signal);
-      countBuffered(file.size);
+      // Adapters report 0 when the provider sends no size.
+      countBuffered(file.size || new TextEncoder().encode(text).byteLength);
 
       return text;
     },

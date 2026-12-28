@@ -690,8 +690,9 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
 
       // Buffering an unknown-length or large body would break streaming, so
       // only small, known-length responses are cached — the rest passes
-      // through as-is.
-      if (!isNumber(file.size) || file.size > maxBytes) {
+      // through as-is. A size of 0 counts as unknown: adapters report it when
+      // the provider sends no length, and an empty file isn't worth caching.
+      if (!isNumber(file.size) || file.size === 0 || file.size > maxBytes) {
         return { value: file };
       }
 

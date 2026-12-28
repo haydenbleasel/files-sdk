@@ -445,6 +445,48 @@ describe("cache plugin — download", () => {
     expect(calls.download).toEqual(["a.txt", "a.txt"]);
   });
 
+  test("a download reported as 0 bytes passes through uncached", async () => {
+    // What an adapter reports when the provider sends no Content-Length.
+    let pulled = 0;
+
+    const { adapter, calls } = counting({
+      ...fakeAdapter(),
+      download: (key) =>
+        Promise.resolve(
+          createStoredFile(
+            { contentType: "text/plain", key, size: 0 },
+            {
+              factory: () =>
+                new ReadableStream<Uint8Array>({
+                  pull: (controller) => {
+                    pulled += 1;
+                    controller.enqueue(new Uint8Array([97]));
+
+                    if (pulled === 100) {
+                      controller.close();
+                    }
+                  },
+                }),
+              kind: "stream",
+            }
+          )
+        ),
+    });
+
+    const files = withCache(
+      { maxBytes: 10, operations: ["download"] },
+      adapter
+    );
+
+    const file = await files.download("a.txt");
+    // Nothing was buffered to answer the call.
+    expect(pulled).toBeLessThan(100);
+    const text = await file.text();
+    expect(text).toHaveLength(100);
+    await files.download("a.txt");
+    expect(calls.download).toHaveLength(2);
+  });
+
   test("never serves or populates an exact read from the ordinary cache", async () => {
     const plugin = cache({ operations: ["download"] });
     const { wrap } = plugin;
