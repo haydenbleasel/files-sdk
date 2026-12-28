@@ -720,6 +720,174 @@ describe("tiering — size routing with fallback", () => {
   });
 });
 
+const readK = async (files: Files): Promise<string> => {
+  const file = await files.download("k");
+
+  return await file.text();
+};
+
+/** `k` in `from`, rewritten by `during` once tier() has copied it across. */
+const tierDuring = async (
+  from: "hot" | "cold",
+  during: (source: FakeAdapter) => Promise<unknown>
+) => {
+  const hot = fakeAdapter();
+  const cold = fakeAdapter();
+  const [source, target] = from === "hot" ? [hot, cold] : [cold, hot];
+  const upload = target.upload.bind(target);
+
+  target.upload = async (key, body, opts) => {
+    const result = await upload(key, body, opts);
+    await during(source);
+
+    return result;
+  };
+
+  const files = createFiles({
+    adapter: hot,
+    plugins: [tiering({ cold, fallback: true, route: sizeRoute })],
+  });
+
+  await source.upload("k", "old");
+  const moving = files.tier("k", from === "hot" ? "cold" : "hot");
+  await expect(moving).rejects.toMatchObject({ code: "Conflict" });
+
+  return { cold, files, hot };
+};
+
+describe("tiering — writes to one key that overlap", () => {
+  const big = "x".repeat(50);
+
+  /** Two uploads to `k`, one per tier, that both land before either returns. */
+  const overlap = async (before?: string) => {
+    const landed = Promise.withResolvers<null>();
+    let uploads = 0;
+
+    const together = (base: FakeAdapter): FakeAdapter => ({
+      ...base,
+      async upload(key, body, opts) {
+        const result = await base.upload(key, body, opts);
+        uploads += 1;
+
+        if (uploads === 2) {
+          landed.resolve(null);
+        }
+
+        await landed.promise;
+
+        return result;
+      },
+    });
+
+    const hot = fakeAdapter();
+    const cold = fakeAdapter();
+
+    if (before !== undefined) {
+      await hot.upload("k", before);
+    }
+
+    const files = createFiles({
+      adapter: together(hot),
+      plugins: [
+        tiering({ cold: together(cold), fallback: true, route: sizeRoute }),
+      ],
+    });
+
+    await Promise.all([files.upload("k", "tiny"), files.upload("k", big)]);
+
+    return { cold, files, hot };
+  };
+
+  test.each([
+    ["a new key", undefined],
+    ["an existing key", "old"],
+  ])("two uploads to %s don't delete each other", async (_name, before) => {
+    const { files } = await overlap(before);
+    expect(await readK(files)).toBe("tiny");
+  });
+
+  test("the copy left in the other tier never wins a later read", async () => {
+    const hotLast = await overlap();
+    await hotLast.files.upload("k", "newer");
+    expect(await readK(hotLast.files)).toBe("newer");
+    expect(hotLast.cold.has("k")).toBe(false);
+
+    const coldLast = await overlap();
+    const bigger = "y".repeat(60);
+    await coldLast.files.upload("k", bigger);
+    expect(await readK(coldLast.files)).toBe(bigger);
+    expect(coldLast.hot.has("k")).toBe(false);
+  });
+
+  test("the copy left in the other tier doesn't come back", async () => {
+    const deleted = await overlap();
+    await deleted.files.delete("k");
+    expect(await deleted.files.exists("k")).toBe(false);
+
+    const moved = await overlap();
+    await moved.files.move("k", "k2");
+    expect(await moved.files.exists("k")).toBe(false);
+  });
+
+  test("an upload stores nothing when the other tier can't be checked", async () => {
+    const hot = fakeAdapter();
+    const cold = fakeAdapter();
+    cold.head = () =>
+      Promise.reject(new FilesError("Provider", "the cold tier is down"));
+
+    const files = createFiles({
+      adapter: hot,
+      plugins: [tiering({ cold, fallback: true, route: sizeRoute })],
+    });
+
+    await expect(files.upload("k", "tiny")).rejects.toMatchObject({
+      code: "Provider",
+    });
+    expect(hot.has("k")).toBe(false);
+  });
+
+  test("an upload that finds its own copy evicted fails", async () => {
+    const hot = fakeAdapter();
+    const cold = fakeAdapter();
+
+    const files = createFiles({
+      adapter: {
+        ...hot,
+        async delete(key, opts) {
+          await hot.delete(key, opts);
+          // An overlapping upload to the hot tier evicts this one's copy.
+          await cold.delete(key, opts);
+        },
+      },
+      plugins: [tiering({ cold, fallback: true, route: sizeRoute })],
+    });
+
+    await hot.upload("k", "old");
+    await expect(files.upload("k", big)).rejects.toMatchObject({
+      code: "Conflict",
+    });
+  });
+
+  test("tier() keeps an object uploaded while it was moving", async () => {
+    const { files } = await tierDuring("hot", (hot) => hot.upload("k", "new"));
+    expect(await readK(files)).toBe("new");
+  });
+
+  test("tier() to the routed tier doesn't hide the new object", async () => {
+    const { files, hot } = await tierDuring("cold", (cold) =>
+      cold.upload("k", "new")
+    );
+
+    expect(await readK(files)).toBe("new");
+    expect(hot.has("k")).toBe(false);
+  });
+
+  test("tier() fails when the object is deleted while it was moving", async () => {
+    const { cold } = await tierDuring("hot", (hot) => hot.delete("k"));
+    expect(cold.has("k")).toBe(true);
+  });
+});
+
 describe("tiering — tier() / tierOf()", () => {
   test("tierOf reports the holding tier, or undefined", async () => {
     const { files } = harness(prefixRoute);
@@ -921,7 +1089,7 @@ describe("tiering — per-call options reach a cross-tier copy", () => {
     });
 
     await files.upload("cold/a.txt", "x");
-    seen.length = 0;
+    await hot.upload("cold/b.txt", "stale");
     await files.copy("cold/a.txt", "cold/b.txt", { timeout: 5000 });
     // The stale-copy eviction on the hot tier ran under the call's timeout.
     expect(seen).toEqual([1]);
@@ -1095,6 +1263,7 @@ describe("tiering — fallback over tiers whose delete throws NotFound", () => {
       ],
     });
 
+    await hot.upload("big.txt", "stale");
     await expect(files.upload("big.txt", big)).rejects.toThrow(/hot down/u);
   });
 

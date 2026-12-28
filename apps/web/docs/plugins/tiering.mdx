@@ -76,9 +76,11 @@ Set `fallback: true` to treat an object's tier as **discoverable** rather than f
 - a read that misses the routed tier retries the other tier;
 - `url()` first checks which tier holds the key and signs against that one - a presigning adapter mints a URL without checking the object exists, so it can't discover a miss by itself, and a URL for the wrong tier would be a dead link;
 - `delete` removes the key from **both** tiers;
-- an `upload` evicts the key from the other tier, so a re-upload that flips tiers leaves exactly one copy.
+- an `upload` evicts the copy the other tier held before it, so a re-upload that flips tiers leaves one copy.
 
-Turn it on whenever the tier isn't a pure function of the key - `size`-based routing, or when you move objects between tiers with [`tier()`](#moving-objects-between-tiers). The cost is at most one extra round-trip on a cold read, and one or two `exists` probes on each `url()`.
+Turn it on whenever the tier isn't a pure function of the key - `size`-based routing, or when you move objects between tiers with [`tier()`](#moving-objects-between-tiers). The cost is at most one extra round-trip on a cold read, one or two `exists` probes on each `url()`, and one `head` of the other tier on each `upload`, `copy`, and `move`, with a few more requests when it finds a copy to clear.
+
+Two uploads to one key that overlap and route to different tiers can leave a copy in each. Reads keep returning the routed tier's copy, and the next `upload`, `move`, or `delete` of the key clears the other. In the rare case that each upload evicts the other's copy, one of them rejects with `Conflict`, so upload the object again.
 
 ## Moving objects between tiers
 
@@ -103,6 +105,8 @@ for await (const file of files.listAll()) {
 Because `tier()` moves objects to a tier `route` wouldn't pick from the key alone, pair it with `fallback: true` so reads still find what you've moved.
 
 `tier()` runs directly against the two tiers' adapters rather than through the instance, so [hooks](/docs/usage#hooks) and the other plugins on the instance (`audit()`, `cache()`, `usage()`, …) don't see the move. The stored bytes and metadata move verbatim, so body-transforming plugins keep working; invalidate caches or record audits yourself if you need them. On a [read-only](/docs/readonly) instance, `tier()` throws `ReadOnly` instead of moving anything (`tierOf()` still works).
+
+Don't run `tier()` on a key that's being written or deleted: it's a copy and then a delete, and no provider makes the two atomic. It checks the source again just before deleting it, and if the object changed or went away it leaves the source alone and throws `Conflict`. That check can't see everything. An upload to the target tier can still be overwritten by the older bytes, an upload to the source tier in the moment between the check and the delete is lost, and a file deleted during the move can be left in the target tier.
 
 ## Merged listing
 

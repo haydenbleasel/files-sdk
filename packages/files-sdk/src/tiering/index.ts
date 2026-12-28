@@ -76,10 +76,11 @@ export interface TieringOptions {
   /**
    * When `true`, treat an object's tier as **discoverable** rather than fixed:
    * a read that misses the routed tier retries the other; `delete` removes the
-   * key from both tiers; and an `upload` evicts the key from the other tier so
-   * exactly one copy ever exists. Turn this on for `size`-based routing or when
-   * you move objects between tiers with {@link TieringApi.tier} (e.g. age-based
-   * transitions) — anything where the tier isn't a pure function of the key.
+   * key from both tiers; and an `upload` evicts the copy the other tier held
+   * before it, so a re-upload that flips tiers leaves one copy. Turn this on
+   * for `size`-based routing or when you move objects between tiers with
+   * {@link TieringApi.tier} (e.g. age-based transitions) — anything where the
+   * tier isn't a pure function of the key.
    *
    * Defaults to `false`: routing is deterministic, every op touches exactly the
    * one tier {@link TieringOptions.route} names, and there's no extra round-trip
@@ -105,7 +106,8 @@ export type TieringApi = {
   /**
    * Move `key` to `target`, streaming the object across adapters and removing
    * the source copy. A no-op when it's already there. Throws `NotFound` when
-   * neither tier holds the key, and `ReadOnly` on a read-only instance. This is
+   * neither tier holds the key, `Conflict` when the key is written or
+   * deleted while it moves, and `ReadOnly` on a read-only instance. This is
    * the lever for age-based transitions: list, check `lastModified`, and
    * `tier(key, "cold")` what's gone cold. Pair it with `fallback: true` so
    * reads still find what you've moved.
@@ -229,6 +231,68 @@ const evict = async (
   }
 };
 
+/** What `runner` holds at `key`, or `undefined` when it holds nothing. */
+const headOf = async (
+  runner: TierRunner,
+  key: string,
+  opts?: OperationOptions
+): Promise<FileInfo | undefined> => {
+  try {
+    return await runner.head(key, opts);
+  } catch (error) {
+    if (isNotFound(error)) {
+      return undefined;
+    }
+
+    throw error;
+  }
+};
+
+/** Whether two reads of a key found the same stored object. */
+const isSameObject = (a: FileInfo, b: FileInfo): boolean =>
+  a.etag === b.etag && a.lastModified === b.lastModified && a.size === b.size;
+
+/**
+ * Evict `key` from `loser` once `keeper` holds it. Two writes that overlap can
+ * each evict the other's copy, which leaves none. The one that evicts last is
+ * sure to find its own gone, so check, and fail rather than report success for
+ * an object nobody holds.
+ */
+const evictFor = async (
+  keeper: TierRunner,
+  loser: TierRunner,
+  key: string,
+  opts?: OperationOptions
+): Promise<void> => {
+  await evict(loser, key, opts);
+
+  if (!(await keeper.exists(key, opts))) {
+    throw new FilesError(
+      "Conflict",
+      `tiering: another write to "${key}" overlapped this one and removed what it stored. Write the object again.`
+    );
+  }
+};
+
+/**
+ * Evict the copy `loser` held before a write to `keeper` (`stale`, from
+ * {@link headOf}). A copy that has been replaced since then belongs to a write
+ * that overlapped this one, so it's left alone.
+ */
+const evictStale = async (
+  keeper: TierRunner,
+  loser: TierRunner,
+  key: string,
+  stale: FileInfo | undefined,
+  opts?: OperationOptions
+): Promise<void> => {
+  const current = stale && (await headOf(loser, key, opts));
+
+  if (stale && current && isSameObject(stale, current)) {
+    await evictFor(keeper, loser, key, opts);
+  }
+};
+
 /** Stable key ordering for the merged listing, matching provider sort order. */
 const byKey = (a: FileInfo, b: FileInfo): number => {
   if (a.key < b.key) {
@@ -248,7 +312,7 @@ const transferAcross = async (
   from: string,
   to: string,
   opts?: OperationOptions
-): Promise<void> => {
+): Promise<UploadResult> => {
   // `as: "stream"` is what keeps this a stream: a default download buffers
   // the whole body on most adapters (S3 reads it into memory, fs `readFile`s
   // it), and `file.stream()` would then merely replay that buffer — a
@@ -268,7 +332,7 @@ const transferAcross = async (
   const body = file.stream();
 
   try {
-    await dst.upload(to, body, uploadOpts);
+    return await dst.upload(to, body, uploadOpts);
   } catch (error) {
     // Release the source: a destination that failed before (or without)
     // draining it would otherwise leave the source tier's response open for
@@ -540,8 +604,8 @@ const mergePrefixes = (pages: (TierPage | undefined)[]): string[] => {
  *
  * What each verb does:
  * - **`upload`** routes by `route({ key, size })` (`size` is the body's declared
- *   length when known). With `fallback`, it then evicts the key from the other
- *   tier so a re-upload that flips tiers leaves exactly one copy.
+ *   length when known). With `fallback`, it then evicts the copy the other
+ *   tier held before it, so a re-upload that flips tiers leaves one copy.
  * - **`download` / `head` / `exists`** consult the routed tier; with
  *   `fallback` they fall through to the other tier on a miss, so `size`-routed
  *   and hand-moved objects are still found.
@@ -699,13 +763,19 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
   ): Promise<UploadResult> => {
     const size = declaredSize(body);
     const tier = route({ key, ...(size !== undefined && { size }) });
-    const result = await pick(hot, tier).upload(key, body, opts);
 
-    if (fallback) {
-      // Keep a single copy: a re-upload that flips tiers would otherwise leave a
-      // stale shadow that a fallback read could surface first.
-      await evict(pick(hot, otherTier(tier)), key, callControls(opts));
+    if (!fallback) {
+      return pick(hot, tier).upload(key, body, opts);
     }
+
+    // Keep a single copy: a re-upload that flips tiers would otherwise leave a
+    // stale shadow that a fallback read could surface first.
+    const keeper = pick(hot, tier);
+    const other = pick(hot, otherTier(tier));
+    const controls = callControls(opts);
+    const stale = await headOf(other, key, controls);
+    const result = await keeper.upload(key, body, opts);
+    await evictStale(keeper, other, key, stale, controls);
 
     return result;
   };
@@ -769,6 +839,10 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
       }
     }
 
+    // Where a stale copy of the destination key could be.
+    const shadow = pick(hot, otherTier(dstTier));
+    const stale = fallback ? await headOf(shadow, to, opts) : undefined;
+
     if (srcTier === dstTier) {
       await (isMove ? src.move(from, to, opts) : src.copy(from, to, opts));
     } else {
@@ -779,10 +853,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
       }
     }
 
-    if (fallback) {
-      // Drop any stale copy of the destination key in the tier it didn't land in.
-      await evict(pick(hot, otherTier(dstTier)), to, opts);
-    }
+    await evictStale(dst, shadow, to, stale, opts);
   };
 
   /** Merge one page from each tier into a single result with a composite cursor. */
@@ -1017,8 +1088,30 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
             return;
           }
 
-          await transferAcross(pick(hot, current), pick(hot, target), key, key);
-          await pick(hot, current).delete(key);
+          const source = pick(hot, current);
+          const destination = pick(hot, target);
+          const moving = await source.head(key);
+          const moved = await transferAcross(source, destination, key, key);
+          const left = await headOf(source, key);
+
+          if (!left || !isSameObject(moving, left)) {
+            // A new object stays where it was written. Reads try the routed
+            // tier first, so the old bytes can't be left there to hide it.
+            if (left && target === route({ key }) && moved.etag !== undefined) {
+              const copied = await headOf(destination, key);
+
+              if (copied?.etag === moved.etag) {
+                await evict(destination, key);
+              }
+            }
+
+            throw new FilesError(
+              "Conflict",
+              `tiering: "${key}" was written or deleted while tier() was moving it from the ${current} tier, so the move didn't finish. Check what the key holds before calling tier() again.`
+            );
+          }
+
+          await evictFor(destination, source, key);
         },
         tierOf: (key) => locate(hot, key),
       };
