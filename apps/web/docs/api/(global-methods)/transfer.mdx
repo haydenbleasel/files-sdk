@@ -10,6 +10,10 @@ related:
 
 `copy` and `move` live inside a single adapter. A migration spans two — and that's the one thing a unified surface uniquely enables. `transfer(source, dest, options?)` walks every object the `source` exposes and streams each one straight to the `dest`, whatever the backends are.
 
+:::warning
+**From Box, OneDrive, SharePoint, or Bunny Storage, one call copies one folder.** These adapters list a single folder without its subfolders. Files in deeper folders are left behind and nothing reports them: they aren't in `transferred`, `skipped`, or `errors`. [Transfer each folder](#sources-that-list-one-folder) instead.
+:::
+
 ```ts lineNumbers
 import { Files, transfer } from "files-sdk";
 import { s3 } from "files-sdk/s3";
@@ -30,6 +34,20 @@ const { transferred, errors } = await transfer(from, to, {
 Both arguments are full [`Files`](/docs/api) instances, not raw adapters, so each leg honors its own instance's `prefix`, retries, timeouts, and [hooks](/docs/api/onaction). Each object is streamed download-to-upload, so the destination never sees a buffered copy of a large file.
 
 `transfer` is a one-shot copy. For an incremental, optionally-pruning mirror — skip-unchanged, delete extraneous keys, dry-run the plan — reach for [`sync`](/docs/api/sync) instead.
+
+## Sources that list one folder
+
+To move a whole tree off [Box](/docs/adapters/box), [OneDrive](/docs/adapters/onedrive), [SharePoint](/docs/adapters/sharepoint), or [Bunny Storage](/docs/adapters/bunny-storage), run one `transfer` per folder. `folders()` is the helper from [Walking folder by folder](/docs/api/list#walking-folder-by-folder), which has a version for each of them:
+
+```ts lineNumbers
+for await (const prefix of folders(from)) {
+  const { errors } = await transfer(from, to, { prefix });
+
+  for (const { key, error } of errors ?? []) {
+    console.error(key, error.message);
+  }
+}
+```
 
 ## What travels
 

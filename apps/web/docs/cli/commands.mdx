@@ -194,7 +194,7 @@ files --provider s3 --bucket old --verbose \
 
 ### sync
 
-Mirror the source onto another provider: upload new or changed objects, skip the unchanged ones, and — with `--prune` — delete destination keys the source no longer has. `--compare` picks the change check (`etag`, the default, or `size` for cross-provider mirrors). Unlike every other command, `--dry-run` here lists both sides and prints the real reconciliation plan (`{ uploaded, skipped, deleted }`) without mutating anything — preview a `--prune` before you run it.
+Mirror the source onto another provider: upload new or changed objects, skip the unchanged ones, and — with `--prune` — delete destination keys the source no longer has. `--compare` picks the change check (`etag`, the default, or `size` for cross-provider mirrors). Unlike every other command, `--dry-run` here lists both sides and prints the real reconciliation plan (`{ uploaded, skipped, deleted }`) without mutating anything — preview a `--prune` before you run it. Don't pass `--prune` when the source is Box, OneDrive, SharePoint, or Bunny Storage: those list one folder without its subfolders, so it [deletes the mirror's nested files](/docs/api/sync#mirror-mode).
 
 ```bash lineNumbers
 # Back up an R2 prefix to S3 — only the delta moves, and the backup mirrors deletes

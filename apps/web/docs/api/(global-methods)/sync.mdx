@@ -30,7 +30,7 @@ const { uploaded, deleted } = await sync(from, to, {
 
 Both arguments are full [`Files`](/docs/api) instances, so each leg honors its own instance's `prefix`, retries, timeouts, and [hooks](/docs/api/onaction). Changed objects are streamed download-to-upload, exactly like `transfer`, so the destination never sees a buffered copy of a large file. Only the body, content type, and user metadata travel with each object, and metadata is dropped when the destination has no metadata primitive (`to.capabilities.metadata` is `false`).
 
-Both sides are walked in full before any work begins — `sync` runs two listings up front (the destination walk drives both the comparison and the prune). That's the cost of a two-sided reconcile; if you only want a cheap one-shot copy, use `transfer` instead.
+Both sides are walked in full before any work begins — `sync` runs two listings up front (the destination walk drives both the comparison and the prune). That's the cost of a two-sided reconcile; if you only want a cheap one-shot copy, use `transfer` instead. On an adapter that [lists one folder at a time](/docs/api/list#walking-folder-by-folder) (Box, OneDrive, SharePoint, and Bunny Storage), a walk covers one folder without its subfolders. As the destination, such an adapter hides nested keys, so they're uploaded again on every run and never pruned.
 
 ## What counts as changed
 
@@ -50,7 +50,45 @@ With `prune: true`, after the uploads `sync` deletes every destination key (with
 
 > Prune is destructive. An **empty source** with `prune: true` deletes the entire destination scope. Scope it deliberately with `prefix` / `destPrefix`, and `dryRun` it first.
 
+:::warning
+**Don't use `prune` when the source is Box, OneDrive, SharePoint, or Bunny Storage.** These adapters list one folder without its subfolders, so `prune: true` deletes every file in the mirror that belongs to a deeper folder, even though the source still has it. Setting `prefix` doesn't prevent it: pruning with `prefix: "photos/"` deletes everything under `photos/2024/`. [Mirror each folder](#mirroring-a-source-that-lists-one-folder) instead.
+:::
+
 When `transformKey` re-homes keys under a different namespace, set `destPrefix` so prune only ever considers the mirror's own keys (it defaults to `prefix`).
+
+### Mirroring a source that lists one folder
+
+Run `sync` without `prune` on each folder of the source, then delete the leftovers yourself once every folder has been read. `folders()` is the helper from [Walking folder by folder](/docs/api/list#walking-folder-by-folder), which has one version for Box, OneDrive, and SharePoint and another for Bunny Storage:
+
+```ts lineNumbers
+const kept = new Set<string>();
+
+for await (const prefix of folders(from)) {
+  const { uploaded, skipped, errors } = await sync(from, to, {
+    prefix,
+    compare: "size",
+  });
+
+  // A key that failed to upload still exists at the source, so keep it.
+  const failed = (errors ?? []).map(({ key }) => key);
+
+  for (const key of [...uploaded, ...skipped, ...failed]) {
+    kept.add(key);
+  }
+}
+
+const stale: string[] = [];
+
+for await (const file of to.listAll()) {
+  if (!kept.has(file.key)) {
+    stale.push(file.key);
+  }
+}
+
+await to.delete(stale);
+```
+
+If listing a folder fails, the loop throws before anything is deleted. Like `prune` without a `destPrefix`, this removes every other key in `to`, so use an instance that holds only the mirror.
 
 ## Dry run
 

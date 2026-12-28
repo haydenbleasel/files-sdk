@@ -67,6 +67,27 @@ for await (const file of files.listAll({ prefix: "avatars/" })) {
 
 `prefix` scopes the walk, `limit` sets the per-page size. Each page is a real `list` call, so retries, timeouts, and prefix scoping apply. (This is the engine `transfer` walks the source with.)
 
+**Box, OneDrive, SharePoint, and Bunny Storage list one folder, never its subfolders.** `listAll`, `search`, `transfer`, `sync`, and `softDelete()`'s `trashed()` / whole-trash `purge()` all see only the folder `prefix` points into (the root folder without one), and report nothing about what they missed. Visit each folder with its own `prefix`. On the first three, `delimiter: "/"` finds them:
+
+```ts
+// Yields `prefix`, then every folder below it.
+async function* folders(files: Files, prefix = ""): AsyncGenerator<string> {
+  yield prefix;
+  let cursor: string | undefined;
+  do {
+    const page = await files.list({ prefix, delimiter: "/", cursor });
+    for (const folder of page.prefixes ?? []) yield* folders(files, folder);
+    cursor = page.cursor;
+  } while (cursor);
+}
+
+for await (const prefix of folders(from)) {
+  await transfer(from, to, { prefix });
+}
+```
+
+Bunny Storage has no `delimiter`: replace the `do` loop with `file.list(files.raw, "/" + encodedPrefix)` from `@bunny.net/storage-sdk`, and recurse into each entry whose `isDirectory` is true with `${prefix}${entry.objectName}/`.
+
 ## Folder listing (`delimiter`)
 
 `list({ delimiter })` collapses keys at the boundary into S3-style common prefixes — the building block for a file-browser UI.
@@ -129,4 +150,4 @@ const { uploaded, skipped, deleted, errors } = await sync(from, to, {
 });
 ```
 
-`destPrefix` scopes the destination walk (compare + prune) when `transformKey` re-homes keys; it defaults to `prefix`. ETags only match across providers that compute them the same way — use `compare: "size"` (or a function) between different backends. Like `transfer`, it doesn't throw on partial failure. With a `signal`, the prune deletes in batches of 100 and stops before the next batch once aborted; the unpruned keys come back in `errors` as aborted. Also the CLI `sync` command and, with `mcp --allow-writes --to '<json>'`, an MCP `sync` tool.
+`destPrefix` scopes the destination walk (compare + prune) when `transformKey` re-homes keys; it defaults to `prefix`. ETags only match across providers that compute them the same way — use `compare: "size"` (or a function) between different backends. Like `transfer`, it doesn't throw on partial failure. With a `signal`, the prune deletes in batches of 100 and stops before the next batch once aborted; the unpruned keys come back in `errors` as aborted. **Never `prune` when the source is Box, OneDrive, SharePoint, or Bunny Storage**, with or without a `prefix`: they list one folder, so `sync` deletes every mirrored file from a deeper folder. Run `sync` without `prune` for each folder (see [`listAll`](#listall)), collect the `uploaded`, `skipped`, and `errors` keys, and delete the destination's other keys once all folders are done. Also the CLI `sync` command and, with `mcp --allow-writes --to '<json>'`, an MCP `sync` tool.

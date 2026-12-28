@@ -34,7 +34,69 @@ for await (const file of files.listAll({ prefix: "avatars/" })) {
 
 Each item is the same [`FileInfo`](/docs/api/stored-file) `list` yields. `prefix` scopes the walk; `limit` sets the **page size** each underlying `list` fetches (not a total cap), and a `cursor` resumes from a prior position. Every page is a real `list` call, so it honors the client `prefix`, [retries and timeouts](/docs/retries), and fires one [`onAction`](/docs/api/onaction) `list` event per page. `break` out of the loop to stop early — no further pages are fetched.
 
-`listAll` runs on every adapter, since it's built on `list`. One `list` caveat carries over to the walk: the folder-based [Box](/docs/adapters/box), [OneDrive](/docs/adapters/onedrive), and [SharePoint](/docs/adapters/sharepoint) adapters list **one folder at a time** and don't recurse. `list` reads the folder that `prefix` points into (everything up to its last `/`, or the root folder when there's no prefix), so `listAll` walks every page of that folder but never descends into its subfolders. Walk each subfolder with its own `prefix`, discovering them with [`delimiter: "/"`](#listing-folders-with-delimiter).
+`listAll` runs on every adapter, since it's built on `list`. On four of them it covers one folder instead of the whole tree, as the next section explains.
+
+### Walking folder by folder
+
+The [Box](/docs/adapters/box), [OneDrive](/docs/adapters/onedrive), [SharePoint](/docs/adapters/sharepoint), and [Bunny Storage](/docs/adapters/bunny-storage) adapters list **one folder at a time** and don't recurse. `list` reads the folder that `prefix` points into (everything up to its last `/`, or the root folder when there's no prefix), so `listAll` walks every page of that folder but never descends into its subfolders. Everything built on `listAll` has the same limit: [`search`](/docs/api/search), [`transfer`](/docs/api/transfer), [`sync`](/docs/api/sync), and the [`softDelete()`](/docs/plugins/soft-delete) plugin's `trashed()` and `purge()`.
+
+To cover a whole tree, visit each folder with its own `prefix`. On Box, OneDrive, and SharePoint, [`delimiter: "/"`](#listing-folders-with-delimiter) returns the subfolders:
+
+```ts lineNumbers
+import type { Files } from "files-sdk";
+
+// Yields `prefix`, then every folder below it.
+async function* folders(files: Files, prefix = ""): AsyncGenerator<string> {
+  yield prefix;
+
+  let cursor: string | undefined;
+
+  do {
+    const page = await files.list({ prefix, delimiter: "/", cursor });
+
+    for (const folder of page.prefixes ?? []) {
+      yield* folders(files, folder);
+    }
+
+    cursor = page.cursor;
+  } while (cursor);
+}
+```
+
+Bunny Storage has no `delimiter`, but its native client lists directories, so the same walk goes through [`files.raw`](/docs/escape-hatch):
+
+```ts lineNumbers
+import { file } from "@bunny.net/storage-sdk";
+import type { Files } from "files-sdk";
+import type { BunnyStorageAdapter } from "files-sdk/bunny-storage";
+
+async function* folders(
+  files: Files<BunnyStorageAdapter>,
+  prefix = ""
+): AsyncGenerator<string> {
+  yield prefix;
+
+  const path = prefix.split("/").map(encodeURIComponent).join("/");
+
+  for (const entry of await file.list(files.raw, `/${path}`)) {
+    if (entry.isDirectory) {
+      yield* folders(files, `${prefix}${entry.objectName}/`);
+    }
+  }
+}
+```
+
+`files.raw` doesn't apply the instance's [`prefix`](/docs/prefixes). If you set one, put it at the start of `path`.
+
+Either way, listing each folder in turn returns every key once:
+
+```ts lineNumbers
+for await (const prefix of folders(files)) {
+  for await (const file of files.listAll({ prefix })) {
+    console.log(file.key, file.size);
+  }
+}
+```
 
 ## Listing folders with `delimiter`
 

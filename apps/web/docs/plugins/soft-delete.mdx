@@ -73,6 +73,10 @@ Pass `prefix` to list only trashed objects whose original key starts with it. Th
 await files.trashed({ prefix: "users/42/" });
 ```
 
+:::warning
+**On Box, OneDrive, SharePoint, and Bunny Storage, `trashed()` and a whole-trash `purge()` miss files that were in folders.** These adapters [list one folder at a time](/docs/api/list#walking-folder-by-folder). After you delete `docs/a.txt`, `trashed()` doesn't return it, and `purge()` succeeds without removing it, so its bytes stay in storage. `restoreTrashed(key)`, `purge(key)`, and `trashed({ prefix: "docs/" })` for that one folder all work. To clear everything, [purge folder by folder](#purging-folder-by-folder).
+:::
+
 ## Purging
 
 Soft deletes never reclaim storage on their own - that's the point. `purge()` is the only thing that actually removes bytes. Pass a `key` to empty one item, or omit it to empty the **entire** trash:
@@ -85,6 +89,20 @@ await files.purge(); // the whole trash
 `purge()` is idempotent: purging a key with nothing trashed is a no-op, including on adapters whose `delete` throws `NotFound` for a missing key (Appwrite). (Under the hood, a `delete` of a key inside the trash prefix is a **real** delete - that's how purging works, and how any manual trash cleanup behaves. The key has to be spelled exactly as the prefix and stay inside it once resolved: `.TRASH/x` on a case-sensitive store and `.trash/../notes.txt` are soft-deleted like any live key, never hard-deleted.) `purge()` and `restoreTrashed()` refuse a key that resolves out of the trash, such as `../notes.txt`, with an `Invalid` error.
 
 A whole-trash `purge()` removes everything it can and then **throws** if any trashed object couldn't be deleted - the error names how many failed and carries the first failure as its `cause` - so it never resolves while `trashed()` still lists a key.
+
+### Purging folder by folder
+
+On Box, OneDrive, SharePoint, and Bunny Storage, `purge()` empties only the top level of the trash. To empty all of it, visit each folder under the trash prefix. `folders()` is the helper from [Walking folder by folder](/docs/api/list#walking-folder-by-folder), which has one version for Box, OneDrive, and SharePoint and another for Bunny Storage:
+
+```ts lineNumbers
+for await (const folder of folders(files, ".trash/")) {
+  const prefix = folder.slice(".trash/".length);
+
+  for (const { key } of await files.trashed({ prefix })) {
+    await files.purge(key);
+  }
+}
+```
 
 ## Choosing the prefix
 

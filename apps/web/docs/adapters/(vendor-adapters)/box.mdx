@@ -84,7 +84,7 @@ For servers and background jobs, prefer `ccg` or `jwt`. They authenticate the ap
 
 ## Limitations
 
-`list()` is not recursive - it lists one folder: the one the `prefix` points into (the part up to its last `/`, resolved under `rootFolderId`). For deep enumeration, drop to `raw.folders.getFolderItems` and recurse manually.
+`list()` is not recursive - it lists one folder: the one the `prefix` points into (the part up to its last `/`, resolved under `rootFolderId`). To cover a whole tree, [walk it folder by folder](/docs/api/list#walking-folder-by-folder).
 
 Box addresses everything by ID, so the adapter caches the folder and file IDs it resolves from your keys. When a cached ID turns out to be gone (another process deleted the key and created it again), the call evicts it, resolves the path once more, and retries, instead of failing with `NotFound`.
 
