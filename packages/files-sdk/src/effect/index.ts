@@ -618,7 +618,19 @@ export const make = <F extends FilesClient>(client: F): FilesService<F> => {
     }
 
     return Effect.map(
-      attempt(() => client.download(keyOrKeys, opts)),
+      attempt(async (signal) => {
+        const result = await client.download(keyOrKeys, opts);
+
+        // The call ran on after its fiber was interrupted, so nobody will read
+        // these bodies, and an unread one holds its connection open.
+        if (signal.aborted && opts?.as === "stream") {
+          await Promise.allSettled(
+            result.results.map((file) => file.stream().cancel())
+          );
+        }
+
+        return result;
+      }),
       (result) => ({ ...result, results: result.results.map(toDownloadedFile) })
     );
   }

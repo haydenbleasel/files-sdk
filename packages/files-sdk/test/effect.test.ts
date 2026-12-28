@@ -441,6 +441,47 @@ describe("cancellation", () => {
     expect(seen[0]?.aborted).toBe(true);
   });
 
+  test("interrupting a bulk stream download releases the bodies it opens", async () => {
+    // Regression: the bulk call runs on after the interruption, and the bodies
+    // it opened then were never read or cancelled.
+    const started = Promise.withResolvers<null>();
+    const gate = Promise.withResolvers<null>();
+    const released = Promise.withResolvers<null>();
+    const cancelled: string[] = [];
+    const keys = ["a", "b", "c"];
+
+    const adapter: Adapter = {
+      ...memory(),
+      download: async (key) => {
+        started.resolve(null);
+        await gate.promise;
+
+        const body = new ReadableStream<Uint8Array>({
+          cancel: () => {
+            cancelled.push(key);
+
+            if (cancelled.length === keys.length) {
+              released.resolve(null);
+            }
+          },
+        });
+
+        return createStoredFile(
+          { contentType: "text/plain", key, size: 5 },
+          { factory: () => body, kind: "stream" }
+        );
+      },
+    };
+
+    const files = make(new FilesClient({ adapter }));
+    const fiber = Effect.runFork(files.download(keys, { as: "stream" }));
+    await started.promise;
+    await run(Fiber.interrupt(fiber));
+    gate.resolve(null);
+    await released.promise;
+    expect(cancelled.toSorted()).toEqual(keys);
+  });
+
   test("interrupting a listAll stream aborts the page in flight", async () => {
     const { adapter, seen, waiting } = hanging();
     const files = make(new FilesClient({ adapter }));
