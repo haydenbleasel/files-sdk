@@ -361,6 +361,32 @@ describe("resumable orchestrator (parts mode)", () => {
     expect(control.status).toBe("completed");
   });
 
+  test("a pause during the last part holds the commit", async () => {
+    const server = newServer();
+    const files = makeFiles(server, "parts");
+    const control = new UploadControl();
+
+    const promise = files.upload("p.bin", new Uint8Array(8), {
+      control,
+      multipart: { concurrency: 1, partSize: 4 },
+      onProgress: ({ loaded }) => {
+        if (loaded === 8) {
+          control.pause();
+        }
+      },
+    });
+
+    await tick();
+    await tick();
+    expect(control.status).toBe("paused");
+    expect(server.objects.has("p.bin")).toBe(false);
+
+    control.resume();
+    await promise;
+    expect(server.objects.has("p.bin")).toBe(true);
+    expect(control.status).toBe("completed");
+  });
+
   test("toJSON token resumes in a fresh control, uploading only missing parts", async () => {
     const server = newServer();
     const files = makeFiles(server, "parts");

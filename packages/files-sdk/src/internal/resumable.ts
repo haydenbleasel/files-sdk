@@ -206,7 +206,8 @@ export class UploadControl {
   /**
    * Stop dispatching new chunks. In-flight chunks settle; the `upload()`
    * promise stays pending until {@link resume}. The session is preserved, so
-   * you can `toJSON()` and persist it here.
+   * you can `toJSON()` and persist it here. On providers that store the object
+   * as its last chunk arrives, a pause during that chunk is too late to hold it.
    */
   pause(): void {
     const state = stateOf(this);
@@ -931,6 +932,10 @@ const runParts = async (
       { permanent: true }
     );
   }
+
+  // A pause during the last part holds the commit too: nothing is stored yet,
+  // and the session is still there to persist.
+  await pauseGate(state, signals);
 
   return finalize(driver, results, opts, signals);
 };
