@@ -20,7 +20,7 @@ The catch is that S3 keeps parts, not proof of what they contain. Resuming with 
 
 - An S3 bucket (this guide calls it `uploads`), `AWS_REGION` set to its region, and credentials the AWS credential chain can find. The upload needs `s3:PutObject`, `s3:ListMultipartUploadParts`, `s3:AbortMultipartUpload`, and `s3:GetObject` (the SDK `HEAD`s the object after completing). AWS lists which action covers which call in [multipart upload permissions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html#mpuAndPermissions).
 - Node 22.18 or later, or Bun. Node runs the `.ts` files directly because [type stripping](https://nodejs.org/api/typescript.html) is on by default from 22.18, and the script opens the file with [`fs.openAsBlob`](https://nodejs.org/api/fs.html#fsopenasblobpath-options), which is stable from 22.17.
-- Written against files-sdk 3.0, `@aws-sdk/client-s3` 3.1148, Node 24.14, and Bun 1.4.
+- Written against files-sdk 3.0, `@aws-sdk/client-s3` 3.1148, Node 24.14, and Bun 1.4. Resuming on the `fetch` engine (`s3Fetch()` and `client: "fetch"`) needs files-sdk 3.3.2 or later.
 
 ```package-install
 files-sdk @aws-sdk/client-s3 @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner

@@ -257,10 +257,10 @@ All three speak the same S3 protocol and return the same `Files` results, so you
 | Upload `metadata` / `cacheControl` | Throws | ✅ | ✅ |
 | `signedUploadUrl` with `maxSize` | Throws | ✅ presigned POST policy | Throws |
 | `signedUploadUrl` with `contentType` | Throws | ✅ | ✅ |
-| Resumable uploads (`control`) | In-process only | ✅ across processes | Throws |
+| Resumable uploads (`control`) | In-process only | ✅ across processes | ✅ across processes |
 | Conditional operations | ❌ | ✅ on AWS S3 | ❌ |
 
-Pick `files-sdk/bun-s3` for a Bun app that only needs the core operations and should carry no AWS SDK. Pick `files-sdk/s3` when you need server-side copy, metadata, size-capped browser uploads, resumable uploads, or the full AWS credential chain; it runs on Bun too. Pick `files-sdk/s3-fetch` for Cloudflare Workers and other edge runtimes.
+Pick `files-sdk/bun-s3` for a Bun app that only needs the core operations and should carry no AWS SDK. Pick `files-sdk/s3` when you need server-side copy, metadata, size-capped browser uploads, or the full AWS credential chain; it runs on Bun too. Pick `files-sdk/s3-fetch` for Cloudflare Workers and other edge runtimes.
 
 ## Options
 

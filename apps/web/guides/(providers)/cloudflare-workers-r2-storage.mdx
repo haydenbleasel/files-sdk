@@ -22,7 +22,7 @@ Two things catch people on Workers. Wrangler bundles whatever `@aws-sdk/*` packa
 - A Cloudflare account with R2, a bucket (this guide calls it `uploads`), and an [R2 API token](https://developers.cloudflare.com/r2/api/tokens/) with **Object Read & Write** on that bucket. Hybrid signing uses the token's access key ID and secret access key. Your account ID is on the R2 overview page.
 - A Worker project with Wrangler. The examples type `env` by hand with `@cloudflare/workers-types`; `npx wrangler types` can generate the same `Env` interface.
 - A way to resolve the signed-in user from a request. This guide calls it `getSession(request)` and assumes it returns `{ user: { id: string } }` or `null`. It stands in for your auth library: Better Auth, Clerk, Auth.js, or your own session cookie.
-- Written against files-sdk 3.0, Wrangler 4.148, and the `2026-10-01` compatibility date.
+- Written against files-sdk 3.0, Wrangler 4.148, and the `2026-10-01` compatibility date. Resumable uploads (`control`) with `client: "fetch"` need files-sdk 3.3.2 or later.
 
 ```package-install
 files-sdk
