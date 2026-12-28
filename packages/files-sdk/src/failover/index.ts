@@ -18,7 +18,10 @@ import type {
   UploadResult,
   UrlOptions,
 } from "../index.js";
-import { intersectCapabilities } from "../internal/capabilities.js";
+import {
+  intersectCapabilities,
+  noteBackends,
+} from "../internal/capabilities.js";
 import { FilesError } from "../internal/errors.js";
 
 /**
@@ -513,6 +516,7 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
       secondaryRunners = secondaries.map((adapter) =>
         runnerFor(new Files({ adapter, ...defaults }))
       );
+      noteBackends(files, secondaryProbes);
 
       // No surface is added — `extend` is used only to reach the instance.
       return {};

@@ -5,6 +5,7 @@ import type {
   SignUploadOptions,
   UrlOptions,
 } from "../index.js";
+import { signsSomeUrls } from "../internal/capabilities.js";
 import { isAttachmentDisposition } from "../internal/content-disposition.js";
 
 /** The disposition forced onto `url()` when none is configured. */
@@ -35,9 +36,10 @@ export interface SignedUrlPolicyOptions {
    * one is left as-is. To guarantee the ceiling, a `url()` or
    * `signedUploadUrl()` with **no** `expiresIn` is pinned to the cap rather
    * than left to the adapter's own default — so set this to the real ceiling
-   * you want, not higher. The exception is a `url()` on an instance that can't
-   * sign (`capabilities.signedUrl.supported` is `false`): its links are
-   * permanent, so no `expiresIn` is added.
+   * you want, not higher. The exception is a `url()` on an instance with no
+   * backend that can sign: its links are permanent, so no `expiresIn` is added.
+   * When only some backends sign (a `tiering()` or `failover()` pair), a `url()`
+   * that lands on one that doesn't throws `Unsupported`.
    *
    * Omit to leave expiry uncapped.
    */
@@ -137,9 +139,10 @@ export const signedUrlPolicy = (
   const { maxExpiresIn, maxUploadSize } = options;
   const disposition = options.disposition ?? DEFAULT_DISPOSITION;
   // The instance, bound in `extend` (which sees the fully-wrapped instance).
-  // A missing `expiresIn` is only pinned to the cap when it can sign: on a
-  // permanent-link adapter an `expiresIn` can't be honored, so pinning one
-  // would make every `url()` throw.
+  // A missing `expiresIn` is only pinned to the cap when some backend can sign:
+  // on a permanent-link adapter an `expiresIn` can't be honored, so pinning one
+  // would make every `url()` throw. `capabilities` can't answer that, since
+  // `tiering()` and `failover()` report only what all of their backends can do.
   let instance: Files | undefined;
 
   return {
@@ -165,7 +168,10 @@ export const signedUrlPolicy = (
         }
       }
 
-      if (maxExpiresIn !== undefined && signedUrl.supported) {
+      if (
+        maxExpiresIn !== undefined &&
+        (signedUrl.supported || (instance && signsSomeUrls(instance)))
+      ) {
         // A plain `url()` is pinned to the cap, so it signs too.
         publicUrl = false;
       }
@@ -213,8 +219,7 @@ export const signedUrlPolicy = (
 
         if (
           maxExpiresIn !== undefined &&
-          (opts.expiresIn !== undefined ||
-            instance?.capabilities.signedUrl.supported !== false)
+          (opts.expiresIn !== undefined || !instance || signsSomeUrls(instance))
         ) {
           opts.expiresIn = clampToCap(opts.expiresIn, maxExpiresIn);
         }

@@ -7,6 +7,7 @@
 import type {
   AdapterCapabilities,
   DelimiterSupport,
+  Files,
   SignedUploadCapability,
   SignedUrlCapability,
   SignedUrlExpiry,
@@ -109,3 +110,27 @@ export const intersectCapabilities = (
   signedUrl: intersectSignedUrl(a.signedUrl, b.signedUrl),
   uploadProgress: a.uploadProgress && b.uploadProgress,
 });
+
+const SIGNING_BACKEND = Symbol.for("files-sdk.signingBackend");
+
+/**
+ * Note on `files` that a plugin sends some of its calls to `backends`, for
+ * {@link signsSomeUrls}. A registry symbol, so it's found when the two plugins
+ * come from different bundles.
+ */
+export const noteBackends = (
+  files: Files,
+  backends: readonly Files[]
+): void => {
+  if (backends.some((backend) => backend.capabilities.signedUrl.supported)) {
+    Object.defineProperty(files, SIGNING_BACKEND, { value: true });
+  }
+};
+
+/**
+ * Whether any backend behind `files` can sign a URL. `files.capabilities` says
+ * what every one of them can do, so it reads `false` when only some sign.
+ */
+export const signsSomeUrls = (files: Files): boolean =>
+  files.adapter.capabilities?.signedUrl?.supported === true ||
+  Object.hasOwn(files, SIGNING_BACKEND);

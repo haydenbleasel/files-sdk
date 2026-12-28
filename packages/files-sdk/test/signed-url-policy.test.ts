@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { failover } from "../src/failover/index.js";
 import { Files } from "../src/index.js";
 import type {
   Adapter,
@@ -11,6 +12,7 @@ import type {
 } from "../src/index.js";
 import { signedUrlPolicy } from "../src/signed-url-policy/index.js";
 import type { SignedUrlPolicyOptions } from "../src/signed-url-policy/index.js";
+import { tiering } from "../src/tiering/index.js";
 
 // A recording adapter: the only methods under test are `url` and
 // `signedUploadUrl`, so it captures the exact options the plugin forwards to
@@ -258,6 +260,74 @@ const declaring = (
 
   return rec;
 };
+
+/** A capped instance over a hot tier and a cold one that holds `cold/`. */
+const tiered = (
+  hot: NonNullable<Adapter["capabilities"]>,
+  cold: NonNullable<Adapter["capabilities"]>
+) => {
+  const hotTier = declaring(hot);
+  const coldTier = declaring(cold);
+
+  const files = new Files({
+    adapter: hotTier.adapter,
+    plugins: [
+      signedUrlPolicy({ disposition: false, maxExpiresIn: 900 }),
+      tiering({
+        cold: coldTier.adapter,
+        route: ({ key }) => (key.startsWith("cold/") ? "cold" : "hot"),
+      }),
+    ],
+  });
+
+  return { coldTier, files, hotTier };
+};
+
+describe("signedUrlPolicy — when only some backends sign", () => {
+  const signs = { publicUrl: true, signedUrl: { supported: true } };
+  const permanent = { publicUrl: true };
+
+  test("caps url() on the hot tier when the cold tier can't sign", async () => {
+    const { coldTier, files, hotTier } = tiered(signs, permanent);
+    await files.url("a");
+    expect(hotTier.urlOpts?.expiresIn).toBe(900);
+    // The cold tier's link would never expire, so there is none.
+    await expect(files.url("cold/a")).rejects.toMatchObject({
+      code: "Unsupported",
+    });
+    expect(coldTier.urlOpts).toBeUndefined();
+    expect(files.capabilities.publicUrl).toBe(false);
+  });
+
+  test("caps url() on the cold tier when the hot tier can't sign", async () => {
+    const { coldTier, files } = tiered(permanent, signs);
+    await files.url("cold/a");
+    expect(coldTier.urlOpts?.expiresIn).toBe(900);
+    expect(files.capabilities.publicUrl).toBe(false);
+  });
+
+  test("returns permanent links when neither tier can sign", async () => {
+    const { files, hotTier } = tiered(permanent, permanent);
+    await files.url("a");
+    expect(hotTier.urlOpts?.expiresIn).toBeUndefined();
+    expect(files.capabilities.publicUrl).toBe(true);
+  });
+
+  test("caps url() on a failover() primary when a secondary can't sign", async () => {
+    const primary = declaring(signs);
+
+    const files = new Files({
+      adapter: primary.adapter,
+      plugins: [
+        signedUrlPolicy({ disposition: false, maxExpiresIn: 900 }),
+        failover({ secondaries: declaring(permanent).adapter }),
+      ],
+    });
+
+    await files.url("a");
+    expect(primary.urlOpts?.expiresIn).toBe(900);
+  });
+});
 
 describe("signedUrlPolicy — capabilities", () => {
   test("a forced disposition makes url() sign, so the permanent link is off", () => {

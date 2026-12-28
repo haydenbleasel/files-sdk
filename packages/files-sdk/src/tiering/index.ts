@@ -19,7 +19,10 @@ import type {
   UrlOptions,
 } from "../index.js";
 import { callControls } from "../internal/call-controls.js";
-import { intersectCapabilities } from "../internal/capabilities.js";
+import {
+  intersectCapabilities,
+  noteBackends,
+} from "../internal/capabilities.js";
 import { FilesError } from "../internal/errors.js";
 import { isFunction, isObject, isString } from "../internal/is.js";
 import type { JsonValue } from "../internal/json.js";
@@ -1037,6 +1040,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     extend: (files) => {
       const { defaults } = files;
       cold = coldFor(defaults);
+      noteBackends(files, [coldProbe]);
 
       // The hot tier, addressed directly for the extend methods (which have no
       // `next`). Built over the instance's own adapter so it never re-enters the
