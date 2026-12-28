@@ -38,6 +38,14 @@ const ignore = (): void => {
 };
 
 /**
+ * Let a `Readable` fail before anyone reads it. An `error` event nobody listens
+ * for ends the process, and a lazily read body has no listener until it's
+ * read. Whoever reads it afterwards still gets the error.
+ */
+export const holdErrors = (readable: Readable): Readable =>
+  readable.on("error", ignore);
+
+/**
  * Wrap a web `ReadableStream` as a Node `Readable` so it can be piped.
  * Aborting `signal` destroys it, which cancels `web`: a client that is told to
  * abort doesn't always let go of the body it was reading.
@@ -55,10 +63,8 @@ export const toNodeReadable = (
     signal && { signal }
   );
 
-  // The abort can come before the client listens for errors, and an `error`
-  // event nobody listens for ends the process. The client still gets the error
-  // when it reads.
-  return readable.on("error", ignore);
+  // The abort can come before the client listens for errors.
+  return holdErrors(readable);
 };
 
 /** View bytes as a `Buffer` without copying them. */

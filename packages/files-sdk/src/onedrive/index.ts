@@ -48,7 +48,11 @@ import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonValue } from "../internal/json.js";
-import { toWebStream, uint8ToBuffer } from "../internal/node-stream";
+import {
+  holdErrors,
+  toWebStream,
+  uint8ToBuffer,
+} from "../internal/node-stream";
 import { trimSlashes } from "../internal/remote-path.js";
 import {
   assertSessionDiscarded,
@@ -1612,15 +1616,23 @@ export const onedrive = (
       };
 
       if (downloadOpts?.as === "stream") {
-        // SAFETY: the Graph client types every response as `any`. A GET on
-        // the item path returns a `driveItem`; `ResponseType.STREAM` yields
-        // the fetch Response body — a web ReadableStream in every runtime the
-        // Graph client runs on — or a Node Readable from a custom client.
+        const openContent = async () => {
+          // SAFETY: the Graph client types every response as `any`.
+          // `ResponseType.STREAM` yields the fetch Response body — a web
+          // ReadableStream in every runtime the Graph client runs on — or a
+          // Node Readable from a custom client.
+          const body = (await contentReq()
+            .responseType(ResponseType.STREAM)
+            .get()) as Readable | ReadableStream<Uint8Array>;
+
+          return body instanceof Readable ? holdErrors(body) : body;
+        };
+
+        // SAFETY: a GET on the item path returns a `driveItem`, which the
+        // Graph client types as `any`.
         const [meta, stream] = await Promise.all([
           client.api(itemApiPath(key)).get() as Promise<DriveItem>,
-          contentReq().responseType(ResponseType.STREAM).get() as Promise<
-            Readable | ReadableStream<Uint8Array>
-          >,
+          openContent(),
         ]);
 
         const m = itemToMeta(meta);

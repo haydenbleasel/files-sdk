@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 
 import { GraphError } from "@microsoft/microsoft-graph-client";
 
@@ -468,6 +468,25 @@ describe("onedrive adapter", () => {
     );
     const f = await files.download("a.txt", { as: "stream" });
     expect(await f.text()).toBe("node-me");
+  });
+
+  test("download (stream) survives a Node Readable that breaks before it's read", async () => {
+    const files = new Files({ adapter: onedrive(baseOpts) });
+    await files.upload("a.txt", "node-me");
+    const body = new PassThrough();
+    dispatchGet.mockImplementationOnce((path, responseType) =>
+      fake.get(path, responseType)
+    );
+    dispatchGet.mockImplementationOnce(() => Promise.resolve(body));
+    const f = await files.download("a.txt", { as: "stream" });
+
+    // An `error` event nobody listens for is an uncaught exception, which
+    // would fail this test from outside it.
+    body.destroy(new Error("connection reset"));
+    await Bun.sleep(5);
+    await expect(f.stream().getReader().read()).rejects.toThrow(
+      "connection reset"
+    );
   });
 
   // `ResponseType.ARRAYBUFFER` hands back a Buffer under Node, and a custom

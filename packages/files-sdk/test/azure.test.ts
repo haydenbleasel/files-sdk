@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
@@ -1341,6 +1341,32 @@ describe("azure adapter", () => {
 
       expect(call?.[0]).toBe(2);
       expect(call?.[1]).toBeUndefined();
+    });
+
+    test("as: 'stream' survives a connection that drops before the body is read", async () => {
+      const body = new PassThrough();
+      downloadMock.mockImplementationOnce(() =>
+        Promise.resolve({ ...baseProps(), readableStreamBody: body })
+      );
+
+      const files = new Files({
+        adapter: azure({
+          accountKey: "k",
+          accountName: ACCOUNT,
+          container: CONTAINER,
+        }),
+      });
+
+      const got = await files.download("a.txt", { as: "stream" });
+
+      // An `error` event nobody listens for is an uncaught exception, which
+      // would fail this test from outside it.
+      body.destroy(new Error("connection reset"));
+      await Bun.sleep(5);
+
+      await expect(got.stream().getReader().read()).rejects.toThrow(
+        "connection reset"
+      );
     });
 
     test("as: 'stream' yields an empty stream when SDK omits readableStreamBody", async () => {

@@ -52,6 +52,7 @@ import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
 import { isObject, isString } from "../internal/is.js";
 import {
+  holdErrors,
   toNodeReadable,
   toWebStream,
   uint8ToBuffer,
@@ -1303,7 +1304,16 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
 
         const baseMeta = toMeta(result);
         const size = Number(result.contentLength ?? 0);
-        const node = result.readableStreamBody;
+
+        // SAFETY: under Node the SDK's body is a `stream.Readable`
+        // (a RetriableReadableStream); its types only describe it
+        // through the legacy `NodeJS.ReadableStream` interface, which
+        // `Readable.toWeb` does not accept.
+        const node = result.readableStreamBody as Readable | undefined;
+
+        if (node) {
+          holdErrors(node);
+        }
 
         return createStoredFile(
           { ...baseMeta, size },
@@ -1317,13 +1327,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
                 });
               }
 
-              // SAFETY: under Node the SDK's body is a `stream.Readable`
-              // (a RetriableReadableStream); its types only describe it
-              // through the legacy `NodeJS.ReadableStream` interface, which
-              // `Readable.toWeb` does not accept.
-              const nodeReadable = node as Readable;
-
-              return toWebStream(nodeReadable);
+              return toWebStream(node);
             },
             kind: "stream",
           }

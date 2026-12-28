@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { once } from "node:events";
 import { PassThrough, Readable } from "node:stream";
 
-import { toNodeReadable, toWebStream } from "../src/internal/node-stream.js";
+import {
+  holdErrors,
+  toNodeReadable,
+  toWebStream,
+} from "../src/internal/node-stream.js";
 
 const ignoreError = (): void => {
   // The failure is asserted through the web stream instead.
@@ -34,6 +38,20 @@ describe("toWebStream", () => {
 
     await expect(toWebStream(pass).getReader().read()).rejects.toThrow(
       "stream closed before it was read"
+    );
+  });
+});
+
+describe("holdErrors", () => {
+  test("a stream that breaks before it's read doesn't end the process", async () => {
+    // Without a listener, the `error` event is an uncaught exception, which
+    // fails this test from outside it.
+    const pass = holdErrors(new PassThrough());
+    pass.destroy(new Error("connection reset"));
+    await Bun.sleep(5);
+
+    await expect(toWebStream(pass).getReader().read()).rejects.toThrow(
+      "connection reset"
     );
   });
 });
