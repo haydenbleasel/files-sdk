@@ -15,6 +15,7 @@ Shape:
 class FilesError extends Error {
   readonly code: FilesErrorCode; // "NotFound" | "Unauthorized" | "Conflict" | "ReadOnly" | "Invalid" | "Unsupported" | "Provider"
   readonly aborted: boolean; // true for a cancellation or timeout
+  readonly permanent: boolean; // true when the same call can only fail the same way; never retried
   readonly cause?: unknown; // the original provider error
 }
 ```
@@ -141,7 +142,7 @@ const got = await files.download("avatars/abc.png");
 const bytes = new Uint8Array(await got.arrayBuffer());
 ```
 
-Provider-specific things like versioning, multipart, or storage-class controls don't have a unified API — reach for the native client via `files.raw`, which is typed as `S3Client`:
+Provider-specific things like bucket versioning, object tags, or storage-class controls don't have a unified API — reach for the native client via `files.raw`, which is typed as `S3Client`:
 
 ```ts
 import { PutObjectCommand } from "@aws-sdk/client-s3";
