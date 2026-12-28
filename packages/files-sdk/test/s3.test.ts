@@ -1401,20 +1401,20 @@ describe("s3 adapter", () => {
     expect(result.lastModified).toBe(1_700_000_000_000);
   });
 
-  test("upload of a stream body falls back to size 0 if the head() probe fails", async () => {
-    s3Mock.on(PutObjectCommand).resolves({});
-    s3Mock.on(HeadObjectCommand).rejects(new Error("transient"));
+  test("upload of a stream body reports the bytes sent if the head() probe fails", async () => {
+    s3Mock.on(HeadObjectCommand).rejects(new Error("denied"));
     const adapter = s3({ bucket: "b", region: "us-east-1" });
 
     const stream = new ReadableStream<Uint8Array>({
       start(c) {
-        c.enqueue(new Uint8Array([1, 2]));
+        // FakeUpload's final progress event counts 10 bytes.
+        c.enqueue(new Uint8Array(10));
         c.close();
       },
     });
 
     const result = await adapter.upload("k", stream);
-    expect(result.size).toBe(0);
+    expect(result.size).toBe(10);
     expect(result.lastModified).toBeUndefined();
   });
 

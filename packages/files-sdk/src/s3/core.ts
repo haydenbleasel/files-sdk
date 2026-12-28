@@ -531,7 +531,7 @@ const abortableUploadClient = (
  * Upload via `@aws-sdk/lib-storage`'s `Upload`, which transparently switches to
  * multipart for large bodies and falls back to a single PutObject for small
  * ones. Used for explicit `multipart`, for progress reporting, and for
- * unknown-length streams. Returns the (quote-stripped) ETag.
+ * unknown-length streams. Returns the (quote-stripped) ETag and the bytes sent.
  */
 const runLibStorageUpload = async (
   sdk: Pick<S3Sdk["clientS3"], "PutObjectCommand" | "UploadPartCommand">,
@@ -540,7 +540,7 @@ const runLibStorageUpload = async (
   multipart: MultipartInput,
   onProgress: ((progress: UploadProgress) => void) | undefined,
   signal: AbortSignal | undefined
-): Promise<string | undefined> => {
+): Promise<{ etag: string | undefined; sent: number }> => {
   const { Upload } = await loadLibStorage();
 
   const { partSize, queueSize } = resolveMultipart(
@@ -557,14 +557,16 @@ const runLibStorageUpload = async (
     leavePartsOnError: false,
   });
 
-  if (onProgress) {
-    upload.on("httpUploadProgress", (progress) => {
-      onProgress({
-        loaded: progress.loaded ?? 0,
-        ...(progress.total !== undefined && { total: progress.total }),
-      });
+  let sent = 0;
+
+  upload.on("httpUploadProgress", (progress) => {
+    sent = progress.loaded ?? sent;
+
+    onProgress?.({
+      loaded: sent,
+      ...(progress.total !== undefined && { total: progress.total }),
     });
-  }
+  });
 
   // The Upload runs its own requests, so wire the abort signal to its abort()
   // rather than relying on a per-command abortSignal. The signal may already
@@ -586,7 +588,7 @@ const runLibStorageUpload = async (
   try {
     const result = await upload.done();
 
-    return stripEtag(result.ETag);
+    return { etag: stripEtag(result.ETag), sent };
   } finally {
     // Detach once the upload settles: a long-lived signal (a `Files`-level
     // default) would otherwise keep every finished Upload — and the body it
@@ -1876,11 +1878,12 @@ export const createS3Adapter = (
 
       try {
         let etag: string | undefined;
+        let size = contentLength ?? 0;
 
         if (useUpload) {
           // lib-storage discards an aborted multipart upload's parts only once
           // its reads of the body settle, so the abort has to end those too.
-          etag = await cancelOnAbort(data, signal, (source) =>
+          const result = await cancelOnAbort(data, signal, (source) =>
             runLibStorageUpload(
               sdk.clientS3,
               client,
@@ -1890,6 +1893,9 @@ export const createS3Adapter = (
               signal
             )
           );
+
+          ({ etag } = result);
+          size = contentLength ?? result.sent;
         } else {
           const result = await client.send(
             new PutObjectCommand(params),
@@ -1899,23 +1905,21 @@ export const createS3Adapter = (
           etag = stripEtag(result.ETag);
         }
 
-        let size = contentLength;
         let lastModified: number | undefined;
 
-        // Stream bodies have no locally computed length; PutObject's response
-        // doesn't carry size either. Do a follow-up head() to surface the
-        // authoritative size and lastModified instead of silently returning 0.
-        if (size === undefined) {
+        // A stream's length is only known once it's sent. Do a follow-up
+        // head() to surface the authoritative size and lastModified.
+        if (contentLength === undefined) {
           try {
             const head = await client.send(
               new HeadObjectCommand({ Bucket: bucket, Key: key }),
               abortOpt
             );
 
-            size = Number(head.ContentLength ?? 0);
+            size = Number(head.ContentLength ?? size);
             lastModified = head.LastModified?.getTime();
           } catch {
-            size = 0;
+            // Best-effort: the bytes sent stand when the HEAD is refused.
           }
         }
 
