@@ -1049,6 +1049,101 @@ describe("cache plugin — in-memory LRU", () => {
   });
 });
 
+/** A store whose records the test can look at. */
+const inspectable = () => {
+  const records = new Map<string, CacheRecord>();
+
+  const store: CacheStore = {
+    clear: () => records.clear(),
+    delete: (key) => {
+      records.delete(key);
+    },
+    get: (key) => records.get(key),
+    set: (key, record) => {
+      records.set(key, record);
+    },
+  };
+
+  const only = (): CacheRecord => {
+    expect(records.size).toBe(1);
+
+    return [...records.values()][0] ?? {};
+  };
+
+  return { only, store };
+};
+
+describe("cache plugin — the size of one key's record", () => {
+  test("caps how many URLs it holds, dropping the oldest", async () => {
+    const { adapter, calls } = counting(memoryAdapter());
+    const { only, store } = inspectable();
+    const files = withCache({ namespace: "n", store, ttl: 0 }, adapter);
+
+    await files.upload("a.txt", "v1");
+
+    for (let i = 1; i <= 150; i += 1) {
+      // eslint-disable-next-line no-await-in-loop -- one at a time, so the order is known
+      await files.url("a.txt", { responseContentDisposition: `inline; ${i}` });
+    }
+
+    expect(Object.keys(only().urls ?? {})).toHaveLength(100);
+    expect(calls.url).toHaveLength(150);
+    await files.url("a.txt", { responseContentDisposition: "inline; 51" });
+    expect(calls.url).toHaveLength(150);
+    await files.url("a.txt", { responseContentDisposition: "inline; 50" });
+    expect(calls.url).toHaveLength(151);
+  });
+
+  test("drops expired entries when it adds one", async () => {
+    let now = 0;
+    const { only, store } = inspectable();
+
+    const files = withCache(
+      {
+        clock: () => now,
+        namespace: "n",
+        operations: ["url", "download"],
+        store,
+        ttl: 1000,
+      },
+      memoryAdapter()
+    );
+
+    await files.upload("a.txt", "0123456789");
+    await files.url("a.txt", { responseContentDisposition: "inline" });
+    await bodyOf(files, "a.txt", { range: { end: 1, start: 0 } });
+    now = 2000;
+    await files.url("a.txt");
+    await bodyOf(files, "a.txt", { range: { end: 3, start: 2 } });
+    expect(Object.values(only().urls ?? {})).toHaveLength(1);
+    expect(Object.keys(only().downloads ?? {})).toEqual(["2-3"]);
+  });
+
+  test("holds at most maxBytes of downloads, keeping the newest", async () => {
+    const { adapter, calls } = counting(memoryAdapter());
+    const { only, store } = inspectable();
+
+    const files = withCache(
+      { maxBytes: 5, namespace: "n", operations: ["download"], store },
+      adapter
+    );
+
+    await files.upload("a.txt", "0123456789");
+
+    for (const start of [0, 2, 4, 6]) {
+      const range = { end: start + 1, start };
+      // eslint-disable-next-line no-await-in-loop -- one at a time, so the order is known
+      expect(await bodyOf(files, "a.txt", { range })).toBe(
+        `${start}${start + 1}`
+      );
+    }
+
+    expect(Object.keys(only().downloads ?? {})).toEqual(["4-5", "6-7"]);
+    await bodyOf(files, "a.txt", { range: { end: 5, start: 4 } });
+    expect(calls.download).toHaveLength(4);
+  });
+});
+
 describe("cache plugin — custom store", () => {
   test("routes through a provided store", async () => {
     const map = new Map<string, CacheRecord>();

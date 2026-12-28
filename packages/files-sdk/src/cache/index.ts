@@ -24,6 +24,13 @@ const DEFAULT_MAX_BYTES = 1024 * 1024;
 /** Default number of distinct keys the in-memory store retains. */
 const DEFAULT_MAX_ENTRIES = 1000;
 
+/**
+ * How many URLs, and how many downloads, one key's record holds. A key read
+ * with ever-changing options (a new byte range each time, say) stays one entry
+ * for the store, so `maxEntries` never evicts any of it.
+ */
+const MAX_VARIANTS = 100;
+
 /** The read verbs cached unless {@link CacheOptions.operations} overrides them. */
 const DEFAULT_OPERATIONS: readonly CacheableOperation[] = ["head", "url"];
 
@@ -115,7 +122,9 @@ export interface CacheOptions {
    * `1_048_576` (1 MiB). A response larger than this — or one whose length the
    * adapter doesn't report — is returned untouched and not buffered, so
    * streaming and large objects keep working. Only consulted when `"download"`
-   * is in {@link CacheOptions.operations}.
+   * is in {@link CacheOptions.operations}. Also the most one key's cached
+   * downloads (the whole body and any byte ranges) hold together; the oldest
+   * are dropped to make room.
    */
   maxBytes?: number;
   /**
@@ -281,6 +290,30 @@ const rangeSignature = (range?: { start: number; end?: number }): string =>
  */
 const scopeOf = (namespace: string, prefix: string): string =>
   `${encodeURIComponent(namespace)}/${encodeURIComponent(prefix)}/`;
+
+/**
+ * `variants` with `entry` added under `signature`, less the expired ones and
+ * then the oldest, until what's left is at most {@link MAX_VARIANTS} entries.
+ * `keep` can drop more: it sees each remaining entry, newest first.
+ */
+const withVariant = <T extends { expiresAt: number }>(
+  variants: Record<string, T> | undefined,
+  signature: string,
+  entry: T,
+  now: number,
+  keep: (entry: T) => boolean = () => true
+): Record<string, T> => {
+  const live = Object.entries(variants ?? {}).filter(
+    ([other, { expiresAt }]) => other !== signature && expiresAt > now
+  );
+
+  const kept = [...live, [signature, entry] as const]
+    .slice(-MAX_VARIANTS)
+    .toReversed()
+    .filter(([, variant]) => keep(variant));
+
+  return Object.fromEntries(kept.toReversed());
+};
 
 /**
  * An LRU/KV cache in front of the cheap read verbs — `head`, `url`, and
@@ -610,10 +643,12 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
       return {
         update: (prev) => ({
           ...prev,
-          urls: {
-            ...prev.urls,
-            [signature]: { expiresAt: expiryFrom(now, capMs), value },
-          },
+          urls: withVariant(
+            prev.urls,
+            signature,
+            { expiresAt: expiryFrom(now, capMs), value },
+            now
+          ),
         }),
         value,
       };
@@ -658,17 +693,30 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
       return {
         // The cache keeps its own copy, so the caller's bytes stay theirs to
         // mutate.
-        update: (prev) => ({
-          ...prev,
-          downloads: {
-            ...prev.downloads,
-            [signature]: {
-              bytes: new Uint8Array(bytes),
-              expiresAt: expiryFrom(now),
-              meta,
-            },
-          },
-        }),
+        update: (prev) => {
+          let total = 0;
+
+          return {
+            ...prev,
+            downloads: withVariant(
+              prev.downloads,
+              signature,
+              {
+                bytes: new Uint8Array(bytes),
+                expiresAt: expiryFrom(now),
+                meta,
+              },
+              now,
+              // All the ranges cached for a key share the one budget, or a
+              // record could hold many times `maxBytes`.
+              (variant) => {
+                total += variant.bytes.length;
+
+                return total <= maxBytes;
+              }
+            ),
+          };
+        },
         value: createStoredFile(cloneMeta(meta), {
           data: bytes,
           kind: "buffer",

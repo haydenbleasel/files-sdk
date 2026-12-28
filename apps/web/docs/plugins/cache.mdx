@@ -87,10 +87,10 @@ files.resetCacheStats();
 
 ## The store
 
-By default the cache is a **bounded in-memory LRU** keyed by object key, holding `maxEntries` keys (default 1000) before evicting the least-recently-used. Each key's record bundles every cached verb together, which is what makes invalidation a single delete.
+By default the cache is a **bounded in-memory LRU** keyed by object key, holding `maxEntries` keys (default 1000) before evicting the least-recently-used. Each key's record bundles every cached verb together, which is what makes invalidation a single delete. A record holds up to 100 URLs and 100 downloads, one per combination of options or byte range. Adding one drops the expired entries, then the oldest.
 
 :::warning
-Worst-case memory is roughly `maxEntries * maxBytes` once `download` caching is on. The default set (`head` + `url`) stores only small metadata, so the entry count is the only thing to size.
+Worst-case memory is roughly `maxEntries * maxBytes` once `download` caching is on: `maxBytes` caps each cached body, and also everything cached for one key across its byte ranges. The default set (`head` + `url`) stores only small metadata, so the entry count is the only thing to size.
 :::
 
 Pass your own `store` to share the cache across instances or processes - e.g. a Redis-backed `CacheStore` that serializes each record. A custom store needs a `namespace` naming the bucket it caches, and `cache()` throws `Invalid` without one: the plugin can't tell which bucket an adapter points at, so it can't keep two buckets' entries apart on its own.
