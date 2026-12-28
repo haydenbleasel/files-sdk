@@ -6,9 +6,11 @@ import type {
   FilesPlugin,
   ListOptions,
   ListResult,
+  OperationOptions,
   OperationResult,
   PluginNext,
 } from "../index.js";
+import { callControls } from "../internal/call-controls.js";
 import { isDiscard } from "../internal/discard.js";
 import { FilesError } from "../internal/errors.js";
 import { reserveKeyPrefix } from "../internal/files-router/reserved.js";
@@ -205,11 +207,13 @@ export const softDelete = (
    * (fs, SFTP, …) a trashed `a` is a file where trashing `a/b` needs a
    * folder, and a trashed `a/b` makes `.trash/a` a folder a trashed `a` can't
    * replace. Find the trashed entry in the way and name it; when there's
-   * none (or looking fails), the original error stands.
+   * none (or looking fails, or is cut off by the caller's `controls`), the
+   * original error stands.
    */
   const explainConflict = async (
     key: string,
     next: PluginNext,
+    controls: OperationOptions,
     cause: FilesError
   ): Promise<FilesError> => {
     try {
@@ -219,14 +223,20 @@ export const softDelete = (
         const ancestor = segments.slice(0, end).join("/");
 
         // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- nearest ancestor first; stops at the first trashed one.
-        if (await next({ key: trashKeyFor(ancestor), kind: "exists" })) {
+        const trashed = await next({
+          key: trashKeyFor(ancestor),
+          kind: "exists",
+          options: controls,
+        });
+
+        if (trashed) {
           return collision(key, ancestor, cause);
         }
       }
 
       const { items } = await next({
         kind: "list",
-        options: { limit: 1, prefix: `${trashKeyFor(key)}/` },
+        options: { ...controls, limit: 1, prefix: `${trashKeyFor(key)}/` },
       });
 
       const [nested] = items;
@@ -419,7 +429,12 @@ export const softDelete = (
           }
 
           if (error instanceof FilesError && error.code === "Conflict") {
-            throw await explainConflict(op.key, next, error);
+            throw await explainConflict(
+              op.key,
+              next,
+              callControls(op.options),
+              error
+            );
           }
 
           throw error;

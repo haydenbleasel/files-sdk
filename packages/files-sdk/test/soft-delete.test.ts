@@ -395,6 +395,35 @@ describe("soft-delete plugin — trash collisions on hierarchical stores", () =>
   });
 });
 
+/** A provider call that never answers, however it's cancelled. */
+const hang = (): Promise<never> => Promise.withResolvers<never>().promise;
+
+describe("soft-delete plugin — looking for what blocks a delete", () => {
+  test.each([
+    ["exists()", { exists: hang }],
+    ["list()", { list: hang }],
+  ])(
+    "a hung %s is cut off by the caller's timeout",
+    async (_name, stuck) => {
+      const files = withSoftDelete({}, { ...conflicting(), ...stuck });
+      await files.upload("x/y", "1");
+      // The conflict itself is still what the caller sees.
+      await expect(files.delete("x/y", { timeout: 10 })).rejects.toThrow(
+        /^EISDIR: is a directory$/u
+      );
+    },
+    1000
+  );
+
+  test("a hung exists() is cut off by the caller's signal", async () => {
+    const files = withSoftDelete({}, conflicting(hang));
+    await files.upload("x/y", "1");
+    await expect(
+      files.delete("x/y", { signal: AbortSignal.timeout(10) })
+    ).rejects.toThrow(/^EISDIR: is a directory$/u);
+  }, 1000);
+});
+
 describe("soft-delete plugin — trashed() metadata", () => {
   test("reports key, trashKey, size, lastModified, and etag", async () => {
     const files = withSoftDelete();
