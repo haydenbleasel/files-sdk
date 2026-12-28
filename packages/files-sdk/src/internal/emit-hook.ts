@@ -13,11 +13,11 @@ const consumeHookOutcome = async (
 /**
  * Invoke a hook without letting it affect the operation it observes: a thrown
  * error is swallowed, and the return value is ignored. Hooks are
- * fire-and-forget, `onProgress` included.
+ * fire-and-forget, `onProgress` included, and so are the `onError` reporters.
  */
-export const emitHook = <E>(
-  hook: ((event: E) => void) | undefined,
-  event: E
+export const emitHook = <Args extends unknown[]>(
+  hook: ((...args: Args) => void) | undefined,
+  ...args: Args
 ): void => {
   if (!hook) {
     return;
@@ -25,7 +25,7 @@ export const emitHook = <E>(
 
   try {
     // Hooks are typed `void`, but an async observer returns a promise.
-    const outcome: unknown = hook(event);
+    const outcome: unknown = hook(...args);
 
     if (isPromiseLike(outcome)) {
       // Hooks are deliberately not awaited, but an async observer still needs

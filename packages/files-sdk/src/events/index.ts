@@ -16,6 +16,7 @@ import type {
   PluginNext,
   UploadResult,
 } from "../index.js";
+import { emitHook } from "../internal/emit-hook.js";
 import { FilesError } from "../internal/errors.js";
 import type { FileEvent, FileEventType } from "../internal/events.js";
 import { FOLD_PROVIDER_EVENT } from "../internal/events.js";
@@ -385,16 +386,10 @@ export const events = (
   const ttl = options.dedupeTtl ?? DAY;
 
   const report = (cause: unknown, event: FileEvent, what: string): void => {
-    if (!options.onError) {
+    if (options.onError) {
+      emitHook(options.onError, cause, event);
+    } else {
       logFailure(what);
-
-      return;
-    }
-
-    try {
-      options.onError(cause, event);
-    } catch {
-      // a throwing reporter can't stop the delivery
     }
   };
 

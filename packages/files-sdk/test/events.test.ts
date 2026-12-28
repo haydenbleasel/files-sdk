@@ -269,6 +269,31 @@ describe("dispatch / emit errors", () => {
     await throwing.upload("a.txt", "x");
     await throwing.events.settled();
   });
+
+  test("an async onError that rejects is contained", async () => {
+    let reported = 0;
+
+    const files = createFiles({
+      adapter: memory(),
+      plugins: [
+        events({
+          onError: async () => {
+            reported += 1;
+            await Promise.reject(new Error("reporter down"));
+          },
+        }),
+      ],
+    });
+
+    files.events.on("*", () => {
+      throw new Error("boom");
+    });
+    await files.upload("a.txt", "x");
+    await files.events.settled();
+    // An unhandled rejection here would fail the test.
+    await Bun.sleep(1);
+    expect(reported).toBe(1);
+  });
 });
 
 const storeOf = () => {

@@ -2883,6 +2883,26 @@ describe("createFilesRouter — error messages stay on the server", () => {
     );
   });
 
+  test("an async onError that rejects is contained", async () => {
+    let reported = 0;
+
+    const r = router({
+      authorize: () => {
+        throw new TypeError("boom");
+      },
+      onError: async () => {
+        reported += 1;
+        await Promise.reject(new Error("logger down"));
+      },
+    });
+
+    const res = await r.handle(post({ key: "a", op: "head" }));
+    // An unhandled rejection here would fail the test.
+    await Bun.sleep(1);
+    expect(res.status).toBe(500);
+    expect(reported).toBe(1);
+  });
+
   test("onError defaults to console.error", async () => {
     const original = console.error;
     const logged: unknown[][] = [];

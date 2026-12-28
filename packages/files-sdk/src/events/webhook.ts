@@ -10,6 +10,7 @@
 // wrong only when the SDK wrote the message; anything else (a handler's error,
 // which may carry your data) gets a generic one, and goes to `onError`.
 
+import { emitHook } from "../internal/emit-hook.js";
 import { FilesError } from "../internal/errors.js";
 import type { FileEvent } from "../internal/events.js";
 import { RouterError } from "../internal/router-core/envelope.js";
@@ -225,11 +226,7 @@ export const createWebhook = (
 
   // An unexpected failure: reported, and answered without its message.
   const unexpected = (cause: unknown, req: Request): Response => {
-    try {
-      onError(cause, req);
-    } catch {
-      // a throwing reporter can't change the answer
-    }
+    emitHook(onError, cause, req);
 
     return errorResponse(500, "files-sdk/events: the delivery failed");
   };

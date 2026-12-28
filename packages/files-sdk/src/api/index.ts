@@ -10,6 +10,7 @@
 // `capabilities` answers. See `authorize` for the per-operation gate.
 
 import type { Files } from "../index.js";
+import { emitHook } from "../internal/emit-hook.js";
 import { FilesError } from "../internal/errors.js";
 import type { Authorize } from "../internal/files-router/authorize.js";
 import type { HandlerContext } from "../internal/files-router/handler.js";
@@ -292,11 +293,7 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
 
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- takes any thrown value
     const reportError = (error: unknown): void => {
-      try {
-        onError(error, req);
-      } catch {
-        // a throwing logger must not turn into a second failure
-      }
+      emitHook(onError, error, req);
     };
 
     try {

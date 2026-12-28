@@ -386,6 +386,19 @@ describe("status codes", () => {
       .handle(post(s3Body));
 
     expect(throwing.status).toBe(500);
+
+    const rejecting = await failing.events
+      .webhook({
+        onError: async () => {
+          await Promise.reject(new Error("reporter down"));
+        },
+        verify: false,
+      })
+      .handle(post(s3Body));
+
+    // An unhandled rejection here would fail the test.
+    await Bun.sleep(1);
+    expect(rejecting.status).toBe(500);
   });
 
   test("405 for other methods; 204 for a plain OPTIONS; 200 for HEAD", async () => {
