@@ -4,7 +4,7 @@ import {
   request as httpRequest,
 } from "node:http";
 import type { IncomingMessage } from "node:http";
-import { connect, createServer } from "node:http2";
+import { connect, constants, createServer } from "node:http2";
 import type { AddressInfo } from "node:net";
 import { json } from "node:stream/consumers";
 
@@ -264,6 +264,65 @@ describe("handleNodeRequest over node:http2", () => {
       expect(
         (JSON.parse(result.body) as { file: { key: string } }).file.key
       ).toBe("a.txt");
+    } finally {
+      client.close();
+      const closed = Promise.withResolvers<null>();
+      server.close(() => closed.resolve(null));
+      await closed.promise;
+    }
+  });
+
+  test("cancelling one request aborts its signal, and only its own", async () => {
+    const signals = new Map<string, AbortSignal>();
+    const reached = Promise.withResolvers<null>();
+    const aborted = Promise.withResolvers<null>();
+
+    const router: FilesApi = {
+      handle: async (req) => {
+        const { pathname } = new URL(req.url);
+        signals.set(pathname, req.signal);
+
+        if (pathname === "/cancelled") {
+          req.signal.addEventListener("abort", () => aborted.resolve(null));
+          reached.resolve(null);
+          await aborted.promise;
+        }
+
+        return new Response("ok");
+      },
+    };
+
+    const server = createServer((req, res) => {
+      void handleNodeRequest(
+        router,
+        req as unknown as NodeLikeRequest,
+        res as never
+      );
+    });
+
+    const listening = Promise.withResolvers<null>();
+    server.listen(0, () => listening.resolve(null));
+    await listening.promise;
+    const { port } = server.address() as AddressInfo;
+    const client = connect(`http://localhost:${port}`);
+
+    try {
+      const cancelled = client.request({ ":path": "/cancelled" });
+      cancelled.on("error", () => {});
+      await reached.promise;
+      cancelled.close(constants.NGHTTP2_CANCEL);
+      await aborted.promise;
+
+      // The connection is still open, and a request that finishes on it leaves
+      // its signal alone.
+      const finished = Promise.withResolvers<null>();
+      const stream = client.request({ ":path": "/finished" });
+      stream.resume();
+      stream.on("close", () => finished.resolve(null));
+      stream.on("error", finished.reject);
+      await finished.promise;
+      expect(signals.get("/cancelled")?.aborted).toBe(true);
+      expect(signals.get("/finished")?.aborted).toBe(false);
     } finally {
       client.close();
       const closed = Promise.withResolvers<null>();

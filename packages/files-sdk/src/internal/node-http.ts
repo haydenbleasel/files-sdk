@@ -179,14 +179,15 @@ export const sendWebResponse = async (
 };
 
 /**
- * An `AbortSignal` that fires when the client disconnects before the response
- * finishes — for bindings that return the `Response` to the framework to flush
- * (e.g. Nitro). The connection socket's `close` is the one disconnect event
- * that fires across Node and Bun; `res`'s own `close` covers runtimes that
- * report the disconnect there first. Both listeners come off once `res`
- * finishes or closes, so a keep-alive socket serving many requests doesn't
- * accumulate one per request. A socket without an event API (an in-process
- * mock request) yields a signal that never aborts.
+ * An `AbortSignal` that fires when the client goes away before the response
+ * finishes. The connection socket's `close` is the one disconnect event that
+ * fires across Node and Bun; `res`'s own `close` covers runtimes that report
+ * the disconnect there first. On HTTP/2 a client cancels one request and keeps
+ * the connection, and `res` emits `finish` before `close` as if it had been
+ * sent, so only the request's `aborted` tells. The listeners come off once
+ * `res` finishes or closes, so a keep-alive socket serving many requests
+ * doesn't accumulate one per request. A socket without an event API (an
+ * in-process mock request) yields a signal that never aborts.
  */
 export const abortSignalForNodeRequest = (
   req: IncomingMessage,
@@ -208,6 +209,7 @@ export const abortSignalForNodeRequest = (
       listeners.detach();
     },
     detach: (): void => {
+      req.removeListener("aborted", listeners.abortUnlessFinished);
       socket.removeListener("close", listeners.abortUnlessFinished);
       res.removeListener("close", listeners.abortUnlessFinished);
       res.removeListener("finish", listeners.detach);
@@ -215,6 +217,7 @@ export const abortSignalForNodeRequest = (
   };
 
   const { abortUnlessFinished, detach } = listeners;
+  req.once("aborted", abortUnlessFinished);
   socket.once("close", abortUnlessFinished);
   res.once("close", abortUnlessFinished);
   res.once("finish", detach);
@@ -234,26 +237,11 @@ export const handleNodeRequest = async (
   res: ServerResponse,
   overrides: { url?: string } = {}
 ): Promise<void> => {
-  // Wire a client disconnect through to the upstream read: abort the signal the
-  // proxy-download path threads into `files.download` when the client goes away
-  // before the response finishes. The connection socket's `close` is the one
-  // disconnect event that fires across Node and Bun; `writableFinished` guards
-  // it so a normally-completed (or keep-alive) socket never aborts.
-  const controller = new AbortController();
-
-  const onClose = () => {
-    if (!res.writableFinished) {
-      controller.abort();
-    }
-  };
-
-  req.socket?.once("close", onClose);
-
   try {
     const response = await dispatchNodeRequest(
       router,
       req,
-      controller.signal,
+      abortSignalForNodeRequest(req, res),
       overrides
     );
 
@@ -266,7 +254,5 @@ export const handleNodeRequest = async (
       res.statusCode = 500;
       res.end();
     }
-  } finally {
-    req.socket?.removeListener("close", onClose);
   }
 };
