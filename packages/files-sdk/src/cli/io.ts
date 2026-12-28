@@ -313,10 +313,24 @@ export const walkDir = async (root: string): Promise<WalkedFile[]> => {
 };
 
 /**
+ * Release a downloaded body that won't be written, so its connection doesn't
+ * hold the process open. Best effort: a body already read (or part-read) is
+ * released by whoever read it.
+ */
+export const discardBody = async (file: StoredFile): Promise<void> => {
+  try {
+    await file.stream().cancel();
+  } catch {
+    // Nothing left to release.
+  }
+};
+
+/**
  * Write a downloaded {@link StoredFile} into `dir`, at the path its key
  * implies (`dir/<key>`), creating intermediate directories. Refuses keys that
  * would escape `dir` (`../`, absolute) so a hostile or malformed key can't
- * write outside the chosen output directory. Returns the path written.
+ * write outside the chosen output directory. A folder marker (an empty object
+ * whose key ends in `/`) becomes a directory. Returns the path written.
  */
 export const writeBodyToDir = async (
   file: StoredFile,
@@ -335,23 +349,26 @@ export const writeBodyToDir = async (
     );
   }
 
+  // `path.resolve` dropped the slash, so a marker written as a file would take
+  // the name its folder needs.
+  if (file.key.endsWith("/")) {
+    if (file.size > 0) {
+      throw new FilesError(
+        "Invalid",
+        `refusing to write a key that ends in "/" but has a body: ${file.key}`
+      );
+    }
+
+    await mkdir(dest, { recursive: true });
+    await discardBody(file);
+
+    return dest;
+  }
+
   await mkdir(path.dirname(dest), { recursive: true });
   await pipeline(toNodeReadable(file.stream()), createWriteStream(dest));
 
   return dest;
-};
-
-/**
- * Release a downloaded body that won't be written, so its connection doesn't
- * hold the process open. Best effort: a body already read (or part-read) is
- * released by whoever read it.
- */
-export const discardBody = async (file: StoredFile): Promise<void> => {
-  try {
-    await file.stream().cancel();
-  } catch {
-    // Nothing left to release.
-  }
 };
 
 export const parseKeyValuePairs = (

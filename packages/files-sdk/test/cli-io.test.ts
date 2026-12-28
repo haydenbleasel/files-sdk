@@ -10,6 +10,7 @@ import {
   parseProviderOptions,
   readBody,
   writeBody,
+  writeBodyToDir,
 } from "../src/cli/io.js";
 import { createStoredFile } from "../src/index.js";
 import { FilesError } from "../src/internal/errors.js";
@@ -348,14 +349,14 @@ describe("cli/io readBody", () => {
   });
 });
 
-const makeStoredFile = (text: string) => {
+const makeStoredFile = (text: string, key = "k") => {
   const bytes = new TextEncoder().encode(text);
 
   return createStoredFile(
     {
       contentType: "text/plain",
       etag: '"x"',
-      key: "k",
+      key,
       lastModified: 0,
       size: bytes.byteLength,
     },
@@ -413,6 +414,38 @@ describe("cli/io writeBody", () => {
     await expect(writeBody(makeStoredFile("x"), {})).rejects.toBeInstanceOf(
       FilesError
     );
+  });
+});
+
+describe("cli/io writeBodyToDir", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fsp.mkdtemp(path.join(os.tmpdir(), "files-sdk-cli-dir-"));
+  });
+
+  afterEach(async () => {
+    await fsp.rm(dir, { force: true, recursive: true });
+  });
+
+  test("a folder marker becomes a directory", async () => {
+    // Regression: `photos/` was written as a file named `photos`, and then
+    // `photos/a.jpg` had nowhere to go.
+    const marker = await writeBodyToDir(makeStoredFile("", "photos/"), dir);
+    await writeBodyToDir(makeStoredFile("jpg", "photos/a.jpg"), dir);
+    await writeBodyToDir(makeStoredFile("", "photos/"), dir);
+
+    expect(marker).toBe(path.join(dir, "photos"));
+    expect(await fsp.readFile(path.join(dir, "photos/a.jpg"), "utf-8")).toBe(
+      "jpg"
+    );
+  });
+
+  test("a key ending in / with a body is refused, not dropped", async () => {
+    await expect(
+      writeBodyToDir(makeStoredFile("bytes", "photos/"), dir)
+    ).rejects.toMatchObject({ code: "Invalid" });
+    expect(await fsp.readdir(dir)).toEqual([]);
   });
 });
 
