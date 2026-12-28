@@ -278,7 +278,11 @@ const resolveEntries = async (
     keys.push(...selection);
   } else {
     for await (const file of files.listAll({ prefix: selection.prefix })) {
-      keys.push(file.key);
+      // An empty object whose key ends in "/" is how the S3 console and other
+      // tools make a folder. It isn't a file, and no entry can have its name.
+      if (!(file.size === 0 && file.key.endsWith("/"))) {
+        keys.push(file.key);
+      }
     }
   }
 

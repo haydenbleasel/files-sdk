@@ -174,7 +174,7 @@ What each check is for:
 
 - **Keys are built on the server.** Every key is `users/<id>/` plus the client's path, and `toStorageKey` refuses `.` and `..` segments, absolute paths, backslashes, and NUL bytes. S3 treats keys as opaque strings, but the filesystem adapter would resolve `..` upward, and no real selection needs it. A request for `../u2/secret.txt` got `422` `Invalid file path`.
 - **`files.head(keys)` is the bulk form.** It sends one `HEAD` per key, eight at a time by default, and never throws for a single bad key: it resolves to `{ results, errors }` (see [bulk operations](/docs/bulk)). A selection with a missing file got `404` and `{"code":"NotFound","message":"photos/nope.jpg: The specified key does not exist."}`.
-- **Folder selections skip folder markers.** Creating a folder in the S3 console writes a zero-byte object whose key ends in `/`. Passed to `zip()`, that key fails the entry-name check. With a `docs/` marker object in a local MinIO bucket, `files.zip({ prefix: "docs/" })` rejected with `zip: entry name "docs/" has an empty path segment (leading, trailing, or double slash)`.
+- **Folder selections skip folder markers.** Creating a folder in the S3 console writes a zero-byte object whose key ends in `/`. `files.zip({ prefix: "docs/" })` leaves those out by itself, but `resolveSelection` passes a list of keys, and there `zip()` refuses one: `files.zip(["docs/"])` rejects with `zip: entry name "docs/" has an empty path segment (leading, trailing, or double slash)`.
 - **Sizes are added up before you stream.** The plugin enforces the classic ZIP limits itself, but it checks the archive's total size as it writes, so an archive past 4 GiB would fail after roughly 4 GiB had already been sent. Adding up the sizes first turns that into a `422` before the download starts. `MAX_STREAM_BYTES` is your own policy for how much one request may stream.
 - **`method` is chosen for the selection.** `"deflate"` shrinks text a lot and wastes CPU on data that's already compressed. The plugin applies one method to every entry in an archive. The numbers are under [What it costs](#what-it-costs).
 
@@ -439,7 +439,7 @@ Apply it with `aws s3api put-bucket-lifecycle-configuration --bucket uploads --l
 
 ## Troubleshooting
 
-**`zip: entry name "…/" has an empty path segment (leading, trailing, or double slash)`.** The selection includes a folder marker object, or a key with `//` in it. Filter keys that end in `/`, as `resolveSelection` does.
+**`zip: entry name "…/" has an empty path segment (leading, trailing, or double slash)`.** The list of keys includes a folder marker object, or the selection includes a key with `//` in it. Filter keys that end in `/`, as `resolveSelection` does.
 
 **`zip: two keys map to the same entry name "…" — disambiguate via the name option`.** Your `name` function maps two keys to the same path. Keep enough of each key's path to make the names unique.
 

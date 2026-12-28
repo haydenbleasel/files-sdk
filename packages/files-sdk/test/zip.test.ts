@@ -344,6 +344,26 @@ describe("zip plugin — writing archives", () => {
     expect(await file.text()).toBe("déjà vu");
   });
 
+  test("a prefix selection skips empty folder objects", async () => {
+    const files = withZip();
+    await files.upload("docs/", "");
+    await files.upload("docs/a.txt", "alpha");
+    await files.upload("docs/sub/", "");
+
+    await files.zipTo("out.zip", { prefix: "docs/" });
+    const results = await files.unzip("out.zip", { into: "in/" });
+    expect(results.map((r) => r.key)).toEqual(["in/docs/a.txt"]);
+    // Named by the caller, it's still refused.
+    await expect(collect(files.zip(["docs/"]))).rejects.toThrow(
+      "empty path segment"
+    );
+    // One that holds bytes would be lost, so it's refused too.
+    await files.upload("docs/sub/", "data");
+    await expect(collect(files.zip({ prefix: "docs/" }))).rejects.toThrow(
+      "empty path segment"
+    );
+  });
+
   test("two keys mapping to one entry name fail closed", async () => {
     const files = withZip();
     await files.upload("a/report.pdf", "1");
