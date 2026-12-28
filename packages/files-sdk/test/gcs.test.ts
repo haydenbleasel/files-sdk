@@ -552,6 +552,37 @@ describe("gcs adapter", () => {
     expect(got.size).toBe(3);
   });
 
+  test("aborting ends a streamed download, read or not", async () => {
+    const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+
+    for (const readFirst of [true, false]) {
+      const source = new PassThrough();
+      source.write("hello");
+      createReadStreamMock.mockImplementationOnce(() => source);
+
+      const caller = new AbortController();
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each read consumes its own one-shot stream mock
+      const got = await files.download("a.txt", {
+        as: "stream",
+        signal: caller.signal,
+      });
+
+      const reader = got.stream().getReader();
+
+      if (readFirst) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the abort has to come after this read
+        const { value } = await reader.read();
+        expect(value).toEqual(new Uint8Array(Buffer.from("hello")));
+      }
+
+      caller.abort();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one stream at a time
+      await expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
+      expect(source.destroyed).toBe(true);
+    }
+  });
+
   test("a streamed gzip object doesn't claim its compressed size", async () => {
     const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
 

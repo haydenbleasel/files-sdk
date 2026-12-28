@@ -4,7 +4,7 @@
  * themselves; everything they do with it is here.
  */
 import type { Buffer } from "node:buffer";
-import { Readable } from "node:stream";
+import { addAbortSignal, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import type {
@@ -37,7 +37,12 @@ import { FilesError } from "./errors.js";
 import { createGcsResumableDriver } from "./gcs-resumable.js";
 import { isNumber, isObject, isString } from "./is.js";
 import { isJsonArray, isJsonObject } from "./json.js";
-import { toNodeReadable, toWebStream, uint8ToBuffer } from "./node-stream";
+import {
+  holdErrors,
+  toNodeReadable,
+  toWebStream,
+  uint8ToBuffer,
+} from "./node-stream";
 import { createStoredFile } from "./stored-file.js";
 
 type BucketAdapter<Raw> = Adapter<Raw> & { readonly bucket: string };
@@ -311,7 +316,16 @@ export const gcsBucketAdapter = <Raw>({
         return createStoredFile(
           { key, ...m, size: streamedSize(meta, m.size, range) },
           {
-            factory: () => toWebStream(file.createReadStream(rangeOpts)),
+            factory: () => {
+              const read = holdErrors(file.createReadStream(rangeOpts));
+
+              // The SDK takes no signal, so an abort has to end the read.
+              if (downloadOpts.signal) {
+                addAbortSignal(downloadOpts.signal, read);
+              }
+
+              return toWebStream(read);
+            },
             kind: "stream",
           }
         );
