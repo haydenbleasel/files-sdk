@@ -70,6 +70,8 @@ const sdkApiError = (status: number) =>
 
 const getFolderItemsMock = mock(fake.client.folders.getFolderItems);
 
+const getFolderByIdMock = mock(fake.client.folders.getFolderById);
+
 const createFolderMock = mock(fake.client.folders.createFolder);
 
 const getFileByIdMock = mock(fake.client.files.getFileById);
@@ -125,6 +127,7 @@ const fakeClient = {
   },
   folders: {
     createFolder: createFolderMock,
+    getFolderById: getFolderByIdMock,
     getFolderItems: getFolderItemsMock,
   },
   sharedLinksFiles: {
@@ -141,6 +144,7 @@ const baseOpts = { client: fakeClient };
 
 const allMocks = [
   getFolderItemsMock,
+  getFolderByIdMock,
   createFolderMock,
   getFileByIdMock,
   deleteFileByIdMock,
@@ -288,6 +292,21 @@ const recreateElsewhere = async (key: string, body: string) => {
 // Reads `store` at call time: it is reassigned per test.
 const storedFileId = (name: string) =>
   [...store.values()].find((it) => it.type === "file" && it.name === name)?.id;
+
+const storedFolderId = (name: string) =>
+  [...store.values()].find((it) => it.type === "folder" && it.name === name)
+    ?.id;
+
+// Rename or move a file or folder the way someone would in the Box app.
+const edit = (name: string, change: { name?: string; parentId?: string }) => {
+  const item = [...store.values()].find((it) => it.name === name);
+
+  if (!item) {
+    throw new Error(`no item named ${name}`);
+  }
+
+  Object.assign(item, change);
+};
 
 describe("box adapter", () => {
   test("missing auth throws at construction", () => {
@@ -1702,7 +1721,8 @@ describe("box adapter", () => {
       await recreateElsewhere("a.txt", "newer");
       const before = getDownloadFileUrlMock.mock.calls.length;
       await expect(files.url("a.txt")).resolves.toMatch(/dl\.box\.test/u);
-      expect(getDownloadFileUrlMock.mock.calls.length - before).toBe(2);
+      // The dead id is found out before a URL is minted for it.
+      expect(getDownloadFileUrlMock.mock.calls.length - before).toBe(1);
     });
 
     test("upload writes a new file instead of failing on the dead id", async () => {
@@ -1716,7 +1736,7 @@ describe("box adapter", () => {
       }
 
       await files.upload("a.txt", "again");
-      expect(uploadFileVersionMock).toHaveBeenCalledTimes(1);
+      expect(uploadFileVersionMock).not.toHaveBeenCalled();
       expect(uploadFileMock).toHaveBeenCalledTimes(2);
       expect(await sizeOf(files, "a.txt")).toBe(5);
     });
@@ -1781,6 +1801,90 @@ describe("box adapter", () => {
       getFolderItemsMock.mockClear();
       await expect(files.exists("docs/missing.txt")).resolves.toBe(false);
       expect(getFolderItemsMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("cached ids whose file or folder was renamed or moved", () => {
+    test("upload leaves a renamed file alone and creates the key again", async () => {
+      const files = new Files({ adapter: box(baseOpts) });
+      await files.upload("report.txt", "january");
+      edit("report.txt", { name: "january.txt" });
+      await files.upload("report.txt", "february");
+
+      stubFetchToServeStore();
+      const fresh = new Files({ adapter: box(baseOpts) });
+      expect(await textOf(fresh, "january.txt")).toBe("january");
+      expect(await textOf(fresh, "report.txt")).toBe("february");
+    });
+
+    test("the old key is gone for every other call", async () => {
+      const files = new Files({ adapter: box(baseOpts) });
+      const gone = { code: "NotFound" };
+
+      for (const call of [
+        () => files.head("a.txt"),
+        () => files.download("a.txt"),
+        () => files.url("a.txt"),
+        () => files.copy("a.txt", "b.txt"),
+      ]) {
+        fake.reset();
+        // eslint-disable-next-line no-await-in-loop -- each call starts from a cached id
+        await files.upload("a.txt", "a");
+        edit("a.txt", { name: "renamed.txt" });
+        // eslint-disable-next-line no-await-in-loop -- see above
+        await expect(call()).rejects.toMatchObject(gone);
+      }
+
+      await files.upload("a.txt", "a");
+      edit("a.txt", { name: "kept.txt" });
+      await files.delete("a.txt");
+      expect(await files.exists("a.txt")).toBe(false);
+      expect(storedFileId("kept.txt")).toBeDefined();
+    });
+
+    test("a renamed folder is not written to or listed under its old name", async () => {
+      const files = new Files({ adapter: box(baseOpts) });
+      await files.upload("inbox/2025/a.txt", "a");
+      edit("inbox", { name: "archive" });
+      const old = await files.list({ prefix: "inbox/2025/" });
+      expect(old.items).toEqual([]);
+
+      await files.upload("inbox/2025/a.txt", "newer");
+      await files.upload("inbox/2025/b.txt", "b");
+      const fresh = new Files({ adapter: box(baseOpts) });
+      const archived = await fresh.list({ prefix: "archive/2025/" });
+      expect(archived.items).toMatchObject([
+        { key: "archive/2025/a.txt", size: 1 },
+      ]);
+      const inbox = await fresh.list({ prefix: "inbox/2025/" });
+      expect(inbox.items.map(({ key }) => key)).toEqual([
+        "inbox/2025/a.txt",
+        "inbox/2025/b.txt",
+      ]);
+    });
+
+    test("a file moved out of the root folder is not read through its old key", async () => {
+      const outside = new Files({ adapter: box(baseOpts) });
+      await outside.upload("app/seed.txt", "x");
+      const rootFolderId = storedFolderId("app");
+      const files = new Files({ adapter: box({ ...baseOpts, rootFolderId }) });
+      await files.upload("a.txt", "a");
+      expect(await files.exists("a.txt")).toBe(true);
+      edit("a.txt", { parentId: ROOT_ID });
+      expect(await files.exists("a.txt")).toBe(false);
+    });
+
+    test("checking a cached id takes one request", async () => {
+      const files = new Files({ adapter: box(baseOpts) });
+      await files.upload("docs/a.txt", "a");
+      getFolderItemsMock.mockClear();
+      await files.upload("docs/a.txt", "again");
+      expect(getFileByIdMock).toHaveBeenCalledTimes(1);
+      expect(getFolderByIdMock).not.toHaveBeenCalled();
+      expect(getFolderItemsMock).not.toHaveBeenCalled();
+      // The file a read asks for anyway says where it is.
+      await files.head("docs/a.txt");
+      expect(getFileByIdMock).toHaveBeenCalledTimes(2);
     });
   });
 

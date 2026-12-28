@@ -121,6 +121,34 @@ export const makeFakeBox = (origin = "https://dl.box.test") => {
     return undefined;
   };
 
+  // The folders above an item, from the root down, as Box lists them.
+  const pathCollectionOf = (item: FakeItem) => {
+    const entries: { id: string; name: string; type: "folder" }[] = [];
+    let at = item.parentId === null ? undefined : store.get(item.parentId);
+
+    while (at?.type === "folder") {
+      entries.unshift({ id: at.id, name: at.name, type: "folder" });
+      at = at.parentId === null ? undefined : store.get(at.parentId);
+    }
+
+    return { entries, totalCount: entries.length };
+  };
+
+  const getFolderById = (folderId: string) => {
+    const folder = store.get(folderId);
+
+    if (!folder || folder.type !== "folder") {
+      return Promise.reject(boxApiError(404, "not_found"));
+    }
+
+    return Promise.resolve({
+      id: folder.id,
+      name: folder.name,
+      pathCollection: pathCollectionOf(folder),
+      type: "folder",
+    });
+  };
+
   const getFolderItems = (
     folderId: string,
     optionals?: {
@@ -220,6 +248,7 @@ export const makeFakeBox = (origin = "https://dl.box.test") => {
       id: file.id,
       modifiedAt: file.modifiedAt,
       name: file.name,
+      pathCollection: pathCollectionOf(file),
       sharedLink: file.sharedLink,
       size: file.size,
       type: "file",
@@ -580,6 +609,7 @@ export const makeFakeBox = (origin = "https://dl.box.test") => {
     },
     folders: {
       createFolder,
+      getFolderById,
       getFolderItems,
     },
     sharedLinksFiles: {

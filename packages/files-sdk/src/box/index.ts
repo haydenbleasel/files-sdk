@@ -696,6 +696,23 @@ const uploadBigFileVersion = async (
 const folderCacheKey = (parents: readonly string[]): string =>
   parents.join("/");
 
+// The path under `rootFolderId` that Box has an item at now, or `undefined`
+// when it is somewhere else.
+const pathOf = (
+  item: {
+    name?: string;
+    pathCollection?: { entries: readonly { id: string; name?: string }[] };
+  },
+  rootFolderId: string
+): string | undefined => {
+  const folders = item.pathCollection?.entries ?? [];
+  const root = folders.findIndex(({ id }) => id === rootFolderId);
+
+  return root === -1
+    ? undefined
+    : [...folders.slice(root + 1), item].map(({ name }) => name).join("/");
+};
+
 // A folder child located by name: the SDK's item `type` discriminant + id.
 interface ChildRef {
   type: "file" | "folder" | "web_link";
@@ -737,6 +754,8 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
   // Per-instance caches for path → ID lookups. Box file/folder IDs are
   // stable, but another process can delete and re-create a path under a new
   // ID; `withFreshIds` evicts and re-walks when a cached ID turns out dead.
+  // An ID also outlives a rename or a move, so a cached one is only used once
+  // Box confirms that it is still at the path (`knownFile`, `knownFolder`).
   const folderIdCache = new Map<string, string>();
   const fileIdCache = new Map<string, string>();
 
@@ -759,6 +778,50 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
     const fileEvicted = fileIdCache.delete(key);
 
     return evictFolders(splitKey(key).parents) || fileEvicted;
+  };
+
+  const knownFile = async (key: string) => {
+    const id = fileIdCache.get(key);
+
+    if (!id) {
+      return;
+    }
+
+    const file = await client.files.getFileById(id);
+    const { parents, leaf } = splitKey(key);
+
+    if (pathOf(file, rootFolderId) === [...parents, leaf].join("/")) {
+      return file;
+    }
+
+    fileIdCache.delete(key);
+  };
+
+  // The deepest of `parents` with a cached ID, or the root folder.
+  const knownFolder = async (
+    parents: readonly string[]
+  ): Promise<{ depth: number; id: string }> => {
+    const depth =
+      parents.findLastIndex((_segment, at) =>
+        folderIdCache.has(folderCacheKey(parents.slice(0, at + 1)))
+      ) + 1;
+
+    const path = folderCacheKey(parents.slice(0, depth));
+    const id = folderIdCache.get(path);
+
+    if (id) {
+      const folder = await client.folders.getFolderById(id, {
+        queryParams: { fields: ["name", "path_collection"] },
+      });
+
+      if (pathOf(folder, rootFolderId) === path) {
+        return { depth, id };
+      }
+
+      evictFolders(parents);
+    }
+
+    return { depth: 0, id: rootFolderId };
   };
 
   // Folder listings page by marker, not offset: Box rejects an `offset`
@@ -800,31 +863,13 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
     options: { create: boolean }
     // oxlint-disable-next-line sonarjs/cognitive-complexity -- sequential folder-walk with per-segment cache hits, conflict/create branches, and error mapping; the branches are cohesive and test-covered, splitting would scatter the walk state
   ): Promise<string> => {
-    if (parents.length === 0) {
-      return rootFolderId;
-    }
+    const known = await knownFolder(parents);
+    let currentId = known.id;
+    const walked = parents.slice(0, known.depth);
 
-    const cacheKey = folderCacheKey(parents);
-    const cached = folderIdCache.get(cacheKey);
-
-    if (cached) {
-      return cached;
-    }
-
-    let currentId = rootFolderId;
-    const walked: string[] = [];
-
-    // oxlint-disable-next-line sonarjs/too-many-break-or-continue-in-loop -- the two continues (cache hit, found-folder) are distinct fast paths; folding them would obscure the walk
-    for (const segment of parents) {
+    for (const segment of parents.slice(known.depth)) {
       walked.push(segment);
       const partialKey = folderCacheKey(walked);
-      const partialCached = folderIdCache.get(partialKey);
-
-      if (partialCached) {
-        currentId = partialCached;
-        continue;
-      }
-
       // eslint-disable-next-line no-await-in-loop -- folder walk must be sequential.
       const child = await findChildByName(currentId, segment);
 
@@ -884,16 +929,14 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
       }
     }
 
-    folderIdCache.set(cacheKey, currentId);
-
     return currentId;
   };
 
   const resolveFileId = async (key: string): Promise<string> => {
-    const cached = fileIdCache.get(key);
+    const known = await knownFile(key);
 
-    if (cached) {
-      return cached;
+    if (known) {
+      return known.id;
     }
 
     const { parents, leaf } = splitKey(key);
@@ -908,6 +951,10 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
 
     return child.id;
   };
+
+  const resolveFile = async (key: string) =>
+    (await knownFile(key)) ??
+    (await client.files.getFileById(await resolveFileId(key)));
 
   const dropFileFromCache = (key: string): void => {
     fileIdCache.delete(key);
@@ -961,30 +1008,30 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
     }
   };
 
-  // Resolve an existing file ID at `folderId/leaf` for overwrite-on-upload,
-  // or return undefined when the leaf is new. Throws Conflict if the leaf
+  // Resolve where an upload goes: the ID of the file to overwrite, or the
+  // folder for a new one, created when missing. Throws Conflict if the leaf
   // exists as a non-file.
-  const resolveExistingFileForUpload = async (
-    key: string,
-    folderId: string,
-    leaf: string
-  ): Promise<string | undefined> => {
-    const cachedId = fileIdCache.get(key);
+  const resolveUploadTarget = async (
+    key: string
+  ): Promise<{ fileId: string } | { folderId: string }> => {
+    const known = await knownFile(key);
 
-    if (cachedId) {
-      return cachedId;
+    if (known) {
+      return { fileId: known.id };
     }
 
+    const { parents, leaf } = splitKey(key);
+    const folderId = await resolveFolderId(parents, { create: true });
     const existing = await findChildByName(folderId, leaf);
 
     if (!existing) {
-      return;
+      return { folderId };
     }
 
     if (existing.type === "file") {
       fileIdCache.set(key, existing.id);
 
-      return existing.id;
+      return { fileId: existing.id };
     }
 
     throw new FilesError(
@@ -994,26 +1041,25 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
   };
 
   const performUpload = async (
-    fileId: string | undefined,
-    folderId: string,
+    target: { fileId: string } | { folderId: string },
     leaf: string,
     data: Buffer
   ): Promise<BoxFileLike> => {
     if (data.byteLength > SIMPLE_UPLOAD_LIMIT_BYTES) {
-      if (fileId) {
-        return await uploadBigFileVersion(client, fileId, leaf, data);
+      if ("fileId" in target) {
+        return await uploadBigFileVersion(client, target.fileId, leaf, data);
       }
 
       return await client.chunkedUploads.uploadBigFile(
         bufferToReadable(data),
         leaf,
         data.byteLength,
-        folderId
+        target.folderId
       );
     }
 
-    if (fileId) {
-      const res = await client.uploads.uploadFileVersion(fileId, {
+    if ("fileId" in target) {
+      const res = await client.uploads.uploadFileVersion(target.fileId, {
         attributes: { name: leaf },
         file: bufferToReadable(data),
       });
@@ -1031,7 +1077,7 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
     }
 
     const res = await client.uploads.uploadFile({
-      attributes: { name: leaf, parent: { id: folderId } },
+      attributes: { name: leaf, parent: { id: target.folderId } },
       file: bufferToReadable(data),
     });
 
@@ -1061,7 +1107,7 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
         options?.signal
       );
 
-      const { parents, leaf } = splitKey(key);
+      const { leaf } = splitKey(key);
 
       const item = await withFreshIds(
         () => {
@@ -1071,17 +1117,12 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
           // lookup and the write, and then has to be created instead.
           return true;
         },
-        async () => {
-          const folderId = await resolveFolderId(parents, { create: true });
-
-          const fileId = await resolveExistingFileForUpload(
-            key,
-            folderId,
-            leaf
-          );
-
-          return await performUpload(fileId, folderId, leaf, normalized.data);
-        }
+        async () =>
+          await performUpload(
+            await resolveUploadTarget(key),
+            leaf,
+            normalized.data
+          )
       );
 
       if (item.id) {
@@ -1216,15 +1257,14 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
       const { file, url } = await withFreshIds(
         () => evictKey(key),
         async () => {
-          const fileId = await resolveFileId(key);
-          const found = await client.files.getFileById(fileId);
+          const found = await resolveFile(key);
 
           // Both buffered and streaming reads go through the same
           // standard-HTTP download URL, so a single fetch (with the Range
           // header when asked) serves both.
           return {
             file: found,
-            url: await client.downloads.getDownloadFileUrl(fileId),
+            url: await client.downloads.getDownloadFileUrl(found.id),
           };
         }
       );
@@ -1289,10 +1329,7 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
         await authHandle.ensureReady();
         await withFreshIds(
           () => evictKey(key),
-          async () =>
-            await client.files.getFileById(await resolveFileId(key), {
-              queryParams: { fields: ["id"] },
-            })
+          () => resolveFileId(key)
         );
       }, mapBoxError);
     },
@@ -1301,7 +1338,7 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
 
       const file = await withFreshIds(
         () => evictKey(key),
-        async () => await client.files.getFileById(await resolveFileId(key))
+        () => resolveFile(key)
       );
 
       const meta = fileMetaFromBox(file);

@@ -86,7 +86,7 @@ For servers and background jobs, prefer `ccg` or `jwt`. They authenticate the ap
 
 `list()` is not recursive - it lists one folder: the one the `prefix` points into (the part up to its last `/`, resolved under `rootFolderId`). To cover a whole tree, [walk it folder by folder](/docs/api/list#walking-folder-by-folder).
 
-Box addresses everything by ID, so the adapter caches the folder and file IDs it resolves from your keys. When a cached ID turns out to be gone (another process deleted the key and created it again), the call evicts it, resolves the path once more, and retries, instead of failing with `NotFound`.
+Box addresses everything by ID, so the adapter caches the folder and file IDs it resolves from your keys. Before it uses a cached ID, it asks Box where that file or folder is now, which takes one small request (`head()` and `download()` get the answer with the file). When the ID is gone (another process deleted the key and created it again), or the file or a folder above it was renamed or moved, the call resolves the path once more. So a file someone renames in Box is left alone: the next `upload()` to its old key creates a new file.
 
 ## Compatibility
 
