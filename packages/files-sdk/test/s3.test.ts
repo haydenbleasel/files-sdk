@@ -251,6 +251,7 @@ describe("s3 adapter", () => {
   test("unknown-length stream auto-engages Upload without the multipart flag", async () => {
     s3Mock.on(HeadObjectCommand).resolves({
       ContentLength: 11,
+      ETag: '"progress-etag"',
       LastModified: new Date(1000),
     });
 
@@ -1380,6 +1381,7 @@ describe("s3 adapter", () => {
   test("upload accepts ReadableStream bodies (auto-engages Upload)", async () => {
     s3Mock.on(HeadObjectCommand).resolves({
       ContentLength: 2,
+      ETag: '"progress-etag"',
       LastModified: new Date(1_700_000_000_000),
     });
     const adapter = s3({ bucket: "b", region: "us-east-1" });
@@ -1399,6 +1401,27 @@ describe("s3 adapter", () => {
     expect(FakeUpload.lastOptions?.params?.Body).toBe(stream);
     expect(result.size).toBe(2);
     expect(result.lastModified).toBe(1_700_000_000_000);
+  });
+
+  test("upload of a stream body ignores a head() that finds another writer's object", async () => {
+    s3Mock.on(HeadObjectCommand).resolves({
+      ContentLength: 38,
+      ETag: '"theirs"',
+      LastModified: new Date(1_700_000_000_000),
+    });
+    const adapter = s3({ bucket: "b", region: "us-east-1" });
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        // FakeUpload's final progress event counts 10 bytes.
+        c.enqueue(new Uint8Array(10));
+        c.close();
+      },
+    });
+
+    const result = await adapter.upload("k", stream);
+    expect(result).toMatchObject({ etag: "progress-etag", size: 10 });
+    expect(result.lastModified).toBeUndefined();
   });
 
   test("upload of a stream body reports the bytes sent if the head() probe fails", async () => {
@@ -2343,6 +2366,7 @@ describe("s3 resumable uploads", () => {
     s3Mock.on(HeadObjectCommand).resolves({
       ContentLength: FIVE_MIB + 10,
       ContentType: "application/octet-stream",
+      ETag: '"final"',
       LastModified: new Date(0),
     });
   };
@@ -2363,6 +2387,7 @@ describe("s3 resumable uploads", () => {
 
     expect(result.size).toBe(FIVE_MIB + 10);
     expect(result.etag).toBe("final");
+    expect(result.lastModified).toBe(0);
     expect(control.status).toBe("completed");
     expect(s3Mock.commandCalls(CreateMultipartUploadCommand)).toHaveLength(1);
     expect(s3Mock.commandCalls(UploadPartCommand)).toHaveLength(2);
@@ -2422,7 +2447,10 @@ describe("s3 resumable uploads", () => {
     });
     s3Mock.on(UploadPartCommand).resolves({ ETag: '"p2"' });
     s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
-    s3Mock.on(HeadObjectCommand).resolves({ ContentLength: FIVE_MIB + 10 });
+    s3Mock.on(HeadObjectCommand).resolves({
+      ContentLength: FIVE_MIB + 10,
+      ETag: '"final"',
+    });
     const files = new Files({ adapter: adapter() });
 
     const token: ResumableUploadSession = {
@@ -2457,7 +2485,10 @@ describe("s3 resumable uploads", () => {
         Parts: [{ ETag: '"p2"', PartNumber: 2, Size: 10 }],
       });
     s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
-    s3Mock.on(HeadObjectCommand).resolves({ ContentLength: FIVE_MIB + 10 });
+    s3Mock.on(HeadObjectCommand).resolves({
+      ContentLength: FIVE_MIB + 10,
+      ETag: '"final"',
+    });
     const files = new Files({ adapter: adapter() });
 
     const token: ResumableUploadSession = {
@@ -3083,6 +3114,31 @@ describe("s3 resumable complete() after the object committed", () => {
     expect(s3Mock.commandCalls(CompleteMultipartUploadCommand)).toHaveLength(1);
   });
 
+  test("a HEAD that finds another writer's object doesn't describe this upload", async () => {
+    s3Mock.on(CreateMultipartUploadCommand).resolves({ UploadId: "u1" });
+    s3Mock.on(UploadPartCommand).resolves({ ETag: '"p"' });
+    s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
+    s3Mock.on(HeadObjectCommand).resolves({
+      ContentLength: 38,
+      ContentType: "text/html",
+      ETag: '"theirs"',
+      LastModified: new Date(1_700_000_000_000),
+    });
+
+    const result = await new Files({ adapter: rbAdapter() }).upload(
+      "a.json",
+      "{}",
+      { contentType: "application/json", control: new UploadControl() }
+    );
+
+    expect(result).toEqual({
+      contentType: "application/json",
+      etag: "final",
+      key: "a.json",
+      size: 2,
+    });
+  });
+
   test("a HEAD that outlasts the timeout doesn't fail the finished upload", async () => {
     s3Mock.on(CreateMultipartUploadCommand).resolves({ UploadId: "u1" });
     s3Mock.on(UploadPartCommand).resolves({ ETag: '"p"' });
@@ -3159,7 +3215,7 @@ describe("s3 resumable complete() after the object committed", () => {
   test("a HEAD without a Content-Type falls back to the session's type", async () => {
     s3Mock.on(CreateMultipartUploadCommand).resolves({ UploadId: "u1" });
     s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
-    s3Mock.on(HeadObjectCommand).resolves({});
+    s3Mock.on(HeadObjectCommand).resolves({ ETag: '"final"' });
     const driver = rbAdapter().resumableUpload?.("big.bin", {});
     await driver?.begin({ contentType: "text/csv", total: 3 });
     expect(

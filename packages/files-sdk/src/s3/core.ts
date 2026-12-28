@@ -724,15 +724,20 @@ const createS3ResumableDriver = (
           new HeadObjectCommand({ Bucket: bucket, Key: key })
         );
 
-        return {
-          ...committed,
-          contentType: head.ContentType ?? committed.contentType,
-          lastModified: head.LastModified?.getTime(),
-          size: Number(head.ContentLength ?? committed.size),
-        };
+        // Another writer may have replaced the object since.
+        if (stripEtag(head.ETag) === etag) {
+          return {
+            ...committed,
+            contentType: head.ContentType ?? committed.contentType,
+            lastModified: head.LastModified?.getTime(),
+            size: Number(head.ContentLength ?? committed.size),
+          };
+        }
       } catch {
-        return committed;
+        // `committed` stands.
       }
+
+      return committed;
     },
     async discard() {
       if (uploadId === undefined) {
@@ -1916,8 +1921,11 @@ export const createS3Adapter = (
               abortOpt
             );
 
-            size = Number(head.ContentLength ?? size);
-            lastModified = head.LastModified?.getTime();
+            // Another writer may have replaced the object since.
+            if (stripEtag(head.ETag) === etag) {
+              size = Number(head.ContentLength ?? size);
+              lastModified = head.LastModified?.getTime();
+            }
           } catch {
             // Best-effort: the bytes sent stand when the HEAD is refused.
           }
