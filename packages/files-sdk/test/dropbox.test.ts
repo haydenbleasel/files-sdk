@@ -1,5 +1,14 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test";
 import { Buffer } from "node:buffer";
+import { randomBytes } from "node:crypto";
 
 import type { Dropbox } from "dropbox";
 
@@ -1742,6 +1751,51 @@ describe("dropbox adapter", () => {
       mute: true,
       path: "/big.bin",
     });
+  });
+
+  test("a stream of many small reads isn't re-copied for each of them", async () => {
+    const files = new Files({ adapter: dropbox(baseOpts) });
+    const bytes = randomBytes(5 * 1024 * 1024 + 7);
+    const readSize = 1000;
+    const reads = Math.ceil(bytes.byteLength / readSize);
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let at = 0; at < bytes.byteLength; at += readSize) {
+          controller.enqueue(bytes.subarray(at, at + readSize));
+        }
+
+        controller.close();
+      },
+    });
+
+    let copied = 0;
+    const originalSlice = Array.prototype.slice;
+
+    const slice = spyOn(Array.prototype, "slice").mockImplementation(
+      function slice(this: unknown[], ...range: [number?, number?]) {
+        copied += this.length;
+
+        return originalSlice.apply(this, range);
+      }
+    );
+
+    try {
+      await files.upload("small-reads.bin", stream, {
+        multipart: { partSize: 4 * 1024 * 1024 },
+      });
+    } finally {
+      slice.mockRestore();
+    }
+
+    expect(copied).toBeLessThan(reads * 10);
+
+    const sent = [
+      filesUploadSessionStartMock.mock.calls[0]?.[0].contents,
+      filesUploadSessionFinishMock.mock.calls[0]?.[0].contents,
+    ].map((contents) => Buffer.from(contents ?? []));
+
+    expect(Buffer.concat(sent).equals(bytes)).toBe(true);
   });
 
   test("an empty stream uploads as a single empty file", async () => {

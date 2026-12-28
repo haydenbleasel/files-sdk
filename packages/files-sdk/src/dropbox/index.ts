@@ -213,25 +213,29 @@ const makeStreamChunker = (
     const want = Math.min(chunkBytes, pendingBytes);
     const out = Buffer.allocUnsafe(want);
     let filled = 0;
+    let used = 0;
 
     while (filled < want) {
       // SAFETY: `want <= pendingBytes`, the sum of the queued chunks' sizes, so
       // while `filled < want` at least one chunk is still queued.
-      const head = pending[0] as Uint8Array;
+      const head = pending[used] as Uint8Array;
       const need = want - filled;
 
       if (head.byteLength <= need) {
         out.set(head, filled);
         filled += head.byteLength;
         pendingBytes -= head.byteLength;
-        pending = pending.slice(1);
+        used += 1;
       } else {
         out.set(head.subarray(0, need), filled);
-        pending[0] = head.subarray(need);
+        pending[used] = head.subarray(need);
         pendingBytes -= need;
         filled += need;
       }
     }
+
+    // Once, not per chunk: a stream of small chunks queues many thousands.
+    pending = pending.slice(used);
 
     return out;
   };
