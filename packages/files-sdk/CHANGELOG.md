@@ -1,5 +1,21 @@
 # files-sdk
 
+## 3.3.1
+
+### Patch Changes
+
+- 5c66553: Aborting an upload, or letting its `timeout` run out, now cancels the `ReadableStream` being uploaded. If the stream had stalled, most adapters rejected the call but went on waiting for the next chunk, so the source stayed open. With `s3()` and the S3-compatible adapters that also left an unfinished multipart upload in the bucket, which S3 stores and bills until something removes it. A lifecycle rule for incomplete multipart uploads clears the ones already there. The R2 Workers binding still reads the stream to its end, because its `put()` can't be aborted.
+- 8596c17: `files-sdk/fs` no longer reports a file as missing while it is being overwritten. Under Bun on Linux, `download()`, `head()` and `copy()` could throw `NotFound`, and `exists()` could return `false`, for a key that was there the whole time.
+- 0b8f32e: `files-sdk/fs` no longer returns one upload's body with another upload's metadata. A read that landed in the middle of an overwrite could mix the two, and two processes writing the same key could leave them mixed for good. Writes now take a short lock per key that other processes respect, and reads check that both files belong together. A body downloaded with `as: "stream"` also stays the version you asked for when the key is overwritten before you read it. Existing files need no migration. If several processes share a folder, upgrade all of them.
+- 0cecde6: Reserved names are now protected against Unicode look-alikes. Some case-insensitive filesystems accept more than another case for a name: APFS and ext4 with casefold read `ſ` (U+017F) as `s`, ext4 with casefold and HFS+ skip invisible characters, and exFAT on macOS has a second character for `.`. The checks only converted names to lower case, which misses all of these.
+  
+  - The `files-sdk/api` gateway refuses a key such as `.traſh/notes.txt` with `403`, as it already did for `.TRASH/notes.txt`. Before, a client allowed to `delete` but not `purge` could use it to remove another file from the trash, and the same went for the folders `versioning()` and `dedup()` keep.
+  - `files-sdk/fs` refuses a key such as `report.pdf.meta.jſon`, which could overwrite the content type, etag and metadata stored for `report.pdf`. `files-sdk/ftp` and `files-sdk/sftp` refuse the same spellings of their `.fls-part` staging files.
+  - `move()` in `files-sdk/ftp` and `files-sdk/sftp`, and `copy()` in `files-sdk/dropbox`, no longer risk deleting the source when the destination is another spelling of the same file.
+  
+  Upgrade if your gateway or `fs` adapter takes keys from people you don't trust and stores files on one of those filesystems. S3 and other case-sensitive stores weren't affected.
+- 5c66553: `s3()` now accepts `requestHandler`, which it passes to the AWS SDK's `S3Client`. Use it to raise the SDK's limit of 50 connections (`requestHandler: { httpsAgent: { maxSockets: 200 } }`), set timeouts, or go through a proxy. Before, the only way was to change the client behind `files.raw`.
+
 ## 3.3.0
 
 ### Minor Changes
