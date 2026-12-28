@@ -33,7 +33,7 @@ jobs:
           bun-version: 1.5.0
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Check out the metrics branch
         run: |
