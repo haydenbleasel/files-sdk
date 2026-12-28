@@ -931,6 +931,75 @@ const resolveBasePath = (opts: OneDriveAdapterOptions): string => {
   return "/me/drive";
 };
 
+// Cancel an upload session that won't be finished. Best effort: Graph keeps the
+// bytes it received until the session expires on its own.
+const dropSession = async (uploadUrl: string): Promise<void> => {
+  try {
+    await fetch(uploadUrl, { method: "DELETE" });
+  } catch {
+    // It expires.
+  }
+};
+
+// Send a whole body through an upload session. Its `uploadUrl` is
+// pre-authenticated, so the chunk PUTs use plain fetch. The final chunk's
+// 200/201 response carries the created DriveItem.
+const sendChunks = async (
+  uploadUrl: string,
+  data: Buffer,
+  rangeSize: number,
+  signal: AbortSignal | undefined
+): Promise<DriveItem> => {
+  const total = data.byteLength;
+  let offset = 0;
+  let item: DriveItem | undefined;
+
+  while (offset < total) {
+    const end = Math.min(offset + rangeSize, total);
+    const chunk = data.subarray(offset, end);
+
+    // SAFETY: a Node Buffer is a valid fetch body at runtime (undici); only
+    // its generic `ArrayBufferLike` backing keeps it out of the DOM
+    // `BodyInit` union.
+    // eslint-disable-next-line no-await-in-loop -- chunked upload session: each Content-Range PUT depends on the prior chunk's offset
+    const res = await fetch(uploadUrl, {
+      body: chunk as BodyInit,
+      headers: { "Content-Range": `bytes ${offset}-${end - 1}/${total}` },
+      method: "PUT",
+      ...(signal && { signal }),
+    });
+
+    if (!res.ok) {
+      // oxlint-disable-next-line eslint/no-await-in-loop, github/no-then -- reading the error body of the current chunk PUT; catch yields "" so the error is intentionally swallowed
+      const text = await res.text().catch(() => "");
+      throw sessionError(
+        res.status,
+        `onedrive: upload session chunk failed (${res.status}): ${text || res.statusText}`
+      );
+    }
+
+    // 202 = accepted, more chunks expected; 200/201 = final chunk, body is
+    // the DriveItem. Read it on completion and ignore the interim ranges.
+    if (res.status === 200 || res.status === 201) {
+      // SAFETY: `Response#json()` is untyped; Graph documents the final
+      // fragment's 200/201 body as the created `driveItem`.
+      // eslint-disable-next-line no-await-in-loop -- reading the DriveItem from the final chunk's response
+      item = (await res.json()) as DriveItem;
+    }
+
+    offset = end;
+  }
+
+  if (!item) {
+    throw new FilesError(
+      "Provider",
+      "onedrive: upload session completed without returning a drive item"
+    );
+  }
+
+  return item;
+};
+
 export const onedrive = (
   opts: OneDriveAdapterOptions = {}
 ): OneDriveAdapter => {
@@ -1135,8 +1204,6 @@ export const onedrive = (
 
   // Large files (and any `multipart` upload) go through a Graph upload session:
   // create the session, then PUT the buffered body in `Content-Range` chunks.
-  // The session `uploadUrl` is pre-authenticated, so the chunk PUTs use plain
-  // fetch. The final chunk's 200/201 response carries the created DriveItem.
   const uploadViaSession = async (
     key: string,
     data: Buffer,
@@ -1161,54 +1228,13 @@ export const onedrive = (
       throw new FilesError("Provider", MISSING_UPLOAD_URL_MESSAGE);
     }
 
-    const total = data.byteLength;
-    let offset = 0;
-    let item: DriveItem | undefined;
-
-    while (offset < total) {
-      const end = Math.min(offset + rangeSize, total);
-      const chunk = data.subarray(offset, end);
-
-      // SAFETY: a Node Buffer is a valid fetch body at runtime (undici); only
-      // its generic `ArrayBufferLike` backing keeps it out of the DOM
-      // `BodyInit` union.
-      // eslint-disable-next-line no-await-in-loop -- chunked upload session: each Content-Range PUT depends on the prior chunk's offset
-      const res = await fetch(uploadUrl, {
-        body: chunk as BodyInit,
-        headers: { "Content-Range": `bytes ${offset}-${end - 1}/${total}` },
-        method: "PUT",
-        ...(signal && { signal }),
-      });
-
-      if (!res.ok) {
-        // oxlint-disable-next-line eslint/no-await-in-loop, github/no-then -- reading the error body of the current chunk PUT; catch yields "" so the error is intentionally swallowed
-        const text = await res.text().catch(() => "");
-        throw sessionError(
-          res.status,
-          `onedrive: upload session chunk failed (${res.status}): ${text || res.statusText}`
-        );
-      }
-
-      // 202 = accepted, more chunks expected; 200/201 = final chunk, body is
-      // the DriveItem. Read it on completion and ignore the interim ranges.
-      if (res.status === 200 || res.status === 201) {
-        // SAFETY: `Response#json()` is untyped; Graph documents the final
-        // fragment's 200/201 body as the created `driveItem`.
-        // eslint-disable-next-line no-await-in-loop -- reading the DriveItem from the final chunk's response
-        item = (await res.json()) as DriveItem;
-      }
-
-      offset = end;
+    try {
+      return await sendChunks(uploadUrl, data, rangeSize, signal);
+    } catch (error) {
+      // Nothing resumes this session, and a retry opens a new one.
+      await dropSession(uploadUrl);
+      throw error;
     }
-
-    if (!item) {
-      throw new FilesError(
-        "Provider",
-        "onedrive: upload session completed without returning a drive item"
-      );
-    }
-
-    return item;
   };
 
   // Pause-able / resumable upload over the same Graph upload session as
@@ -1375,11 +1401,7 @@ export const onedrive = (
             finalItem = (await typed.put(Buffer.alloc(0))) as DriveItem;
 
             if (uploadUrl) {
-              try {
-                await fetch(uploadUrl, { method: "DELETE" });
-              } catch {
-                // Best effort: an unused session expires on its own.
-              }
+              await dropSession(uploadUrl);
             }
 
             return { nextOffset: 0 };

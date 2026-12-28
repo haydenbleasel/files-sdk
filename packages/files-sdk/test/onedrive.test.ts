@@ -1311,6 +1311,74 @@ describe("onedrive adapter", () => {
     }
   });
 
+  test("a multipart upload that fails or is aborted cancels its session", async () => {
+    const originalFetch = globalThis.fetch;
+    const partSize = 320 * 1024;
+    const body = new Uint8Array(partSize + 5);
+
+    try {
+      for (const stop of ["fail", "abort"] as const) {
+        const cancelled = Promise.withResolvers<unknown>();
+        const controller = new AbortController();
+        globalThis.fetch = ((url: string, init: RequestInit) => {
+          if (init.method === "DELETE") {
+            // The caller's signal has fired: it would stop the cancel too.
+            cancelled.resolve({ signal: init.signal, url });
+
+            return Promise.resolve(new Response(null, { status: 204 }));
+          }
+
+          const range = new Headers(init.headers).get("content-range");
+
+          if (range?.startsWith("bytes 0-")) {
+            return Promise.resolve(new Response(null, { status: 202 }));
+          }
+
+          if (stop === "abort") {
+            controller.abort();
+
+            return Promise.reject(controller.signal.reason);
+          }
+
+          return Promise.resolve(new Response("full", { status: 507 }));
+        }) as typeof fetch;
+        const files = new Files({ adapter: onedrive(baseOpts), retries: 0 });
+        // eslint-disable-next-line no-await-in-loop -- one mocked fetch at a time
+        await expect(
+          files.upload("doc.bin", body, {
+            multipart: { partSize },
+            signal: controller.signal,
+          })
+        ).rejects.toMatchObject({ aborted: stop === "abort" });
+        // eslint-disable-next-line no-await-in-loop -- see above
+        expect(await cancelled.promise).toEqual({
+          url: "https://sn3302.up.1drv.com/up/session/doc.bin",
+        });
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("a multipart upload whose cancel fails too reports the first error", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = ((_url: string, init: RequestInit) =>
+      init.method === "DELETE"
+        ? Promise.reject(new Error("network down"))
+        : Promise.resolve(
+            new Response("full", { status: 507 })
+          )) as typeof fetch;
+
+    try {
+      const files = new Files({ adapter: onedrive(baseOpts), retries: 0 });
+      await expect(
+        files.upload("doc.bin", "hello", { multipart: true })
+      ).rejects.toThrow(/upload session chunk failed \(507\)/u);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   test("a multipart upload fails loudly when Graph returns no session uploadUrl", async () => {
     const originalFetch = globalThis.fetch;
 
