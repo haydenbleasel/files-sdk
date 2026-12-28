@@ -584,7 +584,7 @@ type AzureSasSigner =
   | {
       kind: "userDelegation";
       client: BlobServiceClient;
-      cachedKey?: { key: UserDelegationKey; expiresOn: Date };
+      cachedKey?: { key: Promise<UserDelegationKey>; expiresOn: Date };
     };
 
 /**
@@ -830,10 +830,9 @@ const getUserDelegationKey = async (
     maxKeyExpiresOn
   );
 
-  if (
-    !signer.cachedKey ||
-    signer.cachedKey.expiresOn.getTime() < requiredUntil
-  ) {
+  let cached = signer.cachedKey;
+
+  if (!cached || cached.expiresOn.getTime() < requiredUntil) {
     // Mint the key with a reuse window *beyond* what this SAS needs (capped at
     // Azure's 7-day max) so subsequent calls reuse it rather than refetching
     // one key per URL — the previous expiry tracked the SAS exactly, so the
@@ -842,13 +841,25 @@ const getUserDelegationKey = async (
       Math.min(requiredUntil + USER_DELEGATION_KEY_TTL_MS, maxKeyExpiresOn)
     );
 
-    signer.cachedKey = {
+    // Cached before it resolves, so URLs signed at the same time share the one
+    // request instead of each sending their own.
+    cached = {
       expiresOn: keyExpiresOn,
-      key: await signer.client.getUserDelegationKey(startsOn, keyExpiresOn),
+      key: signer.client.getUserDelegationKey(startsOn, keyExpiresOn),
     };
+    signer.cachedKey = cached;
   }
 
-  return signer.cachedKey;
+  try {
+    return { expiresOn: cached.expiresOn, key: await cached.key };
+  } catch (error) {
+    // Don't keep a failed request: the next URL asks again.
+    if (signer.cachedKey === cached) {
+      delete signer.cachedKey;
+    }
+
+    throw error;
+  }
 };
 
 /**

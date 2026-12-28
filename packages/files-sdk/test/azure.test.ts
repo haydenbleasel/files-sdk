@@ -2443,6 +2443,50 @@ describe("azure adapter", () => {
       expect(generateUserDelegationSasUrlMock).toHaveBeenCalledTimes(2);
     });
 
+    test("TokenCredential mode signs a batch of URLs with one key request", async () => {
+      const adapter = azure({
+        accountName: ACCOUNT,
+        container: CONTAINER,
+        credential: fakeCredential(),
+      });
+
+      await Promise.all(["a.txt", "b.txt", "c.txt"].map((k) => adapter.url(k)));
+      expect(getUserDelegationKeyMock).toHaveBeenCalledTimes(1);
+
+      const keys = generateUserDelegationSasUrlMock.mock.calls.map((c) => c[2]);
+      expect(keys).toEqual(
+        Array.from({ length: 3 }, () =>
+          expect.objectContaining({ value: "delegation-key" })
+        )
+      );
+    });
+
+    test("TokenCredential mode asks for the key again after a shared request fails", async () => {
+      getUserDelegationKeyMock.mockImplementationOnce(() =>
+        Promise.reject(new Error("socket hang up"))
+      );
+
+      const adapter = azure({
+        accountName: ACCOUNT,
+        container: CONTAINER,
+        credential: fakeCredential(),
+      });
+
+      const failed = await Promise.allSettled([
+        adapter.url("a.txt"),
+        adapter.url("b.txt"),
+      ]);
+
+      expect(failed.map(({ status }) => status)).toEqual([
+        "rejected",
+        "rejected",
+      ]);
+      expect(getUserDelegationKeyMock).toHaveBeenCalledTimes(1);
+
+      await adapter.url("a.txt");
+      expect(getUserDelegationKeyMock).toHaveBeenCalledTimes(2);
+    });
+
     test("TokenCredential mode can disable user delegation SAS signing", async () => {
       const adapter = azure({
         accountName: ACCOUNT,
