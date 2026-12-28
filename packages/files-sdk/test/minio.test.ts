@@ -265,11 +265,11 @@ const makeFetch = (overrides: Partial<Parameters<typeof minio>[0]> = {}) =>
 // The fetch engine keeps MinIO's defaults (path style, region, error label)
 // that reaching for the generic s3Fetch() drops — the #155 footgun.
 describe("minio adapter — fetch engine", () => {
-  test("identifies as minio-fetch with an AwsClient raw and no multipart", () => {
+  test("identifies as minio-fetch with an AwsClient raw and resumable uploads", () => {
     const adapter = makeFetch();
     expect(adapter.name).toBe("minio-fetch");
     expect(adapter.raw).toBeInstanceOf(AwsClient);
-    expect(adapter.resumableUpload).toBeUndefined();
+    expect(new Files({ adapter }).capabilities.resumable).toBe(true);
   });
 
   test("inherits the fetch engine's declaration: no native progress, no maxSize", () => {

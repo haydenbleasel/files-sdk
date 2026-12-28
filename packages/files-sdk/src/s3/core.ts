@@ -52,13 +52,18 @@ import { abortError } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
 import {
   S3_MAX_COPY_OBJECT_SIZE,
+  S3_MAX_PART_SIZE,
+  S3_MIN_PART_SIZE,
   SIGV4_MAX_EXPIRES_IN,
   assertHeaderSafeUploadOptions,
   assertSigV4ExpiresIn,
   copyParts,
+  fitPartSizeToTotal,
   isAwsEndpoint,
   isAwsHost,
   mayBeCopySizeRefusal,
+  requireS3Session,
+  resolveResumablePartSize,
 } from "./shared.js";
 
 /**
@@ -447,25 +452,6 @@ const MULTIPART_DEFAULT_CONCURRENCY = 4;
 
 type MultipartInput = boolean | MultipartOptions | undefined;
 
-// Every multipart part except the last must be at least 5 MiB (S3 rule), so
-// clamp the requested part size up to that floor.
-const S3_MIN_PART_SIZE = 5 * 1024 * 1024;
-
-// A multipart upload holds at most 10,000 parts, each at most 5 GiB.
-const S3_MAX_PARTS = 10_000;
-const S3_MAX_PART_SIZE = 5 * 1024 * 1024 * 1024;
-
-/**
- * Grow the part size so `total` bytes fit in S3's 10,000-part limit (at the
- * 5 MiB default that is only ~48.8 GiB; past it S3 rejects part 10,001 after
- * everything before it has uploaded). Capped at the 5 GiB part maximum.
- */
-const fitPartSizeToTotal = (partSize: number, total: number): number =>
-  Math.min(
-    Math.max(partSize, Math.ceil(total / S3_MAX_PARTS)),
-    S3_MAX_PART_SIZE
-  );
-
 /**
  * Translate our {@link MultipartOptions} into the lib-storage `Upload` knobs.
  * `partSize` is omitted when unset so lib-storage's own sizing applies (5 MiB,
@@ -609,12 +595,6 @@ const runLibStorageUpload = async (
   }
 };
 
-const resolveResumablePartSize = (multipart: MultipartInput): number => {
-  const partSize = isObject(multipart) ? multipart.partSize : undefined;
-
-  return partSize && partSize > S3_MIN_PART_SIZE ? partSize : S3_MIN_PART_SIZE;
-};
-
 /**
  * Drive a pause-able / resumable upload over S3's native multipart API
  * (`CreateMultipartUpload` → `UploadPart` → `CompleteMultipartUpload`), with
@@ -661,22 +641,7 @@ const createS3ResumableDriver = (
 
   return {
     adopt(session: ResumableUploadSession) {
-      if (session.provider !== "s3") {
-        throw new FilesError(
-          "Invalid",
-          `Cannot resume a ${session.provider} session on an S3 adapter.`
-        );
-      }
-
-      if (session.bucket !== bucket || session.key !== key) {
-        throw new FilesError(
-          "Invalid",
-          "Resume token does not match this upload's bucket/key."
-        );
-      }
-
-      ({ uploadId } = session);
-      ({ partSize } = session);
+      ({ partSize, uploadId } = requireS3Session(session, { bucket, key }));
     },
     async begin(meta): Promise<ResumableUploadSession> {
       assertHeaderSafeUploadOptions(providerLabel, {
@@ -711,7 +676,7 @@ const createS3ResumableDriver = (
         throw wrapErr(error);
       }
     },
-    async complete(parts: PartMeta[]): Promise<UploadResult> {
+    async complete(parts, callOpts): Promise<UploadResult> {
       let completed: ClientS3.CompleteMultipartUploadCommandOutput;
 
       try {
@@ -733,10 +698,18 @@ const createS3ResumableDriver = (
       }
 
       const etag = stripEtag(completed.ETag);
-      const summedSize = parts.reduce((sum, part) => sum + part.size, 0);
-      // Without a type from `begin` (a resumed session), approximate it from
-      // the key, as `list()` does.
-      const knownType = contentType ?? inferTypeFromName(key);
+
+      // Described from what this upload sent, for when the HEAD can't.
+      const committed: UploadResult = {
+        // Without a type from `begin` (a resumed session), approximate it from
+        // the key, as `list()` does.
+        contentType: contentType ?? inferTypeFromName(key),
+        etag,
+        key,
+        size: parts.reduce((sum, part) => sum + part.size, 0),
+      };
+
+      callOpts?.onCommitted?.(committed);
 
       // CompleteMultipartUpload doesn't return size/contentType; head the
       // object for authoritative metadata, mirroring upload()'s stream path.
@@ -750,14 +723,13 @@ const createS3ResumableDriver = (
         );
 
         return {
-          contentType: head.ContentType ?? knownType,
-          etag,
-          key,
+          ...committed,
+          contentType: head.ContentType ?? committed.contentType,
           lastModified: head.LastModified?.getTime(),
-          size: Number(head.ContentLength ?? summedSize),
+          size: Number(head.ContentLength ?? committed.size),
         };
       } catch {
-        return { contentType: knownType, etag, key, size: summedSize };
+        return committed;
       }
     },
     async discard() {

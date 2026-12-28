@@ -1,8 +1,11 @@
 import type {
   AdapterCapabilityDeclaration,
+  MultipartOptions,
+  ResumableUploadSession,
   SignUploadOptions,
 } from "../index.js";
 import { FilesError } from "../internal/errors.js";
+import { isObject } from "../internal/is.js";
 
 // Rules both S3 engines apply identically: the `@aws-sdk/client-s3` engine in
 // ./core.ts and the aws4fetch engine in ../internal/s3-fetch.ts. Nothing here
@@ -186,7 +189,60 @@ export const mayBeCopySizeRefusal = (
 // At S3's 5 TiB object maximum, 512 MiB is just over the 10,000-part limit,
 // so `copyParts` grows it there.
 const COPY_PART_SIZE = 512 * 1024 * 1024;
+
+// Every multipart part except the last must be at least 5 MiB (S3 rule), so
+// clamp the requested part size up to that floor.
+export const S3_MIN_PART_SIZE = 5 * 1024 * 1024;
+
+// A multipart upload holds at most 10,000 parts, each at most 5 GiB.
 const S3_MAX_PARTS = 10_000;
+export const S3_MAX_PART_SIZE = 5 * 1024 * 1024 * 1024;
+
+/**
+ * Grow the part size so `total` bytes fit in S3's 10,000-part limit (at the
+ * 5 MiB default that is only ~48.8 GiB; past it S3 rejects part 10,001 after
+ * everything before it has uploaded). Capped at the 5 GiB part maximum.
+ */
+export const fitPartSizeToTotal = (partSize: number, total: number): number =>
+  Math.min(
+    Math.max(partSize, Math.ceil(total / S3_MAX_PARTS)),
+    S3_MAX_PART_SIZE
+  );
+
+/** The part size a resumable upload starts from: the caller's, at least 5 MiB. */
+export const resolveResumablePartSize = (
+  multipart: boolean | MultipartOptions | undefined
+): number => {
+  const partSize = isObject(multipart) ? multipart.partSize : undefined;
+
+  return partSize && partSize > S3_MIN_PART_SIZE ? partSize : S3_MIN_PART_SIZE;
+};
+
+/**
+ * Check that a resume token belongs to this upload, and return it narrowed.
+ * Both engines write the same `"s3"` token, so an upload started on one can be
+ * resumed or discarded on the other.
+ */
+export const requireS3Session = (
+  session: ResumableUploadSession,
+  target: { bucket: string; key: string }
+): Extract<ResumableUploadSession, { provider: "s3" }> => {
+  if (session.provider !== "s3") {
+    throw new FilesError(
+      "Invalid",
+      `Cannot resume a ${session.provider} session on an S3 adapter.`
+    );
+  }
+
+  if (session.bucket !== target.bucket || session.key !== target.key) {
+    throw new FilesError(
+      "Invalid",
+      "Resume token does not match this upload's bucket/key."
+    );
+  }
+
+  return session;
+};
 
 /** One `UploadPartCopy` request: a part number and its inclusive byte range. */
 export interface CopyPart {

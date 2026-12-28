@@ -63,6 +63,7 @@ export type {
   PartMeta,
   PartsResumableDriver,
   ResumableCallOptions,
+  ResumableCompleteOptions,
   ResumableDriver,
   ResumableDriverOptions,
   ResumableUploadSession,
@@ -260,8 +261,8 @@ export interface UploadOptions extends OperationOptions {
    * OneDrive, GCS, Firebase, and Azure map it to their native chunking; other
    * adapters already stream or chunk transparently and ignore it. The one
    * exception is the S3 `fetch` client (`s3Fetch()`, and R2 / MinIO / RustFS
-   * with `client: "fetch"`), which has no multipart path and **throws** rather
-   * than silently buffering the body into a single PUT.
+   * with `client: "fetch"`), which **throws** unless a {@link control} is passed
+   * too, rather than silently buffering the body into a single PUT.
    */
   multipart?: boolean | MultipartOptions;
   /**
@@ -272,11 +273,11 @@ export interface UploadOptions extends OperationOptions {
    *
    * Requires a body with a known length (`File`, `Blob`, `ArrayBuffer`, a typed
    * array, or `string`) — a `ReadableStream` can't be re-read to resume.
-   * Supported on S3 and the S3-compatible adapters (on the `aws-sdk`
-   * client), Bun's S3, GCS, Firebase Storage, Azure Blob, Google
+   * Supported on S3 and the S3-compatible adapters (on either client
+   * engine), Bun's S3, GCS, Firebase Storage, Azure Blob, Google
    * Drive, OneDrive, SharePoint, Dropbox, Box, Vercel Blob, Supabase,
    * Appwrite, Cloudinary, FTP, SFTP, `fs`, and the in-memory adapter; others
-   * (including the `fetch` S3 client) throw. Check
+   * (including the R2 Workers binding) throw. Check
    * {@link AdapterCapabilities.resumable} to branch at runtime. Not available
    * in the array (bulk) form of `upload`.
    */

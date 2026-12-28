@@ -1398,6 +1398,20 @@ const offsetDriver = (
   ...overrides,
 });
 
+// A driver that has stored the object and hangs on a follow-up request.
+const committedThenHung = (then?: () => void): OffsetResumableDriver =>
+  offsetDriver({
+    complete: (_parts, opts) => {
+      opts?.onCommitted?.({ contentType: "x", key: "k", size: 8 });
+      then?.();
+
+      // oxlint-disable-next-line promise/avoid-new -- a provider call that never settles
+      return new Promise<never>(() => {
+        // Never settles.
+      });
+    },
+  });
+
 describe("resumable option validation", () => {
   test.each([
     ["parts", { partSize: 0.5 }],
@@ -1812,6 +1826,46 @@ describe("resumable session calls run like chunks", () => {
       })
     ).rejects.toMatchObject({ timedOut: true });
     expect(control.status).toBe("error");
+  });
+
+  test("a timeout after the object committed doesn't fail the upload", async () => {
+    const control = new UploadControl();
+    expect(
+      await filesWithDriver(committedThenHung(), { timeout: 10 }).upload(
+        "k",
+        new Uint8Array(8),
+        { control }
+      )
+    ).toMatchObject({ key: "k", size: 8 });
+    expect(control.status).toBe("completed");
+  });
+
+  test("a caller abort after the object committed doesn't fail the upload", async () => {
+    const control = new UploadControl();
+    const controller = new AbortController();
+    const driver = committedThenHung(() => controller.abort());
+    expect(
+      await filesWithDriver(driver).upload("k", new Uint8Array(8), {
+        control,
+        signal: controller.signal,
+      })
+    ).toMatchObject({ key: "k", size: 8 });
+    expect(control.status).toBe("completed");
+  });
+
+  test("control.abort() after the object committed still rejects as aborted", async () => {
+    const control = new UploadControl();
+    let aborting: Promise<void> | undefined;
+
+    const driver = committedThenHung(() => {
+      aborting = control.abort();
+    });
+
+    await expect(
+      filesWithDriver(driver).upload("k", new Uint8Array(8), { control })
+    ).rejects.toMatchObject({ aborted: true });
+    await aborting;
+    expect(control.status).toBe("aborted");
   });
 });
 

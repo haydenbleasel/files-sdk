@@ -37,8 +37,8 @@ files-sdk
 | Options | `binding` | `binding`, `bucket`, `accountId`, `accessKeyId`, `secretAccessKey` | `bucket`, `accountId`, `accessKeyId`, `secretAccessKey` | Same, plus `client: "aws-sdk"` |
 | Reads and writes | Binding | Binding | Signed `fetch` to the S3 API | AWS SDK over the S3 API |
 | `url()` and `signedUploadUrl()` | Throw (a plain `url(key)` only returns unsigned `publicBaseUrl` links; `expiresIn` throws) | Presigned `GET` and `PUT` | Presigned `GET` and `PUT` | Presigned `GET` and `PUT` |
-| Resumable `control` | Throws | Throws | Throws | Supported |
-| `multipart` option | Ignored, one `put` | Ignored, one `put` | Throws | Supported |
+| Resumable `control` | Throws | Throws | Supported | Supported |
+| `multipart` option | Ignored, one `put` | Ignored, one `put` | Throws without a `control` | Supported |
 | Bulk `delete([...])` | One binding call per 1000 keys (one per key with `stopOnError`) | One binding call per 1000 keys (one per key with `stopOnError`) | One `DELETE` request per key | Batched `DeleteObjects` (one request per key with `stopOnError`) |
 | Stream of unknown length | Rejected by the runtime | Rejected by the runtime | Buffered in memory, then one `PUT` | Uploaded in parts |
 | Needs the `@aws-sdk/*` packages | No | No | No | Yes, and a `DOMParser` polyfill |
@@ -47,8 +47,8 @@ On every configuration, `signedUploadUrl()` returns a presigned `PUT` and throws
 
 - **Hybrid** fits most Workers that serve a browser app: Worker code uses the binding, and file bytes go between the browser and R2 without passing through the Worker. The rest of this guide builds it.
 - **Binding only** works when the browser never needs a URL of its own. Uploads and downloads stream through the Worker, and each upload has to fit Workers' [request body limit](https://developers.cloudflare.com/workers/platform/limits/) (100 MB on the Free and Pro plans). The gateway's `url` operation fails in this mode: it asks for `Content-Disposition: attachment` by default, which only a signed URL can carry. Returning `{ disposition: "inline" }` from `authorize` produces a URL only if you also set `publicBaseUrl` and neither `authorize` (`maxExpiresIn`) nor the client asks for an expiry, and that URL is a permanent public link. Leave `url` out of the operations you allow; `download` streams through the Worker and sets the header itself.
-- **`client: "fetch"`** is for a Worker with no binding to the bucket, such as a bucket in another account. Each call is an HTTP subrequest.
-- **`client: "aws-sdk"`** only earns its weight when Worker code needs resumable or multipart uploads, and its XML parsing needs a `DOMParser` that workerd doesn't provide ([details](/docs/adapters/r2#default-inside-cloudflare-workers)). Test it under `wrangler dev` before you rely on it.
+- **`client: "fetch"`** is for a Worker with no binding to the bucket, such as a bucket in another account, or one that needs [resumable uploads](/docs/resumable). Each call is an HTTP subrequest, and so is each part.
+- **`client: "aws-sdk"`** only earns its weight when Worker code needs to upload streams of unknown length in parts, and its XML parsing needs a `DOMParser` that workerd doesn't provide ([details](/docs/adapters/r2#default-inside-cloudflare-workers)). Test it under `wrangler dev` before you rely on it.
 
 When the binding modes fall short, `files.raw` is the `R2Bucket` itself, with its own [`createMultipartUpload()` and multi-key `delete()`](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/). Reach for its multi-key `delete()` when a [plugin](/docs/plugins) that wraps operations makes `files.delete([...])` fan out per key.
 
@@ -359,7 +359,7 @@ Set `"remote": true` on the binding while you develop uploads, so the binding an
 
 **`url: this adapter cannot set Content-Disposition on its URLs, so the gateway cannot guarantee "attachment"` from the gateway.** The Worker is binding-only and something called the `url` operation, which asks for an attachment disposition by default. Add the hybrid credentials, or drop `url` from the allowed operations.
 
-**`r2-binding: pause-able/resumable uploads are not supported by this adapter`.** `UploadControl` needs the `"aws-sdk"` engine. On the binding, upload in one request, or drive R2's multipart API through `files.raw`.
+**`r2-binding: pause-able/resumable uploads are not supported by this adapter`.** `UploadControl` needs the S3 API: create the adapter without `binding`, passing `bucket`, `accountId`, `accessKeyId`, and `secretAccessKey`, and the default `client: "fetch"` supports it. On the binding, upload in one request, or drive R2's multipart API through `files.raw`.
 
 **`upload token signature` on complete.** The presign and complete requests used different secrets. Pass `secret: env.FILES_API_SECRET` to `createFilesRouter`.
 

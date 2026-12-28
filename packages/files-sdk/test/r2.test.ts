@@ -1710,6 +1710,29 @@ describe("r2 resumable uploads (HTTP path delegates to the lazy s3 driver)", () 
     expect(control.session?.provider).toBe("s3");
   });
 
+  test("a HEAD that outlasts the timeout doesn't fail the finished upload", async () => {
+    s3Mock.on(CreateMultipartUploadCommand).resolves({ UploadId: "u1" });
+    s3Mock.on(UploadPartCommand).resolves({ ETag: '"p"' });
+    s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
+    s3Mock.on(HeadObjectCommand).callsFake(
+      () =>
+        // oxlint-disable-next-line promise/avoid-new -- a HEAD that never answers
+        new Promise<never>(() => {
+          // Never settles.
+        })
+    );
+    const control = new UploadControl();
+
+    const result = await new Files({ adapter: makeAdapter() }).upload(
+      "a.txt",
+      "hello",
+      { control, timeout: 200 }
+    );
+
+    expect(result).toMatchObject({ etag: "final", key: "a.txt", size: 5 });
+    expect(control.status).toBe("completed");
+  });
+
   test("resume adopts the token and uploads only missing parts", async () => {
     s3Mock.on(ListPartsCommand).resolves({
       IsTruncated: false,
@@ -1802,13 +1825,12 @@ const makeFetchAdapter = (fake = makeFakeS3()) => ({
 });
 
 describe('r2 adapter — HTTP path with client: "fetch"', () => {
-  test("identifies as r2-http-fetch with an AwsClient raw and no multipart", () => {
+  test("identifies as r2-http-fetch with an AwsClient raw and resumable uploads", () => {
     const { adapter } = makeFetchAdapter();
     expect(adapter.name).toBe("r2-http-fetch");
     expect(adapter.raw).toBeInstanceOf(AwsClient);
-    expect(adapter.resumableUpload).toBeUndefined();
     const files = new Files({ adapter });
-    expect(files.capabilities.resumable).toBe(false);
+    expect(files.capabilities.resumable).toBe(true);
     expect(files.capabilities.signedUrl.supported).toBe(true);
     // Single buffered PUT: no native progress hook.
     expect(files.capabilities.uploadProgress).toBe(false);

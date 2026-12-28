@@ -3083,6 +3083,29 @@ describe("s3 resumable complete() after the object committed", () => {
     expect(s3Mock.commandCalls(CompleteMultipartUploadCommand)).toHaveLength(1);
   });
 
+  test("a HEAD that outlasts the timeout doesn't fail the finished upload", async () => {
+    s3Mock.on(CreateMultipartUploadCommand).resolves({ UploadId: "u1" });
+    s3Mock.on(UploadPartCommand).resolves({ ETag: '"p"' });
+    s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
+    s3Mock.on(HeadObjectCommand).callsFake(
+      () =>
+        // oxlint-disable-next-line promise/avoid-new -- a HEAD that never answers
+        new Promise<never>(() => {
+          // Never settles.
+        })
+    );
+    const control = new UploadControl();
+
+    const result = await new Files({ adapter: rbAdapter() }).upload(
+      "a.txt",
+      "hello",
+      { control, timeout: 50 }
+    );
+
+    expect(result).toMatchObject({ etag: "final", key: "a.txt", size: 5 });
+    expect(control.status).toBe("completed");
+  });
+
   test("a resumed session whose HEAD fails reports the summed parts and a type from the key", async () => {
     s3Mock.on(CompleteMultipartUploadCommand).resolves({ ETag: '"final"' });
     s3Mock.on(HeadObjectCommand).rejects(headDenied());

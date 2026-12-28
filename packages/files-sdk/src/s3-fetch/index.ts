@@ -12,8 +12,9 @@ import { s3FetchAdapter } from "../internal/s3-fetch.js";
 // `DOMParser` on browser-targeted bundles — absent on Cloudflare Workers — so
 // Workers, Deno Deploy, and browser-adjacent runtimes talking to AWS S3, MinIO,
 // Tigris, or any other S3-compatible endpoint reach for this entry instead.
-// Same coverage and trade-offs as r2's fetch client: single-PUT uploads,
-// no multipart/resumable, per-key bulk deletes, no presigned POST policies.
+// Same coverage and trade-offs as r2's fetch client: single-PUT uploads unless
+// a resumable `control` is passed, per-key bulk deletes, no presigned POST
+// policies.
 
 export interface S3FetchAdapterOptions {
   /** Bucket name. All operations are scoped to it. */

@@ -4,12 +4,11 @@
 // weight defeats the point of web-standard tooling — see issue #76.
 //
 // Coverage vs the aws-sdk path: the full required `Adapter` surface plus
-// `signedUploadUrl`. Deliberately absent — each needs the S3 multipart/batch
-// XML surface or a policy signer this client doesn't carry:
-// - `resumableUpload` / `multipart` uploads (CreateMultipartUpload et al.):
-//   `upload()` buffers streams and issues a single PUT. (The multipart API
-//   appears only in `copy()`, for a source over CopyObject's 5 GiB ceiling,
-//   where it moves no bytes through this process.)
+// `signedUploadUrl` and `resumableUpload` (`upload({ control })`, over S3's
+// multipart API). Deliberately absent:
+// - the `multipart` flag without a `control`: the aws-sdk engine hands it to
+//   `@aws-sdk/lib-storage`, which also chunks streams of unknown length. Here
+//   a plain `upload()` buffers streams and issues a single PUT.
 // - `deleteMany` (DeleteObjects needs a Content-MD5 the Web Crypto API can't
 //   produce): the SDK's bounded-concurrency `delete()` fan-out applies.
 // - presigned POST policies (`signedUploadUrl` with `maxSize` fails closed).
@@ -23,8 +22,13 @@ import type {
   ListOptions,
   ListResult,
   OperationOptions,
+  PartMeta,
+  PartsResumableDriver,
+  ResumableDriverOptions,
+  ResumableUploadSession,
   SignUploadOptions,
   SignedUpload,
+  UploadResult,
   UrlOptions,
 } from "../index.js";
 import {
@@ -33,8 +37,11 @@ import {
   assertHeaderSafeUploadOptions,
   assertSigV4ExpiresIn,
   copyParts,
+  fitPartSizeToTotal,
   isAwsHost,
   mayBeCopySizeRefusal,
+  requireS3Session,
+  resolveResumablePartSize,
 } from "../s3/shared.js";
 import {
   collectStream,
@@ -150,6 +157,15 @@ const XML_NEXT_TOKEN_RE =
 const XML_ERROR_RE = /<Error>/u;
 const XML_UPLOAD_ID_RE = /<UploadId>(?<value>[^<]*)<\/UploadId>/u;
 
+// The closing tags: a body cut off partway through still has the opening one.
+const XML_COMPLETE_RESULT_RE = /<\/CompleteMultipartUploadResult>/u;
+const XML_COPY_RESULT_RE = /<\/CopyObjectResult>/u;
+const XML_PART_RE = /<Part>(?<block>[\s\S]*?)<\/Part>/gu;
+const XML_PART_NUMBER_RE = /<PartNumber>(?<value>\d+)<\/PartNumber>/u;
+
+const XML_NEXT_PART_MARKER_RE =
+  /<NextPartNumberMarker>(?<value>\d+)<\/NextPartNumberMarker>/u;
+
 const XML_ENTITY_RE =
   /&(?:amp|lt|gt|quot|apos|#(?<decimal>\d+)|#x(?<hex>[\dA-Fa-f]+));/gu;
 
@@ -174,6 +190,25 @@ const decodeXmlText = (text: string): string =>
 
     return XML_NAMED_ENTITIES.get(entity) ?? entity;
   });
+
+/** Escape text for an XML request body. */
+const encodeXmlText = (text: string): string =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+/** User metadata as the `x-amz-meta-*` headers that carry it. */
+const metadataHeaders = (
+  metadata: Record<string, string> | undefined
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(metadata ?? {}).map(([name, value]) => [
+      `${METADATA_HEADER_PREFIX}${name}`,
+      value,
+    ])
+  );
 
 const parseTimestamp = (value: string | null): number | undefined => {
   if (!value) {
@@ -278,6 +313,26 @@ const parseListEntry = (block: string): ListEntry | null => {
     ...(lastModified !== undefined && { lastModified }),
   };
 };
+
+/** Pull the uploaded parts out of a ListParts response. */
+const parseParts = (xml: string): PartMeta[] =>
+  [...xml.matchAll(XML_PART_RE)].flatMap((match) => {
+    const block = match.groups?.block ?? "";
+    const partNumber = XML_PART_NUMBER_RE.exec(block)?.groups?.value;
+    const etag = XML_ETAG_RE.exec(block)?.groups?.value;
+
+    // A part that can't be named in CompleteMultipartUpload is no use to a
+    // resume: leave it out, and it is uploaded again.
+    return partNumber && etag
+      ? [
+          {
+            etag: decodeXmlText(etag),
+            partNumber: Number(partNumber),
+            size: Number(XML_SIZE_RE.exec(block)?.groups?.value ?? 0),
+          },
+        ]
+      : [];
+  });
 
 /** Build the signed ListObjectsV2 request URL for a page. */
 const listQueryUrl = (baseUrl: string, listOpts?: ListOptions): string => {
@@ -452,8 +507,9 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
   ): Promise<Response> => {
     try {
       // SAFETY: request bodies are `Uint8Array`s produced by `normalizeBody`
-      // (encoded strings, copied views, `Blob#arrayBuffer`) — always plain
-      // `ArrayBuffer`-backed, which is all DOM's `BodyInit` pins down.
+      // (encoded strings, copied views, `Blob#arrayBuffer`), encoded XML, or a
+      // resumable upload's slices of the caller's body: `ArrayBuffer`-backed,
+      // which is all DOM's `BodyInit` pins down.
       const request = await client.sign(url, {
         method,
         ...(init.body !== undefined && { body: init.body as BodyInit }),
@@ -527,16 +583,86 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
    * Read a write step's response: a non-2xx status, or a 200 whose body is an
    * `<Error>` (CopyObject, UploadPartCopy, and CompleteMultipartUpload stream
    * whitespace while they work and report a late failure that way), throws.
-   * Returns the body otherwise.
+   * So does a 2xx whose body can't be read: the outcome was in it. Returns the
+   * body otherwise.
    */
   const readWriteResult = async (res: Response): Promise<string> => {
-    const xml = await drainText(res);
+    const xml = res.ok ? await mapped(() => res.text()) : await drainText(res);
 
     if (!res.ok || XML_ERROR_RE.test(xml)) {
       throw errorFromXml(xml, res.status);
     }
 
     return xml;
+  };
+
+  const multipartUrl = (key: string, uploadId: string): string =>
+    `${objectUrl(key)}?uploadId=${encodeURIComponent(uploadId)}`;
+
+  /** CreateMultipartUpload: open a session on `key`, returning its UploadId. */
+  const createMultipart = async (
+    key: string,
+    headers: Record<string, string>,
+    signal?: AbortSignal
+  ): Promise<string> => {
+    const xml = await readWriteResult(
+      await send("POST", `${objectUrl(key)}?uploads`, {
+        headers,
+        ...(signal && { signal }),
+      })
+    );
+
+    const uploadId = XML_UPLOAD_ID_RE.exec(xml)?.groups?.value;
+
+    if (!uploadId) {
+      throw new FilesError(
+        "Provider",
+        `${providerLabel}: CreateMultipartUpload returned no UploadId`
+      );
+    }
+
+    return decodeXmlText(uploadId);
+  };
+
+  /** CompleteMultipartUpload, returning the committed object's ETag. */
+  const completeMultipart = async (
+    key: string,
+    uploadId: string,
+    parts: readonly Pick<PartMeta, "etag" | "partNumber">[],
+    signal?: AbortSignal
+  ): Promise<string | undefined> => {
+    const list = parts.map(
+      ({ etag = "", partNumber }) =>
+        `<Part><PartNumber>${partNumber}</PartNumber><ETag>${encodeXmlText(etag)}</ETag></Part>`
+    );
+
+    const xml = await readWriteResult(
+      await send("POST", multipartUrl(key, uploadId), {
+        body: new TextEncoder().encode(
+          `<CompleteMultipartUpload>${list.join("")}</CompleteMultipartUpload>`
+        ),
+        headers: { "content-type": "application/xml" },
+        ...(signal && { signal }),
+      })
+    );
+
+    // A connection cut while S3 streams its whitespace can also end cleanly.
+    if (!XML_COMPLETE_RESULT_RE.test(xml)) {
+      throw new FilesError(
+        "Provider",
+        `${providerLabel}: CompleteMultipartUpload ended without a result, so the upload may not have been committed`
+      );
+    }
+
+    return stripEtag(decodeXmlText(XML_ETAG_RE.exec(xml)?.groups?.value ?? ""));
+  };
+
+  /** AbortMultipartUpload: discard a session and the parts it holds. */
+  const abortMultipart = async (
+    key: string,
+    uploadId: string
+  ): Promise<void> => {
+    await readWriteResult(await send("DELETE", multipartUrl(key, uploadId)));
   };
 
   /**
@@ -581,10 +707,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
     source: Headers,
     operationOpts: OperationOptions | undefined
   ): Promise<void> => {
-    const signalInit = operationOpts?.signal
-      ? { signal: operationOpts.signal }
-      : {};
-
+    const signal = operationOpts?.signal;
     const carried: Record<string, string> = {};
 
     for (const [name, value] of source) {
@@ -596,23 +719,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
       }
     }
 
-    const created = await readWriteResult(
-      await send("POST", `${objectUrl(to)}?uploads`, {
-        headers: carried,
-        ...signalInit,
-      })
-    );
-
-    const rawUploadId = XML_UPLOAD_ID_RE.exec(created)?.groups?.value;
-
-    if (!rawUploadId) {
-      throw new FilesError(
-        "Provider",
-        `${providerLabel}: CreateMultipartUpload returned no UploadId for the multipart copy`
-      );
-    }
-
-    const uploadQuery = `uploadId=${encodeURIComponent(decodeXmlText(rawUploadId))}`;
+    const uploadId = await createMultipart(to, carried, signal);
     const sourceEtag = source.get("etag");
 
     const pin =
@@ -621,26 +728,25 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         : undefined;
 
     try {
-      const parts: string[] = [];
+      const parts: Pick<PartMeta, "etag" | "partNumber">[] = [];
 
       for (const part of copyParts(Number(source.get("content-length")))) {
         // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- sequential part copies, so a failure stops the copy and the abort below leaves no part in flight
         const result = await send(
           "PUT",
-          `${objectUrl(to)}?partNumber=${part.partNumber}&${uploadQuery}`,
+          `${multipartUrl(to, uploadId)}&partNumber=${part.partNumber}`,
           {
             headers: {
               "x-amz-copy-source": copySource(from),
               "x-amz-copy-source-range": `bytes=${part.start}-${part.end}`,
               ...pin,
             },
-            ...signalInit,
+            ...(signal && { signal }),
           }
         );
 
         // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- part of the sequential part copy above
         const xml = await readWriteResult(result);
-        // Still XML-escaped, which is exactly how it goes back below.
         const etag = XML_ETAG_RE.exec(xml)?.groups?.value;
 
         if (!etag) {
@@ -650,25 +756,16 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
           );
         }
 
-        parts.push(
-          `<Part><PartNumber>${part.partNumber}</PartNumber><ETag>${etag}</ETag></Part>`
-        );
+        parts.push({
+          etag: decodeXmlText(etag),
+          partNumber: part.partNumber,
+        });
       }
 
-      await readWriteResult(
-        await send("POST", `${objectUrl(to)}?${uploadQuery}`, {
-          body: new TextEncoder().encode(
-            `<CompleteMultipartUpload>${parts.join("")}</CompleteMultipartUpload>`
-          ),
-          headers: { "content-type": "application/xml" },
-          ...signalInit,
-        })
-      );
+      await completeMultipart(to, uploadId, parts, signal);
     } catch (error) {
       try {
-        await drainText(
-          await send("DELETE", `${objectUrl(to)}?${uploadQuery}`)
-        );
+        await abortMultipart(to, uploadId);
       } catch {
         // Best-effort: the copy's own failure is the one to report, and an
         // unaborted upload is reclaimed by the bucket's lifecycle rules.
@@ -676,6 +773,161 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
 
       throw error;
     }
+  };
+
+  /**
+   * Drive a pause-able / resumable upload over S3's multipart API, as the
+   * aws-sdk engine's driver does and with the same token, so a session moves
+   * between the two engines.
+   */
+  const createResumableDriver = (
+    key: string,
+    driverOpts: ResumableDriverOptions
+  ): PartsResumableDriver => {
+    let partSize = resolveResumablePartSize(driverOpts.multipart);
+    let uploadId: string | undefined;
+    // The type the session was created with, known when `begin` ran in this
+    // process. A resume token doesn't carry it (see `complete`).
+    let contentType: string | undefined;
+
+    const requireUploadId = (): string => {
+      if (uploadId === undefined) {
+        // Only reachable by driving the driver out of order (a part, probe, or
+        // complete before `begin` / `adopt`): a misuse, not a provider answer.
+        throw new FilesError(
+          "Invalid",
+          "S3 resumable upload has no session: call begin() or adopt() first."
+        );
+      }
+
+      return uploadId;
+    };
+
+    return {
+      adopt(session: ResumableUploadSession) {
+        ({ partSize, uploadId } = requireS3Session(session, { bucket, key }));
+      },
+      // The per-attempt signal is deliberately not passed on: cancelling a
+      // CreateMultipartUpload S3 already accepted would lose the only copy of
+      // its UploadId. Left to land, the orchestrator discards the session.
+      async begin(meta): Promise<ResumableUploadSession> {
+        assertHeaderSafeUploadOptions(providerLabel, {
+          ...driverOpts,
+          contentType: meta.contentType,
+        });
+        ({ contentType } = meta);
+        // Pinned in the token below, so a resume slices on the same boundaries.
+        partSize = fitPartSizeToTotal(partSize, meta.total);
+
+        uploadId = await createMultipart(key, {
+          "content-type": meta.contentType,
+          ...(driverOpts.cacheControl && {
+            "cache-control": driverOpts.cacheControl,
+          }),
+          ...metadataHeaders(driverOpts.metadata),
+        });
+
+        return { bucket, key, partSize, provider: "s3", uploadId };
+      },
+      async complete(parts, callOpts): Promise<UploadResult> {
+        const etag = await completeMultipart(
+          key,
+          requireUploadId(),
+          parts,
+          callOpts?.signal
+        );
+
+        // Described from what this upload sent, for when the HEAD can't.
+        const committed: UploadResult = {
+          // Without a type from `begin` (a resumed session), approximate it
+          // from the key, as `list()` does.
+          contentType: contentType ?? inferTypeFromName(key),
+          key,
+          size: parts.reduce((sum, part) => sum + part.size, 0),
+          ...(etag && { etag }),
+        };
+
+        callOpts?.onCommitted?.(committed);
+
+        // CompleteMultipartUpload doesn't return size/contentType; head the
+        // object for authoritative metadata. Best-effort: the object has
+        // committed and the upload id is gone, so a key allowed PutObject but
+        // not HeadObject must not turn a finished upload into an error.
+        try {
+          const { headers } = await headResponse(key, callOpts);
+          const stored = responseMeta(key, headers);
+
+          // Another writer may have replaced the object since.
+          if (stored.etag === etag) {
+            return {
+              ...stored,
+              // `responseMeta` defaults a header the server or a proxy left
+              // out, which would report a stored body as empty.
+              contentType: headers.get("content-type") ?? committed.contentType,
+              size: Number(headers.get("content-length") ?? committed.size),
+            };
+          }
+        } catch {
+          // `committed` stands.
+        }
+
+        return committed;
+      },
+      async discard() {
+        if (uploadId !== undefined) {
+          await abortMultipart(key, uploadId);
+        }
+      },
+      mode: "parts",
+      get partSize() {
+        return partSize;
+      },
+      async probe(callOpts): Promise<{ committedParts: PartMeta[] }> {
+        const url = multipartUrl(key, requireUploadId());
+        const committedParts: PartMeta[] = [];
+        let marker: string | undefined;
+
+        do {
+          // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- pagination: each page starts at the previous response's marker
+          const res = await send(
+            "GET",
+            marker ? `${url}&part-number-marker=${marker}` : url,
+            { ...(callOpts?.signal && { signal: callOpts.signal }) }
+          );
+
+          // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- part of the pagination above
+          const xml = await readWriteResult(res);
+          committedParts.push(...parseParts(xml));
+
+          marker = XML_IS_TRUNCATED_RE.test(xml)
+            ? XML_NEXT_PART_MARKER_RE.exec(xml)?.groups?.value
+            : undefined;
+        } while (marker);
+
+        return { committedParts };
+      },
+      async uploadPart({ data, partNumber, signal }): Promise<PartMeta> {
+        const res = await send(
+          "PUT",
+          `${multipartUrl(key, requireUploadId())}&partNumber=${partNumber}`,
+          { body: data, ...(signal && { signal }) }
+        );
+
+        await readWriteResult(res);
+        const etag = res.headers.get("etag");
+
+        if (!etag) {
+          throw new FilesError(
+            "Provider",
+            `${providerLabel}: UploadPart returned no ETag for part ${partNumber}. In a browser, the bucket's CORS rules must expose the ETag header.`,
+            undefined,
+            { permanent: true }
+          );
+        }
+
+        return { etag, partNumber, size: data.byteLength };
+      },
+    };
   };
 
   return {
@@ -745,7 +997,16 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
       // CopyObject can fail *after* returning 200 — S3 streams whitespace
       // while copying and reports late failures as an <Error> body. Always
       // read the body and check.
-      await readWriteResult(res);
+      const xml = await readWriteResult(res);
+
+      // Nor is a body without a result a copy: `move()` deletes the source on
+      // the strength of it.
+      if (!XML_COPY_RESULT_RE.test(xml)) {
+        throw new FilesError(
+          "Provider",
+          `${providerLabel}: CopyObject ended without a result, so the object may not have been copied`
+        );
+      }
     },
     async delete(key, operationOpts) {
       const res = await send("DELETE", objectUrl(key), {
@@ -863,6 +1124,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
     },
     name: opts.name ?? "s3-fetch",
     raw: client,
+    resumableUpload: createResumableDriver,
     async signedUploadUrl(key, signOpts: SignUploadOptions) {
       if (signOpts.maxSize !== undefined) {
         // `Unsupported`: enforcing maxSize needs a presigned POST policy,
@@ -910,7 +1172,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         // body that size is exactly what multipart exists to avoid.
         throw new FilesError(
           "Unsupported",
-          `${providerLabel}: multipart uploads are not supported by the fetch client (bodies go up as a single PUT). Use the aws-sdk client on a runtime where it runs (it needs a DOMParser, which Cloudflare Workers lack), or upload in a single request under the 5 GB PUT cap.`
+          `${providerLabel}: multipart uploads are not supported by the fetch client (bodies go up as a single PUT). For a body of known length, pass \`control: new UploadControl()\` to upload it in parts. Otherwise use the aws-sdk client on a runtime where it runs (it needs a DOMParser, which Cloudflare Workers lack), or upload in a single request under the 5 GB PUT cap.`
         );
       }
 
@@ -922,19 +1184,12 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
       );
 
       // Streams are buffered: a single SigV4 PUT needs a Content-Length up
-      // front, and the multipart API this would otherwise chunk through is
-      // aws-sdk-client territory.
+      // front, and chunking a stream of unknown length is aws-sdk-client
+      // territory.
       const bytes =
         data instanceof ReadableStream
           ? await collectStream(data, uploadOpts?.signal)
           : data;
-
-      const metadataHeaders = Object.fromEntries(
-        Object.entries(uploadOpts?.metadata ?? {}).map(([name, value]) => [
-          `${METADATA_HEADER_PREFIX}${name}`,
-          value,
-        ])
-      );
 
       const res = await send("PUT", objectUrl(key), {
         body: bytes,
@@ -943,7 +1198,7 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
           ...(uploadOpts?.cacheControl && {
             "cache-control": uploadOpts.cacheControl,
           }),
-          ...metadataHeaders,
+          ...metadataHeaders(uploadOpts?.metadata),
         },
         ...(uploadOpts?.signal && { signal: uploadOpts.signal }),
       });

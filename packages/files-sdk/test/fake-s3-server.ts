@@ -1,8 +1,8 @@
 // An in-memory, path-style S3 endpoint exposed as an injectable `fetch`
 // implementation. Backs the s3-fetch core and r2 `client: "fetch"` tests —
 // enough of the REST surface (PutObject, GetObject + Range, HeadObject,
-// DeleteObject(s), CopyObject, ListObjectsV2) to exercise every code path
-// without a network.
+// DeleteObject(s), CopyObject, ListObjectsV2, and multipart uploads) to
+// exercise every code path without a network.
 
 export interface FakeS3Object {
   bytes: Uint8Array;
@@ -13,6 +13,13 @@ export interface FakeS3Object {
   lastModified: string;
 }
 
+/** An open multipart upload: the object it becomes, and its parts so far. */
+export interface FakeS3Upload {
+  key: string;
+  object: Pick<FakeS3Object, "cacheControl" | "meta" | "type">;
+  parts: Map<number, { bytes: Uint8Array; etag: string }>;
+}
+
 export interface FakeS3 {
   /**
    * Answers one request. `path` is the path as sent, for a caller that has it:
@@ -21,6 +28,10 @@ export interface FakeS3 {
   fetchImpl: (request: Request, path?: string) => Promise<Response>;
   requests: Request[];
   store: Map<string, FakeS3Object>;
+  /** The multipart uploads neither completed nor aborted, by upload id. */
+  uploads: Map<string, FakeS3Upload>;
+  /** Parts per ListParts page. S3's own maximum, 1000, by default. */
+  partsPerPage: number;
   /** When set, the next CopyObject returns 200 with an `<Error>` body. */
   failNextCopyWith200: boolean;
   /** When `true`, every request returns 403 AccessDenied. */
@@ -179,10 +190,152 @@ const listResponse = (
   });
 };
 
+/** What PutObject and CreateMultipartUpload read off the request's headers. */
+const describedBy = (headers: Headers): FakeS3Upload["object"] => {
+  const meta: Record<string, string> = {};
+
+  for (const [name, value] of headers) {
+    if (name.startsWith("x-amz-meta-")) {
+      meta[name.slice("x-amz-meta-".length)] = value;
+    }
+  }
+
+  const cacheControl = headers.get("cache-control");
+
+  return {
+    ...(cacheControl && { cacheControl }),
+    meta,
+    type: headers.get("content-type") ?? "application/octet-stream",
+  };
+};
+
+const listParts = (
+  upload: FakeS3Upload,
+  params: URLSearchParams,
+  perPage: number
+): Response => {
+  const after = Number(params.get("part-number-marker") ?? 0);
+
+  const rest = [...upload.parts]
+    .filter(([partNumber]) => partNumber > after)
+    .toSorted(([a], [b]) => a - b);
+
+  const page = rest.slice(0, perPage);
+
+  const parts = page.map(
+    ([partNumber, { bytes, etag }]) =>
+      `<Part><PartNumber>${partNumber}</PartNumber><LastModified>2026-01-01T00:00:00.000Z</LastModified><ETag>&quot;${etag}&quot;</ETag><Size>${bytes.byteLength}</Size></Part>`
+  );
+
+  return new Response(
+    `<?xml version="1.0" encoding="UTF-8"?><ListPartsResult><NextPartNumberMarker>${page.at(-1)?.[0] ?? 0}</NextPartNumberMarker><IsTruncated>${rest.length > page.length}</IsTruncated>${parts.join("")}</ListPartsResult>`,
+    { status: 200 }
+  );
+};
+
+/** The bytes a CompleteMultipartUpload body asks for, or why it can't. */
+const assembleParts = (
+  upload: FakeS3Upload,
+  xml: string
+): Uint8Array | Response => {
+  const chunks: Uint8Array[] = [];
+  let last = 0;
+
+  for (const match of xml.matchAll(
+    /<Part><PartNumber>(?<part>\d+)<\/PartNumber><ETag>(?<etag>[^<]*)<\/ETag><\/Part>/gu
+  )) {
+    const partNumber = Number(match.groups?.part);
+    const part = upload.parts.get(partNumber);
+
+    if (partNumber <= last) {
+      return errorResponse(400, "InvalidPartOrder", "Parts out of order");
+    }
+
+    if (!part || unescapeXml(match.groups?.etag ?? "") !== `"${part.etag}"`) {
+      return errorResponse(400, "InvalidPart", "No such part");
+    }
+
+    last = partNumber;
+    chunks.push(part.bytes);
+  }
+
+  // Every part but the last has a 5 MiB floor.
+  if (chunks.slice(0, -1).some((chunk) => chunk.byteLength < 5 * 1024 ** 2)) {
+    return errorResponse(400, "EntityTooSmall", "Part too small");
+  }
+
+  return chunks.length > 0
+    ? new Uint8Array(Buffer.concat(chunks))
+    : errorResponse(400, "MalformedXML", "No parts");
+};
+
 export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
   const store = new Map<string, FakeS3Object>();
   const requests: Request[] = [];
+  const uploads = new Map<string, FakeS3Upload>();
   let nextEtag = 0;
+  let nextUpload = 0;
+
+  /** Answers UploadPart, ListParts, and Complete/AbortMultipartUpload. */
+  const multipart = async (
+    request: Request,
+    uploadId: string,
+    key: string,
+    params: URLSearchParams
+  ): Promise<Response> => {
+    const upload = uploads.get(uploadId);
+
+    if (upload?.key !== key) {
+      return errorResponse(
+        404,
+        "NoSuchUpload",
+        "The specified multipart upload does not exist."
+      );
+    }
+
+    if (request.method === "PUT") {
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      nextEtag += 1;
+      const etag = `part-etag-${nextEtag}`;
+      upload.parts.set(Number(params.get("partNumber")), { bytes, etag });
+
+      return new Response(null, {
+        headers: { etag: `"${etag}"` },
+        status: 200,
+      });
+    }
+
+    if (request.method === "GET") {
+      return listParts(upload, params, fake.partsPerPage);
+    }
+
+    if (request.method === "DELETE") {
+      uploads.delete(uploadId);
+
+      return new Response(null, { status: 204 });
+    }
+
+    const bytes = assembleParts(upload, await request.text());
+
+    if (bytes instanceof Response) {
+      return bytes;
+    }
+
+    uploads.delete(uploadId);
+    nextEtag += 1;
+    const etag = `etag-${nextEtag}-${upload.parts.size}`;
+    store.set(key, {
+      ...upload.object,
+      bytes,
+      etag,
+      lastModified: new Date().toUTCString(),
+    });
+
+    return new Response(
+      `<CompleteMultipartUploadResult><ETag>&quot;${etag}&quot;</ETag></CompleteMultipartUploadResult>`,
+      { status: 200 }
+    );
+  };
 
   const fake: FakeS3 = {
     denyAll: false,
@@ -212,6 +365,28 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
 
         if (request.method === "POST" && url.searchParams.has("delete")) {
           return deleteObjects(store, await request.text());
+        }
+
+        if (request.method === "POST" && url.searchParams.has("uploads")) {
+          nextUpload += 1;
+          // `&` and `/` prove the client decodes the XML and encodes the query.
+          const uploadId = `up&${nextUpload}/a`;
+          uploads.set(uploadId, {
+            key,
+            object: describedBy(request.headers),
+            parts: new Map(),
+          });
+
+          return new Response(
+            `<InitiateMultipartUploadResult><UploadId>${escapeXml(uploadId)}</UploadId></InitiateMultipartUploadResult>`,
+            { status: 200 }
+          );
+        }
+
+        const uploadId = url.searchParams.get("uploadId");
+
+        if (uploadId !== null) {
+          return await multipart(request, uploadId, key, url.searchParams);
         }
 
         if (request.method === "PUT") {
@@ -248,24 +423,12 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
           }
 
           const bytes = new Uint8Array(await request.arrayBuffer());
-          const meta: Record<string, string> = {};
-
-          for (const [name, value] of request.headers) {
-            if (name.startsWith("x-amz-meta-")) {
-              meta[name.slice("x-amz-meta-".length)] = value;
-            }
-          }
-
           nextEtag += 1;
-          const cacheControl = request.headers.get("cache-control");
           store.set(key, {
+            ...describedBy(request.headers),
             bytes,
-            ...(cacheControl && { cacheControl }),
             etag: `etag-${nextEtag}`,
             lastModified: new Date().toUTCString(),
-            meta,
-            type:
-              request.headers.get("content-type") ?? "application/octet-stream",
           });
 
           return new Response(null, {
@@ -331,6 +494,7 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
 
       return respond();
     },
+    partsPerPage: 1000,
     requests,
     seed: (key, text, type = "text/plain") => {
       nextEtag += 1;
@@ -343,6 +507,7 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
       });
     },
     store,
+    uploads,
   };
 
   return fake;

@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 
 import { AwsClient } from "aws4fetch";
 
-import { Files, FilesError } from "../src/index.js";
+import { Files, FilesError, UploadControl } from "../src/index.js";
+import type { ResumableUploadSession } from "../src/index.js";
 import { s3FetchAdapter } from "../src/internal/s3-fetch.js";
 import type { S3FetchAdapterOptions } from "../src/internal/s3-fetch.js";
 import { makeFakeS3 } from "./fake-s3-server.js";
@@ -86,12 +87,12 @@ describe("s3-fetch core — identity", () => {
         supported: true,
       },
     });
-    expect(adapter.resumableUpload).toBeUndefined();
+    expect(new Files({ adapter }).capabilities.resumable).toBe(true);
     expect(adapter.deleteMany).toBeUndefined();
     // No native progress hook: the Files wrapper reports progress itself.
     expect(new Files({ adapter }).capabilities).toMatchObject({
       publicUrl: false,
-      resumable: false,
+      resumable: true,
       uploadProgress: false,
     });
   });
@@ -156,6 +157,7 @@ describe("s3-fetch core — upload", () => {
     );
 
     expect(error.message).toMatch(/multipart uploads are not supported/u);
+    expect(error.message).toMatch(/control: new UploadControl\(\)/u);
     expect(error.permanent).toBe(true);
   });
 
@@ -371,6 +373,36 @@ describe("s3-fetch core — copy", () => {
   test("copy of a missing source throws NotFound", async () => {
     const { adapter } = withFake();
     await expectCode(adapter.copy("ghost.txt", "dst.txt"), "NotFound");
+  });
+
+  test("copy doesn't report success when the 200's body can't be read", async () => {
+    const adapter = makeAdapter({
+      fetch: () => Promise.resolve(new Response(erroringBody())),
+    });
+
+    await expectCode(adapter.copy("a.txt", "b.txt"), "Provider");
+  });
+
+  test("a 200 without a whole CopyObjectResult isn't a copy, so move() keeps the source", async () => {
+    for (const body of ["", "<CopyObjectResult><ETag>"]) {
+      const fake = makeFakeS3();
+      fake.seed("a.txt", "keep me");
+
+      const adapter = makeAdapter({
+        fetch: (request) =>
+          request.headers.has("x-amz-copy-source")
+            ? Promise.resolve(new Response(body))
+            : fake.fetchImpl(request),
+      });
+
+      const files = new Files({ adapter });
+      // oxlint-disable-next-line no-await-in-loop -- each case has its own server
+      const error = await expectCode(files.copy("a.txt", "b.txt"), "Provider");
+      expect(error.message).toMatch(/CopyObject ended without a result/u);
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await expectCode(files.move("a.txt", "b.txt"), "Provider");
+      expect(fake.store.has("a.txt")).toBe(true);
+    }
   });
 
   test("copy detects the 200-with-<Error>-body failure mode", async () => {
@@ -1458,5 +1490,558 @@ describe("s3-fetch core — copies over CopyObject's 5 GiB ceiling", () => {
     for (const { requests } of [small, unreadable, lengthless, missing]) {
       expect(steps(requests, "POST", "uploads")).toHaveLength(0);
     }
+  });
+});
+
+/** `size` bytes in which no two parts are alike. */
+const bytesOf = (size: number): Uint8Array =>
+  Uint8Array.from({ length: size }, (_, index) => (index / 4099) % 256);
+
+/** The part numbers of the UploadPart requests, sorted. */
+const partNumbers = (requests: Request[]): number[] =>
+  requests
+    .flatMap(({ method, url }) => {
+      const part = new URL(url).searchParams.get("partNumber");
+
+      return method === "PUT" && part ? [Number(part)] : [];
+    })
+    .toSorted((a, b) => a - b);
+
+const driverFor = (
+  adapter: ReturnType<typeof makeAdapter>,
+  ...args: Parameters<NonNullable<typeof adapter.resumableUpload>>
+) => {
+  const driver = adapter.resumableUpload?.(...args);
+
+  if (driver?.mode !== "parts") {
+    throw new Error("expected a parts-mode resumable driver");
+  }
+
+  return driver;
+};
+
+describe("s3-fetch core — resumable uploads", () => {
+  const MIB = 1024 * 1024;
+  const PART = 5 * MIB;
+
+  const body = bytesOf(2 * PART + 7);
+
+  /** Open a session and land part 1 of `body`, as a crashed process would. */
+  const interrupted = async (
+    adapter: ReturnType<typeof makeAdapter>
+  ): Promise<ResumableUploadSession> => {
+    const driver = driverFor(adapter, "big file.bin", {});
+
+    const session = await driver.begin({
+      contentType: "application/x-tar",
+      total: body.byteLength,
+    });
+
+    await driver.uploadPart({ data: body.subarray(0, PART), partNumber: 1 });
+
+    return structuredClone(session);
+  };
+
+  test("uploads in parts, with the type, cacheControl, and metadata", async () => {
+    const { adapter, fake } = withFake();
+    const control = new UploadControl();
+    const loaded: number[] = [];
+
+    const result = await new Files({ adapter }).upload("big file.bin", body, {
+      cacheControl: "max-age=60",
+      contentType: "application/x-tar",
+      control,
+      metadata: { owner: "ana" },
+      onProgress: (progress) => loaded.push(progress.loaded),
+    });
+
+    expect(result).toMatchObject({
+      contentType: "application/x-tar",
+      etag: "etag-4-3",
+      key: "big file.bin",
+      size: body.byteLength,
+    });
+    expect(result.lastModified).toBeNumber();
+    expect(control.status).toBe("completed");
+    expect(loaded.at(-1)).toBe(body.byteLength);
+    expect(partNumbers(fake.requests)).toEqual([1, 2, 3]);
+
+    const stored = fake.store.get("big file.bin");
+    expect(stored?.bytes).toEqual(body);
+    expect(stored).toMatchObject({
+      cacheControl: "max-age=60",
+      meta: { owner: "ana" },
+      type: "application/x-tar",
+    });
+    expect(fake.uploads.size).toBe(0);
+  });
+
+  test("an empty body is one empty part", async () => {
+    const { adapter, fake } = withFake();
+    await new Files({ adapter }).upload("empty.txt", "", {
+      control: new UploadControl(),
+    });
+    expect(partNumbers(fake.requests)).toEqual([1]);
+    expect(fake.store.get("empty.txt")?.bytes.byteLength).toBe(0);
+  });
+
+  test("a token resumes in another instance, sending only the missing parts", async () => {
+    const { adapter, fake } = withFake();
+    const token = await interrupted(adapter);
+    expect(token).toEqual({
+      bucket: "uploads",
+      key: "big file.bin",
+      partSize: PART,
+      provider: "s3",
+      uploadId: "up&1/a",
+    });
+
+    fake.requests.length = 0;
+
+    const result = await new Files({
+      adapter: makeAdapter({ fetch: fake.fetchImpl }),
+    }).upload("big file.bin", body, { control: UploadControl.from(token) });
+
+    expect(partNumbers(fake.requests)).toEqual([2, 3]);
+    expect(result.contentType).toBe("application/x-tar");
+    expect(fake.store.get("big file.bin")?.bytes).toEqual(body);
+  });
+
+  test("probe pages through ListParts and skips a part it can't name", async () => {
+    const { adapter, fake } = withFake();
+    fake.partsPerPage = 1;
+    const driver = driverFor(adapter, "a.bin", {});
+    await driver.begin({ contentType: "text/plain", total: 3 });
+
+    for (const partNumber of [1, 2, 3]) {
+      // oxlint-disable-next-line no-await-in-loop -- parts land in order, so their etags are predictable
+      await driver.uploadPart({ data: new Uint8Array(partNumber), partNumber });
+    }
+
+    expect(await driver.probe()).toEqual({
+      committedParts: [
+        { etag: '"part-etag-1"', partNumber: 1, size: 1 },
+        { etag: '"part-etag-2"', partNumber: 2, size: 2 },
+        { etag: '"part-etag-3"', partNumber: 3, size: 3 },
+      ],
+    });
+
+    const partial = makeAdapter({
+      fetch: () =>
+        Promise.resolve(
+          new Response(
+            "<ListPartsResult><Part><PartNumber>1</PartNumber></Part><Part><ETag>e</ETag></Part><Part><PartNumber>3</PartNumber><ETag>e</ETag></Part></ListPartsResult>"
+          )
+        ),
+    });
+
+    const resumed = driverFor(partial, "a.bin", {});
+    resumed.adopt({
+      bucket: "uploads",
+      key: "a.bin",
+      partSize: PART,
+      provider: "s3",
+      uploadId: "u",
+    });
+    expect(await resumed.probe()).toEqual({
+      committedParts: [{ etag: "e", partNumber: 3, size: 0 }],
+    });
+  });
+
+  test("control.abort() and abortUpload() discard the session", async () => {
+    const { adapter, fake } = withFake();
+    const files = new Files({ adapter });
+    const control = new UploadControl();
+    let aborted: Promise<void> | undefined;
+
+    const upload = files.upload("big file.bin", body, {
+      control,
+      onProgress: () => {
+        aborted ??= control.abort();
+      },
+    });
+
+    const error = await expectCode(upload, "Provider");
+    expect(error.aborted).toBe(true);
+    await aborted;
+    expect(fake.uploads.size).toBe(0);
+
+    const token = await interrupted(adapter);
+    expect(fake.uploads.size).toBe(1);
+    await files.abortUpload("big file.bin", token);
+    expect(fake.uploads.size).toBe(0);
+    // Already gone: not an error.
+    await files.abortUpload("big file.bin", token);
+
+    await expectCode(
+      files.upload("big file.bin", body, {
+        control: UploadControl.from(token),
+      }),
+      "NotFound"
+    );
+  });
+
+  test("a refused abort rejects, and a driver without a session sends none", async () => {
+    const { adapter, fake } = withFake();
+    const token = await interrupted(adapter);
+    fake.denyAll = true;
+    await expectCode(
+      new Files({ adapter }).abortUpload("big file.bin", token),
+      "Unauthorized"
+    );
+
+    fake.requests.length = 0;
+    await driverFor(adapter, "a.bin", {}).discard();
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("a token for another provider, bucket, or key is Invalid", async () => {
+    const { adapter, fake } = withFake();
+    const token = await interrupted(adapter);
+    fake.requests.length = 0;
+
+    const mismatched = [
+      { ...token, key: "other.bin" },
+      { ...token, bucket: "other" },
+      { key: "big file.bin", provider: "sftp" },
+    ] as ResumableUploadSession[];
+
+    for (const session of mismatched) {
+      // oxlint-disable-next-line no-await-in-loop -- one refusal at a time keeps a failure readable
+      await expectCode(
+        new Files({ adapter }).upload("big file.bin", body, {
+          control: UploadControl.from(session),
+        }),
+        "Invalid"
+      );
+    }
+
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("part size: a 5 MiB floor, grown to fit 10,000 parts", async () => {
+    const { adapter } = withFake();
+
+    const sized = async (partSize: number, total: number) => {
+      const driver = driverFor(adapter, "a.bin", { multipart: { partSize } });
+      await driver.begin({ contentType: "text/plain", total });
+
+      return driver.partSize;
+    };
+
+    expect(await sized(1, 10)).toBe(PART);
+    expect(await sized(8 * MIB, 10)).toBe(8 * MIB);
+    expect(await sized(PART, 100_000 * MIB)).toBe(10 * MIB);
+  });
+
+  test("driving it before begin() or adopt() is Invalid", async () => {
+    const { adapter, fake } = withFake();
+    const driver = driverFor(adapter, "a.bin", {});
+    await expectCode(driver.probe(), "Invalid");
+    await expectCode(driver.complete([]), "Invalid");
+    await expectCode(
+      driver.uploadPart({ data: new Uint8Array(1), partNumber: 1 }),
+      "Invalid"
+    );
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("metadata that can't be a header is refused before a session opens", async () => {
+    const { adapter, fake } = withFake();
+    await expectCode(
+      new Files({ adapter }).upload("a.bin", "x", {
+        control: new UploadControl(),
+        metadata: { name: "caf\u00E9" },
+      }),
+      "Invalid"
+    );
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  test("a part without an ETag fails for good", async () => {
+    const fake = makeFakeS3();
+
+    const adapter = makeAdapter({
+      fetch: async (request) => {
+        const res = await fake.fetchImpl(request);
+
+        return request.method === "PUT" ? new Response(null) : res;
+      },
+    });
+
+    const error = await expectCode(
+      new Files({ adapter }).upload("a.bin", "x", {
+        control: new UploadControl(),
+        retries: 3,
+      }),
+      "Provider"
+    );
+
+    expect(error.message).toMatch(/returned no ETag for part 1/u);
+    expect(partNumbers(fake.requests)).toEqual([1]);
+  });
+
+  test("a late <Error> in a 200 from CompleteMultipartUpload is retried", async () => {
+    const fake = makeFakeS3();
+    let completes = 0;
+
+    const adapter = makeAdapter({
+      fetch: async (request) => {
+        if (
+          request.method === "POST" &&
+          new URL(request.url).searchParams.has("uploadId")
+        ) {
+          completes += 1;
+
+          if (completes === 1) {
+            return new Response(
+              "<Error><Code>InternalError</Code><Message>try again</Message></Error>"
+            );
+          }
+        }
+
+        return await fake.fetchImpl(request);
+      },
+    });
+
+    await new Files({ adapter }).upload("a.txt", "hello", {
+      control: new UploadControl(),
+      retries: { backoff: () => 0, max: 1 },
+    });
+    expect(completes).toBe(2);
+    expect(fake.store.get("a.txt")?.bytes.byteLength).toBe(5);
+  });
+
+  test("an unreadable or cut-off completion is never reported as success", async () => {
+    const cutOff = [
+      () => new Response(erroringBody()),
+      () => new Response('<?xml version="1.0" encoding="UTF-8"?>\n  \n'),
+      () => new Response("<CompleteMultipartUploadResult><Location>https://"),
+    ];
+
+    for (const respond of cutOff) {
+      const fake = makeFakeS3();
+      let completes = 0;
+
+      const adapter = makeAdapter({
+        fetch: (request) => {
+          const { searchParams } = new URL(request.url);
+
+          if (request.method !== "POST" || !searchParams.has("uploadId")) {
+            return fake.fetchImpl(request);
+          }
+
+          completes += 1;
+
+          return completes === 1
+            ? Promise.resolve(respond())
+            : fake.fetchImpl(request);
+        },
+      });
+
+      // An older object at the key must not pass for this upload either.
+      fake.seed("a.txt", "old");
+      const files = new Files({ adapter });
+      const control = new UploadControl();
+      // oxlint-disable-next-line no-await-in-loop -- each case has its own server
+      await expectCode(
+        files.upload("a.txt", "hello", { control, retries: 0 }),
+        "Provider"
+      );
+      expect(control.status).toBe("error");
+      expect(fake.uploads.size).toBe(1);
+
+      // The session survives, so its token finishes the upload.
+      const token = control.toJSON() as ResumableUploadSession;
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await files.upload("a.txt", "hello", {
+        control: UploadControl.from(token),
+      });
+      expect(fake.store.get("a.txt")?.bytes.byteLength).toBe(5);
+    }
+  });
+
+  test("an object that replaced this one before the HEAD isn't reported as it", async () => {
+    const fake = makeFakeS3();
+
+    const adapter = makeAdapter({
+      fetch: (request) => {
+        if (request.method === "HEAD") {
+          fake.seed("a.txt", "someone else's", "text/other");
+        }
+
+        return fake.fetchImpl(request);
+      },
+    });
+
+    expect(
+      await new Files({ adapter }).upload("a.txt", "hello", {
+        contentType: "text/x-custom",
+        control: new UploadControl(),
+      })
+    ).toEqual({
+      contentType: "text/x-custom",
+      etag: "etag-2-1",
+      key: "a.txt",
+      size: 5,
+    });
+  });
+
+  test("a HEAD without a length or type falls back to what was sent", async () => {
+    const fake = makeFakeS3();
+
+    const adapter = makeAdapter({
+      fetch: async (request) => {
+        const res = await fake.fetchImpl(request);
+
+        return request.method === "HEAD"
+          ? new Response(null, {
+              headers: { etag: res.headers.get("etag") ?? "" },
+            })
+          : res;
+      },
+    });
+
+    expect(
+      await new Files({ adapter }).upload("a.txt", "hello", {
+        contentType: "text/x-custom",
+        control: new UploadControl(),
+      })
+    ).toEqual({
+      contentType: "text/x-custom",
+      etag: "etag-2-1",
+      key: "a.txt",
+      size: 5,
+    });
+  });
+
+  test("a finished upload stays finished when the HEAD after it times out", async () => {
+    const fake = makeFakeS3();
+
+    const adapter = makeAdapter({
+      fetch: (request) =>
+        request.method === "HEAD"
+          ? // oxlint-disable-next-line promise/avoid-new -- a HEAD that never answers
+            new Promise<never>(() => {
+              // Never settles.
+            })
+          : fake.fetchImpl(request),
+    });
+
+    const control = new UploadControl();
+    expect(
+      await new Files({ adapter }).upload("a.txt", "hello", {
+        control,
+        timeout: 50,
+      })
+    ).toEqual({
+      contentType: "text/plain; charset=utf-8",
+      etag: "etag-2-1",
+      key: "a.txt",
+      size: 5,
+    });
+    expect(control.status).toBe("completed");
+    expect(fake.store.get("a.txt")?.bytes.byteLength).toBe(5);
+  });
+
+  test("a finished upload stays finished when the HEAD after it is refused", async () => {
+    const fake = makeFakeS3();
+
+    const adapter = makeAdapter({
+      fetch: (request) =>
+        request.method === "HEAD"
+          ? Promise.resolve(new Response(null, { status: 403 }))
+          : fake.fetchImpl(request),
+    });
+
+    const fresh = await new Files({ adapter }).upload("a.txt", "hello", {
+      contentType: "text/x-custom",
+      control: new UploadControl(),
+    });
+
+    expect(fresh).toEqual({
+      contentType: "text/x-custom",
+      etag: "etag-2-1",
+      key: "a.txt",
+      size: 5,
+    });
+
+    // A resume token has no type, so it comes from the key.
+    const driver = driverFor(adapter, "clip.mp4", {});
+    const session = await driver.begin({ contentType: "x/y", total: 1 });
+
+    const resumed = await new Files({ adapter }).upload("clip.mp4", "x", {
+      control: UploadControl.from(session),
+    });
+
+    expect(resumed.contentType).toBe("video/mp4");
+  });
+
+  test("a session that opens after the attempt timed out is discarded", async () => {
+    const fake = makeFakeS3();
+    const discarded = Promise.withResolvers<undefined>();
+
+    const adapter = makeAdapter({
+      fetch: async (request) => {
+        if (request.method === "POST") {
+          await Bun.sleep(30);
+          // The timeout must not have cancelled the request itself.
+          expect(request.signal.aborted).toBe(false);
+        }
+
+        const res = await fake.fetchImpl(request);
+
+        if (request.method === "DELETE") {
+          discarded.resolve();
+        }
+
+        return res;
+      },
+    });
+
+    const error = await expectCode(
+      new Files({ adapter }).upload("a.txt", "hello", {
+        control: new UploadControl(),
+        timeout: 5,
+      }),
+      "Provider"
+    );
+
+    expect(error.timedOut).toBe(true);
+    await discarded.promise;
+    expect(fake.uploads.size).toBe(0);
+  });
+
+  test("the signal reaches the part, probe, complete, and HEAD requests", async () => {
+    const { adapter, fake } = withFake();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const driver = driverFor(adapter, "a.bin", {});
+    await driver.begin({ contentType: "text/plain", signal, total: 1 });
+
+    const part = await driver.uploadPart({
+      data: new Uint8Array(1),
+      partNumber: 1,
+      signal,
+    });
+
+    await driver.probe({ signal });
+    await driver.complete([part], { signal });
+    expect(fake.requests.map(({ method }) => method)).toEqual([
+      "POST",
+      "PUT",
+      "GET",
+      "POST",
+      "HEAD",
+    ]);
+    controller.abort();
+    // Not CreateMultipartUpload: cancelling it could orphan a session.
+    expect(fake.requests.map((request) => request.signal.aborted)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+    ]);
   });
 });
