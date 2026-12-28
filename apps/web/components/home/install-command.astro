@@ -31,6 +31,7 @@ const { command = "npm i files-sdk", class: className } = Astro.props;
 </button>
 
 <script>
+  import { announceCopied } from "blume/components/copy-feedback.ts";
   import { track } from "blume/components/layout/analytics-client.ts";
 
   // Bundled module scripts run once per full page load, but Blume's layouts
@@ -57,8 +58,10 @@ const { command = "npm i files-sdk", class: className } = Astro.props;
           manager: (btn.dataset.command ?? "").split(" ")[0] ?? "",
           page: location.pathname,
         });
-        // The icons crossfade on `data-copied` (theme.css).
+        // The icons crossfade on `data-copied` (theme.css), which a screen
+        // reader can't see.
         btn.dataset.copied = "";
+        announceCopied("Copied");
         clearTimeout(timer);
         timer = setTimeout(() => {
           delete btn.dataset.copied;
