@@ -47,16 +47,17 @@ const file = await files.download("report.pdf");
 const bytes = await file.arrayBuffer();
 ```
 
-For displaying or saving media, skip the byte round-trip and use a signed URL:
+For displaying or saving media, skip the byte round-trip and use a signed URL. Saving to disk uses `File` from `expo-file-system`, in Expo SDK 54 or later:
 
 ```tsx lineNumbers
-import * as FileSystem from "expo-file-system";
+import { File, Paths } from "expo-file-system";
 
 <Image source={{ uri: avatarUrl }} />; // from await files.url("avatar.png")
 
-await FileSystem.downloadAsync(
+await File.downloadFileAsync(
   await files.url("report.pdf"),
-  FileSystem.documentDirectory + "report.pdf"
+  new File(Paths.document, "report.pdf"),
+  { idempotent: true } // replace an earlier download instead of throwing
 );
 ```
 
