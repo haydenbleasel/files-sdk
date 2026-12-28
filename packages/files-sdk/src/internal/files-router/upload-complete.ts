@@ -6,6 +6,7 @@
 // `onRejected: "keep"`) and the client gets the error.
 
 import type { FileInfo, Files } from "../../index.js";
+import { discardOptions } from "../discard.js";
 import { FilesError } from "../errors.js";
 import type { JsonValue } from "../json.js";
 import {
@@ -145,9 +146,10 @@ const DISCARD_TIMEOUT_MS = 10_000;
  * of the failure; `report` (the router's `onError`) gets the original when
  * its detail is withheld.
  *
- * The delete runs under its own timeout, never the request's signal: a client
- * that disconnects after sending a refused upload must not be able to keep it
- * stored.
+ * The delete is final: neither `softDelete()` nor `versioning()` keeps a copy,
+ * or a client allowed to restore could bring the refused bytes back. It runs
+ * under its own timeout, never the request's signal: a client that disconnects
+ * after sending a refused upload must not be able to keep it stored.
  */
 export const discardRejected = async (
   files: Files,
@@ -161,7 +163,10 @@ export const discardRejected = async (
   }
 
   try {
-    await files.delete(storageKey, { timeout: DISCARD_TIMEOUT_MS });
+    await files.delete(
+      storageKey,
+      discardOptions({ timeout: DISCARD_TIMEOUT_MS })
+    );
 
     return "";
   } catch (error) {

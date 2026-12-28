@@ -1,7 +1,7 @@
 // oxlint-disable unicorn/no-await-expression-member -- asserting fields off awaited Responses is the natural shape here.
 import { describe, expect, test } from "bun:test";
 
-import { createFilesRouter } from "../src/api/index.js";
+import { createFilesRouter, UploadRejectedError } from "../src/api/index.js";
 import type {
   Authorize,
   CreateFilesRouterOptions,
@@ -647,5 +647,110 @@ describe("gateway — trash ops read only the caller's trash", () => {
     expect(body.trashed.map((t) => t.key)).toEqual(["a.txt"]);
     expect(await status(r, { op: "purge" })).toBe(200);
     expect(purged).toEqual(["tenant/a.txt"]);
+  });
+});
+
+const rejectingRouter = (files: Files, maxUploadSize?: number) =>
+  createFilesRouter({
+    allowedOrigins: () => true,
+    authorize: () => {},
+    files,
+    onUploadComplete: () => {
+      throw new UploadRejectedError("no");
+    },
+    secret: SECRET,
+    ...(maxUploadSize !== undefined && { maxUploadSize }),
+  });
+
+const versionedTrash = () => [versioning({ ignore: [".trash"] }), softDelete()];
+
+// What any copy left behind would show up as.
+const storedKeys = async (adapter: Adapter) => {
+  const { items } = await adapter.list();
+
+  return items.map((item) => item.key);
+};
+
+const putKeyed = (body: string) =>
+  new Request(`${ENDPOINT}?op=upload&key=a.txt`, { body, method: "PUT" });
+
+describe("gateway — a rejected upload can't be restored", () => {
+  test.each([
+    ["softDelete", () => [softDelete()]],
+    ["versioning", () => [versioning()]],
+    ["both", versionedTrash],
+  ])("%s keeps no copy of it", async (_name, plugins) => {
+    const adapter = memory();
+    const r = rejectingRouter(createFiles({ adapter, plugins: plugins() }));
+
+    const { uploads } = await readJson<{
+      uploads: { id: string; key: string; target: { url: string } }[];
+    }>(
+      await r.handle(
+        post({ files: [{ name: "a.txt", size: 4, type: "" }], op: "presign" })
+      )
+    );
+
+    const [upload] = uploads;
+    const { id, key } = upload as (typeof uploads)[number];
+
+    const put = new Request(upload?.target.url ?? "", {
+      body: "evil",
+      method: "PUT",
+    });
+
+    expect((await r.handle(put)).status).toBe(200);
+
+    const { errors } = await readJson<{ errors: { key: string }[] }>(
+      await r.handle(post({ completions: [{ id, key }], op: "complete" }))
+    );
+
+    expect(errors).toHaveLength(1);
+    expect(await storedKeys(adapter)).toEqual([]);
+  });
+
+  test("an upload over the size limit is gone too", async () => {
+    const adapter = memory();
+    const files = createFiles({ adapter, plugins: versionedTrash() });
+    const r = rejectingRouter(files, 4);
+
+    const { uploads } = await readJson<{
+      uploads: { id: string; key: string }[];
+    }>(
+      await r.handle(post({ files: [{ name: "a", type: "" }], op: "presign" }))
+    );
+
+    const [upload] = uploads;
+    // As a direct-to-storage PUT that got past the provider's own check.
+    await files.upload(upload?.key ?? "", "far too large");
+    await r.handle(post({ completions: uploads, op: "complete" }));
+    expect(await storedKeys(adapter)).toEqual([]);
+  });
+
+  test("the version it overwrote survives, even at the version limit", async () => {
+    const files = createFiles({
+      adapter: memory(),
+      plugins: [versioning({ limit: 1 })],
+    });
+
+    await files.upload("a.txt", "good");
+    expect((await rejectingRouter(files).handle(putKeyed("evil"))).status).toBe(
+      422
+    );
+    expect(await files.exists("a.txt")).toBe(false);
+    expect(await files.versions("a.txt")).toHaveLength(1);
+    await files.restoreVersion("a.txt");
+    expect(await (await files.download("a.txt")).text()).toBe("good");
+  });
+
+  test("an earlier trashed copy of the key survives", async () => {
+    const files = createFiles({ adapter: memory(), plugins: [softDelete()] });
+    await files.upload("a.txt", "good");
+    await files.delete("a.txt");
+    expect((await rejectingRouter(files).handle(putKeyed("evil"))).status).toBe(
+      422
+    );
+    await files.restoreTrashed("a.txt");
+    expect(await (await files.download("a.txt")).text()).toBe("good");
   });
 });

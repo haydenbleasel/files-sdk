@@ -9,6 +9,7 @@ import type {
   OperationResult,
   PluginNext,
 } from "../index.js";
+import { isDiscard } from "../internal/discard.js";
 import { FilesError } from "../internal/errors.js";
 import { reserveKeyPrefix } from "../internal/files-router/reserved.js";
 import { normalizeDir, resolvesUnder } from "../internal/key-prefix.js";
@@ -122,6 +123,8 @@ const isNotFound = (cause: unknown): boolean =>
  *   presigned uploads) and deletes made directly against the provider aren't —
  *   reach for `versioning()` to keep overwritten bytes. It's a safety net, not
  *   a security control, so it doesn't fail closed the way `validation()` does.
+ * - **Uploads the gateway rejects skip the trash.** They're deleted for good,
+ *   so a client can't restore them.
  * - **Trash grows until you `purge()`.** Nothing expires on its own.
  * - **Pairs with `versioning()`, versioning outermost.** Put `versioning()`
  *   before this plugin so deletes are snapshotted, and hand it the trash prefix
@@ -383,8 +386,9 @@ export const softDelete = (
         // and any manual trash cleanup actually remove bytes. It is forwarded
         // unchanged, so a conditional one keeps its native compare-and-set
         // (useful for purging one trashed generation atomically against a
-        // concurrent restore).
-        if (isTrashKey(op.key)) {
+        // concurrent restore). So is the delete of an upload the gateway
+        // rejected, which must not be restorable.
+        if (isTrashKey(op.key) || isDiscard(op.options)) {
           return next(op);
         }
 

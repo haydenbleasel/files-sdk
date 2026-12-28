@@ -11,6 +11,7 @@ import type {
   PluginNext,
 } from "../index.js";
 import { callControls } from "../internal/call-controls.js";
+import { isDiscard } from "../internal/discard.js";
 import { FilesError } from "../internal/errors.js";
 import { reserveKeyPrefix } from "../internal/files-router/reserved.js";
 import { normalizeDir, resolvesUnder } from "../internal/key-prefix.js";
@@ -203,6 +204,8 @@ const timeOf = (id: string): number => {
  *   closed the way `validation()` does.)
  * - **`move` snapshots only its destination.** A rename relocates the bytes
  *   rather than destroying them, so the source isn't snapshotted.
+ * - **Uploads the gateway rejects aren't snapshotted** when it deletes them, so
+ *   a client can't restore them.
  * - **History is unbounded** unless you set `limit`.
  * - **Ordered by the app's clock.** Versions sort by when each snapshot was
  *   taken, per the clock of the process that took it, so instances writing
@@ -522,7 +525,9 @@ export const versioning = (
     switch (op.kind) {
       case "upload":
       case "delete": {
-        const taken = await snapshot(op.key, next, controls);
+        const taken =
+          !isDiscard(op.options) && (await snapshot(op.key, next, controls));
+
         const result = await next(op);
         // Prune only once the write has landed: a failed write leaves the
         // live object in place, so evicting history for it would lose a
