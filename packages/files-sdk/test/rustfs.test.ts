@@ -267,11 +267,11 @@ const makeFetch = (overrides: Partial<Parameters<typeof rustfs>[0]> = {}) =>
 // The fetch engine keeps RustFS's defaults (path style, region, error label)
 // that reaching for the generic s3Fetch() drops — the #155 footgun.
 describe("rustfs adapter — fetch engine", () => {
-  test("identifies as rustfs-fetch with an AwsClient raw and no multipart", () => {
+  test("identifies as rustfs-fetch with an AwsClient raw and resumable uploads", () => {
     const adapter = makeFetch();
     expect(adapter.name).toBe("rustfs-fetch");
     expect(adapter.raw).toBeInstanceOf(AwsClient);
-    expect(adapter.resumableUpload).toBeUndefined();
+    expect(new Files({ adapter }).capabilities.resumable).toBe(true);
   });
 
   test("inherits the fetch engine's declaration: no native progress, no maxSize", () => {

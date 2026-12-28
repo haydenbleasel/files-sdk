@@ -71,9 +71,10 @@ export interface RustfsAdapterOptions {
    * - `"fetch"`: SigV4-signed `fetch` via `aws4fetch` (~2.5 KB) — no
    *   `@aws-sdk/*` install needed, ideal for Workers and other edge
    *   runtimes. Covers upload, download (+ ranges), head, exists, delete,
-   *   list (+ delimiter), server-side copy, presigned `url()`, and
-   *   `signedUploadUrl()`. Trade-offs: `ReadableStream` bodies are buffered
-   *   before the single PUT, `multipart`/`control` uploads throw, bulk
+   *   list (+ delimiter), server-side copy, presigned `url()`,
+   *   `signedUploadUrl()`, and resumable (`control`) uploads. Trade-offs:
+   *   `ReadableStream` bodies are buffered before the single PUT,
+   *   `multipart` without a `control` throws, bulk
    *   deletes fan out per-key instead of batching, `signedUploadUrl` rejects
    *   `maxSize`, keys with `.`/`..` segments are rejected, and `raw` is an
    *   aws4fetch `AwsClient`.

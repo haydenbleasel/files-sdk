@@ -1802,13 +1802,12 @@ const makeFetchAdapter = (fake = makeFakeS3()) => ({
 });
 
 describe('r2 adapter — HTTP path with client: "fetch"', () => {
-  test("identifies as r2-http-fetch with an AwsClient raw and no multipart", () => {
+  test("identifies as r2-http-fetch with an AwsClient raw and resumable uploads", () => {
     const { adapter } = makeFetchAdapter();
     expect(adapter.name).toBe("r2-http-fetch");
     expect(adapter.raw).toBeInstanceOf(AwsClient);
-    expect(adapter.resumableUpload).toBeUndefined();
     const files = new Files({ adapter });
-    expect(files.capabilities.resumable).toBe(false);
+    expect(files.capabilities.resumable).toBe(true);
     expect(files.capabilities.signedUrl.supported).toBe(true);
     // Single buffered PUT: no native progress hook.
     expect(files.capabilities.uploadProgress).toBe(false);

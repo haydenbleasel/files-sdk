@@ -38,7 +38,7 @@ export type S3Engine = "aws-sdk" | "fetch";
  * A `DOMParser` on the global is the one precondition the aws-sdk engine
  * needs, and the standard workaround for this bug is to polyfill exactly that
  * (linkedom, @xmldom/xmldom). Keep those deployments on the full engine —
- * swapping them to fetch would silently drop multipart/resumable uploads,
+ * swapping them to fetch would silently drop multipart uploads of streams,
  * batched deletes, and `raw` as an `S3Client`.
  */
 export const resolveS3Engine = (explicit?: S3Engine): S3Engine => {

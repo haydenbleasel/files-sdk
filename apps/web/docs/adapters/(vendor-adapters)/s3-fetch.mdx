@@ -19,7 +19,7 @@ files-sdk
 
 [`files-sdk/s3`](/docs/adapters/s3) and the S3-compatible wrappers built on it ([MinIO](/docs/adapters/minio), [Tigris](/docs/adapters/tigris), [Wasabi](/docs/adapters/wasabi), ...) import `@aws-sdk/client-s3`. On a browser-targeted bundle that SDK's XML parser needs a `DOMParser`, which Cloudflare Workers don't provide - every `list()` or error-body parse throws `DOMParser is not defined` at runtime. `s3Fetch()` is the same engine that backs [`r2()`'s fetch client](/docs/adapters/r2#lightweight-fetch-client), pointed at an endpoint of your choosing, for exactly those runtimes.
 
-Outside Workers and edge runtimes prefer `files-sdk/s3`: it carries the full surface (multipart and resumable uploads, batched deletes, byte-level progress, the AWS credential chain) that this engine trades away for size.
+Outside Workers and edge runtimes prefer `files-sdk/s3`: it carries the full surface (multipart uploads of streams, batched deletes, byte-level progress, the AWS credential chain) that this engine trades away for size.
 
 ## Usage
 
@@ -65,10 +65,10 @@ Only the endpoint's origin is used; a path component is dropped. Front the servi
 
 ## Trade-offs
 
-Same coverage and limits as the R2 fetch client: `upload`, `download` (including [ranges](/docs/api/download#byte-ranges)), `head`, `exists`, `delete`, `list` (including `delimiter` folding), server-side `copy`, presigned `url()`, and `signedUploadUrl()` are all covered. Against `files-sdk/s3`:
+Same coverage and limits as the R2 fetch client: `upload`, `download` (including [ranges](/docs/api/download#byte-ranges)), `head`, `exists`, `delete`, `list` (including `delimiter` folding), server-side `copy`, presigned `url()`, `signedUploadUrl()`, and [resumable uploads](/docs/resumable) are all covered. Against `files-sdk/s3`:
 
 - `ReadableStream` bodies are buffered in memory before a single PUT (a lone PUT needs a `Content-Length`, and single-request uploads cap at 5&nbsp;GB). Inside a Worker that buffering counts against the isolate's memory limit.
-- `multipart` and resumable (`control`) uploads throw instead of engaging the S3 multipart API.
+- `multipart` on its own throws. To upload a body of known length in parts, pass a [`control`](/docs/resumable), with `multipart: { partSize, concurrency }` to tune it.
 - Bulk deletes fan out as per-key `delete()` calls instead of batched `DeleteObjects` requests. On Workers each call is a subrequest, so chunk large bulk deletes to stay under the per-invocation subrequest cap.
 - `signedUploadUrl()` returns a presigned PUT; `maxSize` and a positive `minSize` throw because enforcing either needs a presigned POST policy this engine doesn't implement. Enforce upload caps at your application gateway instead.
 - Objects stored with a `Content-Encoding` (`gzip`, `br`, ...) come back decoded, because `fetch` decodes them on its own; the `aws-sdk` client returns the stored bytes. A streamed download reports `size: 0` for them, since the decoded size isn't known up front, and a [byte range](/docs/api/download#byte-ranges) throws `Unsupported`.
@@ -90,7 +90,7 @@ S3's own [limits](/docs/adapters/s3#limits) apply here too: presigned URLs live 
 
 | Method | Status | Notes |
 | --- | :-: | --- |
-| `upload` | ⚠️ | Single PUT - `ReadableStream` bodies are buffered in memory first, and `multipart` / resumable `control` uploads throw. |
+| `upload` | ⚠️ | Single PUT - `ReadableStream` bodies are buffered in memory first, and `multipart` without a `control` throws. A [resumable `control`](/docs/resumable) uploads a body of known length in parts. |
 | `download` | ✅ |  |
 | `delete` | ✅ | Bulk deletes fan out per key (no batched `DeleteObjects`). |
 | `list` | ⚠️ | The S3 list API returns no per-object `Content-Type`, so `contentType` is inferred from the key's extension (`application/octet-stream` when unknown). Use `head()` for the stored value. |
