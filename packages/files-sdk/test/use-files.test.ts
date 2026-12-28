@@ -551,6 +551,68 @@ describe("useFiles errors are FilesErrors", () => {
     expect(result.current.error).toBe(caught as FilesError);
   });
 
+  test("a StrictMode remount leaves no error from the call it cancelled", async () => {
+    const opts = config(memory());
+    const outcomes: string[] = [];
+
+    const { result } = renderHook(
+      () => {
+        const files = useFiles(opts);
+
+        React.useEffect(() => {
+          const load = async () => {
+            try {
+              await files.list();
+              outcomes.push("listed");
+            } catch (error) {
+              outcomes.push((error as FilesError).message);
+            }
+          };
+
+          void load();
+          // oxlint-disable-next-line react/exhaustive-effect-dependencies, react-hooks/exhaustive-deps -- load once per mount
+        }, []);
+
+        return files.error;
+      },
+      { wrapper: React.StrictMode }
+    );
+
+    await waitFor(() => expect(outcomes).toHaveLength(2));
+    expect(outcomes[0]).toStartWith("Operation aborted");
+    expect(outcomes[1]).toBe("listed");
+    expect(result.current).toBeUndefined();
+  });
+
+  test("a call that settles after abort() and reset() leaves the error clear", async () => {
+    const { result } = renderHook(() =>
+      useFiles({
+        ...config(memory()),
+        fetchImpl: pendingFetch,
+        transport: hanging,
+      })
+    );
+
+    await act(async () => {
+      const calls = [
+        result.current.list(),
+        result.current.upload("k.txt", "abc"),
+        result.current.listAll().next(),
+      ];
+
+      await Bun.sleep(0);
+      result.current.abort();
+      result.current.reset();
+      const settled = await Promise.allSettled(calls);
+      expect(settled.map(({ status }) => status)).toEqual([
+        "rejected",
+        "rejected",
+        "rejected",
+      ]);
+    });
+    expect(result.current.error).toBeUndefined();
+  });
+
   test("a network failure rejects with the same FilesError the hook records", async () => {
     const network = new TypeError("Failed to fetch");
 

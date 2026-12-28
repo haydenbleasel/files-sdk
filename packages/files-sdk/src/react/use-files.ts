@@ -15,6 +15,7 @@ import type {
 // oxlint-disable-next-line react-doctor/no-barrel-import -- public entrypoint; the client barrel is the documented import surface
 import { aggregate, createFilesClient } from "../client/index.js";
 import {
+  recordUnder,
   rememberCall,
   rememberIteration,
   signalledClient,
@@ -163,12 +164,13 @@ export const useFiles = <TData = unknown>(
   );
 
   const result = useMemo<UseFilesResult>(() => {
-    const recordError = (cause: unknown): void => {
-      store.patch({ error: FilesError.wrap(cause) });
-    };
+    const recorder = () =>
+      recordUnder(root, (failure) => {
+        store.patch({ error: failure });
+      });
 
     const remember = <T>(run: () => Promise<T>): Promise<T> =>
-      rememberCall(run, recordError);
+      rememberCall(run, recorder());
 
     // Folds every report into the ledger (so `uploads` accumulates across
     // calls), and hands the client the merged signal so a hook `abort()`
@@ -191,6 +193,7 @@ export const useFiles = <TData = unknown>(
       b?: UploadBody | UploadCallOptions | UploadManyCallOptions,
       c?: UploadCallOptions
     ): Promise<UploadOutcome | UploadManyResult> => {
+      const record = recorder();
       store.patch({
         // oxlint-disable-next-line sonarjs/no-undefined-assignment -- undefined = error field unset; null would change the store shape
         error: undefined,
@@ -216,7 +219,7 @@ export const useFiles = <TData = unknown>(
         return await client.upload(a, trackProgress(callOpts));
       } catch (error) {
         const wrapped = FilesError.wrap(error);
-        store.patch({ error: wrapped });
+        record(wrapped);
         throw wrapped;
       } finally {
         store.patch({ inFlight: Math.max(0, store.getState().inFlight - 1) });
@@ -246,7 +249,7 @@ export const useFiles = <TData = unknown>(
         remember(() => client.head(k, o))) as FilesClient["head"],
       isUploading: state.inFlight > 0,
       list: (o) => remember(() => client.list(o)),
-      listAll: (o) => rememberIteration(client.listAll(o), recordError),
+      listAll: (o) => rememberIteration(client.listAll(o), recorder()),
       move: (from, to, o) => remember(() => client.move(from, to, o)),
       progress: aggregate(state.uploads),
       purge: (k, o) => remember(() => client.purge(k, o)),
@@ -267,7 +270,7 @@ export const useFiles = <TData = unknown>(
       restoreVersion: (k, v, o) =>
         remember(() => client.restoreVersion(k, v, o)),
       search: (pattern, o) =>
-        rememberIteration(client.search(pattern, o), recordError),
+        rememberIteration(client.search(pattern, o), recorder()),
       signedUploadUrl: (k, o) => remember(() => client.signedUploadUrl(k, o)),
       trashed: (o) => remember(() => client.trashed(o)),
       upload: upload as FilesClient["upload"],

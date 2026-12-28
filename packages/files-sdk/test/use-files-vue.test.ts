@@ -253,6 +253,32 @@ describe("vue useFiles", () => {
     });
   });
 
+  test("a call that settles after abort() and reset() leaves the error clear", async () => {
+    await withScope(async () => {
+      const files = useFiles({
+        endpoint: "https://app.test/api/files",
+        fetchImpl: recordingFetch().fetchImpl,
+      });
+
+      const calls = [
+        files.list(),
+        files.upload("k.txt", "abc"),
+        files.listAll().next(),
+      ];
+
+      await Bun.sleep(0);
+      files.abort();
+      files.reset();
+      const settled = await Promise.allSettled(calls);
+      expect(settled.map(({ status }) => status)).toEqual([
+        "rejected",
+        "rejected",
+        "rejected",
+      ]);
+      expect(files.error.value).toBeUndefined();
+    });
+  });
+
   test("merges option + per-call signals and surfaces upload failures", async () => {
     await withScope(async () => {
       const controller = new AbortController();

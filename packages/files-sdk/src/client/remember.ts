@@ -28,6 +28,24 @@ export const rememberCall = async <T>(
 };
 
 /**
+ * `record` for one call, made now under the controller `root()` returns. Once
+ * a remount or `reset()` has replaced that controller, the call's failure is
+ * the abort that preceded it, and isn't recorded over the fresh state.
+ */
+export const recordUnder = (
+  root: () => AbortController,
+  record: (error: FilesError) => void
+): ((error: FilesError) => void) => {
+  const controller = root();
+
+  return (error) => {
+    if (root() === controller) {
+      record(error);
+    }
+  };
+};
+
+/**
  * Delegate to `source`, passing any error thrown while it is iterated to
  * `record` (normalized to a {@link FilesError}) before rethrowing it, and
  * resolving to `source`'s own return value. Early `break`/`return` still

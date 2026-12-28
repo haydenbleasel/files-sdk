@@ -13,6 +13,7 @@ import type {
 // oxlint-disable-next-line react-doctor/no-barrel-import -- public entrypoint; the client barrel is the documented import surface
 import { aggregate, createFilesClient } from "../client/index.js";
 import {
+  recordUnder,
   rememberCall,
   rememberIteration,
   signalledClient,
@@ -112,12 +113,16 @@ export const useFiles = <TData = unknown>(
     mergedSignal
   );
 
-  const recordError = (cause: unknown): void => {
-    errorStore.set(FilesError.wrap(cause));
-  };
+  const recorder = () =>
+    recordUnder(
+      () => root,
+      (failure) => {
+        errorStore.set(failure);
+      }
+    );
 
   const remember = <T>(run: () => Promise<T>): Promise<T> =>
-    rememberCall(run, recordError);
+    rememberCall(run, recorder());
 
   // Folds every report into the ledger (so `uploads` accumulates across
   // calls), and hands the client the merged signal so an `abort()` settles
@@ -140,6 +145,7 @@ export const useFiles = <TData = unknown>(
     b?: UploadBody | UploadCallOptions | UploadManyCallOptions,
     c?: UploadCallOptions
   ): Promise<UploadOutcome | UploadManyResult> => {
+    const record = recorder();
     setInFlight(inFlight + 1);
     errorStore.set(undefined);
 
@@ -162,7 +168,7 @@ export const useFiles = <TData = unknown>(
       return await client.upload(a, trackProgress(callOpts));
     } catch (error) {
       const wrapped = FilesError.wrap(error);
-      errorStore.set(wrapped);
+      record(wrapped);
       throw wrapped;
     } finally {
       setInFlight(inFlight - 1);
@@ -190,7 +196,7 @@ export const useFiles = <TData = unknown>(
       remember(() => client.head(k, o))) as FilesClient["head"],
     isUploading,
     list: (o) => remember(() => client.list(o)),
-    listAll: (o) => rememberIteration(client.listAll(o), recordError),
+    listAll: (o) => rememberIteration(client.listAll(o), recorder()),
     move: (from, to, o) => remember(() => client.move(from, to, o)),
     progress,
     purge: (k, o) => remember(() => client.purge(k, o)),
@@ -205,7 +211,7 @@ export const useFiles = <TData = unknown>(
     restoreTrashed: (k, o) => remember(() => client.restoreTrashed(k, o)),
     restoreVersion: (k, v, o) => remember(() => client.restoreVersion(k, v, o)),
     search: (pattern, o) =>
-      rememberIteration(client.search(pattern, o), recordError),
+      rememberIteration(client.search(pattern, o), recorder()),
     signedUploadUrl: (k, o) => remember(() => client.signedUploadUrl(k, o)),
     trashed: (o) => remember(() => client.trashed(o)),
     upload: upload as FilesClient["upload"],
