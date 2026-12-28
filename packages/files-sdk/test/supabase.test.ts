@@ -2844,6 +2844,13 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
     expect(bare.searchParams.get("download")).toBe("");
   });
 
+  test("a leading slash isn't part of the key a signed URL names", async () => {
+    const { adapter, fetchMock } = fakeDelimServer();
+    await adapter.upload("/a/b.txt", "signed body");
+    const url = await adapter.url("/a/b.txt", { expiresIn: 60 });
+    expect(await delimFetchText(fetchMock, url)).toBe("signed body");
+  });
+
   test("signing a missing object is NotFound", async () => {
     const { adapter } = fakeDelimServer();
     await expect(adapter.url("nope?.txt")).rejects.toMatchObject({

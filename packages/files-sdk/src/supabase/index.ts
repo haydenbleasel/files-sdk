@@ -1129,7 +1129,7 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     const path = objectPath(key);
 
     const res = await send(ctx, `/object/sign/${bucketPath}`, {
-      body: JSON.stringify({ expiresIn, paths: [key] }),
+      body: JSON.stringify({ expiresIn, paths: [storageKey(key)] }),
       headers: { "content-type": "application/json" },
       method: "POST",
       ...(signal && { signal }),
