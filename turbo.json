@@ -29,13 +29,6 @@
     "types": {
       "dependsOn": ["^build"],
       "outputs": []
-    },
-    "lint": {
-      "outputs": []
-    },
-    "format": {
-      "outputs": [],
-      "cache": false
     }
   }
 }
