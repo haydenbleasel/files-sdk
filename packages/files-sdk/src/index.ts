@@ -1646,6 +1646,32 @@ const assertValidMultipartOptions = (
 };
 
 /**
+ * Reject size bounds that can't be signed. `JSON.stringify` writes `NaN` and
+ * `Infinity` as `null`, so in an upload policy they are a form nobody can use,
+ * or no limit at all.
+ */
+const assertValidSizeBounds = (opts: SignUploadOptions | undefined): void => {
+  const maxSize = opts?.maxSize;
+  const minSize = opts?.minSize;
+
+  for (const [label, bound] of Object.entries({ maxSize, minSize })) {
+    if (bound !== undefined && !(Number.isSafeInteger(bound) && bound >= 0)) {
+      throw new FilesError(
+        "Invalid",
+        `${label} must be a non-negative integer number of bytes; got ${String(bound)}`
+      );
+    }
+  }
+
+  if (maxSize !== undefined && minSize !== undefined && minSize > maxSize) {
+    throw new FilesError(
+      "Invalid",
+      `minSize (${minSize}) must not be more than maxSize (${maxSize})`
+    );
+  }
+};
+
+/**
  * A `responseContentType` must be exactly one media type: it becomes a
  * response header, so a list (`image/png, text/html`, which browsers read as
  * HTML), a control character, or a non-ASCII one is refused rather than
@@ -2797,6 +2823,9 @@ export class Files<A extends Adapter = Adapter> {
         const ctx: ActionContext = { key: op.key, type: "signedUploadUrl" };
         const path = this.#path(op.key);
         assertValidOperationOptions(op);
+        // Only here, since a plugin may bring a bound in range on the way in:
+        // `signedUrlPolicy()` lowers `Infinity` to its cap.
+        assertValidSizeBounds(op.options);
 
         // SAFETY: the public `signedUploadUrl(key, opts)` always supplies
         // options and `#run` hands that same object back (minus

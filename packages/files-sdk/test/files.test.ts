@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 
 import {
   createStoredFile,
@@ -2776,6 +2776,38 @@ const recording = (seen: string[]): FilesPlugin => ({
 
     return next(op);
   },
+});
+
+describe("signedUploadUrl() size bounds", () => {
+  test.each([
+    [{ maxSize: Number.NaN }, /^maxSize must be a non-negative integer/u],
+    [{ maxSize: Number.POSITIVE_INFINITY }, /got Infinity$/u],
+    [{ maxSize: -1 }, /got -1$/u],
+    [{ maxSize: 1.5 }, /got 1\.5$/u],
+    [{ maxSize: 10, minSize: Number.NaN }, /^minSize must be a non-negative/u],
+    [{ maxSize: 10, minSize: 20 }, /^minSize \(20\) must not be more than/u],
+  ])("refuses %p", async (bounds, message) => {
+    const adapter = fakeAdapter();
+    const sign = spyOn(adapter, "signedUploadUrl");
+    const files = new Files({ adapter });
+
+    await expect(
+      files.signedUploadUrl("a.txt", { expiresIn: 60, ...bounds })
+    ).rejects.toMatchObject({
+      code: "Invalid",
+      message: expect.stringMatching(message),
+    });
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  test("accepts bounds of zero", async () => {
+    const adapter = fakeAdapter();
+    const sign = spyOn(adapter, "signedUploadUrl");
+    const files = new Files({ adapter });
+    const bounds = { expiresIn: 60, maxSize: 0, minSize: 0 };
+    await files.signedUploadUrl("a.txt", bounds);
+    expect(sign.mock.calls[0]?.[1]).toMatchObject(bounds);
+  });
 });
 
 describe("capability gates run before plugins", () => {
