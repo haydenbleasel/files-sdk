@@ -82,6 +82,45 @@ const seedFolderAtSidecarPath = async (): Promise<Files> => {
   return files;
 };
 
+const lockOf = (root: string, key: string) =>
+  path.join(root, `${key}.lock.fls-tmp`);
+
+// Run `during` in the middle of the next commit to `key`: the new body is in
+// place, and its sidecar isn't yet.
+const duringCommit = async (
+  upload: () => Promise<unknown>,
+  during: () => Promise<unknown>
+) => {
+  const bodyLanded = Promise.withResolvers<null>();
+  const originalRename = fsp.rename;
+  const renameSpy = spyOn(fsp, "rename");
+  renameSpy.mockImplementation((async (
+    ...args: Parameters<typeof fsp.rename>
+  ) => {
+    if (String(args[1]).endsWith(".meta.json")) {
+      bodyLanded.resolve(null);
+      await delay(25);
+    }
+
+    await originalRename(...args);
+  }) as typeof fsp.rename);
+
+  try {
+    const uploaded = upload();
+    await bodyLanded.promise;
+    await during();
+    await uploaded;
+  } finally {
+    renameSpy.mockRestore();
+  }
+};
+
+const filesIn = async (root: string): Promise<string[]> => {
+  const names = await fsp.readdir(root);
+
+  return names.toSorted();
+};
+
 describe("fs adapter", () => {
   describe("construction", () => {
     test("missing root throws", () => {
@@ -1818,6 +1857,224 @@ describe("fs adapter", () => {
       await Promise.all([move?.("a", "b"), move?.("b", "a")]);
       const { items } = await adapter.list();
       expect(items).toHaveLength(1);
+    });
+  });
+
+  describe("a body and its metadata", () => {
+    test("reads during an upload never mix two versions", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("k", "old", { metadata: { v: "old" } });
+
+      await duringCommit(
+        () => files.upload("k", "newer", { metadata: { v: "newer" } }),
+        async () => {
+          const [info, buffered, streamed, listed] = await Promise.all([
+            files.head("k"),
+            files.download("k"),
+            files.download("k", { as: "stream" }),
+            files.list(),
+          ]);
+
+          expect(info).toMatchObject({ metadata: { v: "newer" }, size: 5 });
+
+          for (const file of [buffered, streamed]) {
+            expect(file.metadata).toEqual({ v: "newer" });
+            // eslint-disable-next-line no-await-in-loop -- two bodies, one after the other
+            expect(await file.text()).toBe("newer");
+          }
+
+          expect(listed.items).toMatchObject([{ etag: info.etag, size: 5 }]);
+        }
+      );
+    });
+
+    test("a copy during an upload to its source never mixes two versions", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("k", "old", { metadata: { v: "old" } });
+      const originalCopy = fsp.copyFile;
+      const copySpy = spyOn(fsp, "copyFile");
+      // Replace the source once its old body has been copied.
+      copySpy.mockImplementationOnce((async (
+        ...args: Parameters<typeof fsp.copyFile>
+      ) => {
+        await originalCopy(...args);
+        await files.upload("k", "newer", { metadata: { v: "newer" } });
+      }) as typeof fsp.copyFile);
+
+      try {
+        await files.copy("k", "copy");
+        expect(copySpy).toHaveBeenCalledTimes(2);
+      } finally {
+        copySpy.mockRestore();
+      }
+
+      const copy = await files.download("copy");
+      expect(copy.metadata).toEqual({ v: "newer" });
+      expect(await copy.text()).toBe("newer");
+    });
+
+    test("a streamed body stays the version that was asked for", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("k", "old body");
+      const whole = await files.download("k", { as: "stream" });
+
+      const part = await files.download("k", {
+        as: "stream",
+        range: { end: 2, start: 0 },
+      });
+
+      await files.upload("k", "replaced");
+      expect(await whole.text()).toBe("old body");
+      expect(await part.text()).toBe("old");
+    });
+
+    test("another process's uploads never mix with this one's", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+
+      const writer = Bun.spawn(
+        [
+          process.execPath,
+          path.join(import.meta.dir, "fixtures/fs-writer.ts"),
+          root,
+          "2",
+        ],
+        { stderr: "inherit", stdin: "pipe" }
+      );
+
+      const lengths = new Set<number>();
+      const mine = Buffer.alloc(1000, "1");
+
+      try {
+        // eslint-disable-next-line no-await-in-loop -- the other process is starting
+        while (!(await files.exists("hot"))) {
+          // eslint-disable-next-line no-await-in-loop -- see above
+          await delay(5);
+        }
+
+        const until = Date.now() + 500;
+
+        while (Date.now() < until) {
+          // eslint-disable-next-line no-await-in-loop -- each read follows an upload
+          await files.upload("hot", mine, { metadata: { id: "1" } });
+          // eslint-disable-next-line no-await-in-loop -- see above
+          const file = await files.download("hot");
+          // eslint-disable-next-line no-await-in-loop -- see above
+          const text = await file.text();
+          expect(text).toHaveLength(Number(file.metadata?.id) * 1000);
+          expect(text[0]).toBe(file.metadata?.id);
+          lengths.add(text.length);
+        }
+      } finally {
+        writer.stdin.end();
+        await writer.exited;
+      }
+
+      expect(lengths).toContain(1000);
+      expect(await filesIn(root)).toEqual(["hot", "hot.meta.json"]);
+    });
+
+    test("an upload waits for the process holding the lock", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await fsp.writeFile(lockOf(root, "k"), "");
+      let settled = false;
+
+      const upload = async () => {
+        await files.upload("k", "body");
+        settled = true;
+      };
+
+      const pending = upload();
+      await delay(30);
+      expect(settled).toBe(false);
+      await fsp.rm(lockOf(root, "k"));
+      await pending;
+      expect(await filesIn(root)).toEqual(["k", "k.meta.json"]);
+    });
+
+    test("a lock left by a process that died is taken over", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await fsp.writeFile(lockOf(root, "k"), "");
+      const longAgo = new Date(Date.now() - 60_000);
+      await fsp.utimes(lockOf(root, "k"), longAgo, longAgo);
+      await files.upload("k", "body");
+      expect(await filesIn(root)).toEqual(["k", "k.meta.json"]);
+    });
+
+    test("something in the way of the lock doesn't block uploads", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await fsp.mkdir(lockOf(root, "k"));
+      const longAgo = new Date(Date.now() - 60_000);
+      await fsp.utimes(lockOf(root, "k"), longAgo, longAgo);
+      await files.upload("k", "body");
+      const got = await files.download("k");
+      expect(await got.text()).toBe("body");
+    });
+
+    test("a commit that outlives its lock leaves the next holder's alone", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      const now = spyOn(Date, "now");
+
+      try {
+        await duringCommit(
+          () => files.upload("k", "body"),
+          () => {
+            const later = performance.timeOrigin + performance.now() + 60_000;
+            now.mockImplementation(() => later);
+
+            return Promise.resolve();
+          }
+        );
+      } finally {
+        now.mockRestore();
+      }
+
+      expect(await fsp.readdir(root)).toContain("k.lock.fls-tmp");
+    });
+
+    test("metadata from an older version or a restored backup still counts", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("k", "body", { metadata: { v: "1" } });
+      // Copying the folder makes a new file of every body.
+      const restored = await makeRoot();
+      await fsp.cp(root, restored, { recursive: true });
+      const elsewhere = new Files({ adapter: fsAdapter({ root: restored }) });
+      expect(await elsewhere.head("k")).toMatchObject({ metadata: { v: "1" } });
+      const sidecarPath = path.join(root, "k.meta.json");
+
+      const { body, ...older } = JSON.parse(
+        await fsp.readFile(sidecarPath, "utf-8")
+      );
+
+      expect(body).toBeString();
+      await fsp.writeFile(sidecarPath, JSON.stringify(older));
+      expect(await files.head("k")).toMatchObject({ metadata: { v: "1" } });
+    });
+
+    test("a read gives up on a lock that is never released", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await fsp.writeFile(path.join(root, "k"), "no sidecar");
+      await fsp.writeFile(lockOf(root, "k"), "");
+      expect(await files.head("k")).toMatchObject({ size: 10 });
+    });
+
+    test("a move that only changes a key's case doesn't deadlock", async () => {
+      const root = await makeRoot();
+      const adapter = fsAdapter({ root });
+      await adapter.upload("a.txt", "body", { metadata: { v: "1" } });
+      await adapter.move?.("a.txt", "A.txt");
+      const moved = await adapter.download("A.txt");
+      expect(await moved.text()).toBe("body");
+      expect(moved.metadata).toEqual({ v: "1" });
     });
   });
 

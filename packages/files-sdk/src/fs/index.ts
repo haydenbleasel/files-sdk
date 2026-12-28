@@ -1,10 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants as fsConstants, createReadStream } from "node:fs";
+import {
+  close,
+  closeSync,
+  constants as fsConstants,
+  createReadStream,
+  fstat,
+  open,
+  readFile,
+} from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 // oxlint-disable-next-line sonarjs/no-wildcard-import -- namespace import of node:fs/promises; many members (readdir/stat/rename/mkdir/...) are used.
 import * as fsp from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 import type {
   Adapter,
@@ -65,7 +75,20 @@ const RESUMABLE_SUFFIX = ".fls-part";
 const TEMP_SUFFIX = ".fls-tmp";
 const ETAG_HEX_LEN = 16;
 
+// How long a lock file counts. A commit holds one for two renames, so an older
+// one was left by a process that died in between.
+const LOCK_STALE_MS = 10_000;
+
+// Bounds the reads of a pair that never settles: the lock of a process that
+// has just died, or a network filesystem that numbers a file anew each time.
+const MAX_PAIR_READS = 50;
+
 interface Sidecar {
+  /**
+   * The body this was written for, as {@link bodyIdOf} names it. Absent from
+   * sidecars older versions wrote.
+   */
+  body?: string;
   contentType: string;
   cacheControl?: string;
   metadata?: Record<string, string>;
@@ -470,6 +493,126 @@ const readSidecar = async (bodyPath: string): Promise<Sidecar | undefined> => {
   }
 };
 
+// Names the file a body is in, so a reader can tell whether a sidecar was
+// written for the body beside it. A rename keeps all three. The time is cut to
+// whole milliseconds because Node and Bun round the rest differently.
+const bodyIdOf = ({ ino, mtimeMs, size }: Stats): string =>
+  `${ino}-${size}-${Math.trunc(mtimeMs)}`;
+
+// Named like a staging file, so keys can't collide with it and `list()` hides
+// one that a crash left behind.
+const lockPathOf = (bodyPath: string): string =>
+  `${bodyPath}.lock${TEMP_SUFFIX}`;
+
+const isLocked = async (lockPath: string): Promise<boolean> => {
+  try {
+    const { mtimeMs } = await fsp.lstat(lockPath);
+
+    return Date.now() - mtimeMs < LOCK_STALE_MS;
+  } catch {
+    return false;
+  }
+};
+
+// Take the lock that keeps other processes out of `bodyPath`'s commit, and
+// return what releases it. Where a lock file can't be made (a missing folder, a
+// full or read-only disk) the caller goes ahead without one: its own calls
+// report what's wrong, and a `delete` has to work on a full disk.
+const lockFile = async (bodyPath: string): Promise<() => Promise<void>> => {
+  const lockPath = lockPathOf(bodyPath);
+
+  while (true) {
+    try {
+      // eslint-disable-next-line no-await-in-loop -- one try at a time, until the holder is done
+      const handle = await fsp.open(lockPath, "wx");
+      const since = Date.now();
+      // eslint-disable-next-line no-await-in-loop -- see above
+      await handle.close();
+
+      return async () => {
+        // A lock held for longer may have been taken over since.
+        if (Date.now() - since < LOCK_STALE_MS) {
+          await bestEffortRm(lockPath);
+        }
+      };
+    } catch (error) {
+      if (errorCode(error) !== "EEXIST") {
+        return () => Promise.resolve();
+      }
+    }
+
+    // eslint-disable-next-line no-await-in-loop -- see above
+    if (await isLocked(lockPath)) {
+      // Spread out, so that waiting processes don't retry in step.
+      // eslint-disable-next-line no-await-in-loop -- see above
+      await delay(1 + Math.random() * 4);
+    } else {
+      // Not `bestEffortRm`: something that can't be removed (a folder) would
+      // keep this loop going forever.
+      try {
+        // eslint-disable-next-line no-await-in-loop -- see above
+        await fsp.rm(lockPath, { force: true });
+      } catch {
+        return () => Promise.resolve();
+      }
+    }
+  }
+};
+
+// Read a body and the sidecar written for it. They are two files, renamed into
+// place one after the other, so a read during a commit can find one from before
+// it and one from after. `look` finds the body: a file's stats, and for a
+// download the open file, which `discard` closes when it has to look again.
+//
+// A sidecar that names another body isn't always half of a commit. One from an
+// older version names none, and in a restored backup or a checkout every body
+// is a new file. So the pair stands once the same body is there on both sides
+// of a moment without a lock: a commit replaces the body first, and holds the
+// lock until its sidecar has landed too.
+const readPair = async <Seen extends { stat: Stats }>(
+  bodyPath: string,
+  look: () => Promise<Seen>,
+  discard?: (seen: Seen) => Promise<void>
+): Promise<Seen & { sidecar: Sidecar | undefined }> => {
+  const lockPath = lockPathOf(bodyPath);
+  let settled: string | undefined;
+
+  for (let reads = 1; ; reads += 1) {
+    // Sidecar first: the body seen after it is still the one it was read for.
+    // eslint-disable-next-line no-await-in-loop -- each read depends on what the last one found
+    const sidecar = await readSidecar(bodyPath);
+    // eslint-disable-next-line no-await-in-loop -- see above
+    const seen = await look();
+    const id = bodyIdOf(seen.stat);
+
+    if (sidecar?.body === id || settled === id || reads === MAX_PAIR_READS) {
+      return { ...seen, sidecar };
+    }
+
+    // eslint-disable-next-line no-await-in-loop -- see above
+    await discard?.(seen);
+
+    // eslint-disable-next-line no-await-in-loop -- see above
+    if (await isLocked(lockPath)) {
+      settled = undefined;
+      // eslint-disable-next-line no-await-in-loop -- see above
+      await delay(1);
+    } else {
+      settled = id;
+    }
+  }
+};
+
+// Plain descriptors rather than `FileHandle`s: Node throws when it finds a
+// handle nobody closed, and a streamed body may never be read.
+const openFd = promisify(open);
+const statFd = promisify(fstat);
+const readFd = promisify(readFile);
+const closeFd = promisify(close);
+
+// Closes the file behind a streamed body that was dropped without being read.
+const unreadBodies = new FinalizationRegistry<number>(closeSync);
+
 // What occupies `sidecarPath`: a folder there is not a sidecar (see
 // `readSidecar`). Any failure to look reads as "none": the commit's own renames
 // report what's really wrong.
@@ -539,12 +682,11 @@ const tempPathFor = (finalPath: string): string =>
   `${finalPath}.${randomUUID()}${TEMP_SUFFIX}`;
 
 // Serializes the commit step (body rename, then sidecar rename) per body path
-// so two same-key writes in one process can't interleave their renames and
-// leave one call's body beside the other's sidecar/etag. `delete()` and
-// `move()` touch the same pair of files, so they take the lock too. Only the
-// renames are held — the (slow) staging writes still run concurrently. Cross-process
-// writers are covered by the per-call staging names; there the last rename
-// wins per file, the same last-writer-wins a cloud backend gives.
+// so two same-key writes can't interleave their renames and leave one call's
+// body beside the other's sidecar/etag. `delete()` and `move()` touch the same
+// pair of files, so they take the lock too. Only the renames are held — the
+// (slow) staging writes still run concurrently. The map queues the writers in
+// this process, and the lock file keeps out the ones in others.
 const commitLocks = new Map<string, Promise<unknown>>();
 
 const withCommitLock = async <T>(
@@ -561,7 +703,13 @@ const withCommitLock = async <T>(
       // for it to finish before taking our turn.
     }
 
-    return await fn();
+    const unlock = await lockFile(bodyPath);
+
+    try {
+      return await fn();
+    } finally {
+      await unlock();
+    }
   };
 
   const current = run();
@@ -576,10 +724,22 @@ const withCommitLock = async <T>(
   }
 };
 
+const isSameFile = async (a: string, b: string): Promise<boolean> => {
+  try {
+    const [left, right] = await Promise.all([fsp.lstat(a), fsp.lstat(b)]);
+
+    return left.dev === right.dev && left.ino === right.ino;
+  } catch {
+    return false;
+  }
+};
+
 // Hold the locks of both ends of a move. Always taken in the same order, so
 // two opposite moves (`a` to `b` and `b` to `a`) can't each hold the lock the
 // other waits for; a move onto itself takes its one lock once, since a nested
-// second turn would wait for the first forever.
+// second turn would wait for the first forever. That goes for two spellings of
+// one path too (`a.txt` and `A.txt` on macOS and Windows), which share a lock
+// file.
 const withMoveLocks = (
   fromPath: string,
   toPath: string,
@@ -592,7 +752,11 @@ const withMoveLocks = (
   const [first, second] =
     fromPath < toPath ? [fromPath, toPath] : [toPath, fromPath];
 
-  return withCommitLock(first, () => withCommitLock(second, fn));
+  return withCommitLock(first, async () => {
+    const isOnePath = await isSameFile(lockPathOf(first), lockPathOf(second));
+
+    await (isOnePath ? fn() : withCommitLock(second, fn));
+  });
 };
 
 // Publish a fully-staged body at `bodyPath` together with its sidecar: the
@@ -610,7 +774,11 @@ const commitStaged = async (
   const stagedSidecarPath = tempPathFor(sidecarPath);
 
   try {
-    await fsp.writeFile(stagedSidecarPath, JSON.stringify(sidecar));
+    const body = bodyIdOf(await fsp.stat(stagedBodyPath));
+    await fsp.writeFile(
+      stagedSidecarPath,
+      JSON.stringify({ ...sidecar, body })
+    );
     await withCommitLock(bodyPath, async () => {
       await fsp.rename(stagedBodyPath, bodyPath);
       await fsp.rename(stagedSidecarPath, sidecarPath);
@@ -743,10 +911,14 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       const toKeyPath = resolveKeyPath(root, to);
 
       const realFromPath = await realpathUnderRoot(root, fromPath, from);
-      await statFile(realFromPath, from);
+
+      const lookAtSource = async () => ({
+        stat: await statFile(realFromPath, from),
+      });
+
+      let source = await readPair(fromPath, lookAtSource);
       const toPath = await writePathUnderRoot(root, toKeyPath, to);
       await ensureDirFor(toPath);
-      const sidecar = await readSidecar(fromPath);
       // Copy into a staging file and rename it into place, like `upload()`.
       // Writing to `toPath` directly would follow a symlink already sitting
       // at the destination (or at its sidecar path) and overwrite whatever
@@ -755,7 +927,22 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       const stagedBodyPath = tempPathFor(toPath);
 
       try {
-        await fsp.copyFile(realFromPath, stagedBodyPath);
+        // A source replaced while it was being copied may have given either
+        // body, so copy again until it is the same one before and after.
+        for (let copies = 1; ; copies += 1) {
+          // eslint-disable-next-line no-await-in-loop -- each copy is checked before the next
+          await fsp.copyFile(realFromPath, stagedBodyPath);
+          const copied = bodyIdOf(source.stat);
+          // eslint-disable-next-line no-await-in-loop -- see above
+          source = await readPair(fromPath, lookAtSource);
+
+          if (bodyIdOf(source.stat) === copied || copies === MAX_PAIR_READS) {
+            break;
+          }
+        }
+
+        const { sidecar } = source;
+
         // If the source had a sidecar, copy it (refreshing
         // `lastModified`). If not, mirror that by removing any stale
         // destination sidecar from a prior upload at the same key —
@@ -803,8 +990,19 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       const bodyPath = resolveKeyPath(root, key);
 
       const realBodyPath = await realpathUnderRoot(root, bodyPath, key);
-      const stat = await statFile(realBodyPath, key);
-      const sidecar = await readSidecar(bodyPath);
+
+      // Read from the file the metadata describes: by the time the body is
+      // read, an upload may have put another one at its path.
+      const { fd, sidecar, stat } = await readPair(
+        bodyPath,
+        async () => {
+          await statFile(realBodyPath, key);
+          const opened = await openFd(realBodyPath, "r");
+
+          return { fd: opened, stat: await statFd(opened) };
+        },
+        (seen) => closeFd(seen.fd)
+      );
 
       const baseMeta = {
         contentType: sidecar?.contentType ?? DEFAULT_CONTENT_TYPE,
@@ -826,14 +1024,23 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         : undefined;
 
       if (downloadOpts?.as === "stream") {
+        const factory = () => {
+          unreadBodies.unregister(factory);
+
+          return toWebStream(
+            createReadStream(realBodyPath, { ...streamRange, fd })
+          );
+        };
+
+        unreadBodies.register(factory, fd, factory);
+
         return createStoredFile(
           {
             ...baseMeta,
             size: range ? rangedSize(stat.size, range) : stat.size,
           },
           {
-            factory: () =>
-              toWebStream(createReadStream(realBodyPath, streamRange)),
+            factory,
             kind: "stream",
           }
         );
@@ -843,7 +1050,7 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         // Read just the slice off disk rather than buffering the whole file
         // and trimming — the point of a range request is to touch less data.
         const bytes = await collectStream(
-          toWebStream(createReadStream(realBodyPath, streamRange))
+          toWebStream(createReadStream(realBodyPath, { ...streamRange, fd }))
         );
 
         return createStoredFile(
@@ -852,7 +1059,13 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         );
       }
 
-      const buf = await fsp.readFile(realBodyPath);
+      let buf: Buffer;
+
+      try {
+        buf = await readFd(fd);
+      } finally {
+        await closeFd(fd);
+      }
 
       const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 
@@ -874,8 +1087,10 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
       const bodyPath = resolveKeyPath(root, key);
 
       const realBodyPath = await realpathUnderRoot(root, bodyPath, key);
-      const stat = await statFile(realBodyPath, key);
-      const sidecar = await readSidecar(bodyPath);
+
+      const { sidecar, stat } = await readPair(bodyPath, async () => ({
+        stat: await statFile(realBodyPath, key),
+      }));
 
       return infoFromSidecar(key, sidecar, stat.size, stat.mtimeMs);
     },
@@ -910,10 +1125,11 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
         const bodyPath = path.join(root, ...key.split("/"));
 
         try {
-          // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- sequential stat per page key; small bounded page, order preserved.
-          const stat = await fsp.stat(bodyPath);
-          // eslint-disable-next-line no-await-in-loop -- sidecar read follows this key's stat within the same page iteration.
-          const sidecar = await readSidecar(bodyPath);
+          // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- sequential read per page key; small bounded page, order preserved.
+          const { sidecar, stat } = await readPair(bodyPath, async () => ({
+            stat: await fsp.stat(bodyPath),
+          }));
+
           items.push(infoFromSidecar(key, sidecar, stat.size, stat.mtimeMs));
         } catch (error) {
           // A file that vanished between walk and stat — skip rather
