@@ -20,6 +20,49 @@ let store: FakeWebdavServer["store"];
 
 const makeFakeClient = (): WebDAVClient => server.connect();
 
+// A server that knows only which collections exist, for the real client. It
+// answers `orphanStatus` for a path whose parent collection is missing.
+const serveCollections = (orphanStatus: number, existing: string[]) => {
+  const collections = new Set(["/", ...existing]);
+  const requests: string[] = [];
+
+  const http = Bun.serve({
+    fetch: async (req) => {
+      const { pathname } = new URL(req.url);
+      const target = pathname.replace(/(?<=.)\/$/u, "");
+      requests.push(`${req.method} ${target}`);
+      await req.arrayBuffer();
+
+      if (!collections.has(target.slice(0, target.lastIndexOf("/")) || "/")) {
+        return new Response(null, { status: orphanStatus });
+      }
+
+      if (req.method === "PROPFIND") {
+        return collections.has(target)
+          ? new Response(
+              `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>${target}/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`,
+              { headers: { "content-type": "application/xml" }, status: 207 }
+            )
+          : new Response(null, { status: 404 });
+      }
+
+      if (req.method === "MKCOL") {
+        collections.add(target);
+      }
+
+      return new Response(null, { status: 201 });
+    },
+    hostname: "127.0.0.1",
+    port: 0,
+  });
+
+  return {
+    [Symbol.asyncDispose]: () => http.stop(true),
+    baseUrl: http.url.href,
+    requests,
+  };
+};
+
 const newFiles = (opts?: { publicBaseUrl?: string }) =>
   new Files({ adapter: webdav({ client: makeFakeClient(), ...opts }) });
 
@@ -122,6 +165,39 @@ describe("webdav adapter", () => {
     expect(await files.exists("src.txt")).toBe(false);
     const moved = await files.download("moved/dest.txt");
     expect(await moved.text()).toBe("payload");
+  });
+
+  test("upload looks only at the parent folder when it's there", async () => {
+    await using dav = serveCollections(404, ["/a", "/a/b", "/a/b/c"]);
+    const files = new Files({ adapter: webdav({ baseUrl: dav.baseUrl }) });
+    await files.upload("a/b/c/1.txt", "x");
+    expect(dav.requests).toEqual(["PROPFIND /a/b/c", "PUT /a/b/c/1.txt"]);
+  });
+
+  test("upload creates the parent folders from wherever they stop", async () => {
+    const folders = ["/a", "/a/b", "/a/b/c"];
+
+    // How a server may answer for a folder whose own parent is missing.
+    for (const orphanStatus of [404, 409]) {
+      for (const [there] of folders.entries()) {
+        // eslint-disable-next-line no-await-in-loop -- one server at a time
+        await using dav = serveCollections(
+          orphanStatus,
+          folders.slice(0, there)
+        );
+
+        const files = new Files({
+          adapter: webdav({ baseUrl: dav.baseUrl }),
+          retries: 0,
+        });
+
+        // eslint-disable-next-line no-await-in-loop -- see above
+        await files.upload("a/b/c/1.txt", "x");
+        expect(dav.requests.filter((line) => line.startsWith("MKCOL"))).toEqual(
+          folders.slice(there).map((folder) => `MKCOL ${folder}`)
+        );
+      }
+    }
   });
 
   test("upload to a folder whose MKCOL fails still succeeds", async () => {

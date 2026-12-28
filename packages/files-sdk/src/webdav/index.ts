@@ -341,30 +341,6 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
 
   const keyToRemote = (key: string): string => joinRemotePath(root, key);
 
-  // WebDAV PUT/COPY/MOVE won't create missing parent collections — MKCOL them
-  // first. Recursive createDirectory is idempotent on an existing tree; a
-  // failure here (e.g. the collection already exists on a server that answers
-  // 405) is swallowed, since the following operation surfaces any real problem.
-  const ensureParentDir = async (
-    remote: string,
-    signal: AbortSignal | undefined
-  ): Promise<void> => {
-    const dir = parentOf(remote);
-
-    if (dir === "/") {
-      return;
-    }
-
-    try {
-      await client.createDirectory(dir, {
-        recursive: true,
-        ...(signal && { signal }),
-      });
-    } catch {
-      // best-effort: the collection may already exist.
-    }
-  };
-
   // What sits at a remote path. WebDAV DELETE, COPY, and MOVE on a collection
   // act on everything under it (and COPY/MOVE with `Overwrite: T` onto a
   // collection replace it wholesale), so the object verbs look first: a
@@ -386,6 +362,38 @@ export const webdav = (opts: WebdavAdapterOptions = {}): WebdavAdapter => {
       }
 
       throw error;
+    }
+  };
+
+  // WebDAV PUT/COPY/MOVE won't create missing parent collections — MKCOL them
+  // first. The parent is nearly always there, so look at it alone before the
+  // recursive createDirectory, which looks at every collection from the top
+  // down. Servers differ in how they answer for a collection whose own parent is
+  // missing, so any answer but "it's there" leaves the work to that. A failure
+  // is swallowed, since the following operation surfaces any real problem.
+  const ensureParentDir = async (
+    remote: string,
+    signal: AbortSignal | undefined
+  ): Promise<void> => {
+    const dir = parentOf(remote);
+
+    if (dir === "/") {
+      return;
+    }
+
+    const kind = await statKind(dir, signal).catch(() => "missing");
+
+    if (kind === "directory") {
+      return;
+    }
+
+    try {
+      await client.createDirectory(dir, {
+        recursive: true,
+        ...(signal && { signal }),
+      });
+    } catch {
+      // best-effort: the collection may already exist.
     }
   };
 
