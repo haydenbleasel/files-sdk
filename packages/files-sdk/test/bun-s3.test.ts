@@ -1447,6 +1447,27 @@ describe("bun-s3 resumable uploads (in-process)", () => {
     });
   });
 
+  test("a stat that outlasts the timeout doesn't fail the finished upload", async () => {
+    const client = new FakeBunS3Client();
+    client.stat = () => Promise.withResolvers<never>().promise;
+    const files = new Files({ adapter: bunS3({ client }) });
+    const control = new UploadControl();
+
+    const result = await files.upload("s.bin", "abcdefgh", {
+      contentType: "text/plain",
+      control,
+      multipart: { partSize: 4 },
+      timeout: 50,
+    });
+
+    expect(result).toEqual({
+      contentType: "text/plain",
+      key: "s.bin",
+      size: 8,
+    });
+    expect(control.status).toBe("completed");
+  });
+
   test("a failed final write maps the provider error", async () => {
     const client = new FakeBunS3Client();
     client.write = () =>

@@ -1133,6 +1133,17 @@ const driverFor = (client: SftpClient, key: string): OffsetResumableDriver => {
   return adapter.resumableUpload(key, {}) as OffsetResumableDriver;
 };
 
+// A client whose stat of `remote` never answers.
+const stallingStatOf = (remote: string): SftpClient => {
+  const client = makeFakeClient();
+  const realStat = client.stat.bind(client);
+
+  client.stat = (path: string) =>
+    path === remote ? Promise.withResolvers<never>().promise : realStat(path);
+
+  return client;
+};
+
 describe("sftp resumable uploads", () => {
   test("a retried chunk whose append landed is not appended twice", async () => {
     // The server persists the append but the success reply is lost: the
@@ -1323,6 +1334,47 @@ describe("sftp resumable uploads", () => {
       driverFor(makeFakeClient(), "t.bin").complete([])
     ).rejects.toMatchObject({ code: "NotFound" });
     expect(store.get("t.bin")?.bytes.toString()).toBe("old");
+  });
+
+  test("a stat that outlasts the timeout doesn't fail the finished upload", async () => {
+    const files = new Files({
+      adapter: sftp({ client: stallingStatOf("t.bin") }),
+    });
+
+    const control = new UploadControl();
+
+    const result = await files.upload("t.bin", "abcdefgh", {
+      control,
+      multipart: { partSize: 4 },
+      timeout: 50,
+    });
+
+    expect(result).toMatchObject({ key: "t.bin", size: 8 });
+    expect(control.status).toBe("completed");
+    expect(store.get("t.bin")?.bytes.toString()).toBe("abcdefgh");
+  });
+
+  test("a resume with every byte staged reports their size when the stat stalls", async () => {
+    const stage = driverFor(makeFakeClient(), "t.bin");
+    const session = await stage.begin({ contentType: "", total: 8 });
+
+    await stage.uploadAt({
+      data: new TextEncoder().encode("abcdefgh"),
+      isLast: true,
+      offset: 0,
+      total: 8,
+    });
+
+    const files = new Files({
+      adapter: sftp({ client: stallingStatOf("t.bin") }),
+    });
+
+    const result = await files.upload("t.bin", "abcdefgh", {
+      control: UploadControl.from(session),
+      timeout: 50,
+    });
+
+    expect(result).toMatchObject({ key: "t.bin", size: 8 });
   });
 
   test("complete surfaces a rename failure that isn't an existing target", async () => {

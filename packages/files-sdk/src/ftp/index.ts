@@ -1076,17 +1076,21 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
 
           return { key, provider: "ftp" };
         },
-        complete(): Promise<UploadResult> {
+        complete(_parts, callOpts): Promise<UploadResult> {
           return run(undefined, async (client) => {
-            const size = await client.size(staging);
+            const committed: UploadResult = {
+              contentType: inferTypeFromName(key),
+              key,
+              size: await client.size(staging),
+            };
+
             await renameOver(client, staging, remote);
+            callOpts?.onCommitted?.(committed);
             const lastModified = await tryLastMod(client, remote);
 
             return {
-              contentType: inferTypeFromName(key),
-              key,
+              ...committed,
               ...(lastModified !== undefined && { lastModified }),
-              size,
             };
           });
         },

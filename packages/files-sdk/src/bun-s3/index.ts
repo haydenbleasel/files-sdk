@@ -724,7 +724,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
             uploadId,
           });
         },
-        async complete(): Promise<UploadResult> {
+        async complete(_parts, callOpts): Promise<UploadResult> {
           const entry = requirePending();
           const bytes = new Uint8Array(entry.received);
           let offset = 0;
@@ -745,6 +745,14 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
           // begun or adopted, which is what sets `uploadId`.
           pending.delete(uploadId as string);
 
+          const committed: UploadResult = {
+            contentType,
+            key,
+            size: bytes.byteLength,
+          };
+
+          callOpts?.onCommitted?.(committed);
+
           // Best-effort, as in `upload()`: the stat only decorates the result,
           // so a principal allowed PutObject but not HeadObject (or a
           // transient HEAD failure) must not turn a finished upload into an
@@ -760,7 +768,7 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
               size: stat.size,
             };
           } catch {
-            return { contentType, key, size: bytes.byteLength };
+            return committed;
           }
         },
         discard() {

@@ -850,6 +850,8 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
       // object, and `discard()` only removes the partial. The path derives
       // from the key alone, so a resume in another process finds it.
       const staging = `${remote}${RESUMABLE_STAGING_SUFFIX}`;
+      // The staging file's size, as last seen by `probe()` or `uploadAt()`.
+      let staged = 0;
 
       return {
         adopt(session: ResumableUploadSession) {
@@ -878,14 +880,21 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
 
           return { key, provider: "sftp" };
         },
-        complete(): Promise<UploadResult> {
+        complete(_parts, callOpts): Promise<UploadResult> {
           return run(undefined, async (client) => {
             await renameOver(client, staging, remote);
+
+            const committed: UploadResult = {
+              contentType: inferTypeFromName(key),
+              key,
+              size: staged,
+            };
+
+            callOpts?.onCommitted?.(committed);
             const stat = await client.stat(remote);
 
             return {
-              contentType: inferTypeFromName(key),
-              key,
+              ...committed,
               ...(Number.isFinite(stat.modifyTime) && {
                 lastModified: stat.modifyTime,
               }),
@@ -906,12 +915,13 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
           return run(undefined, async (client) => {
             try {
               const stat = await client.stat(staging);
-
-              return { nextOffset: stat.size };
+              staged = stat.size;
             } catch {
               // No partial yet — start from the top.
-              return { nextOffset: 0 };
+              staged = 0;
             }
+
+            return { nextOffset: staged };
           });
         },
         uploadAt({ offset, data, signal }): Promise<{ nextOffset: number }> {
@@ -933,12 +943,15 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
             }
 
             if (current !== undefined && current !== offset) {
+              staged = current;
+
               return { nextOffset: current };
             }
 
             await client.append(uint8ToBuffer(data), staging);
+            staged = offset + data.byteLength;
 
-            return { nextOffset: offset + data.byteLength };
+            return { nextOffset: staged };
           });
         },
       };

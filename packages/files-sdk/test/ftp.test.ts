@@ -1684,6 +1684,22 @@ describe("ftp resumable uploads", () => {
     expect(store.get("t.bin")?.toString()).toBe("old");
   });
 
+  test("an MDTM that outlasts the timeout doesn't fail the finished upload", async () => {
+    const client = makeFakeClient();
+    client.lastMod = () => Promise.withResolvers<never>().promise;
+    const control = new UploadControl();
+
+    const result = await new Files({ adapter: ftp({ client }) }).upload(
+      "t.bin",
+      "abcdefgh",
+      { control, multipart: { partSize: 4 }, timeout: 50 }
+    );
+
+    expect(result).toMatchObject({ key: "t.bin", size: 8 });
+    expect(control.status).toBe("completed");
+    expect(store.get("t.bin")?.toString()).toBe("abcdefgh");
+  });
+
   test("complete surfaces a transport error from the rename", async () => {
     const client = makeFakeClient();
     client.rename = () =>
