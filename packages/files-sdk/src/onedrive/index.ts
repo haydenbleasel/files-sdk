@@ -58,7 +58,10 @@ import {
   assertSessionDiscarded,
   statusError,
 } from "../internal/resumable-offset-http.js";
-import { trustedHttpsSessionUrl } from "../internal/resumable-session-url.js";
+import {
+  httpsSessionUrl,
+  trustedHttpsSessionUrl,
+} from "../internal/resumable-session-url.js";
 import { createStoredFile } from "../internal/stored-file.js";
 
 export interface OneDriveAdapterOptions {
@@ -159,6 +162,21 @@ const GRAPH_DEFAULT_SCOPE = "https://graph.microsoft.com/.default";
 
 const MISSING_UPLOAD_URL_MESSAGE =
   "onedrive: createUploadSession response missing uploadUrl";
+
+const UPLOAD_URL_LABEL = "onedrive upload session URL";
+
+// Where Graph hosts upload sessions: personal accounts, then SharePoint and
+// OneDrive for work, with its US government and China clouds.
+const UPLOAD_URL_HOSTS = [
+  "up.1drv.com",
+  "up.1drv.ms",
+  "api.onedrive.com",
+  "microsoftpersonalcontent.com",
+  "sharepoint.com",
+  "sharepoint.us",
+  "sharepoint-mil.us",
+  "sharepoint.cn",
+];
 
 const SIMPLE_UPLOAD_LIMIT_BYTES = 250 * 1024 * 1024;
 const DEFAULT_COPY_TIMEOUT_MS = 60_000;
@@ -1268,8 +1286,8 @@ export const onedrive = (
 
         uploadUrl = trustedHttpsSessionUrl(
           session.uploadUrl,
-          "onedrive upload session URL",
-          ["up.1drv.com", "up.1drv.ms", "sharepoint.com"]
+          UPLOAD_URL_LABEL,
+          UPLOAD_URL_HOSTS
         );
       },
       async begin(meta): Promise<ResumableUploadSession> {
@@ -1294,11 +1312,7 @@ export const onedrive = (
             throw new FilesError("Provider", MISSING_UPLOAD_URL_MESSAGE);
           }
 
-          uploadUrl = trustedHttpsSessionUrl(
-            created,
-            "onedrive upload session URL",
-            ["up.1drv.com", "up.1drv.ms", "sharepoint.com"]
-          );
+          uploadUrl = httpsSessionUrl(created, UPLOAD_URL_LABEL);
 
           return { itemPath: key, provider: "onedrive", uploadUrl };
         } catch (error) {

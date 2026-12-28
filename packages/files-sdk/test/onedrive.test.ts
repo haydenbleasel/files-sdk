@@ -1709,6 +1709,15 @@ describe("onedrive adapter", () => {
   });
 });
 
+const adoptSessionOn = (host: string) =>
+  onedrive(baseOpts)
+    .resumableUpload("doc.bin", {})
+    .adopt({
+      itemPath: "doc.bin",
+      provider: "onedrive",
+      uploadUrl: `https://${host}/session/1`,
+    });
+
 describe("onedrive resumable uploads", () => {
   const CHUNK = 320 * 1024;
   let restoreFetch: () => void;
@@ -1847,6 +1856,57 @@ describe("onedrive resumable uploads", () => {
       code: "Invalid",
       message: expect.stringMatching(/not trusted/u),
     });
+  });
+
+  test("a session on any host Graph names is used", async () => {
+    installFetch(() => driveItem());
+    const files = new Files({ adapter: onedrive(baseOpts) });
+
+    for (const uploadUrl of [
+      "https://my.microsoftpersonalcontent.com/personal/1/uploadSession?guid=1",
+      "https://uploads.example.net/session/1",
+    ]) {
+      dispatchPost.mockImplementationOnce(() => Promise.resolve({ uploadUrl }));
+      const control = new UploadControl();
+      // eslint-disable-next-line no-await-in-loop -- each upload takes the next mocked session
+      const result = await files.upload("doc.bin", "body", { control });
+      expect(result.etag).toBe("od-etag");
+      expect(control.session).toMatchObject({ uploadUrl });
+    }
+  });
+
+  test("a session URL without TLS is refused, even from Graph", async () => {
+    dispatchPost.mockImplementationOnce(() =>
+      Promise.resolve({ uploadUrl: "http://sn3302.up.1drv.com/up/session" })
+    );
+    const files = new Files({ adapter: onedrive(baseOpts) });
+    await expect(
+      files.upload("doc.bin", "body", { control: new UploadControl() })
+    ).rejects.toMatchObject({
+      code: "Invalid",
+      message: expect.stringMatching(/must use HTTPS/u),
+    });
+  });
+
+  test("resumes a session on every Microsoft cloud, and only there", () => {
+    for (const host of [
+      "sn3302.up.1drv.com",
+      "api.onedrive.com",
+      "my.microsoftpersonalcontent.com",
+      "contoso-my.sharepoint.com",
+      "contoso.sharepoint.us",
+      "contoso.sharepoint-mil.us",
+      "contoso.sharepoint.cn",
+    ]) {
+      expect(() => adoptSessionOn(host)).not.toThrow();
+    }
+
+    for (const host of [
+      "evilmicrosoftpersonalcontent.com",
+      "sharepoint.us.example.com",
+    ]) {
+      expect(() => adoptSessionOn(host)).toThrow(/not trusted/u);
+    }
   });
 
   test("an empty body takes the simple PUT and drops the unused session", async () => {

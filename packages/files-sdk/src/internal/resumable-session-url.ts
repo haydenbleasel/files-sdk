@@ -19,16 +19,27 @@ const parseSessionUrl = (value: string, label: string): URL => {
 const isHostOrSubdomain = (hostname: string, parent: string): boolean =>
   hostname === parent || hostname.endsWith(`.${parent}`);
 
-export const trustedHttpsSessionUrl = (
-  value: string,
-  label: string,
-  trustedHosts: readonly string[]
-): string => {
+const parseHttpsSessionUrl = (value: string, label: string): URL => {
   const url = parseSessionUrl(value, label);
 
   if (url.protocol !== "https:") {
     throw new FilesError("Invalid", `${label} must use HTTPS`);
   }
+
+  return url;
+};
+
+// For a URL the provider's own API has just returned: it picks the host.
+export const httpsSessionUrl = (value: string, label: string): string =>
+  parseHttpsSessionUrl(value, label).href;
+
+// For a URL out of a resume token, which may have been tampered with.
+export const trustedHttpsSessionUrl = (
+  value: string,
+  label: string,
+  trustedHosts: readonly string[]
+): string => {
+  const url = parseHttpsSessionUrl(value, label);
 
   if (!trustedHosts.some((host) => isHostOrSubdomain(url.hostname, host))) {
     throw new FilesError(
