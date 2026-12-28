@@ -3082,6 +3082,32 @@ describe("supabase keys with URL delimiters (real storage-js client)", () => {
     });
   });
 
+  test("a failed info lookup releases the body of a streamed download", async () => {
+    const cancel = mock(() => {});
+
+    const fetchMock = mock((input: string) =>
+      Promise.resolve(
+        input.includes("/object/info/")
+          ? Response.json({ message: "db down" }, { status: 500 })
+          : new Response(new ReadableStream({ cancel }))
+      )
+    );
+
+    const adapter = supabase({
+      bucket: BUCKET,
+      client: new RealStorageClient(
+        STORAGE_URL,
+        { apikey: KEY },
+        fetchMock as unknown as typeof fetch
+      ),
+    });
+
+    await expect(adapter.download("e", { as: "stream" })).rejects.toMatchObject(
+      { code: "Provider", message: "db down" }
+    );
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   test("a download answer without a body streams as empty", async () => {
     const fetchMock = mock((input: string) =>
       Promise.resolve(

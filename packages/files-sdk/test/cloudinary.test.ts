@@ -288,6 +288,34 @@ describe("cloudinary adapter", () => {
     expect(await file.text()).toBe("hello");
   });
 
+  test("download > a failed lookup stops the body download", async () => {
+    const seen: AbortSignal[] = [];
+    globalThis.fetch = mock((_url: unknown, init?: RequestInit) => {
+      seen.push(init?.signal as AbortSignal);
+
+      return Promise.resolve(new Response("hello"));
+    }) as unknown as typeof globalThis.fetch;
+
+    const files = new Files({
+      adapter: cloudinary({ cloudName: CLOUD_NAME }),
+      retries: 0,
+    });
+
+    const { signal } = new AbortController();
+    await files.download("test-file", { signal });
+    expect(seen[0]?.aborted).toBe(false);
+
+    resourceMock.mockImplementationOnce(() =>
+      Promise.reject(
+        Object.assign(new Error("Rate Limit Exceeded"), { http_code: 420 })
+      )
+    );
+    await expect(files.download("test-file", { signal })).rejects.toMatchObject(
+      { code: "Provider" }
+    );
+    expect(seen[1]?.aborted).toBe(true);
+  });
+
   test("download > surfaces 404 as NotFound", async () => {
     globalThis.fetch = mock(() =>
       Promise.resolve(new Response("", { status: 404 }))
@@ -1377,9 +1405,11 @@ describe("cloudinary adapter", () => {
       adapter: cloudinary({ cloudName: CLOUD_NAME }),
     });
 
-    const { signal } = new AbortController();
-    await files.download("test-file", { signal });
-    expect(seenSignal).toBe(signal);
+    const caller = new AbortController();
+    await files.download("test-file", { signal: caller.signal });
+    expect(seenSignal?.aborted).toBe(false);
+    caller.abort();
+    expect(seenSignal?.aborted).toBe(true);
   });
 });
 

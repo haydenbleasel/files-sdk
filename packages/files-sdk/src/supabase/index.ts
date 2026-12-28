@@ -1213,6 +1213,12 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
     const settled = await pending;
 
     if ("error" in settled) {
+      if (body instanceof ReadableStream) {
+        // Nobody will read it now, and an unread response keeps its
+        // connection open.
+        await Promise.allSettled([body.cancel()]);
+      }
+
       throw settled.error;
     }
 

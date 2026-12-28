@@ -35,6 +35,7 @@ import { isFunction, isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonValue } from "../internal/json.js";
 import { statusError } from "../internal/resumable-offset-http.js";
+import { combineSignals } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
 import { compareKeys, paginateHierarchy } from "../internal/walk-paginate.js";
 
@@ -712,10 +713,25 @@ export const cloudinaryAdapter = (
       let bytes: Uint8Array;
 
       if (type === "upload") {
-        [resource, bytes] = await Promise.all([
-          resourcePromise,
-          readBytes(key, undefined, downloadOpts?.signal, range),
-        ]);
+        const stop = new AbortController();
+        const signals = [stop.signal];
+
+        if (downloadOpts?.signal) {
+          signals.push(downloadOpts.signal);
+        }
+
+        try {
+          [resource, bytes] = await Promise.all([
+            resourcePromise,
+            readBytes(key, undefined, combineSignals(signals), range),
+          ]);
+        } catch (error) {
+          // A failed lookup would otherwise leave the body downloading into
+          // memory for nobody.
+          stop.abort();
+
+          throw error;
+        }
       } else {
         resource = await resourcePromise;
         bytes = await readBytes(
