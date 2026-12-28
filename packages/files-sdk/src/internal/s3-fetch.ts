@@ -156,6 +156,7 @@ const XML_NEXT_TOKEN_RE =
 
 const XML_ERROR_RE = /<Error>/u;
 const XML_UPLOAD_ID_RE = /<UploadId>(?<value>[^<]*)<\/UploadId>/u;
+const XML_COMPLETE_RESULT_RE = /<CompleteMultipartUploadResult/u;
 const XML_PART_RE = /<Part>(?<block>[\s\S]*?)<\/Part>/gu;
 const XML_PART_NUMBER_RE = /<PartNumber>(?<value>\d+)<\/PartNumber>/u;
 
@@ -579,10 +580,11 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
    * Read a write step's response: a non-2xx status, or a 200 whose body is an
    * `<Error>` (CopyObject, UploadPartCopy, and CompleteMultipartUpload stream
    * whitespace while they work and report a late failure that way), throws.
-   * Returns the body otherwise.
+   * So does a 2xx whose body can't be read: the outcome was in it. Returns the
+   * body otherwise.
    */
   const readWriteResult = async (res: Response): Promise<string> => {
-    const xml = await drainText(res);
+    const xml = res.ok ? await mapped(() => res.text()) : await drainText(res);
 
     if (!res.ok || XML_ERROR_RE.test(xml)) {
       throw errorFromXml(xml, res.status);
@@ -640,6 +642,14 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         ...(signal && { signal }),
       })
     );
+
+    // A connection cut while S3 streams its whitespace can also end cleanly.
+    if (!XML_COMPLETE_RESULT_RE.test(xml)) {
+      throw new FilesError(
+        "Provider",
+        `${providerLabel}: CompleteMultipartUpload ended without a result, so the upload may not have been committed`
+      );
+    }
 
     return stripEtag(decodeXmlText(XML_ETAG_RE.exec(xml)?.groups?.value ?? ""));
   };
@@ -830,18 +840,24 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
         // not HeadObject must not turn a finished upload into an error.
         try {
           const { headers } = await headResponse(key, callOpts);
+          const stored = responseMeta(key, headers);
 
-          return { ...responseMeta(key, headers), ...(etag && { etag }) };
+          // Another writer may have replaced the object since.
+          if (stored.etag === etag) {
+            return stored;
+          }
         } catch {
-          return {
-            // Without a type from `begin` (a resumed session), approximate it
-            // from the key, as `list()` does.
-            contentType: contentType ?? inferTypeFromName(key),
-            key,
-            size: parts.reduce((sum, part) => sum + part.size, 0),
-            ...(etag && { etag }),
-          };
+          // Described from what this upload sent, below.
         }
+
+        return {
+          // Without a type from `begin` (a resumed session), approximate it
+          // from the key, as `list()` does.
+          contentType: contentType ?? inferTypeFromName(key),
+          key,
+          size: parts.reduce((sum, part) => sum + part.size, 0),
+          ...(etag && { etag }),
+        };
       },
       async discard() {
         if (uploadId !== undefined) {

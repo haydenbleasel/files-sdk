@@ -359,7 +359,7 @@ Set `"remote": true` on the binding while you develop uploads, so the binding an
 
 **`url: this adapter cannot set Content-Disposition on its URLs, so the gateway cannot guarantee "attachment"` from the gateway.** The Worker is binding-only and something called the `url` operation, which asks for an attachment disposition by default. Add the hybrid credentials, or drop `url` from the allowed operations.
 
-**`r2-binding: pause-able/resumable uploads are not supported by this adapter`.** `UploadControl` needs the `"aws-sdk"` engine. On the binding, upload in one request, or drive R2's multipart API through `files.raw`.
+**`r2-binding: pause-able/resumable uploads are not supported by this adapter`.** `UploadControl` needs the S3 API: create the adapter without `binding`, passing `bucket`, `accountId`, `accessKeyId`, and `secretAccessKey`, and the default `client: "fetch"` supports it. On the binding, upload in one request, or drive R2's multipart API through `files.raw`.
 
 **`upload token signature` on complete.** The presign and complete requests used different secrets. Pass `secret: env.FILES_API_SECRET` to `createFilesRouter`.
 

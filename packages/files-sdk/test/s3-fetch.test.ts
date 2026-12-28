@@ -375,6 +375,14 @@ describe("s3-fetch core — copy", () => {
     await expectCode(adapter.copy("ghost.txt", "dst.txt"), "NotFound");
   });
 
+  test("copy doesn't report success when the 200's body can't be read", async () => {
+    const adapter = makeAdapter({
+      fetch: () => Promise.resolve(new Response(erroringBody())),
+    });
+
+    await expectCode(adapter.copy("a.txt", "b.txt"), "Provider");
+  });
+
   test("copy detects the 200-with-<Error>-body failure mode", async () => {
     const { adapter, fake } = withFake();
     await adapter.upload("from.txt", "x");
@@ -1780,6 +1788,80 @@ describe("s3-fetch core — resumable uploads", () => {
     });
     expect(completes).toBe(2);
     expect(fake.store.get("a.txt")?.bytes.byteLength).toBe(5);
+  });
+
+  test("an unreadable or cut-off completion is never reported as success", async () => {
+    const cutOff = [
+      () => new Response(erroringBody()),
+      () => new Response('<?xml version="1.0" encoding="UTF-8"?>\n  \n'),
+    ];
+
+    for (const respond of cutOff) {
+      const fake = makeFakeS3();
+      let completes = 0;
+
+      const adapter = makeAdapter({
+        fetch: (request) => {
+          const { searchParams } = new URL(request.url);
+
+          if (request.method !== "POST" || !searchParams.has("uploadId")) {
+            return fake.fetchImpl(request);
+          }
+
+          completes += 1;
+
+          return completes === 1
+            ? Promise.resolve(respond())
+            : fake.fetchImpl(request);
+        },
+      });
+
+      // An older object at the key must not pass for this upload either.
+      fake.seed("a.txt", "old");
+      const files = new Files({ adapter });
+      const control = new UploadControl();
+      // oxlint-disable-next-line no-await-in-loop -- each case has its own server
+      await expectCode(
+        files.upload("a.txt", "hello", { control, retries: 0 }),
+        "Provider"
+      );
+      expect(control.status).toBe("error");
+      expect(fake.uploads.size).toBe(1);
+
+      // The session survives, so its token finishes the upload.
+      const token = control.toJSON() as ResumableUploadSession;
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await files.upload("a.txt", "hello", {
+        control: UploadControl.from(token),
+      });
+      expect(fake.store.get("a.txt")?.bytes.byteLength).toBe(5);
+    }
+  });
+
+  test("an object that replaced this one before the HEAD isn't reported as it", async () => {
+    const fake = makeFakeS3();
+
+    const adapter = makeAdapter({
+      fetch: (request) => {
+        if (request.method === "HEAD") {
+          fake.seed("a.txt", "someone else's", "text/other");
+        }
+
+        return fake.fetchImpl(request);
+      },
+    });
+
+    expect(
+      await new Files({ adapter }).upload("a.txt", "hello", {
+        contentType: "text/x-custom",
+        control: new UploadControl(),
+      })
+    ).toEqual({
+      contentType: "text/x-custom",
+      etag: "etag-2-1",
+      key: "a.txt",
+      size: 5,
+    });
   });
 
   test("a finished upload stays finished when the HEAD after it is refused", async () => {
