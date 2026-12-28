@@ -79,7 +79,7 @@ files --provider s3 --bucket uploads download big.mp4 --out head.mp4 --range 0-1
 # Multipart (--part-size / --multipart-concurrency imply --multipart)
 files --provider s3 --bucket uploads upload big.iso --file ./big.iso --multipart --part-size 16777216
 
-# Whole local tree up (keyed by relative path, content type inferred per file)
+# Whole local tree up (keyed by relative path, content type inferred per file, symlinks inside it skipped)
 files --provider s3 --bucket site --key-prefix assets upload --dir ./build
 # Many keys down into a directory, recreating their key paths underneath
 files --provider s3 --bucket uploads download docs/a.pdf docs/b.pdf --out-dir ./pulled

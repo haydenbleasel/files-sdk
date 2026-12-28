@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -194,6 +201,8 @@ describe("cli/io filesystem helpers", () => {
     await writeFile(path.join(dir, "b.txt"), "b");
     await writeFile(path.join(dir, "a.txt"), "a");
     await writeFile(path.join(dir, "sub", "c.txt"), "c");
+    await symlink(path.join(dir, "a.txt"), path.join(dir, "link.txt"));
+    await symlink(path.join(dir, "sub"), path.join(dir, "linked"));
     const walked = await walkDir(dir);
     expect(walked.map((f) => f.key)).toEqual(["a.txt", "b.txt", "sub/c.txt"]);
   });

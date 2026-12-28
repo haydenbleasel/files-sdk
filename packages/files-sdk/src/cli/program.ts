@@ -421,7 +421,7 @@ export const buildProgram = (
     .addOption(
       new Option(
         "--dir <localDir>",
-        "upload every file under this directory, keyed by relative path"
+        "upload every file under this directory, keyed by relative path (symlinks inside it are skipped)"
       ).conflicts(["file", "stdin"])
     )
     .option("--content-type <type>", "MIME content type")
