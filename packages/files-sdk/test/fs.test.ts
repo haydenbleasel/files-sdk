@@ -2612,6 +2612,40 @@ describe("fs resumable uploads", () => {
     ).rejects.toThrow();
   });
 
+  test("completing reads the partial in pieces and hashes all of it", async () => {
+    const root = await makeRoot();
+    const files = new Files({ adapter: fsAdapter({ root }) });
+    const body = randomBytes(2 * 1024 * 1024 + 5);
+    const whole = await files.upload("whole.bin", body);
+    const originalOpen = fsp.open;
+
+    const open = spyOn(fsp, "open").mockImplementation((async (
+      ...args: Parameters<typeof fsp.open>
+    ) => {
+      const handle = await originalOpen(...args);
+
+      // What Node answers for a file over 2 GiB.
+      spyOn(handle, "readFile").mockRejectedValue(
+        Object.assign(new Error("File size is greater than 2 GiB"), {
+          code: "ERR_FS_FILE_TOO_LARGE",
+        })
+      );
+
+      return handle;
+    }) as typeof fsp.open);
+
+    try {
+      const result = await files.upload("pieces.bin", body, {
+        control: new UploadControl(),
+      });
+
+      expect(result.size).toBe(body.byteLength);
+      expect(result.etag).toBe(whole.etag);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   test("a write that stops short is carried on from where it stopped", async () => {
     const root = await makeRoot();
     const files = new Files({ adapter: fsAdapter({ root }) });

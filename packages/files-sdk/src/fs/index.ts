@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { Hash } from "node:crypto";
 import {
   close,
   closeSync,
@@ -75,6 +76,7 @@ const RESUMABLE_SUFFIX = ".fls-part";
 // surfaces a half-written body as an object.
 const TEMP_SUFFIX = ".fls-tmp";
 const ETAG_HEX_LEN = 16;
+const HASH_PIECE_BYTES = 1024 * 1024;
 
 // How long a lock file counts. A commit holds one for two renames, so an older
 // one was left by a process that died in between.
@@ -203,11 +205,11 @@ const defaultContentType = (body: Body, override?: string): string => {
   return DEFAULT_CONTENT_TYPE;
 };
 
-const sha1Etag = (bytes: Uint8Array): string => {
-  const hex = createHash("sha1").update(bytes).digest("hex");
+const etagOf = (sha1: Hash): string =>
+  `"${sha1.digest("hex").slice(0, ETAG_HEX_LEN)}"`;
 
-  return `"${hex.slice(0, ETAG_HEX_LEN)}"`;
-};
+const sha1Etag = (bytes: Uint8Array): string =>
+  etagOf(createHash("sha1").update(bytes));
 
 // True when `resolved`'s final segment lands on a reserved sidecar path.
 // We compare the basename the way a lenient filesystem resolves names (see
@@ -435,16 +437,29 @@ const writeFully = async (
   return written;
 };
 
-const readPartial = async (
+// Read a finished partial a piece at a time: a resumable upload can be larger
+// than memory, and Node refuses to read more than 2 GiB in one call.
+const hashPartial = async (
   partPath: string,
   key: string
-): Promise<Uint8Array> => {
+): Promise<{ etag: string; size: number }> => {
   const handle = await openPartial(partPath, key, fsConstants.O_RDONLY);
+  const sha1 = createHash("sha1");
+  const piece = new Uint8Array(HASH_PIECE_BYTES);
+  let size = 0;
 
   try {
-    const buf = await handle.readFile();
+    while (true) {
+      // eslint-disable-next-line no-await-in-loop -- each read starts where the last one stopped.
+      const { bytesRead } = await handle.read(piece, 0, piece.byteLength, size);
 
-    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+      if (bytesRead === 0) {
+        return { etag: etagOf(sha1), size };
+      }
+
+      sha1.update(piece.subarray(0, bytesRead));
+      size += bytesRead;
+    }
   } finally {
     await handle.close();
   }
@@ -1351,12 +1366,12 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
           try {
             // Never through a symlink, so a link planted after the last chunk
             // is neither hashed nor renamed into place.
-            const bytes = await readPartial(tempPath, key);
+            const { etag, size } = await hashPartial(tempPath, key);
             const lastModified = Date.now();
 
             const sidecar: Sidecar = {
               contentType,
-              etag: sha1Etag(bytes),
+              etag,
               lastModified,
               ...(resumableOpts.cacheControl && {
                 cacheControl: resumableOpts.cacheControl,
@@ -1377,10 +1392,10 @@ export const fs = (opts: FsAdapterOptions): FsAdapter => {
 
             return {
               contentType,
-              etag: sidecar.etag,
+              etag,
               key,
               lastModified,
-              size: bytes.byteLength,
+              size,
             };
           } catch (error) {
             throw mapFsError(error);
