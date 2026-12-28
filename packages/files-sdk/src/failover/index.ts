@@ -23,6 +23,7 @@ import {
   noteBackends,
 } from "../internal/capabilities.js";
 import { FilesError } from "../internal/errors.js";
+import { perInstance } from "../internal/per-instance.js";
 
 /**
  * Decide whether a failed backend should fail over to the next one. Receives the
@@ -480,7 +481,7 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
     return dispatch(op, [runnerViaNext(next), ...secondaryRunners]);
   }) as NonNullable<FilesPlugin["wrap"]>;
 
-  return {
+  const plugin: FilesPlugin = {
     // Advertise only what every backend can do — an operation may land on any
     // of them — so an option a secondary lacks is refused up front instead of
     // only once a failover reaches it. Every conditional primitive is vetoed
@@ -524,4 +525,6 @@ export const failover = (options: FailoverOptions): FilesPlugin => {
     name: "failover",
     wrap,
   };
+
+  return perInstance(plugin, () => failover(options));
 };

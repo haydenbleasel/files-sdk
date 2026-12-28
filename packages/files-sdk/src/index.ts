@@ -13,6 +13,7 @@ import { FOLD_PROVIDER_EVENT } from "./internal/events.js";
 import { globPrefix } from "./internal/glob.js";
 import { isFunction, isNumber, isObject, isString } from "./internal/is.js";
 import { isSingleMediaType } from "./internal/media-type.js";
+import { forInstance } from "./internal/per-instance.js";
 import {
   buildReceipt,
   bufferedBodyBytes,
@@ -2157,7 +2158,7 @@ export class Files<A extends Adapter = Adapter> {
   readonly #receipts: ReceiptsConfig;
   /** The `receipts` option as supplied, carried verbatim into {@link Files.readonly}. */
   readonly #receiptsOption: FilesOptions<A>["receipts"];
-  /** The plugin list as supplied, carried verbatim into {@link Files.readonly}. */
+  /** The installed plugins, carried into {@link Files.readonly}. */
   readonly #plugins: readonly FilesPlugin[] | undefined;
   /**
    * The `wrap` functions of {@link Files.#plugins}, in order, type-erased for
@@ -2192,25 +2193,25 @@ export class Files<A extends Adapter = Adapter> {
     this.#receiptsOption = receipts;
     this.#receipts = resolveReceiptsConfig(receipts);
     this.#defaults = defaults;
-    this.#plugins = plugins;
+    this.#plugins = plugins?.map(forInstance);
     // A generic `wrap` can't be folded without per-call type parameters, so
     // erase to the internal signature here; the typed boundary is restored in
     // `#dispatch`. Plugin authors never see this; their `(op, next)` stays typed.
     // SAFETY: `InternalWrap` is the plugin's `wrap` with `O` instantiated to
     // the whole `FilesOperation` union and `next` erased the same way; the
     // union result it then returns is exactly what `#dispatch` narrows back.
-    this.#wraps = (plugins ?? []).flatMap((plugin) =>
+    this.#wraps = (this.#plugins ?? []).flatMap((plugin) =>
       plugin.wrap ? [plugin.wrap as InternalWrap] : []
     );
-    this.#gatesBeforePlugins = (plugins ?? []).some(
+    this.#gatesBeforePlugins = (this.#plugins ?? []).some(
       (plugin) => plugin.wrap !== undefined || plugin.capabilities !== undefined
     );
 
     // `extend` runs against the fully-wrapped instance (fields + `#wraps` are
     // already set), so an extension method that calls back into `this.upload()`
     // goes through the onion too.
-    if (plugins) {
-      this.#applyExtensions(plugins);
+    if (this.#plugins) {
+      this.#applyExtensions(this.#plugins);
     }
   }
 

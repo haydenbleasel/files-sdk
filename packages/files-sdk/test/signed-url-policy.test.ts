@@ -313,6 +313,16 @@ describe("signedUrlPolicy — when only some backends sign", () => {
     expect(files.capabilities.publicUrl).toBe(true);
   });
 
+  test("decides for each instance when one plugin is installed on two", async () => {
+    const signing = declaring(signs);
+    const plugins = [signedUrlPolicy({ maxExpiresIn: 900 })];
+    const files = new Files({ adapter: signing.adapter, plugins });
+    const other = new Files({ adapter: declaring(permanent).adapter, plugins });
+    expect(other.capabilities.signedUrl.supported).toBe(false);
+    await files.url("a");
+    expect(signing.urlOpts?.expiresIn).toBe(900);
+  });
+
   test("caps url() on a failover() primary when a secondary can't sign", async () => {
     const primary = declaring(signs);
 

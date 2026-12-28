@@ -26,6 +26,7 @@ import {
 import { FilesError } from "../internal/errors.js";
 import { isFunction, isObject, isString } from "../internal/is.js";
 import type { JsonValue } from "../internal/json.js";
+import { perInstance } from "../internal/per-instance.js";
 
 /** Which of the two stores an object lives in (or should be written to). */
 export type Tier = "hot" | "cold";
@@ -995,7 +996,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     return dispatch(runnerViaNext(next), op);
   }) as NonNullable<FilesPlugin["wrap"]>;
 
-  return {
+  const plugin: FilesPlugin<TieringApi> = {
     // Advertise only what both tiers can do — any key may route to either,
     // and `list` merges both — so an option the cold tier lacks is refused up
     // front, not only on cold-routed keys. A cross-tier copy streams, so
@@ -1123,4 +1124,6 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     name: "tiering",
     wrap,
   };
+
+  return perInstance(plugin, () => tiering(options));
 };

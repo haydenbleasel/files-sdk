@@ -7,6 +7,7 @@ import type {
 } from "../index.js";
 import { signsSomeUrls } from "../internal/capabilities.js";
 import { isAttachmentDisposition } from "../internal/content-disposition.js";
+import { perInstance } from "../internal/per-instance.js";
 
 /** The disposition forced onto `url()` when none is configured. */
 const DEFAULT_DISPOSITION = "attachment";
@@ -145,7 +146,7 @@ export const signedUrlPolicy = (
   // `tiering()` and `failover()` report only what all of their backends can do.
   let instance: Files | undefined;
 
-  return {
+  const plugin: FilesPlugin = {
     // Advertise what's left once the policy rewrites every request, so a
     // gateway or caller branching on capabilities never plans a URL or a
     // direct upload the policy guarantees will throw.
@@ -228,4 +229,6 @@ export const signedUrlPolicy = (
       },
     }),
   };
+
+  return perInstance(plugin, () => signedUrlPolicy(options));
 };

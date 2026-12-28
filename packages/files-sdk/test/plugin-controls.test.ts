@@ -4,8 +4,9 @@ import { compression } from "../src/compression/index.js";
 import { contentType } from "../src/content-type/index.js";
 import { dedup } from "../src/dedup/index.js";
 import { encryption, generateEncryptionKey } from "../src/encryption/index.js";
-import { createFiles, FilesError } from "../src/index.js";
-import type { Adapter, Files, FilesPlugin } from "../src/index.js";
+import { failover } from "../src/failover/index.js";
+import { createFiles, Files, FilesError } from "../src/index.js";
+import type { Adapter, FilesPlugin } from "../src/index.js";
 import { tiering } from "../src/tiering/index.js";
 import { validation } from "../src/validation/index.js";
 import { versioning } from "../src/versioning/index.js";
@@ -121,6 +122,60 @@ describe("a plugin's own provider calls honor the caller's controls", () => {
 
     await failure(files.delete("a", { signal: AbortSignal.abort() }));
     expect(await files.versions("a")).toHaveLength(0);
+  });
+});
+
+/** A backend whose `head()` never answers. */
+const hungBackend = (): Adapter => ({ ...fakeAdapter(), head: hang });
+
+const coldRoute = () => "cold" as const;
+
+const failsOver = () => true;
+
+const SHARED: [string, (backend: Adapter) => FilesPlugin][] = [
+  ["tiering()", (backend) => tiering({ cold: backend, route: coldRoute })],
+  [
+    "failover()",
+    (backend) => failover({ secondaries: backend, shouldFailover: failsOver }),
+  ],
+];
+
+describe("a plugin installed on two instances serves each with its own defaults", () => {
+  for (const [name, plugin] of SHARED) {
+    test(`${name} uses the timeout of the instance it was called on`, async () => {
+      const plugins = [plugin(hungBackend())];
+      const quick = new Files({ adapter: fakeAdapter(), plugins, timeout: 10 });
+      // Installed second, so its defaults used to replace the first one's.
+      const patient = new Files({ adapter: fakeAdapter(), plugins });
+      expect(patient.defaults.timeout).toBeUndefined();
+      const error = await failure(quick.head("missing"));
+      expect(error.timedOut).toBe(true);
+      // The read-only view keeps them too.
+      const viewError = await failure(quick.readonly().head("missing"));
+      expect(viewError.timedOut).toBe(true);
+    }, 1000);
+  }
+
+  test("a customized copy of a plugin is installed as it is", async () => {
+    const seen: string[] = [];
+    const base = tiering({ cold: fakeAdapter(), route: hotRoute });
+
+    const files = new Files({
+      adapter: fakeAdapter(),
+      plugins: [
+        {
+          ...base,
+          wrap: (op, next) => {
+            seen.push(op.kind);
+
+            return next(op);
+          },
+        },
+      ],
+    });
+
+    await files.upload("a", "v1");
+    expect(seen).toEqual(["upload"]);
   });
 });
 
