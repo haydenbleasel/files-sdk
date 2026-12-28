@@ -323,6 +323,55 @@ describe("pocketbase adapter", () => {
     expect(String(fetchCall[0])).toContain("token=mock-file-token");
   });
 
+  test("download, copy, and url ask for the record and the token at once", async () => {
+    process.env.POCKETBASE_AUTH_TOKEN = "user-token";
+
+    const adapter = pocketbase({
+      collection: "files",
+      url: "http://pb.test",
+    });
+
+    await adapter.upload("a.txt", "hello");
+
+    for (const call of [
+      () => adapter.download("a.txt"),
+      () => adapter.copy("a.txt", "b.txt"),
+      () => adapter.url("a.txt"),
+    ]) {
+      const tokenAsked = Promise.withResolvers<true>();
+      getTokenMock.mockImplementationOnce(() => {
+        tokenAsked.resolve(true);
+
+        return Promise.resolve("mock-file-token");
+      });
+      getFirstListItemMock.mockImplementationOnce(async (...args) => {
+        await tokenAsked.promise;
+
+        return await fake.handlers.getFirstListItem(...args);
+      });
+
+      // Hangs if the token waits for the record.
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each call consumes its own one-shot mocks
+      await call();
+    }
+  });
+
+  test("a missing record is NotFound even when the token request fails too", async () => {
+    process.env.POCKETBASE_AUTH_TOKEN = "user-token";
+
+    const adapter = pocketbase({
+      collection: "files",
+      url: "http://pb.test",
+    });
+
+    getTokenMock.mockImplementationOnce(() =>
+      Promise.reject(new Error("nope"))
+    );
+    await expect(adapter.download("gone.txt")).rejects.toMatchObject({
+      code: "NotFound",
+    });
+  });
+
   test("download falls back to unsigned URL when token issuance fails", async () => {
     process.env.POCKETBASE_AUTH_TOKEN = "user-token";
 

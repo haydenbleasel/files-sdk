@@ -247,6 +247,12 @@ const sendOpts = (signal: AbortSignal | undefined): RequestOptions => ({
   ...(signal && { signal }),
 });
 
+/** Neither, for a client that isn't signed in. */
+interface FileToken {
+  error?: unknown;
+  token?: string;
+}
+
 export const pocketbase = (
   opts: PocketBaseAdapterOptions
 ): PocketBaseAdapter => {
@@ -341,6 +347,33 @@ export const pocketbase = (
     );
   };
 
+  // A file token, so private collections work. PocketBase's token endpoint
+  // requires auth, and a fully public collection needs no token, so a failure
+  // is returned rather than thrown: the unsigned URL may do.
+  const fileToken = async (
+    signal: AbortSignal | undefined
+  ): Promise<FileToken> => {
+    if (!pb.authStore.isValid) {
+      return {};
+    }
+
+    try {
+      return { token: await pb.files.getToken(sendOpts(signal)) };
+    } catch (error) {
+      return { error };
+    }
+  };
+
+  // The two don't depend on each other, so they share one round trip.
+  const findRecordAndToken = async (
+    key: string,
+    signal: AbortSignal | undefined
+  ): Promise<[FileRecord, FileToken]> => {
+    await ensureAuth();
+
+    return Promise.all([findRecord(key, signal), fileToken(signal)]);
+  };
+
   const filenameOf = (record: FileRecord): string => {
     const raw = record[fileField];
 
@@ -360,26 +393,12 @@ export const pocketbase = (
 
   const downloadBody = async (
     record: FileRecord,
+    token: string | undefined,
     signal?: AbortSignal,
     range?: ByteRange
   ): Promise<{ bytes: Uint8Array; type: string }> => {
     const filename = filenameOf(record);
-    // Pre-fetch a file token so private collections work. PocketBase's file
-    // token endpoint requires auth; for fully-public collections an
-    // unauthenticated client will get an error here, so swallow that and
-    // fall back to the unsigned URL.
-    let token: string | undefined;
-
-    if (pb.authStore.isValid) {
-      try {
-        token = await pb.files.getToken(sendOpts(signal));
-      } catch {
-        // Token issuance failed — the collection may be fully public, in
-        // which case the unsigned URL is sufficient. If not, the fetch
-        // below will return a 4xx and we'll surface that instead.
-      }
-    }
-
+    // Without a token, a private collection answers with a 4xx, surfaced below.
     const url = pb.files.getURL(record, filename, token ? { token } : {});
 
     const res = await fetch(url, {
@@ -509,9 +528,16 @@ export const pocketbase = (
     },
     collection,
     async copy(from, to, operationOpts) {
-      const source = await findRecord(from, operationOpts?.signal);
+      const [source, { token }] = await findRecordAndToken(
+        from,
+        operationOpts?.signal
+      );
 
-      const { bytes, type } = await downloadBody(source, operationOpts?.signal);
+      const { bytes, type } = await downloadBody(
+        source,
+        token,
+        operationOpts?.signal
+      );
 
       const filename = filenameOf(source);
       // SAFETY: `bytes` was just read from PocketBase into a fresh
@@ -538,10 +564,14 @@ export const pocketbase = (
       }
     },
     async download(key, downloadOpts) {
-      const record = await findRecord(key, downloadOpts?.signal);
+      const [record, { token }] = await findRecordAndToken(
+        key,
+        downloadOpts?.signal
+      );
 
       const { bytes, type } = await downloadBody(
         record,
+        token,
         downloadOpts?.signal,
         downloadOpts?.range
       );
@@ -672,20 +702,12 @@ export const pocketbase = (
         return joinPublicUrl(publicBaseUrl, key);
       }
 
-      const record = await findRecord(key, urlOpts?.signal);
-      const filename = filenameOf(record);
-      let token: string | undefined;
-      let tokenError: unknown;
+      const [record, { error: tokenError, token }] = await findRecordAndToken(
+        key,
+        urlOpts?.signal
+      );
 
-      if (pb.authStore.isValid) {
-        try {
-          token = await pb.files.getToken(sendOpts(urlOpts?.signal));
-        } catch (error) {
-          // Token issuance failed — fall back to unsigned URL. If the
-          // collection requires auth, the URL will 4xx when fetched.
-          tokenError = error;
-        }
-      }
+      const filename = filenameOf(record);
 
       // Only a file token expires. Without one the URL is permanent, so an
       // explicit `expiresIn` can't be honored — fail rather than hand back a
