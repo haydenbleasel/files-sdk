@@ -86,3 +86,5 @@ const result = await files.download(["avatars/a.png", "avatars/b.png"]);
 result.results; // StoredFile[] — successes, in the order supplied
 result.errors; // undefined when every key succeeded
 ```
+
+With `as: "stream"` the call returns once every body is open, and each body holds a connection until you read it. Keep the array shorter than the client's connection limit, which is 50 for the AWS SDK unless you [raise it](/docs/adapters/s3#more-connections): with more keys than that, the call never returns. For a longer list, download and read one key at a time.

@@ -12,12 +12,12 @@ import type {
   UploadManyItem,
 } from "../index.js";
 import { createFiles, sync, transfer } from "../index.js";
+import { mapMany } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import { memory } from "../memory/index.js";
 import {
   createDirWriter,
-  discardBody,
   emit,
   exitCode,
   fileBodyStream,
@@ -30,7 +30,7 @@ import {
   walkDir,
   writeBody,
 } from "./io.js";
-import type { OutputOpts, WrittenKey } from "./io.js";
+import type { OutputOpts } from "./io.js";
 import { describeProvider, loadFiles } from "./loader.js";
 import type { GlobalCliOptions } from "./loader.js";
 
@@ -371,38 +371,22 @@ const runDownloadMany = async (
 
   const { files } = await loadFiles(opts.global);
 
-  const result = await files.download(opts.keys, {
-    as: "stream",
-    ...buildBulkOptions(opts),
-  });
-
   const write = createDirWriter(opts.outDir);
-  const downloaded: WrittenKey[] = [];
-  const errors = [...(result.errors ?? [])];
-  let stopped = false;
 
-  /* eslint-disable no-await-in-loop -- stream each downloaded body to disk sequentially to bound open fds/memory. */
-  for (const file of result.results) {
-    if (stopped) {
-      await discardBody(file);
-      continue;
-    }
-
-    // A key that can't be written is that key's failure, like one that can't
-    // be fetched: the rest are still written unless --stop-on-error.
-    try {
-      downloaded.push(await write(file));
-    } catch (error) {
-      errors.push({ error: toFilesError(error), key: file.key });
-      stopped = opts.stopOnError === true;
-      await discardBody(file);
-    }
-  }
-  /* eslint-enable no-await-in-loop */
+  // One download per key, not one bulk call. That resolves only once every
+  // body is open, and each holds a connection until it's read, so with more
+  // keys than connections it never would.
+  const { errors, results } = await mapMany(
+    opts.keys,
+    (key) => key,
+    (key) => write(key, () => files.download(key, { as: "stream" })),
+    buildBulkOptions(opts),
+    toFilesError
+  );
 
   emit(
     {
-      results: downloaded,
+      results,
       ...(errors.length > 0 && { errors }),
     },
     opts

@@ -1023,14 +1023,14 @@ describe("cli/commands new surface", () => {
 
     expect(lastJson(cap.stdout)).toMatchObject({
       errors: [
-        { error: { code: "NotFound" }, key: "gone.txt" },
         { error: { code: "Invalid" }, key: "a.txt" },
+        { error: { code: "NotFound" }, key: "gone.txt" },
         { error: { code: "Invalid" }, key: "dir/b.txt" },
       ],
       results: [{ key: "c.txt" }],
     });
     expect(await fsp.readFile(path.join(outDir, "c.txt"), "utf-8")).toBe("c");
-    expect(takeExitCode()).toBe(1);
+    expect(takeExitCode()).toBe(2);
   });
 
   test("download many refuses a second key for the same local file", async () => {
@@ -1402,6 +1402,49 @@ const deniedS3 = (): CommonRunOpts["global"] => ({
   secretAccessKey: "secret",
 });
 
+/**
+ * `fetch` for a client with `limit` connections, each held until its response
+ * body has been read or cancelled.
+ */
+const limitedFetch = (limit: number) => {
+  let free = limit;
+  const waiting: (() => void)[] = [];
+
+  const release = (): void => {
+    const next = waiting.shift();
+
+    if (next) {
+      next();
+    } else {
+      free += 1;
+    }
+  };
+
+  return async (): Promise<Response> => {
+    if (free === 0) {
+      const { promise, resolve } = Promise.withResolvers<null>();
+      waiting.push(() => resolve(null));
+      await promise;
+    } else {
+      free -= 1;
+    }
+
+    const body = new ReadableStream<Uint8Array>(
+      {
+        cancel: release,
+        pull(controller) {
+          controller.enqueue(new TextEncoder().encode("body"));
+          controller.close();
+          release();
+        },
+      },
+      { highWaterMark: 0 }
+    );
+
+    return new Response(body, { headers: { "content-length": "4" } });
+  };
+};
+
 // A destination fs root holding a regular file at `blocker`, so any key
 // under `blocker/` fails to write (mkdir EEXIST → Conflict).
 const blockedRoot = async (): Promise<string> => {
@@ -1413,6 +1456,35 @@ const blockedRoot = async (): Promise<string> => {
 };
 
 describe("cli/commands partial failures and remaining paths", () => {
+  test("download many takes more keys than the client has connections", async () => {
+    // Regression: every body was opened before the first was read, so past the
+    // AWS SDK's 50 connections the command ended with no file and no output.
+    const outDir = await makeRoot();
+    const keys = Array.from({ length: 12 }, (_, i) => `d/${i}.txt`);
+    // A second spelling of a file is refused, which has to free its body too.
+    const twice = ["d//0.txt", "d//1.txt", "d//2.txt"];
+
+    await runDownload({
+      ...baseOpts({
+        global: { ...deniedS3(), configJson: { fetch: limitedFetch(3) } },
+      }),
+      concurrency: 5,
+      keys: [keys[0] ?? "", ...keys.slice(1), ...twice],
+      outDir,
+    });
+
+    const out = lastJson(cap.stdout) as {
+      errors: { error: { message: string }; key: string }[];
+      results: { key: string }[];
+    };
+
+    expect(out.results.map(({ key }) => key)).toEqual(keys);
+    expect(out.errors.map(({ key }) => key)).toEqual(twice);
+    expect(out.errors[0]?.error.message).toContain("refusing to overwrite");
+    expect(await fsp.readdir(path.join(outDir, "d"))).toHaveLength(12);
+    expect(takeExitCode()).toBe(2);
+  });
+
   test("upload --dir reports per-file errors and exits with the first error's code", async () => {
     const localDir = await fsp.mkdtemp(
       path.join(os.tmpdir(), "files-sdk-dir-")

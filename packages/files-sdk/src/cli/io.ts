@@ -399,44 +399,53 @@ const isSameFile = (a: string, b: string): boolean => {
 };
 
 const writeUnlessTaken = async (
-  file: StoredFile,
+  load: () => Promise<StoredFile>,
   dir: string,
   earlier: readonly Promise<WrittenKey>[]
 ): Promise<WrittenKey> => {
   // Only the disk knows whether two spellings are one file, and only once the
   // first of them is there.
-  for (const outcome of await Promise.allSettled(earlier)) {
-    if (
-      outcome.status === "fulfilled" &&
-      outcome.value.key !== file.key &&
-      // Two folders can share a directory.
-      !file.key.endsWith("/") &&
-      isSameFile(outcome.value.path, pathInDir(file.key, dir))
-    ) {
-      throw new FilesError(
-        "Invalid",
-        `refusing to overwrite ${outcome.value.path}: "${file.key}" and "${outcome.value.key}" are the same file there`
-      );
-    }
-  }
+  const outcomes = await Promise.allSettled(earlier);
+  const file = await load();
 
-  return { key: file.key, path: await writeBodyToDir(file, dir) };
+  try {
+    for (const outcome of outcomes) {
+      if (
+        outcome.status === "fulfilled" &&
+        outcome.value.key !== file.key &&
+        // Two folders can share a directory.
+        !file.key.endsWith("/") &&
+        isSameFile(outcome.value.path, pathInDir(file.key, dir))
+      ) {
+        throw new FilesError(
+          "Invalid",
+          `refusing to overwrite ${outcome.value.path}: "${file.key}" and "${outcome.value.key}" are the same file there`
+        );
+      }
+    }
+
+    return { key: file.key, path: await writeBodyToDir(file, dir) };
+  } catch (error) {
+    await discardBody(file);
+    throw error;
+  }
 };
 
 /**
- * {@link writeBodyToDir} for a download of many keys. Different keys can name
- * one local file: `a//b` and `a/b` always do, `A.txt` and `a.txt` do on a disk
- * that ignores case. The first one keeps it and the rest are refused.
+ * {@link writeBodyToDir} for a download of many keys, which can run at the same
+ * time. Different keys can name one local file: `a//b` and `a/b` always do,
+ * `A.txt` and `a.txt` do on a disk that ignores case. The first one asked for
+ * keeps it and the rest are refused.
  */
 export const createDirWriter = (
   dir: string
-): ((file: StoredFile) => Promise<WrittenKey>) => {
+): ((key: string, load: () => Promise<StoredFile>) => Promise<WrittenKey>) => {
   const writes = new Map<string, Promise<WrittenKey>[]>();
 
-  return (file) => {
-    const name = resolvedKeySegments(file.key).join("/");
+  return (key, load) => {
+    const name = resolvedKeySegments(key).join("/");
     const earlier = writes.get(name) ?? [];
-    const written = writeUnlessTaken(file, dir, earlier);
+    const written = writeUnlessTaken(load, dir, earlier);
     writes.set(name, [...earlier, written]);
 
     return written;

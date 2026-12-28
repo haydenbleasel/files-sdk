@@ -609,6 +609,9 @@ describe("cli/io writeBodyToDir", () => {
   });
 });
 
+const loadStored = (text: string, key: string) => () =>
+  Promise.resolve(makeStoredFile(text, key));
+
 describe("cli/io createDirWriter", () => {
   let dir: string;
 
@@ -624,7 +627,7 @@ describe("cli/io createDirWriter", () => {
     const write = createDirWriter(dir);
 
     return Promise.allSettled(
-      files.map(([key, body]) => write(makeStoredFile(body, key)))
+      files.map(([key, body]) => write(key, loadStored(body, key)))
     );
   };
 
@@ -689,8 +692,10 @@ describe("cli/io createDirWriter", () => {
   test("a key whose first claimant failed is written", async () => {
     const write = createDirWriter(dir);
     const { fail: breakBody, file, started } = makePausedFile();
-    const first = write(file);
-    const second = write(makeStoredFile("second", "./k"));
+    const first = write("k", () => Promise.resolve(file));
+
+    const second = write("./k", loadStored("second", "./k"));
+
     await started;
     await breakBody();
 
