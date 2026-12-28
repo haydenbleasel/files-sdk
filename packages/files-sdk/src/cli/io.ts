@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream } from "node:fs";
 import { access, constants, mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -11,6 +11,7 @@ import type { JsonObject, JsonValue } from "../internal/json.js";
 import { toNodeReadable, toWebStream } from "../internal/node-stream";
 import { PROVIDER_OPTION_KEYS } from "./loader.js";
 import type { GlobalCliOptions } from "./loader.js";
+import { writeFile } from "./write-file.js";
 
 export interface OutputOpts {
   json: boolean;
@@ -235,7 +236,7 @@ export const writeBody = async (
     throw new FilesError("Invalid", "expected --out <path> or --stdout");
   }
 
-  await pipeline(toNodeReadable(file.stream()), createWriteStream(dest.out));
+  await writeFile(file, dest.out);
 };
 
 /**
@@ -366,7 +367,7 @@ export const writeBodyToDir = async (
   }
 
   await mkdir(path.dirname(dest), { recursive: true });
-  await pipeline(toNodeReadable(file.stream()), createWriteStream(dest));
+  await writeFile(file, dest);
 
   return dest;
 };

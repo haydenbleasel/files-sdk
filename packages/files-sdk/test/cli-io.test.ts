@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
@@ -249,6 +249,23 @@ describe("cli/io fail", () => {
   });
 });
 
+/** A body that sends its first bytes, then waits to be finished or broken. */
+const makePausedFile = () => {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+
+  return {
+    fail: () => writer.abort(new Error("connection lost")),
+    file: createStoredFile(
+      { contentType: "text/plain", key: "k", size: 100 },
+      { factory: () => readable, kind: "stream" }
+    ),
+    finish: () => writer.close(),
+    /** Resolves once the download has read the first bytes. */
+    started: writer.write(new TextEncoder().encode("half")),
+  };
+};
+
 describe("cli/io readBody", () => {
   const tmpDirs: string[] = [];
 
@@ -408,6 +425,148 @@ describe("cli/io writeBody", () => {
     }
 
     expect(chunks.join("")).toContain("piped");
+  });
+
+  test("--out keeps the old file when the download fails half way", async () => {
+    // Regression: the file was truncated before the first byte arrived, so a
+    // dropped connection replaced a good copy with part of a new one.
+    const dir = await makeTmpDir();
+    const out = path.join(dir, "got.bin");
+    await fsp.writeFile(out, "good copy");
+    const { fail: breakBody, file, started } = makePausedFile();
+
+    const writing = writeBody(file, { out });
+    await started;
+    await breakBody();
+
+    await expect(writing).rejects.toThrow("connection lost");
+    expect(await fsp.readFile(out, "utf-8")).toBe("good copy");
+    expect(await fsp.readdir(dir)).toEqual(["got.bin"]);
+  });
+
+  test("--out leaves nothing behind when a new download fails", async () => {
+    const dir = await makeTmpDir();
+    const { fail: breakBody, file, started } = makePausedFile();
+
+    const writing = writeBody(file, { out: path.join(dir, "new.bin") });
+    await started;
+    await breakBody();
+
+    await expect(writing).rejects.toThrow("connection lost");
+    expect(await fsp.readdir(dir)).toEqual([]);
+  });
+
+  test("--out deletes the partial downloads on Ctrl-C, then lets it end the process", async () => {
+    const dir = await makeTmpDir();
+    const paused = [makePausedFile(), makePausedFile()];
+    const kill = spyOn(process, "kill").mockImplementation(() => true);
+    // Not `process.emit()`: packages other test files load listen for SIGINT
+    // too, and one of them exits the process.
+    const others = new Set(process.listeners("SIGINT"));
+
+    const ours = () =>
+      process.listeners("SIGINT").filter((listener) => !others.has(listener));
+
+    try {
+      const writing = Promise.allSettled(
+        paused.map(({ file }, i) =>
+          writeBody(file, { out: path.join(dir, `${i}.bin`) })
+        )
+      );
+
+      await Promise.all(paused.map(({ started }) => started));
+      expect(await fsp.readdir(dir)).toHaveLength(2);
+
+      expect(ours()).toHaveLength(1);
+      ours()[0]?.("SIGINT");
+      expect(await fsp.readdir(dir)).toEqual([]);
+      expect(kill.mock.calls).toEqual([[process.pid, "SIGINT"]]);
+
+      await Promise.all(paused.map(({ fail: breakBody }) => breakBody()));
+      await writing;
+      expect(ours()).toEqual([]);
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  test.each(["real.txt", "later.txt"])(
+    "--out follows a symlink to %s",
+    async (target) => {
+      const dir = await makeTmpDir();
+      await fsp.writeFile(path.join(dir, "real.txt"), "old");
+      const link = path.join(dir, "link");
+      await fsp.symlink(target, link);
+
+      await writeBody(makeStoredFile("new"), { out: link });
+
+      expect(await fsp.readlink(link)).toBe(target);
+      expect(await fsp.readFile(path.join(dir, target), "utf-8")).toBe("new");
+    }
+  );
+
+  test("--out writes straight to a device", async () => {
+    if (process.platform === "win32") {
+      return;
+    }
+
+    await writeBody(makeStoredFile("gone"), { out: "/dev/null" });
+    const stats = await fsp.stat("/dev/null");
+    expect(stats.isCharacterDevice()).toBe(true);
+  });
+
+  test("--out keeps an existing file's mode, and refuses a read-only one", async () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) {
+      return;
+    }
+
+    const dir = await makeTmpDir();
+    const out = path.join(dir, "got.bin");
+    await fsp.writeFile(out, "old");
+    await fsp.chmod(out, 0o666);
+    await writeBody(makeStoredFile("new"), { out });
+    expect(await fsp.readFile(out, "utf-8")).toBe("new");
+    const stats = await fsp.stat(out);
+    expect(stats.mode % 0o1000).toBe(0o666);
+
+    await fsp.chmod(out, 0o444);
+    await expect(
+      writeBody(makeStoredFile("newer"), { out })
+    ).rejects.toMatchObject({ code: "EACCES", path: out });
+    expect(await fsp.readFile(out, "utf-8")).toBe("new");
+    expect(await fsp.readdir(dir)).toEqual(["got.bin"]);
+  });
+
+  test("--out still writes a file whose folder takes no new ones", async () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) {
+      return;
+    }
+
+    const dir = await makeTmpDir();
+    const out = path.join(dir, "got.bin");
+    await fsp.writeFile(out, "old");
+    await fsp.chmod(dir, 0o555);
+
+    try {
+      await writeBody(makeStoredFile("new"), { out });
+      expect(await fsp.readFile(out, "utf-8")).toBe("new");
+    } finally {
+      await fsp.chmod(dir, 0o755);
+    }
+  });
+
+  test("--out cleans up when the finished download can't be moved into place", async () => {
+    const dir = await makeTmpDir();
+    const out = path.join(dir, "got.bin");
+    const { file, finish, started } = makePausedFile();
+
+    const writing = writeBody(file, { out });
+    await started;
+    await fsp.mkdir(out);
+    await finish();
+
+    await expect(writing).rejects.toBeInstanceOf(Error);
+    expect(await fsp.readdir(dir)).toEqual(["got.bin"]);
   });
 
   test("with neither out nor stdout: throws FilesError", async () => {
