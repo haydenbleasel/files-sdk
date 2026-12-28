@@ -719,6 +719,38 @@ describe("Files class", () => {
     expect(await got.text()).toBe("payload");
   });
 
+  test("a retried move repeats only the delete that failed", async () => {
+    const base = fakeAdapter();
+    let copies = 0;
+    let deletes = 0;
+
+    const adapter = {
+      ...base,
+      copy: (from: string, to: string) => {
+        copies += 1;
+
+        return base.copy(from, to);
+      },
+      delete: async (key: string) => {
+        deletes += 1;
+        await base.delete(key);
+
+        // The delete went through, but its response didn't arrive.
+        if (deletes === 1) {
+          throw new FilesError("Provider", "socket hang up");
+        }
+      },
+    };
+
+    const files = new Files({ adapter, retries: { backoff: () => 0, max: 2 } });
+    await files.upload("from.txt", "payload");
+    await files.move("from.txt", "to.txt");
+
+    expect({ copies, deletes }).toEqual({ copies: 1, deletes: 2 });
+    expect(await files.exists("from.txt")).toBe(false);
+    expect(await files.exists("to.txt")).toBe(true);
+  });
+
   test("move is a no-op when source and destination are the same key", async () => {
     const adapter = fakeAdapter();
     // A naive copy+delete would copy the object onto itself, then delete it —

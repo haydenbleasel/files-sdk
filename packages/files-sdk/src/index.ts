@@ -2124,6 +2124,11 @@ interface ConditionalSettlement {
   state: "idle" | "pending" | "success" | "error";
 }
 
+/** How far a move's copy-then-delete fallback got, kept across its retries. */
+interface MoveProgress {
+  copied: boolean;
+}
+
 const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
   (isObject(value) || isFunction(value)) &&
   "then" in value &&
@@ -2776,11 +2781,13 @@ export class Files<A extends Adapter = Adapter> {
         const ctx: ActionContext = { from: op.from, to: op.to, type: "move" };
         const fromPath = this.#path(op.from, "move source");
         const toPath = this.#path(op.to, "move destination");
+        const progress: MoveProgress = { copied: false };
 
         return settled(
           this.#run(
             op.options,
-            (attemptOpts) => this.#move(fromPath, toPath, attemptOpts),
+            (attemptOpts) =>
+              this.#move(fromPath, toPath, progress, attemptOpts),
             true,
             ctx
           )
@@ -4401,6 +4408,7 @@ export class Files<A extends Adapter = Adapter> {
   async #move(
     fromPath: string,
     toPath: string,
+    progress: MoveProgress,
     opts?: OperationOptions
   ): Promise<void> {
     if (fromPath === toPath) {
@@ -4413,7 +4421,14 @@ export class Files<A extends Adapter = Adapter> {
       return;
     }
 
-    await this.#adapter.copy(fromPath, toPath, opts);
+    // A retry after a failed delete repeats only the delete. Copying again
+    // moves every byte twice, and fails with `NotFound` when the delete went
+    // through and only its response was lost.
+    if (!progress.copied) {
+      await this.#adapter.copy(fromPath, toPath, opts);
+      progress.copied = true;
+    }
+
     await this.#adapter.delete(fromPath, opts);
   }
 
