@@ -134,6 +134,23 @@ describe("r2 adapter — HTTP path", () => {
     }
   });
 
+  test("an accountId that would change the host is refused", () => {
+    const keys = { accessKeyId: "AKID", secretAccessKey: "SECRET" };
+    const accountId = "evil.example/";
+
+    expect(() => r2({ accountId, bucket: "uploads", ...keys })).toThrow(
+      /`accountId` is part of the request's host name/u
+    );
+    expect(() =>
+      r2({
+        accountId,
+        binding: {} as never,
+        bucket: "uploads",
+        ...keys,
+      })
+    ).toThrow(/`accountId` is part of the request's host name/u);
+  });
+
   test("missing accountId throws at construction", () => {
     const oldId = process.env.R2_ACCOUNT_ID;
     const oldKey = process.env.R2_ACCESS_KEY_ID;

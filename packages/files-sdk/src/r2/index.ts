@@ -40,6 +40,7 @@ import { lazyS3Adapter, resolveS3Engine } from "../internal/s3-engine.js";
 import type { S3FetchAdapter } from "../internal/s3-fetch.js";
 import { s3FetchAdapter } from "../internal/s3-fetch.js";
 import { createStoredFile } from "../internal/stored-file.js";
+import { assertHostSafe } from "../s3/shared.js";
 // Note: the s3 engine is *not* imported here. The aws-sdk HTTP path loads it
 // via `lazyS3Adapter` on first use so that a Worker bundle on the binding or
 // fetch paths never pulls in @aws-sdk/client-s3 (~500KB+).
@@ -417,6 +418,17 @@ const withoutMaxSize = (
   supported: declared?.supported === true,
 });
 
+/** The endpoint an account's buckets live under, unless `endpoint` is set. */
+const accountEndpoint = (accountId: string | undefined): string | undefined => {
+  if (!accountId) {
+    return undefined;
+  }
+
+  assertHostSafe("r2 adapter", "accountId", accountId);
+
+  return `https://${accountId}.r2.cloudflarestorage.com`;
+};
+
 const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
   const bucket = opts.binding;
   const { publicBaseUrl } = opts;
@@ -432,11 +444,7 @@ const r2FromBinding = (opts: R2BindingOptions): R2Adapter => {
 
   // An explicit `endpoint` stands in for `accountId`, which only ever feeds
   // the default signing hostname.
-  const signerEndpoint =
-    opts.endpoint ??
-    (opts.accountId
-      ? `https://${opts.accountId}.r2.cloudflarestorage.com`
-      : undefined);
+  const signerEndpoint = opts.endpoint ?? accountEndpoint(opts.accountId);
 
   const hybrid =
     // oxlint-disable-next-line sonarjs/expression-complexity -- the inline && chain is what narrows each opt to a non-undefined string inside the branch; extracting the guard loses that narrowing
@@ -725,9 +733,7 @@ const r2FromHttp = (opts: R2HttpOptions): R2Adapter => {
 
   // `accountId` only ever feeds the default endpoint, so an explicit
   // `endpoint` makes it unnecessary (e.g. MinIO/LocalStack stand-ins).
-  const endpoint =
-    opts.endpoint ??
-    (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : undefined);
+  const endpoint = opts.endpoint ?? accountEndpoint(accountId);
 
   if (!endpoint) {
     throw new FilesError(

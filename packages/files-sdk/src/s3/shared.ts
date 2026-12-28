@@ -38,6 +38,27 @@ export const isAwsEndpoint = (endpoint: string): boolean => {
   }
 };
 
+// What ends a URL's host, or splits a user name or port off it.
+const HOST_DELIMITER = /[/\\?#@:]/u;
+
+/**
+ * Reject an option that would point requests at another host. It becomes the
+ * first part of the host name, so `evil.example/` would send the signed request
+ * and its body to `evil.example`.
+ */
+export const assertHostSafe = (
+  label: string,
+  option: string,
+  value: string
+): void => {
+  if (HOST_DELIMITER.test(value)) {
+    throw new FilesError(
+      "Invalid",
+      `${label}: \`${option}\` is part of the request's host name, so it can't contain any of / \\ ? # @ :`
+    );
+  }
+};
+
 // An HTTP field name is an RFC 9110 token.
 const HTTP_TOKEN = /^[\w!#$%&'*+.^`|~-]+$/u;
 

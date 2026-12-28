@@ -338,3 +338,14 @@ for (const [slug, row] of Object.entries(PROVIDERS)) {
     });
   });
 }
+
+test("oracle-cloud refuses a namespace that would change the host", () => {
+  expect(() =>
+    oracleCloud({
+      ...KEYS,
+      bucket: "uploads",
+      namespace: "evil.example/",
+      region: "us-ashburn-1",
+    })
+  ).toThrow(/`namespace` is part of the request's host name/u);
+});

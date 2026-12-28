@@ -35,6 +35,7 @@ import {
   S3_MAX_COPY_OBJECT_SIZE,
   SIGV4_MAX_EXPIRES_IN,
   assertHeaderSafeUploadOptions,
+  assertHostSafe,
   assertSigV4ExpiresIn,
   copyParts,
   fitPartSizeToTotal,
@@ -408,6 +409,10 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
   });
 
   const endpointUrl = new URL(opts.endpoint);
+
+  if (!opts.forcePathStyle) {
+    assertHostSafe(providerLabel, "bucket", bucket);
+  }
 
   const baseUrl = opts.forcePathStyle
     ? `${endpointUrl.origin}/${encodeURIComponent(bucket)}`

@@ -56,6 +56,30 @@ describe("s3Fetch()", () => {
     expect(url).toMatch(/^https:\/\/uploads\.s3\.us-east-1\.amazonaws\.com\//u);
   });
 
+  test.each(["evil.example/", "evil.example?", "evil.example#", "a@b", "a:1#"])(
+    "refuses the bucket %p, which would change the host",
+    (bucket) => {
+      clearEnv();
+      expect(() => s3Fetch({ ...base, bucket })).toThrow(
+        /`bucket` is part of the request's host name/u
+      );
+    }
+  );
+
+  test("path style puts any bucket name in the path, encoded", async () => {
+    clearEnv();
+
+    const adapter = s3Fetch({
+      ...base,
+      bucket: "evil.example/#",
+      forcePathStyle: true,
+    });
+
+    expect(await adapter.url("a.txt")).toStartWith(
+      `${base.endpoint}/evil.example%2F%23/a.txt?`
+    );
+  });
+
   test("threads forcePathStyle, publicBaseUrl, defaultUrlExpiresIn, sessionToken, and fetch", async () => {
     clearEnv();
     const seen: Request[] = [];

@@ -2,6 +2,7 @@ import type { S3Client } from "@aws-sdk/client-s3";
 
 import type { Adapter } from "../index.js";
 import { s3Compatible } from "../internal/s3-compatible.js";
+import { assertHostSafe } from "../s3/shared.js";
 
 export interface OracleCloudAdapterOptions {
   /** OCI bucket name. The adapter scopes all operations to it. */
@@ -70,8 +71,11 @@ export const oracleCloud: (
   name: "oracle-cloud",
   label: "Oracle Cloud",
   env: ["OCI_ACCESS_KEY_ID", "OCI_SECRET_ACCESS_KEY"],
-  endpoint: ({ namespace, region }) =>
-    `https://${namespace}.compat.objectstorage.${region}.oraclecloud.com`,
+  endpoint: ({ namespace, region }) => {
+    assertHostSafe("oracle-cloud adapter", "namespace", namespace);
+
+    return `https://${namespace}.compat.objectstorage.${region}.oraclecloud.com`;
+  },
   forcePathStyle: true,
   required: {
     namespace:
