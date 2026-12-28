@@ -92,6 +92,10 @@ const LOCK_STALE_MS = 10_000;
 // has just died, or a network filesystem that numbers a file anew each time.
 const MAX_PAIR_READS = 50;
 
+// Longer than the clock behind a file's change time takes to tick: 10ms at most
+// on Linux. A rename after this long gives the file a new change time.
+const CHANGE_TICK_MS = 20;
+
 // Bounds the tries at a path that `realpath` can't find and `stat` can, in case
 // it isn't being replaced (Bun's `realpath` needs `/proc`).
 const MAX_REALPATH_TRIES = 50;
@@ -657,14 +661,15 @@ const lockFile = async (bodyPath: string): Promise<() => Promise<void>> => {
 
 // Tells one pair from another. The body alone isn't enough: Linux gives a new
 // file the inode number of one just deleted, and its clock ticks every few
-// milliseconds, so two bodies of one size can have the same id in turn.
+// milliseconds, so two bodies of one size can have the same id in turn. The
+// change time tells a file from itself before a move away and back.
 const pairIdOf = ({
   sidecar,
   stat,
 }: {
   sidecar: Sidecar | undefined;
   stat: Stats;
-}): string => JSON.stringify([bodyIdOf(stat), sidecar]);
+}): string => JSON.stringify([bodyIdOf(stat), stat.ctimeMs, sidecar]);
 
 // Read a body and the sidecar written for it. They are two files, renamed into
 // place one after the other, so a read during a commit can find one from before
@@ -675,6 +680,9 @@ const pairIdOf = ({
 // older version names none, and in a restored backup or a checkout every body
 // is a new file. So the pair stands once the same two files are there on both
 // sides of a moment without a lock, which a commit holds until both are in place.
+// Moves can take a file away and back between those two looks, and its change
+// time only shows that once the clock has ticked, so a body that was just put
+// there doesn't count yet.
 const readPair = async <Seen extends { stat: Stats }>(
   bodyPath: string,
   look: () => Promise<Seen>,
@@ -686,6 +694,7 @@ const readPair = async <Seen extends { stat: Stats }>(
   for (let reads = 1; ; reads += 1) {
     // Body first. No other file gets its inode number while it's open, so a
     // sidecar read after that and naming it can only be its own.
+    const before = Date.now();
     // eslint-disable-next-line no-await-in-loop -- each read depends on what the last one found
     const seen = await look();
     let sidecar: Sidecar | undefined;
@@ -713,8 +722,15 @@ const readPair = async <Seen extends { stat: Stats }>(
     // eslint-disable-next-line no-await-in-loop -- see above
     await discard?.(seen);
 
+    // A change time in the future is another machine's clock, and says nothing.
+    const { ctimeMs } = seen.stat;
+
+    const isNew =
+      ctimeMs > before - CHANGE_TICK_MS &&
+      ctimeMs < Date.now() + CHANGE_TICK_MS;
+
     // eslint-disable-next-line no-await-in-loop -- see above
-    if ((await lockStateOf(lockPath)) === "held") {
+    if (isNew || (await lockStateOf(lockPath)) === "held") {
       settled = undefined;
       // eslint-disable-next-line no-await-in-loop -- see above
       await delay(1);

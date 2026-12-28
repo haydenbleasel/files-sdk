@@ -2426,6 +2426,44 @@ describe("fs adapter", () => {
       }
     });
 
+    test("a file moved away and back around each look keeps its metadata", async () => {
+      const root = await makeRoot();
+      const files = new Files({ adapter: fsAdapter({ root }) });
+      await files.upload("k", "body", { metadata: { of: "body" } });
+      const originalReadFile = fsp.readFile;
+      const sidecarPath = path.join(root, "k.meta.json");
+      let looks = 0;
+
+      // Both looks find the body, and neither finds its sidecar.
+      const readSpy = spyOn(fsp, "readFile").mockImplementation((async (
+        ...args: Parameters<typeof fsp.readFile>
+      ) => {
+        looks += args[0] === sidecarPath ? 1 : 0;
+
+        if (args[0] !== sidecarPath || looks > 2) {
+          return await originalReadFile(...args);
+        }
+
+        await files.move("k", "away");
+
+        try {
+          return await originalReadFile(...args);
+        } finally {
+          await files.move("away", "k");
+        }
+      }) as typeof fsp.readFile);
+
+      try {
+        const got = await files.download("k");
+        expect([await got.text(), got.metadata]).toEqual([
+          "body",
+          { of: "body" },
+        ]);
+      } finally {
+        readSpy.mockRestore();
+      }
+    });
+
     test("a folder in the way of the lock doesn't block uploads", async () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
