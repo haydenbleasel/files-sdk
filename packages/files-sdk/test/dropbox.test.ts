@@ -1865,8 +1865,7 @@ describe("dropbox adapter", () => {
   test("buffers a non-ReadableStream stream-like body via collectStream", async () => {
     // `upload()` routes only true `ReadableStream` instances through the
     // chunked session path. A stream-like body that exposes `getReader()` but
-    // isn't an instanceof ReadableStream falls through normalizeBody's type
-    // checks to collectStream, which drains it into a single buffer.
+    // isn't an instanceof ReadableStream is drained into a single buffer.
     const adapter = dropbox(baseOpts);
     const enc = new TextEncoder();
 

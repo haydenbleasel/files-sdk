@@ -11,7 +11,6 @@ import type {
 
 import type {
   Adapter,
-  Body,
   FileInfo,
   ListResult,
   MultipartOptions,
@@ -42,7 +41,7 @@ import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonValue } from "../internal/json.js";
 import { inferTypeFromName } from "../internal/mime.js";
-import { uint8ToBuffer } from "../internal/node-stream.js";
+import { bufferBody, uint8ToBuffer } from "../internal/node-stream.js";
 import { trimSlashes } from "../internal/remote-path.js";
 import { createStoredFile } from "../internal/stored-file.js";
 
@@ -427,88 +426,6 @@ const sessionCorrectOffset = (
       return found;
     }
   }
-};
-
-const collectStream = async (
-  stream: ReadableStream<Uint8Array>
-): Promise<Buffer> => {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = stream.getReader();
-
-  while (true) {
-    // eslint-disable-next-line no-await-in-loop -- stream reader: each read() pulls the next chunk sequentially
-    const { value, done } = await reader.read();
-
-    if (done) {
-      break;
-    }
-
-    if (value) {
-      chunks.push(value);
-      total += value.byteLength;
-    }
-  }
-
-  const out = Buffer.allocUnsafe(total);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return out;
-};
-
-interface NormalizedBody {
-  data: Buffer;
-  contentType: string;
-}
-
-const normalizeBody = async (
-  body: Body,
-  contentTypeHint?: string
-): Promise<NormalizedBody> => {
-  if (isString(body)) {
-    return {
-      contentType: contentTypeHint ?? "text/plain; charset=utf-8",
-      data: Buffer.from(body, "utf-8"),
-    };
-  }
-
-  if (body instanceof Uint8Array) {
-    return {
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
-    };
-  }
-
-  if (body instanceof ArrayBuffer) {
-    return {
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      data: Buffer.from(body),
-    };
-  }
-
-  if (ArrayBuffer.isView(body)) {
-    return {
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
-    };
-  }
-
-  if (body instanceof Blob) {
-    return {
-      contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
-      data: Buffer.from(await body.arrayBuffer()),
-    };
-  }
-
-  return {
-    contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-    data: await collectStream(body),
-  };
 };
 
 // Dropbox doesn't store user-supplied MIME types — `filesUpload` accepts
@@ -1650,7 +1567,12 @@ export const dropbox = (opts: DropboxAdapterOptions): DropboxAdapter => {
           uploadSessionFromStream(path, source, chunkBytes, options?.signal)
         ));
       } else {
-        const normalized = await normalizeBody(body, options?.contentType);
+        const normalized = await bufferBody(
+          body,
+          options?.contentType,
+          options?.signal
+        );
+
         ({ contentType } = normalized);
         size = normalized.data.byteLength;
         item =

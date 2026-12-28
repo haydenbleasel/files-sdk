@@ -21,7 +21,6 @@ import { TokenCredentialAuthenticationProvider } from "@microsoft/microsoft-grap
 
 import type {
   Adapter,
-  Body,
   FileInfo,
   ListResult,
   MultipartOptions,
@@ -34,7 +33,6 @@ import type {
 import {
   assertSlashDelimiter,
   basename,
-  collectStream,
   DEFAULT_CONTENT_TYPE,
   existsByProbe,
   httpRangeHeader,
@@ -49,9 +47,9 @@ import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonValue } from "../internal/json.js";
 import {
+  bufferBody,
   holdErrors,
   toWebStream,
-  uint8ToBuffer,
   withMetadata,
 } from "../internal/node-stream";
 import { trimSlashes } from "../internal/remote-path.js";
@@ -454,57 +452,6 @@ const normalizeListCursor = (cursor: string, expectedPath: string): string => {
   }
 
   return apiPath;
-};
-
-interface NormalizedBody {
-  data: Buffer;
-  contentType: string;
-}
-
-const normalizeBody = async (
-  body: Body,
-  contentTypeHint?: string,
-  signal?: AbortSignal
-): Promise<NormalizedBody> => {
-  if (isString(body)) {
-    return {
-      contentType: contentTypeHint ?? "text/plain; charset=utf-8",
-      data: Buffer.from(body, "utf-8"),
-    };
-  }
-
-  if (body instanceof Uint8Array) {
-    return {
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
-    };
-  }
-
-  if (body instanceof ArrayBuffer) {
-    return {
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      data: Buffer.from(body),
-    };
-  }
-
-  if (ArrayBuffer.isView(body)) {
-    return {
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
-    };
-  }
-
-  if (body instanceof Blob) {
-    return {
-      contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
-      data: Buffer.from(await body.arrayBuffer()),
-    };
-  }
-
-  return {
-    contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-    data: uint8ToBuffer(await collectStream(body, signal)),
-  };
 };
 
 // What `ResponseType.ARRAYBUFFER` hands back across runtimes: an ArrayBuffer
@@ -1852,7 +1799,7 @@ export const onedrive = (
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — Graph drive items have no native
       // arbitrary-metadata or cache-header field.
-      const normalized = await normalizeBody(
+      const normalized = await bufferBody(
         body,
         options?.contentType,
         options?.signal

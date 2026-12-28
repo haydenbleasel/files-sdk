@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { PassThrough, Readable } from "node:stream";
 
 import {
+  bufferBody,
   holdErrors,
   toNodeReadable,
   toWebStream,
@@ -156,5 +157,55 @@ describe("toNodeReadable", () => {
     };
 
     await expect(read()).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+describe("bufferBody", () => {
+  test("gives every kind of body as one Buffer", async () => {
+    const bytes = new TextEncoder().encode("héllo");
+
+    for (const [body, contentType] of [
+      ["héllo", "text/plain; charset=utf-8"],
+      [bytes, "application/octet-stream"],
+      [bytes.buffer, "application/octet-stream"],
+      [new DataView(bytes.buffer), "application/octet-stream"],
+      [new Blob([bytes], { type: "image/png" }), "image/png"],
+      [new Blob([bytes]).stream(), "application/octet-stream"],
+    ] as const) {
+      // eslint-disable-next-line no-await-in-loop -- one body at a time
+      const buffered = await bufferBody(body, undefined, undefined);
+      expect(Buffer.isBuffer(buffered.data)).toBe(true);
+      expect(buffered.data.toString()).toBe("héllo");
+      expect(buffered.contentType).toBe(contentType);
+    }
+  });
+
+  test("the caller's content type wins, and the bytes aren't copied", async () => {
+    const whole = new Uint8Array([1, 2, 3, 4]);
+
+    const { contentType, data } = await bufferBody(
+      whole.subarray(1, 3),
+      "image/png",
+      undefined
+    );
+
+    expect(contentType).toBe("image/png");
+    expect([...data]).toEqual([2, 3]);
+    expect(data.buffer).toBe(whole.buffer);
+  });
+
+  test("an abort stops reading a stream", async () => {
+    const controller = new AbortController();
+    const cancelled = Promise.withResolvers<unknown>();
+
+    const buffered = bufferBody(
+      stalled(cancelled.resolve),
+      undefined,
+      controller.signal
+    );
+
+    controller.abort();
+    await expect(buffered).rejects.toMatchObject({ aborted: true });
+    await cancelled.promise;
   });
 });

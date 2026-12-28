@@ -1,4 +1,4 @@
-import { Buffer } from "node:buffer";
+import type { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 
@@ -28,7 +28,6 @@ import {
   assertRangeSatisfiable,
   assertResponseRangeHonored,
   assertSlashDelimiter,
-  collectStream,
   DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
   existsByProbe,
@@ -42,7 +41,7 @@ import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
-import { uint8ToBuffer } from "../internal/node-stream.js";
+import { bufferBody } from "../internal/node-stream.js";
 import { createStoredFile } from "../internal/stored-file.js";
 
 /**
@@ -335,57 +334,6 @@ const splitKey = (key: string): SplitKey => {
   }
 
   return { leaf, parents };
-};
-
-interface NormalizedBody {
-  data: Buffer;
-  contentType: string;
-}
-
-const normalizeBody = async (
-  body: Body,
-  contentTypeHint?: string,
-  signal?: AbortSignal
-): Promise<NormalizedBody> => {
-  if (isString(body)) {
-    return {
-      contentType: contentTypeHint ?? "text/plain; charset=utf-8",
-      data: Buffer.from(body, "utf-8"),
-    };
-  }
-
-  if (body instanceof Uint8Array) {
-    return {
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
-    };
-  }
-
-  if (body instanceof ArrayBuffer) {
-    return {
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      data: Buffer.from(body),
-    };
-  }
-
-  if (ArrayBuffer.isView(body)) {
-    return {
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      data: Buffer.from(body.buffer, body.byteOffset, body.byteLength),
-    };
-  }
-
-  if (body instanceof Blob) {
-    return {
-      contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
-      data: Buffer.from(await body.arrayBuffer()),
-    };
-  }
-
-  return {
-    contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-    data: uint8ToBuffer(await collectStream(body, signal)),
-  };
 };
 
 // The SDK deserializes RFC 3339 timestamps into its `DateTime` wrapper
@@ -1101,7 +1049,7 @@ export const box = (opts: BoxAdapterOptions = {}): BoxAdapter => {
     try {
       await authHandle.ensureReady();
 
-      const normalized = await normalizeBody(
+      const normalized = await bufferBody(
         body,
         options?.contentType,
         options?.signal

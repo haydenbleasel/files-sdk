@@ -1,6 +1,9 @@
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 
+import type { Body } from "../index.js";
+import { collectStream, normalizeBody } from "./core.js";
+
 // Node declares its own `ReadableStream` in `node:stream/web` — the same
 // platform class the DOM lib types as the global `ReadableStream`, but the two
 // declarations disagree on a few members (Node adds `blob()`/`text()`/...), so
@@ -106,3 +109,19 @@ export const toNodeReadable = (
 /** View bytes as a `Buffer` without copying them. */
 export const uint8ToBuffer = (u8: Uint8Array): Buffer =>
   Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
+
+/** `normalizeBody` for an SDK that only uploads a whole `Buffer`. */
+export const bufferBody = async (
+  body: Body,
+  contentTypeHint: string | undefined,
+  signal: AbortSignal | undefined
+): Promise<{ contentType: string; data: Buffer }> => {
+  const { contentType, data } = await normalizeBody(body, contentTypeHint);
+
+  return {
+    contentType,
+    data: uint8ToBuffer(
+      data instanceof Uint8Array ? data : await collectStream(data, signal)
+    ),
+  };
+};
