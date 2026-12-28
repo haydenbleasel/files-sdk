@@ -2463,6 +2463,49 @@ const serveDownload = async (contentType: string, opts = {}) => {
   return r.handle(get("op=download&key=f"));
 };
 
+// An adapter whose `head()` can't tell the size, like PocketBase's, or
+// Netlify's for a blob another tool wrote. `opened` is what the read says.
+const unsizedAdapter = (opened: number, rangeRead: boolean) => {
+  const base = withCapabilities(fakeAdapter({ supportsRange: rangeRead }), {
+    signedUrl: { supported: false },
+  });
+
+  const cancelled: string[] = [];
+
+  const adapter: Adapter = {
+    ...base,
+    download: async (key, opts) => {
+      const file = await base.download(key, opts);
+      const text = await file.text();
+
+      return {
+        ...file,
+        size: opts?.range ? file.size : opened,
+        stream: () =>
+          new ReadableStream<Uint8Array>(
+            {
+              cancel() {
+                cancelled.push(key);
+                throw new Error("the connection is gone");
+              },
+              pull(controller) {
+                controller.close();
+              },
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode(text));
+              },
+            },
+            // Still open until its end is read, so it can be cancelled.
+            { highWaterMark: 0 }
+          ),
+      };
+    },
+    head: async (key, opts) => ({ ...(await base.head(key, opts)), size: 0 }),
+  };
+
+  return { adapter, cancelled };
+};
+
 describe("createFilesRouter — proxied download headers", () => {
   test("tenant-relative download URLs are never cached", async () => {
     const res = await serveDownload("image/png");
@@ -2623,6 +2666,66 @@ describe("createFilesRouter — proxied download headers", () => {
     const empty = await r.handle(get("op=download&key=empty.txt"));
     expect(empty.headers.get("content-length")).toBe("0");
     expect(filesMeta(empty).size).toBe(0);
+  });
+
+  test("an object of unknown size is sent whole, without a length", async () => {
+    const { adapter } = unsizedAdapter(0, true);
+    await seed(adapter, "a.txt", "0123456789");
+    const r = router({ adapter, operations: ["download"] });
+
+    for (const headers of [undefined, { range: "bytes=2-4" }]) {
+      // eslint-disable-next-line no-await-in-loop -- one request at a time
+      const res = await r.handle(get("op=download&key=a.txt", headers));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-length")).toBeNull();
+      expect(filesMeta(res).size).toBeUndefined();
+      // eslint-disable-next-line no-await-in-loop -- see above
+      expect(await res.text()).toBe("0123456789");
+    }
+
+    const head = await r.handle(
+      new Request(`${ENDPOINT}?op=download&key=a.txt`, { method: "HEAD" })
+    );
+
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-length")).toBeNull();
+  });
+
+  test("a size only the read knows is enough to serve a range", async () => {
+    const { adapter, cancelled } = unsizedAdapter(10, true);
+    await seed(adapter, "a.txt", "0123456789");
+    const r = router({ adapter, operations: ["download"] });
+    const full = await r.handle(get("op=download&key=a.txt"));
+    expect(full.headers.get("content-length")).toBe("10");
+    expect(await full.text()).toBe("0123456789");
+    expect(cancelled).toEqual([]);
+
+    const slice = await r.handle(
+      get("op=download&key=a.txt", { range: "bytes=2-4" })
+    );
+
+    expect(slice.status).toBe(206);
+    expect(slice.headers.get("content-range")).toBe("bytes 2-4/10");
+    expect(slice.headers.get("content-length")).toBe("3");
+    expect(await slice.text()).toBe("234");
+    expect(cancelled).toEqual(["a.txt"]);
+  });
+
+  test("a range refused on an object of unknown size names no size", async () => {
+    const { adapter, cancelled } = unsizedAdapter(0, false);
+    await seed(adapter, "a.txt", "0123456789");
+    const r = router({ adapter, operations: ["download"] });
+
+    const res = await r.handle(
+      get("op=download&key=a.txt", { range: "bytes=2-4" })
+    );
+
+    expect(res.status).toBe(416);
+    expect(res.headers.get("content-range")).toBeNull();
+    expect((await readJson<Envelope>(res)).error.message).toBe(
+      "range not satisfiable for an object of unknown size"
+    );
+    expect(cancelled).toEqual(["a.txt"]);
   });
 
   test.each(["a much longer body", "tiny"])(

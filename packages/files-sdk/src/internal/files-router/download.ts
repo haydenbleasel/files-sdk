@@ -14,6 +14,7 @@ import type {
 import { attachmentDisposition } from "../content-disposition.js";
 import { FilesError, isDispositionUnsupported } from "../errors.js";
 import { mediaTypeEssence } from "../media-type.js";
+import { peekStream } from "../peek-stream.js";
 import type { ResultModel } from "../router-core/web.js";
 import type { Scope } from "./authorize.js";
 import type { WireDownloadMeta, WireError } from "./protocol.js";
@@ -160,11 +161,15 @@ const honouredRange = (
 
 // A 416 still carries the gateway's error envelope, so the client reports it
 // as the bad request it is (`Invalid`) rather than a generic failure.
-const rangeNotSatisfiable = (size: number): ResultModel => {
+const rangeNotSatisfiable = (size: number | undefined): ResultModel => {
   const body: WireError = {
     error: {
       code: "Validation",
-      message: `range not satisfiable for a ${size}-byte object`,
+      message: `range not satisfiable for ${
+        size === undefined
+          ? "an object of unknown size"
+          : `a ${size}-byte object`
+      }`,
       reason: "range",
     },
   };
@@ -173,7 +178,7 @@ const rangeNotSatisfiable = (size: number): ResultModel => {
     body,
     headers: {
       "cache-control": "private, no-store",
-      "content-range": `bytes */${size}`,
+      ...(size !== undefined && { "content-range": `bytes */${size}` }),
     },
     kind: "json",
     status: 416,
@@ -428,20 +433,23 @@ interface Served {
   range: ByteRange | undefined;
   /** `undefined` when only reading the body to its end would tell. */
   length: number | undefined;
+  /** The whole object's, which the length is too unless this is a slice. */
+  size: number | undefined;
   status: 200 | 206;
 }
 
 /**
  * The part of the object to send for `rangeHeader`, or `undefined` when the
  * range must be refused (416): unsatisfiable on a range adapter, or any range
- * but the whole object on one that can't read ranges, under `"reject"`.
+ * but the whole object on one that can't read ranges, under `"reject"`. A
+ * slice can't be cut from an object of unknown size, so that one is sent whole.
  */
 const servedRange = (
   cfg: DownloadConfig,
   rangeHeader: string | null,
-  size: number
+  size: number | undefined
 ): Served | undefined => {
-  const whole: Served = { length: size, range: undefined, status: 200 };
+  const whole: Served = { length: size, range: undefined, size, status: 200 };
 
   if (!rangeHeader) {
     return whole;
@@ -454,6 +462,10 @@ const servedRange = (
       : whole;
   }
 
+  if (size === undefined) {
+    return whole;
+  }
+
   const parsed = parseRangeHeader(rangeHeader, size);
 
   if (parsed.kind === "unsatisfiable") {
@@ -461,7 +473,7 @@ const servedRange = (
   }
 
   return parsed.kind === "range"
-    ? { length: parsed.length, range: parsed.range, status: 206 }
+    ? { length: parsed.length, range: parsed.range, size, status: 206 }
     : whole;
 };
 
@@ -476,18 +488,108 @@ const wasReplaced = (meta: FileInfo, file: StoredFile): boolean => {
   return before !== undefined && after !== undefined && before !== after;
 };
 
+/** An object opened to send, whole or in part. */
+interface Opened {
+  body: ReadableStream<Uint8Array>;
+  file: StoredFile;
+  /**
+   * The body's length. A size of 0 from the read that opened it isn't one: a
+   * provider that decodes an object stored with `Content-Encoding: gzip` on the
+   * way out can't tell, and sending `head()`'s, the encoded one, would cut the
+   * body short.
+   */
+  length: number | undefined;
+}
+
+const openObject = async (
+  cfg: DownloadConfig,
+  storageKey: string,
+  range: ByteRange | undefined,
+  signal: AbortSignal
+): Promise<Opened> => {
+  const file = await cfg.files.download(storageKey, {
+    as: "stream",
+    signal,
+    ...(range && { range }),
+  });
+
+  return { body: file.stream(), file, length: file.size || undefined };
+};
+
+const discard = async ({ body }: Opened): Promise<void> => {
+  try {
+    await body.cancel();
+  } catch {
+    // Best effort: nothing else reads it.
+  }
+};
+
 /**
- * The length of a whole body, by the read that opened it. A size of 0 there
- * means empty only if `head()` agrees: a provider that decodes an object
- * stored with `Content-Encoding: gzip` on the way out can't tell its length,
- * and sending `head()`'s, the encoded one, would cut the body short.
+ * Open an object whose `head()` has a size of 0. It's empty, or the provider
+ * doesn't keep a size (PocketBase, and a Netlify blob that another tool wrote),
+ * and only its body tells which.
  */
-const wholeLength = (meta: FileInfo, file: StoredFile): number | undefined => {
-  if (file.size > 0) {
-    return file.size;
+const openUnsized = async (
+  cfg: DownloadConfig,
+  storageKey: string,
+  signal: AbortSignal
+): Promise<Opened> => {
+  const opened = await openObject(cfg, storageKey, undefined, signal);
+  const { body, head } = await peekStream(opened.body, 1, signal);
+
+  return { ...opened, body, length: head.length > 0 ? opened.length : 0 };
+};
+
+/** What answers a request: the part to send, opened unless it's a HEAD. */
+interface Answer {
+  opened?: Opened;
+  /** `undefined` when the range is refused. */
+  served: Served | undefined;
+  size: number | undefined;
+}
+
+const openAnswer = async (
+  cfg: DownloadConfig,
+  storageKey: string,
+  request: DownloadRequest,
+  meta: FileInfo,
+  signal: AbortSignal
+): Promise<Answer> => {
+  // `head()` already answered everything a HEAD's headers need, so it never
+  // opens the body. Range is defined for GET alone (RFC 9110 §14.2): a HEAD
+  // describes the whole representation.
+  if (request.head) {
+    const size = meta.size || undefined;
+
+    return { served: servedRange(cfg, null, size), size };
   }
 
-  return meta.size > 0 ? undefined : 0;
+  const unsized =
+    meta.size === 0 ? await openUnsized(cfg, storageKey, signal) : undefined;
+
+  const size = unsized ? unsized.length : meta.size;
+  const served = servedRange(cfg, honouredRange(request, meta), size);
+
+  if (unsized && served?.status === 200) {
+    return { opened: unsized, served, size };
+  }
+
+  if (unsized) {
+    await discard(unsized);
+  }
+
+  if (!served) {
+    return { served, size };
+  }
+
+  const opened = await openObject(cfg, storageKey, served.range, signal);
+
+  return {
+    opened,
+    served:
+      served.status === 200 ? { ...served, length: opened.length } : served,
+    size,
+  };
 };
 
 /** The proxied response's headers for `served` of the object `meta` describes. */
@@ -531,7 +633,7 @@ const proxyHeaders = (
     }),
     ...(extra.disposition && { "content-disposition": extra.disposition }),
     ...(range && {
-      "content-range": `bytes ${range.start}-${range.end}/${meta.size}`,
+      "content-range": `bytes ${range.start}-${range.end}/${served.size}`,
     }),
   };
 };
@@ -574,27 +676,19 @@ export const handleDownload = async (
 
   const meta = await cfg.files.head(storageKey, { signal });
 
-  // Range is defined for GET alone (RFC 9110 §14.2): a HEAD describes the
-  // whole representation.
-  const served = servedRange(
+  const { opened, served, size } = await openAnswer(
     cfg,
-    request.head ? null : honouredRange(request, meta),
-    meta.size
+    storageKey,
+    request,
+    meta,
+    signal
   );
 
   if (!served) {
-    return rangeNotSatisfiable(meta.size);
+    return rangeNotSatisfiable(size);
   }
 
-  // A HEAD never opens the body: `head()` already answered everything the
-  // headers need.
-  const file = request.head
-    ? undefined
-    : await cfg.files.download(storageKey, {
-        as: "stream",
-        signal,
-        ...(served.range && { range: served.range }),
-      });
+  const file = opened?.file;
 
   // Another object can be written to the key between the two reads. A whole
   // body is then described by the read it came from, not by the older one.
@@ -607,9 +701,7 @@ export const handleDownload = async (
     cfg,
     sent,
     scope.responseContentType ?? sendableType((file ?? meta).contentType),
-    file && served.status === 200
-      ? { ...served, length: wholeLength(meta, file) }
-      : served,
+    served,
     { disposition: sentDisposition, key: unscopedKey }
   );
 
@@ -617,6 +709,6 @@ export const handleDownload = async (
     headers,
     kind: "stream",
     status: served.status,
-    stream: file?.stream() ?? null,
+    stream: opened?.body ?? null,
   };
 };
