@@ -932,17 +932,22 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
             // reply) would otherwise append the whole chunk again, silently
             // corrupting the file with duplicated bytes. On a mismatch, skip
             // the write and report the server's real offset so the
-            // orchestrator re-slices from there.
-            let current: number | undefined;
+            // orchestrator re-slices from there. A missing partial has no
+            // bytes: that is where a fresh upload starts, and a mismatch for
+            // one whose partial was removed, which would otherwise be stored
+            // without its beginning.
+            let current = 0;
 
             try {
               const stat = await client.stat(staging);
               current = stat.size;
-            } catch {
-              // No partial yet — append as-is.
+            } catch (error) {
+              if (mapSftpError(error).code !== "NotFound") {
+                throw error;
+              }
             }
 
-            if (current !== undefined && current !== offset) {
+            if (current !== offset) {
               staged = current;
 
               return { nextOffset: current };

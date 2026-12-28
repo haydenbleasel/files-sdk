@@ -1620,6 +1620,44 @@ describe("ftp resumable uploads", () => {
     expect(await got.text()).toBe("abcdefghijkl");
   });
 
+  test("a partial removed during the upload fails it and keeps the old object", async () => {
+    const files = new Files({
+      adapter: ftp({ client: makeFakeClient() }),
+      retries: 0,
+    });
+
+    await files.upload("p.bin", "old");
+
+    await expect(
+      files.upload("p.bin", "abcdefghijkl", {
+        control: new UploadControl(),
+        multipart: { partSize: 4 },
+        onProgress: ({ loaded }) => {
+          if (loaded === 8) {
+            store.delete("p.bin.fls-part");
+          }
+        },
+      })
+    ).rejects.toThrow("made no progress");
+    expect(store.get("p.bin")?.toString()).toBe("old");
+  });
+
+  test("a chunk isn't appended when the server can't say how far the upload got", async () => {
+    const client = makeFakeClient();
+    store.set("t.bin.fls-part", Buffer.from("abcd"));
+    client.size = () => Promise.reject(ftpError(450, "450 busy"));
+
+    await expect(
+      driverFor(client, "t.bin").uploadAt({
+        data: new Uint8Array([1]),
+        isLast: true,
+        offset: 4,
+        total: 5,
+      })
+    ).rejects.toMatchObject({ code: "Provider" });
+    expect(store.get("t.bin.fls-part")?.toString()).toBe("abcd");
+  });
+
   test("a paused upload stages its partial and leaves the existing object intact", async () => {
     const files = newFiles();
     await files.upload("r.bin", "old");

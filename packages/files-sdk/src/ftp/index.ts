@@ -1139,16 +1139,20 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
             // otherwise append the whole chunk again, silently corrupting the
             // file with duplicated bytes. On a mismatch, skip the write and
             // report the server's real offset so the orchestrator re-slices
-            // from there.
-            let current: number | undefined;
+            // from there. A missing partial has no bytes: that is where a
+            // fresh upload starts, and a mismatch for one whose partial was
+            // removed, which would otherwise be stored without its beginning.
+            let current = 0;
 
             try {
               current = await client.size(staging);
-            } catch {
-              // No partial yet (or the server lacks SIZE) — append as-is.
+            } catch (error) {
+              if (mapFtpError(error).code !== "NotFound") {
+                throw error;
+              }
             }
 
-            if (current !== undefined && current !== offset) {
+            if (current !== offset) {
               return { nextOffset: current };
             }
 
