@@ -551,6 +551,7 @@ const mergePrefixes = (pages: (TierPage | undefined)[]): string[] => {
  * - **`delete`** removes the routed tier's copy; with `fallback`, both tiers'.
  * - **`copy` / `move`** locate the source, route the destination by key, and use
  *   a native same-tier op or stream the bytes across when the tiers differ.
+ *   With `fallback`, a `move` clears the source key from both tiers.
  * - **`list`** merges a page from each tier, paginating the two independently
  *   via a composite cursor. Keys come back in global key order across pages; a
  *   page may hold fewer than `limit` entries (or up to the sum of both tiers'
@@ -746,13 +747,27 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     isMove: boolean,
     opts?: OperationOptions
   ): Promise<void> => {
-    const srcTier = fallback
-      ? ((await locate(hot, from, callControls(opts))) ?? route({ key: from }))
-      : route({ key: from });
+    const routed = route({ key: from });
 
-    const dstTier = route({ key: to });
+    const srcTier = fallback
+      ? ((await locate(hot, from, callControls(opts))) ?? routed)
+      : routed;
+
+    // Onto itself, an object stays in the tier that holds it.
+    const dstTier = from === to ? srcTier : route({ key: to });
     const src = pick(hot, srcTier);
     const dst = pick(hot, dstTier);
+
+    if (fallback && isMove && from !== to && srcTier === routed) {
+      // The other tier can hold a stale copy of the source too, and once this
+      // one has moved, reads would find it. Clear it first: after the move, a
+      // failed delete would leave a retry to move the stale copy over `to`.
+      const other = pick(hot, otherTier(srcTier));
+
+      if (await other.exists(from, opts)) {
+        await evict(other, from, opts);
+      }
+    }
 
     if (srcTier === dstTier) {
       await (isMove ? src.move(from, to, opts) : src.copy(from, to, opts));

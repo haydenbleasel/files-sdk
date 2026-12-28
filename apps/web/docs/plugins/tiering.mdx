@@ -63,7 +63,7 @@ tiering({
 - **`upload`** routes by `route({ key, size })` and writes to that tier.
 - **`download` / `head` / `url` / `exists`** consult the routed tier (with [`fallback`](#fallback), `url()` signs against whichever tier holds the key).
 - **`delete`** removes the routed tier's copy.
-- **`copy` / `move`** locate the source, route the destination by its key, and use a native same-tier op when both keys land in one tier - or **stream the bytes across** (preserving content type and metadata) when they differ. A `move` then deletes the source.
+- **`copy` / `move`** locate the source, route the destination by its key, and use a native same-tier op when both keys land in one tier - or **stream the bytes across** (preserving content type and metadata) when they differ. A `move` then deletes the source, from both tiers with [`fallback`](#fallback).
 - **`list`** merges a page from each tier into one result, in key order (see [merged listing](#merged-listing)).
 - **`signedUploadUrl`** signs against the tier `route({ key })` picks. The resulting direct upload bypasses the plugin, so it can't be size-routed, and with `fallback` the other tier's stale copy isn't evicted.
 

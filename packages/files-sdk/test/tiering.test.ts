@@ -1,16 +1,23 @@
 import { describe, expect, test } from "bun:test";
 
-import { createFiles, createStoredFile, FilesError } from "../src/index.js";
+import {
+  createFiles,
+  createStoredFile,
+  Files,
+  FilesError,
+} from "../src/index.js";
 import type {
   Adapter,
   ConditionalFilesOperation,
   DownloadOptions,
   FileEvent,
+  FilesPlugin,
   ListOptions,
   ListResult,
   PluginNext,
 } from "../src/index.js";
 import { memory } from "../src/memory/index.js";
+import { softDelete } from "../src/soft-delete/index.js";
 import { tiering } from "../src/tiering/index.js";
 import type { TieringOptions, TierRouter } from "../src/tiering/index.js";
 import { fakeAdapter, withCapabilities } from "./fake-adapter.js";
@@ -276,6 +283,72 @@ describe("tiering — copy / move", () => {
     expect(hot.has("k2")).toBe(true);
     expect(cold.has("k2")).toBe(false);
     expect(await files.download("k2").then((f) => f.text())).toBe("tiny");
+  });
+});
+
+describe("tiering — a source both tiers hold", () => {
+  const big = "x".repeat(50);
+
+  // What a failed eviction or a presigned upload leaves behind: reads find the
+  // hot copy, and the cold one is stale.
+  const shadowed = async (plugins: FilesPlugin[] = []) => {
+    const hot = fakeAdapter();
+    const cold = fakeAdapter();
+
+    const files = new Files({
+      adapter: hot,
+      plugins: [
+        ...plugins,
+        tiering({ cold, fallback: true, route: sizeRoute }),
+      ],
+    });
+
+    await cold.upload("a.txt", big);
+    await hot.upload("a.txt", "current");
+
+    return { cold, files, hot };
+  };
+
+  test("move clears the source from both tiers", async () => {
+    const { cold, files } = await shadowed();
+    await files.move("a.txt", "b.txt");
+    expect(await files.exists("a.txt")).toBe(false);
+    expect(cold.has("a.txt")).toBe(false);
+    expect(await files.download("b.txt").then((f) => f.text())).toBe("current");
+  });
+
+  test("a soft delete doesn't bring the stale copy back", async () => {
+    const { files } = await shadowed([softDelete()]);
+    await files.delete("a.txt");
+    expect(await files.exists("a.txt")).toBe(false);
+  });
+
+  test("a move that can't clear the stale copy leaves the source to retry", async () => {
+    const { cold, files } = await shadowed();
+    const remove = cold.delete.bind(cold);
+    cold.delete = () => Promise.reject(new FilesError("Provider", "cold down"));
+    await expect(files.move("a.txt", "b.txt", { retries: 0 })).rejects.toThrow(
+      /cold down/u
+    );
+    cold.delete = remove;
+    await files.move("a.txt", "b.txt");
+    expect(await files.download("b.txt").then((f) => f.text())).toBe("current");
+  });
+
+  test("a copy leaves the source where it is", async () => {
+    const { cold, files, hot } = await shadowed();
+    await files.copy("a.txt", "b.txt");
+    expect(hot.has("a.txt")).toBe(true);
+    expect(cold.has("a.txt")).toBe(true);
+  });
+
+  test("a copy or move of a key onto itself doesn't change its tier", async () => {
+    const { cold, files, hot } = harness(sizeRoute, { fallback: true });
+    await files.upload("big.txt", big);
+    await files.move("big.txt", "big.txt");
+    await files.copy("big.txt", "big.txt");
+    expect(cold.has("big.txt")).toBe(true);
+    expect(hot.has("big.txt")).toBe(false);
   });
 });
 
