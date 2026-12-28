@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
+import { fs } from "../src/fs/index.js";
 import { Files, FilesError, sync } from "../src/index.js";
 import type { ListResult, StoredFile, SyncProgress } from "../src/index.js";
 import { fakeAdapter, withCapabilities } from "./fake-adapter.js";
@@ -135,6 +139,60 @@ describe("sync", () => {
 
     expect(result.uploaded).toEqual(["a.txt"]);
     expect(result.deleted).toEqual([]);
+  });
+
+  test("prune keeps an object the destination lists under another spelling", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "files-sdk-sync-"));
+
+    try {
+      const source = newFiles();
+      const dest = new Files({ adapter: fs({ root }) });
+      await source.upload("a//b.txt", "alpha");
+
+      const first = await sync(source, dest, { compare: "size", prune: true });
+      const second = await sync(source, dest, { compare: "size", prune: true });
+
+      expect(first.deleted).toEqual([]);
+      expect(second.deleted).toEqual([]);
+      expect(await textOf(dest, "a/b.txt")).toBe("alpha");
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  test("prune keeps a key that may be the same object in another case until both are listed", async () => {
+    const source = newFiles();
+    const dest = newFiles();
+    await source.upload("Photo.jpg", "new");
+    await dest.upload("photo.jpg", "old");
+
+    const first = await sync(source, dest, { prune: true });
+    expect(first.deleted).toEqual([]);
+
+    const second = await sync(source, dest, { prune: true });
+    expect(second.deleted).toEqual(["photo.jpg"]);
+    expect(await textOf(dest, "Photo.jpg")).toBe("new");
+  });
+
+  test("a leading slash matches the same key on a prefixed destination", async () => {
+    const source = newFiles();
+    const dest = new Files({ adapter: fakeAdapter(), prefix: "backup" });
+    await source.upload("a.txt", "alpha");
+
+    const opts = {
+      compare: "size",
+      prune: true,
+      transformKey: (key: string) => `/mirror/${key}`,
+    } as const;
+
+    await sync(source, dest, opts);
+
+    expect(await sync(source, dest, opts)).toEqual({
+      deleted: [],
+      skipped: ["a.txt"],
+      uploaded: [],
+    });
+    expect(await textOf(dest, "mirror/a.txt")).toBe("alpha");
   });
 
   test("transformKey remaps keys and destPrefix scopes the prune set", async () => {

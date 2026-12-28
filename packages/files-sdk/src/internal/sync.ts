@@ -21,6 +21,7 @@ import type {
 } from "../index.js";
 import { mapMany } from "./core.js";
 import { isFunction } from "./is.js";
+import { resolvedKeySegments } from "./key-prefix.js";
 import { abortError } from "./retry.js";
 
 /**
@@ -235,16 +236,36 @@ const partition = (
   return { skips, uploads };
 };
 
-// Destination keys no source key maps onto — the prune set. Independent of the
-// change comparison; computed from the key sets alone.
+const resolvedPath = (key: string): string =>
+  resolvedKeySegments(key).join("/");
+
+/**
+ * Destination keys no source key maps onto: the prune set. Independent of the
+ * change comparison, and computed from the key sets alone.
+ *
+ * A destination can list a key under another spelling than it was given: a
+ * filesystem collapses `a//b` to `a/b`, and one that ignores case keeps the
+ * name it already had. Pruning that entry would delete the object the run is
+ * about to upload, so it stays while the spelling that resolves to it isn't
+ * listed. When both are listed they are two objects, and the old one goes.
+ */
 const extraneousKeys = (
   sources: FileInfo[],
   destIndex: Map<string, FileInfo>,
   transformKey: (key: string) => string
 ): string[] => {
   const wanted = new Set(sources.map((file) => transformKey(file.key)));
+  const unlisted = new Set<string>();
 
-  return [...destIndex.keys()].filter((key) => !wanted.has(key));
+  for (const key of wanted) {
+    if (!destIndex.has(key)) {
+      unlisted.add(resolvedPath(key));
+    }
+  }
+
+  return [...destIndex.keys()].filter(
+    (key) => !(wanted.has(key) || unlisted.has(resolvedPath(key)))
+  );
 };
 
 interface UploadContext {
@@ -451,7 +472,7 @@ export const sync = async (
   // `opts?.` chains. `opts` itself is still threaded to the bulk helpers, which
   // forward `concurrency` / `stopOnError` to `mapMany` and `delete`.
   const {
-    transformKey = identity,
+    transformKey: rename = identity,
     compare = "etag",
     prune = false,
     prefix,
@@ -464,6 +485,11 @@ export const sync = async (
   } = opts ?? {};
 
   const signalOpt = signal ? { signal } : {};
+
+  // A prefixed instance ignores a key's leading slashes and lists it without
+  // them, so match and upload it that way.
+  const transformKey = (key: string): string =>
+    dest.prefix ? rename(key).replace(/^\/+/u, "") : rename(key);
 
   // Walk the source up front (ordered) and index the destination by key. Only
   // metadata is buffered; bodies stream one at a time during the upload phase.
