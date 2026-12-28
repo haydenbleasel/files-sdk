@@ -676,7 +676,7 @@ const createS3ResumableDriver = (
         throw wrapErr(error);
       }
     },
-    async complete(parts: PartMeta[]): Promise<UploadResult> {
+    async complete(parts, callOpts): Promise<UploadResult> {
       let completed: ClientS3.CompleteMultipartUploadCommandOutput;
 
       try {
@@ -698,10 +698,18 @@ const createS3ResumableDriver = (
       }
 
       const etag = stripEtag(completed.ETag);
-      const summedSize = parts.reduce((sum, part) => sum + part.size, 0);
-      // Without a type from `begin` (a resumed session), approximate it from
-      // the key, as `list()` does.
-      const knownType = contentType ?? inferTypeFromName(key);
+
+      // Described from what this upload sent, for when the HEAD can't.
+      const committed: UploadResult = {
+        // Without a type from `begin` (a resumed session), approximate it from
+        // the key, as `list()` does.
+        contentType: contentType ?? inferTypeFromName(key),
+        etag,
+        key,
+        size: parts.reduce((sum, part) => sum + part.size, 0),
+      };
+
+      callOpts?.onCommitted?.(committed);
 
       // CompleteMultipartUpload doesn't return size/contentType; head the
       // object for authoritative metadata, mirroring upload()'s stream path.
@@ -715,14 +723,13 @@ const createS3ResumableDriver = (
         );
 
         return {
-          contentType: head.ContentType ?? knownType,
-          etag,
-          key,
+          ...committed,
+          contentType: head.ContentType ?? committed.contentType,
           lastModified: head.LastModified?.getTime(),
-          size: Number(head.ContentLength ?? summedSize),
+          size: Number(head.ContentLength ?? committed.size),
         };
       } catch {
-        return { contentType: knownType, etag, key, size: summedSize };
+        return committed;
       }
     },
     async discard() {

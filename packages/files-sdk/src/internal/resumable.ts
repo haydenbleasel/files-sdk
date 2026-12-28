@@ -318,6 +318,18 @@ export interface ResumableCallOptions {
   signal?: AbortSignal;
 }
 
+/** What the orchestrator hands a driver's `complete()`. */
+export interface ResumableCompleteOptions extends ResumableCallOptions {
+  /**
+   * For a driver that still calls the provider after the object has committed
+   * (S3's `HEAD` for the final metadata): report the upload as done, with the
+   * result known so far. A `timeout` or caller `signal` that fires during the
+   * rest of `complete()` then resolves with that result, instead of failing an
+   * upload that is stored and whose session is gone.
+   */
+  onCommitted?: (result: UploadResult) => void;
+}
+
 interface ResumableDriverBase {
   /**
    * Bytes per part/chunk, finalized by {@link begin} / {@link adopt}. Pinned in
@@ -335,7 +347,7 @@ interface ResumableDriverBase {
   /** Finalize the upload into an {@link UploadResult}. */
   complete: (
     parts: PartMeta[],
-    opts?: ResumableCallOptions
+    opts?: ResumableCompleteOptions
   ) => Promise<UploadResult>;
   /** Discard the provider session and any uploaded-but-uncommitted data. */
   discard: () => Promise<void>;
@@ -697,6 +709,13 @@ const beginSession = async (
   }
 };
 
+/** What {@link finalize} has learned across its attempts. */
+interface FinalizeProgress {
+  /** Set once a driver reports the object stored (`onCommitted`). */
+  committed?: UploadResult;
+  firstFailure?: FilesError;
+}
+
 /**
  * Finalize through {@link attempt}, with the same per-attempt timeout, abort
  * race, and retry budget as the chunks; an attempt never starts once
@@ -705,40 +724,58 @@ const beginSession = async (
  * response was lost, the retry finds the session gone (S3's `NoSuchUpload`).
  * Reporting that `NotFound` would claim the upload never happened, so it
  * surfaces as a permanent failure that says the object may exist, with the
- * first failure as its `cause`.
+ * first failure as its `cause`. Once the driver reports the object committed,
+ * nothing that follows fails the upload (`control.abort()` still does, in
+ * {@link assertNotAborted}).
  */
-const finalize = (
+const finalize = async (
   driver: ResumableDriver,
   parts: PartMeta[],
   opts: RunResumableOptions,
   signals: AbortSignal[]
 ): Promise<UploadResult> => {
-  let firstFailure: FilesError | undefined;
+  const progress: FinalizeProgress = {};
 
-  return attempt(
-    async (signal) => {
-      try {
-        return await driver.complete(parts, callOptions(signal));
-      } catch (error) {
-        const wrapped = FilesError.wrap(error);
+  const onCommitted = (result: UploadResult): void => {
+    progress.committed = result;
+  };
 
-        if (firstFailure === undefined) {
-          firstFailure = wrapped;
-        } else if (wrapped.code === "NotFound") {
-          throw new FilesError(
-            "Provider",
-            `Finalizing the upload failed (${firstFailure.message}) and the retry found no upload session, so the first attempt may have committed the object. Check it with head() before uploading it again.`,
-            firstFailure,
-            { permanent: true }
-          );
+  try {
+    return await attempt(
+      async (signal) => {
+        try {
+          return await driver.complete(parts, {
+            ...callOptions(signal),
+            onCommitted,
+          });
+        } catch (error) {
+          const wrapped = FilesError.wrap(error);
+          const { firstFailure } = progress;
+
+          if (firstFailure === undefined) {
+            progress.firstFailure = wrapped;
+          } else if (wrapped.code === "NotFound") {
+            throw new FilesError(
+              "Provider",
+              `Finalizing the upload failed (${firstFailure.message}) and the retry found no upload session, so the first attempt may have committed the object. Check it with head() before uploading it again.`,
+              firstFailure,
+              { permanent: true }
+            );
+          }
+
+          throw wrapped;
         }
+      },
+      opts,
+      signals
+    );
+  } catch (error) {
+    if (progress.committed) {
+      return progress.committed;
+    }
 
-        throw wrapped;
-      }
-    },
-    opts,
-    signals
-  );
+    throw error;
+  }
 };
 
 const runParts = async (

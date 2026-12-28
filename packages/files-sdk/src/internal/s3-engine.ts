@@ -319,10 +319,10 @@ export const lazyS3Adapter = (
 
           return driver.begin(meta);
         },
-        complete: async (parts) => {
+        complete: async (parts, callOpts) => {
           const driver = await build();
 
-          return driver.complete(parts);
+          return driver.complete(parts, callOpts);
         },
         discard: async () => {
           if (inner || stored) {

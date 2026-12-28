@@ -63,6 +63,7 @@ export type {
   PartMeta,
   PartsResumableDriver,
   ResumableCallOptions,
+  ResumableCompleteOptions,
   ResumableDriver,
   ResumableDriverOptions,
   ResumableUploadSession,

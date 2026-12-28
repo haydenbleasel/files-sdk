@@ -1864,6 +1864,63 @@ describe("s3-fetch core — resumable uploads", () => {
     });
   });
 
+  test("a HEAD without a length or type falls back to what was sent", async () => {
+    const fake = makeFakeS3();
+
+    const adapter = makeAdapter({
+      fetch: async (request) => {
+        const res = await fake.fetchImpl(request);
+
+        return request.method === "HEAD"
+          ? new Response(null, {
+              headers: { etag: res.headers.get("etag") ?? "" },
+            })
+          : res;
+      },
+    });
+
+    expect(
+      await new Files({ adapter }).upload("a.txt", "hello", {
+        contentType: "text/x-custom",
+        control: new UploadControl(),
+      })
+    ).toEqual({
+      contentType: "text/x-custom",
+      etag: "etag-2-1",
+      key: "a.txt",
+      size: 5,
+    });
+  });
+
+  test("a finished upload stays finished when the HEAD after it times out", async () => {
+    const fake = makeFakeS3();
+
+    const adapter = makeAdapter({
+      fetch: (request) =>
+        request.method === "HEAD"
+          ? // oxlint-disable-next-line promise/avoid-new -- a HEAD that never answers
+            new Promise<never>(() => {
+              // Never settles.
+            })
+          : fake.fetchImpl(request),
+    });
+
+    const control = new UploadControl();
+    expect(
+      await new Files({ adapter }).upload("a.txt", "hello", {
+        control,
+        timeout: 50,
+      })
+    ).toEqual({
+      contentType: "text/plain; charset=utf-8",
+      etag: "etag-2-1",
+      key: "a.txt",
+      size: 5,
+    });
+    expect(control.status).toBe("completed");
+    expect(fake.store.get("a.txt")?.bytes.byteLength).toBe(5);
+  });
+
   test("a finished upload stays finished when the HEAD after it is refused", async () => {
     const fake = makeFakeS3();
 

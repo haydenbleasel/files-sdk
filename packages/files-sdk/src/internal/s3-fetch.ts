@@ -834,6 +834,18 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
           callOpts?.signal
         );
 
+        // Described from what this upload sent, for when the HEAD can't.
+        const committed: UploadResult = {
+          // Without a type from `begin` (a resumed session), approximate it
+          // from the key, as `list()` does.
+          contentType: contentType ?? inferTypeFromName(key),
+          key,
+          size: parts.reduce((sum, part) => sum + part.size, 0),
+          ...(etag && { etag }),
+        };
+
+        callOpts?.onCommitted?.(committed);
+
         // CompleteMultipartUpload doesn't return size/contentType; head the
         // object for authoritative metadata. Best-effort: the object has
         // committed and the upload id is gone, so a key allowed PutObject but
@@ -844,20 +856,19 @@ export const s3FetchAdapter = (opts: S3FetchAdapterOptions): S3FetchAdapter => {
 
           // Another writer may have replaced the object since.
           if (stored.etag === etag) {
-            return stored;
+            return {
+              ...stored,
+              // `responseMeta` defaults a header the server or a proxy left
+              // out, which would report a stored body as empty.
+              contentType: headers.get("content-type") ?? committed.contentType,
+              size: Number(headers.get("content-length") ?? committed.size),
+            };
           }
         } catch {
-          // Described from what this upload sent, below.
+          // `committed` stands.
         }
 
-        return {
-          // Without a type from `begin` (a resumed session), approximate it
-          // from the key, as `list()` does.
-          contentType: contentType ?? inferTypeFromName(key),
-          key,
-          size: parts.reduce((sum, part) => sum + part.size, 0),
-          ...(etag && { etag }),
-        };
+        return committed;
       },
       async discard() {
         if (uploadId !== undefined) {
