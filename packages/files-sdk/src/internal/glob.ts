@@ -8,11 +8,24 @@
 
 import picomatch from "picomatch";
 
+import { FilesError } from "./errors.js";
+
+/** An empty glob is the one pattern picomatch throws a bare `TypeError` for. */
+const assertGlob = (glob: string): void => {
+  if (glob === "") {
+    throw new FilesError(
+      "Invalid",
+      'the glob pattern is empty; use "**" to match every key'
+    );
+  }
+};
+
 /** A predicate testing a key against `glob` using standard glob semantics. */
 export const globMatcher = (
   glob: string,
   caseInsensitive: boolean
 ): ((key: string) => boolean) => {
+  assertGlob(glob);
   const isMatch = picomatch(glob, { dot: true, nocase: caseInsensitive });
 
   return (key) => isMatch(key);
@@ -23,8 +36,11 @@ export const globMatcher = (
  * {@link globMatcher}) — what actually runs per key, so a complexity check can
  * count its quantifiers rather than re-deriving glob semantics.
  */
-export const globSource = (glob: string, caseInsensitive: boolean): string =>
-  picomatch.makeRe(glob, { dot: true, nocase: caseInsensitive }).source;
+export const globSource = (glob: string, caseInsensitive: boolean): string => {
+  assertGlob(glob);
+
+  return picomatch.makeRe(glob, { dot: true, nocase: caseInsensitive }).source;
+};
 
 // An escape pair, or the first character of glob syntax: a wildcard, the
 // opener of a class / brace / group, or the `+` `@` `!` of an extglob.

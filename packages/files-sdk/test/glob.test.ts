@@ -1,6 +1,20 @@
 import { describe, expect, test } from "bun:test";
 
-import { globMatcher, globPrefix } from "../src/internal/glob.js";
+import { globMatcher, globPrefix, globSource } from "../src/internal/glob.js";
+
+describe("an empty glob", () => {
+  test.each([
+    ["globMatcher", () => globMatcher("", false)],
+    ["globSource", () => globSource("", false)],
+  ])("%s refuses it as Invalid", (_name, run) => {
+    expect(run).toThrow(
+      expect.objectContaining({
+        code: "Invalid",
+        message: 'the glob pattern is empty; use "**" to match every key',
+      })
+    );
+  });
+});
 
 describe("globMatcher", () => {
   test("`*` matches within a segment but not across `/`", () => {

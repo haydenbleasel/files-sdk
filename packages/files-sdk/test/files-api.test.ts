@@ -440,6 +440,22 @@ describe("createFilesRouter — read verbs", () => {
     expect(res.status).toBe(422);
   });
 
+  test("search refuses an empty glob, but not an empty substring", async () => {
+    const r = router({ adapter: memory(), operations: ["search"] });
+    const refused = await r.handle(post({ op: "search", pattern: "" }));
+    expect(refused.status).toBe(422);
+    expect((await readJson<Envelope>(refused)).error).toMatchObject({
+      code: "Validation",
+      message: 'the glob pattern is empty; use "**" to match every key',
+    });
+
+    const all = await r.handle(
+      post({ match: "substring", op: "search", pattern: "" })
+    );
+
+    expect(all.status).toBe(200);
+  });
+
   test("search refuses glob patterns with too many wildcards, fast", async () => {
     const r = router({ adapter, operations: ["search"] });
     // `*a` ×10 + `*b` backtracks polynomially per key (seconds on one 40-char
