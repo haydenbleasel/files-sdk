@@ -3,6 +3,7 @@ import { Zip, ZipDeflate, ZipPassThrough } from "fflate";
 
 import type { Files, FilesPlugin, UploadResult } from "../index.js";
 import { FilesError } from "../internal/errors.js";
+import { assertLimits } from "../internal/limits.js";
 import { inferTypeFromName } from "../internal/mime.js";
 
 /**
@@ -819,8 +820,6 @@ export const zip = (): FilesPlugin<ZipApi> => ({
 
     return {
       unzip: async (key, options = {}) => {
-        const file = await files.download(key);
-        const bytes = new Uint8Array(await file.arrayBuffer());
         const maxEntries = options.maxEntries ?? DEFAULT_UNZIP_MAX_ENTRIES;
 
         const maxEntrySize =
@@ -828,6 +827,10 @@ export const zip = (): FilesPlugin<ZipApi> => ({
 
         const maxTotalSize =
           options.maxTotalSize ?? DEFAULT_UNZIP_MAX_TOTAL_SIZE;
+
+        assertLimits("zip", { maxEntries, maxEntrySize, maxTotalSize });
+        const file = await files.download(key);
+        const bytes = new Uint8Array(await file.arrayBuffer());
 
         let into = options.into ?? "";
 

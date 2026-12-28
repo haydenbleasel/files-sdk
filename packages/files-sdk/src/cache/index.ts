@@ -11,6 +11,7 @@ import type {
 import { DEFAULT_URL_EXPIRES_IN } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
 import { isNumber, isString } from "../internal/is.js";
+import { assertLimits } from "../internal/limits.js";
 
 /** The read verbs {@link cache} can serve from its store. */
 export type CacheableOperation = "head" | "url" | "download";
@@ -416,15 +417,22 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
 
   const ttl = options.ttl ?? DEFAULT_TTL;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+  const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
 
   const defaultUrlExpiresIn =
     options.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN;
 
   const clock = options.clock ?? Date.now;
 
-  const store =
-    options.store ??
-    createMemoryStore(options.maxEntries ?? DEFAULT_MAX_ENTRIES);
+  assertLimits("cache", {
+    defaultUrlExpiresIn,
+    maxBytes,
+    maxEntries,
+    // Zero and below are valid (no expiry), so only `NaN` is refused.
+    ttl: Math.max(ttl, 0),
+  });
+
+  const store = options.store ?? createMemoryStore(maxEntries);
 
   const enabled = new Set(options.operations ?? DEFAULT_OPERATIONS);
 

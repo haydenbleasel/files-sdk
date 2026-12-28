@@ -7,6 +7,7 @@ import type {
 } from "../index.js";
 import { signsSomeUrls } from "../internal/capabilities.js";
 import { isAttachmentDisposition } from "../internal/content-disposition.js";
+import { assertLimits } from "../internal/limits.js";
 import { perInstance } from "../internal/per-instance.js";
 
 /** The disposition forced onto `url()` when none is configured. */
@@ -137,7 +138,19 @@ const clampToCap = (requested: number | undefined, cap: number): number =>
 export const signedUrlPolicy = (
   options: SignedUrlPolicyOptions = {}
 ): FilesPlugin => {
-  const { maxExpiresIn, maxUploadSize } = options;
+  const { maxExpiresIn } = options;
+  assertLimits("signedUrlPolicy", {
+    maxExpiresIn,
+    maxUploadSize: options.maxUploadSize,
+  });
+
+  // `Infinity` is no limit. As a `maxSize` it would be signed as `null`, since
+  // JSON has no infinity, and the upload form wouldn't work.
+  const maxUploadSize =
+    options.maxUploadSize === Number.POSITIVE_INFINITY
+      ? undefined
+      : options.maxUploadSize;
+
   const disposition = options.disposition ?? DEFAULT_DISPOSITION;
   // The instance, bound in `extend` (which sees the fully-wrapped instance).
   // A missing `expiresIn` is only pinned to the cap when some backend can sign:
@@ -203,6 +216,8 @@ export const signedUrlPolicy = (
         }
 
         if (maxUploadSize !== undefined) {
+          // `Math.min(NaN, cap)` is `NaN`, which would replace the cap.
+          assertLimits("signedUrlPolicy", { maxSize: opts.maxSize });
           opts.maxSize = clampToCap(opts.maxSize, maxUploadSize);
         }
 

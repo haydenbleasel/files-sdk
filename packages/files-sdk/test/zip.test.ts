@@ -545,6 +545,37 @@ describe("zip plugin — reading archives", () => {
     );
   });
 
+  test.each([
+    { maxEntries: Number.NaN },
+    { maxEntrySize: -1 },
+    { maxTotalSize: Number.NaN },
+  ])("unzip refuses %p instead of dropping the limit", async (options) => {
+    const files = withZip();
+    await files.upload("in.zip", craftZip([]));
+
+    await expect(files.unzip("in.zip", options)).rejects.toMatchObject({
+      code: "Invalid",
+      message: expect.stringContaining("must be a non-negative number"),
+    });
+  });
+
+  test("unzip accepts Infinity as no limit", async () => {
+    const files = withZip();
+
+    await files.upload(
+      "in.zip",
+      craftZip([{ data: TEXT.encode("abc"), name: "a.txt" }])
+    );
+
+    const extracted = await files.unzip("in.zip", {
+      maxEntries: Infinity,
+      maxEntrySize: Infinity,
+      maxTotalSize: Infinity,
+    });
+
+    expect(extracted).toHaveLength(1);
+  });
+
   test("zip-slip entry names fail closed", async () => {
     const files = withZip();
 

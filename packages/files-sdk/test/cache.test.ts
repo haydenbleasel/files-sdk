@@ -1028,6 +1028,30 @@ describe("cache plugin — ttl", () => {
   });
 });
 
+describe("cache plugin — limits", () => {
+  test.each([
+    { ttl: Number.NaN },
+    { maxBytes: Number.NaN },
+    { maxBytes: -1 },
+    { maxEntries: Number.NaN },
+    { maxEntries: -1 },
+    { defaultUrlExpiresIn: Number.NaN },
+  ])("refuses %p", (options) => {
+    expect(() => cache(options)).toThrow(/must be a non-negative number/u);
+  });
+
+  test("accepts zero, Infinity and a negative ttl", async () => {
+    const options = { maxBytes: Infinity, maxEntries: Infinity };
+    expect(() => cache({ maxBytes: 0, maxEntries: 0, ttl: -1 })).not.toThrow();
+    const { adapter, calls } = counting();
+    const files = withCache({ ...options, ttl: Infinity }, adapter);
+    await files.upload("a.txt", "v1");
+    await files.head("a.txt");
+    await files.head("a.txt");
+    expect(calls.head).toHaveLength(1);
+  });
+});
+
 describe("cache plugin — in-memory LRU", () => {
   test("evicts the least-recently-used key past maxEntries", async () => {
     const { adapter, calls } = counting();

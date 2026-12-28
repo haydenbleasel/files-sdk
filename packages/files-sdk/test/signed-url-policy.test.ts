@@ -243,6 +243,41 @@ describe("signedUrlPolicy — signedUploadUrl()", () => {
     expect(rec.signOpts?.maxSize).toBeUndefined();
   });
 
+  test.each([
+    { maxExpiresIn: Number.NaN },
+    { maxExpiresIn: -1 },
+    { maxUploadSize: Number.NaN },
+    { maxUploadSize: -1 },
+  ])("refuses %p", (options) => {
+    expect(() => signedUrlPolicy(options)).toThrow(
+      /must be a non-negative number/u
+    );
+  });
+
+  test.each([Number.NaN, -1])("refuses a maxSize of %p", async (maxSize) => {
+    const { files, rec } = withPolicy({ maxUploadSize: 1024 });
+
+    await expect(
+      files.signedUploadUrl("a", { expiresIn: 60, maxSize })
+    ).rejects.toMatchObject({ code: "Invalid" });
+
+    expect(rec.signOpts).toBeUndefined();
+  });
+
+  test("clamps a maxSize of Infinity down to the cap", async () => {
+    const { files, rec } = withPolicy({ maxUploadSize: 1024 });
+    await files.signedUploadUrl("a", { expiresIn: 60, maxSize: Infinity });
+    expect(rec.signOpts?.maxSize).toBe(1024);
+  });
+
+  test("treats a maxUploadSize of Infinity as no cap", async () => {
+    const { files, rec } = withPolicy({ maxUploadSize: Infinity });
+    await files.signedUploadUrl("a", { expiresIn: 60 });
+    expect(rec.signOpts?.maxSize).toBeUndefined();
+    await files.signedUploadUrl("a", { expiresIn: 60, maxSize: 256 });
+    expect(rec.signOpts?.maxSize).toBe(256);
+  });
+
   test("does not force a disposition on signed uploads", async () => {
     const { files, rec } = withPolicy();
     await files.signedUploadUrl("a", { expiresIn: 60 });
