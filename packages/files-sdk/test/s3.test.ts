@@ -162,6 +162,9 @@ const failPresigner = (adapter: S3Adapter): void => {
   });
 };
 
+// oxlint-disable-next-line eslint/no-template-curly-in-string -- S3's own placeholder, not a template
+const POST_FILENAME = "${filename}";
+
 describe("s3 adapter", () => {
   test("upload sends PutObjectCommand with bucket/key/contentType/metadata", async () => {
     s3Mock.on(PutObjectCommand).resolves({ ETag: '"abc"' });
@@ -1654,6 +1657,30 @@ describe("s3 adapter", () => {
       expect(out.fields).toBeDefined();
       expect(out.fields["Content-Type"]).toBe("image/png");
     }
+  });
+
+  test.each([
+    `shared/${POST_FILENAME}`,
+    POST_FILENAME,
+    `shared/${POST_FILENAME}.png`,
+  ])("signedUploadUrl refuses a POST policy for the key %s", async (key) => {
+    const adapter = s3({
+      bucket: "test-bucket",
+      credentials: { accessKeyId: "AKIA", secretAccessKey: "secret" },
+      region: "us-east-1",
+    });
+
+    await expect(
+      adapter.signedUploadUrl(key, { expiresIn: 60, maxSize: 1024 })
+    ).rejects.toMatchObject({
+      code: "Invalid",
+      message: expect.stringContaining("uploader's file name"),
+    });
+
+    // A presigned PUT names one key, whatever characters are in it.
+    const put = await adapter.signedUploadUrl(key, { expiresIn: 60 });
+    expect(put.method).toBe("PUT");
+    expect(decodeURIComponent(new URL(put.url).pathname)).toBe(`/${key}`);
   });
 
   test("signedUploadUrl POST policy defaults the content-length lower bound to 1 (rejects 0-byte uploads)", async () => {

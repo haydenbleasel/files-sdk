@@ -97,5 +97,5 @@ Recent `@aws-sdk/client-s3` versions add an `x-amz-checksum-crc32` header to eve
 | `exists` | ✅ |  |
 | `copy` | ✅ | Server-side `CopyObject`, or a server-side multipart copy for sources over 5 GiB (see [Limits](#limits)). |
 | `url` | ✅ | Presigned URLs are capped at 7 days (see [Limits](#limits)). |
-| `signedUploadUrl` | ✅ | A positive `minSize` needs `maxSize`, which selects the presigned POST policy that enforces both; on its own it throws `Unsupported`. |
+| `signedUploadUrl` | ✅ | A positive `minSize` needs `maxSize`, which selects the presigned POST policy that enforces both; on its own it throws `Unsupported`. With `maxSize`, a key that contains `${filename}` throws `Invalid`, because S3 replaces that text with the uploader's file name. |
 | conditional operations | ✅ | Single-object native requests. Bulk, multipart, resumable, and custom-endpoint conditionals are unsupported. |

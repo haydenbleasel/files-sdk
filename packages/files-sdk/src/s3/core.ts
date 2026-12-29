@@ -355,6 +355,10 @@ const conditionalRequestGuard =
     return next(args);
   };
 
+// S3 replaces this in a presigned POST's key with the uploader's file name.
+// oxlint-disable-next-line eslint/no-template-curly-in-string -- S3's own placeholder, not a template
+const POST_FILENAME = "${filename}";
+
 // The headers the SDK's flexible-checksums middleware adds to a request.
 const CHECKSUM_HEADER_PREFIX = "x-amz-checksum-";
 const CHECKSUM_ALGORITHM_HEADER = "x-amz-sdk-checksum-algorithm";
@@ -1848,6 +1852,15 @@ export const createS3Adapter = (
 
       try {
         if (signOpts.maxSize !== undefined) {
+          // For a key that ends in the variable the SDK signs every key under
+          // the prefix. Anywhere else the policy can never match.
+          if (key.includes(POST_FILENAME)) {
+            throw new FilesError(
+              "Invalid",
+              `${providerLabel}: key ${JSON.stringify(key)} contains ${POST_FILENAME}, which S3 replaces with the uploader's file name in a presigned POST. Rename the key.`
+            );
+          }
+
           const minSize = signOpts.minSize ?? 1;
 
           const conditions: NonNullable<
