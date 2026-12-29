@@ -48,8 +48,8 @@ jobs:
       - name: Build SDK
         run: bun run build --filter files-sdk
 
-      # Tests run under Bun in every leg, so this is the one place the matrix
-      # Node version actually executes the built package.
+      # The tests run the source, so this is the one place the matrix's Node
+      # executes the built package.
       - name: Smoke-test the build under Node
         if: matrix.runtime != 'bun'
         run: |
@@ -98,7 +98,15 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run tests
+        if: matrix.runtime == 'bun'
         run: bun test
+
+      # The SDK's suite again, on the matrix's Node: streams, sockets and
+      # `fetch` differ enough that a bug there can pass every test on Bun.
+      - name: Run the SDK's tests on Node
+        if: matrix.runtime != 'bun'
+        run: bun run test:node
+        working-directory: packages/files-sdk
 
   check:
     runs-on: ubuntu-24.04

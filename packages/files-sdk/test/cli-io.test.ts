@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
@@ -657,7 +658,7 @@ describe("cli/io createDirWriter", () => {
 
   test("keys that differ in case are refused only where the disk ignores case", async () => {
     await fsp.writeFile(path.join(dir, "PROBE"), "");
-    const ignoresCase = await fsp.exists(path.join(dir, "probe"));
+    const ignoresCase = existsSync(path.join(dir, "probe"));
 
     const outcomes = await writeAll(
       ["Report.txt", "upper"],

@@ -20,6 +20,7 @@ import {
 } from "../src/internal/router-core/envelope.js";
 import { memory } from "../src/memory/index.js";
 import { fakeAdapter, withCapabilities } from "./fake-adapter.js";
+import { streamRequest } from "./runtime.js";
 
 const ENDPOINT = "https://app.test/api/files";
 const NOW = 1_000_000_000;
@@ -534,7 +535,10 @@ describe("completion replay", () => {
       const writer = slow.writable.getWriter();
 
       const held = r.handle(
-        new Request(upload.target.url, { body: slow.readable, method: "PUT" })
+        streamRequest(upload.target.url, {
+          body: slow.readable,
+          method: "PUT",
+        })
       );
 
       await writer.write(new TextEncoder().encode("EVIL"));

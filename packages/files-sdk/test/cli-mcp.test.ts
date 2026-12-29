@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
@@ -729,7 +730,7 @@ describe("cli/mcp tools (write-enabled)", () => {
         "pre/x.txt",
         "pre/y.txt",
       ]);
-      expect(await fsp.exists(path.join(destRoot, "pre/x.txt"))).toBe(true);
+      expect(existsSync(path.join(destRoot, "pre/x.txt"))).toBe(true);
     } finally {
       await h2.close();
       await fsp.rm(destRoot, { force: true, recursive: true });
@@ -795,8 +796,8 @@ describe("cli/mcp tools (write-enabled)", () => {
 
       expect(result.data.uploaded).toEqual(["d/new.txt"]);
       expect(result.data.deleted).toEqual(["d/stale.txt"]);
-      expect(await fsp.exists(path.join(destRoot, "d/new.txt"))).toBe(false);
-      expect(await fsp.exists(path.join(destRoot, "d/stale.txt"))).toBe(true);
+      expect(existsSync(path.join(destRoot, "d/new.txt"))).toBe(false);
+      expect(existsSync(path.join(destRoot, "d/stale.txt"))).toBe(true);
     } finally {
       await h2.close();
       await fsp.rm(destRoot, { force: true, recursive: true });

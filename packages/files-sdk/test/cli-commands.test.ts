@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
+import { Writable } from "node:stream";
 
 import {
   runCapabilities,
@@ -38,23 +40,25 @@ const toStr = (chunk: unknown): string =>
     ? chunk
     : Buffer.from(chunk as Uint8Array).toString("utf-8");
 
-// Each `--stdout` test here and in cli-io pipes into the real process.stdout.
-// It never closes, so they leave more than the default 10 listeners on it.
-process.stdout.setMaxListeners(20);
-
 const capture = (): Capture => {
   const stdout: string[] = [];
   const stderr: string[] = [];
   const exits: number[] = [];
-  const origOut = process.stdout.write.bind(process.stdout) as WriteFn;
+  const realStdout = Object.getOwnPropertyDescriptor(process, "stdout");
   const origErr = process.stderr.write.bind(process.stderr) as WriteFn;
   const origExit = process.exit.bind(process) as ExitFn;
   const origExitCode = process.exitCode;
-  (process.stdout as { write: WriteFn }).write = ((chunk: unknown) => {
-    stdout.push(toStr(chunk));
 
-    return true;
-  }) as WriteFn;
+  // A stream per test, since `--stdout` ends the one it writes to.
+  Object.defineProperty(process, "stdout", {
+    configurable: true,
+    value: new Writable({
+      write(chunk, _encoding, done) {
+        stdout.push(toStr(chunk));
+        done();
+      },
+    }),
+  });
   (process.stderr as { write: WriteFn }).write = ((chunk: unknown) => {
     stderr.push(toStr(chunk));
 
@@ -68,7 +72,7 @@ const capture = (): Capture => {
   return {
     exits,
     restore() {
-      (process.stdout as { write: WriteFn }).write = origOut;
+      Object.defineProperty(process, "stdout", realStdout ?? {});
       (process.stderr as { write: WriteFn }).write = origErr;
       (process as { exit: ExitFn }).exit = origExit;
       // Commands signal failure via process.exitCode (so stdout can drain);
@@ -1349,7 +1353,7 @@ describe("cli/commands new surface", () => {
       deleted: ["stale.txt"],
       uploaded: ["keep.txt"],
     });
-    expect(await fsp.exists(path.join(destRoot, "stale.txt"))).toBe(false);
+    expect(existsSync(path.join(destRoot, "stale.txt"))).toBe(false);
   });
 
   test("sync --compare size skips destination objects of the same length", async () => {
@@ -1396,8 +1400,8 @@ describe("cli/commands new surface", () => {
       uploaded: ["new.txt"],
     });
     // dry run mutates nothing on either side.
-    expect(await fsp.exists(path.join(destRoot, "new.txt"))).toBe(false);
-    expect(await fsp.exists(path.join(destRoot, "stale.txt"))).toBe(true);
+    expect(existsSync(path.join(destRoot, "new.txt"))).toBe(false);
+    expect(existsSync(path.join(destRoot, "stale.txt"))).toBe(true);
   });
 
   test("sync rejects a non-object or provider-less --to", async () => {

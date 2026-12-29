@@ -20,7 +20,7 @@ import type { Adapter, FileEvent } from "../src/index.js";
 import { createFiles } from "../src/index.js";
 import { providerAdapter } from "./events-helper.js";
 
-const FIXTURES = path.join(import.meta.dir, "fixtures", "events");
+const FIXTURES = path.join(import.meta.dirname, "fixtures", "events");
 
 const text = (name: string): string =>
   readFileSync(path.join(FIXTURES, name), "utf-8");

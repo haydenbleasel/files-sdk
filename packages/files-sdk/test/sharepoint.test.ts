@@ -1023,7 +1023,7 @@ describe("sharepoint adapter", () => {
       }
 
       if (path === "/drives/d/root:/hello.txt:/content") {
-        return Buffer.from("hello").buffer;
+        return new TextEncoder().encode("hello").buffer;
       }
 
       return {};

@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { rmSync } from "node:fs";
 import type { Stats } from "node:fs";
 import * as fsp from "node:fs/promises";
@@ -12,6 +14,7 @@ import { fs as fsAdapter, mapFsError } from "../src/fs/index.js";
 import { Files, FilesError, UploadControl, createFiles } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { spawnScript } from "./runtime.js";
 
 const tmpRoots: string[] = [];
 
@@ -1111,8 +1114,8 @@ describe("fs adapter", () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
       await files.upload("a.txt", "x");
-      const made = Bun.spawnSync(["mkfifo", path.join(root, "pipe")]);
-      expect(made.exitCode).toBe(0);
+      const made = spawnSync("mkfifo", [path.join(root, "pipe")]);
+      expect(made.status).toBe(0);
       const { items } = await files.list();
       expect(items.map((i) => i.key)).toEqual(["a.txt"]);
       // Consistent with head(), which reports a non-file as absent.
@@ -2262,15 +2265,9 @@ describe("fs adapter", () => {
       const root = await makeRoot();
       const files = new Files({ adapter: fsAdapter({ root }) });
 
-      const writer = Bun.spawn(
-        [
-          process.execPath,
-          path.join(import.meta.dir, "fixtures/fs-writer.ts"),
-          root,
-          "2",
-        ],
-        { stderr: "inherit", stdin: "pipe" }
-      );
+      const writer = spawnScript("fixtures/fs-writer.ts", [root, "2"]);
+      const exited = once(writer, "exit");
+      writer.stderr.pipe(process.stderr, { end: false });
 
       const lengths = new Set<number>();
       const mine = Buffer.alloc(1000, "1");
@@ -2297,7 +2294,7 @@ describe("fs adapter", () => {
         }
       } finally {
         writer.stdin.end();
-        await writer.exited;
+        await exited;
       }
 
       expect(lengths).toContain(1000);

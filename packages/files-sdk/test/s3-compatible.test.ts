@@ -188,7 +188,7 @@ const PROVIDERS: Record<string, Row> = {
 
 const KEYS = { accessKeyId: "AKID", secretAccessKey: "SECRET" };
 const REGION = "test-region-1";
-const SRC = path.join(import.meta.dir, "..", "src");
+const SRC = path.join(import.meta.dirname, "..", "src");
 
 const hostOf = async (adapter: Adapter<S3Client>): Promise<string> => {
   const endpoint = await adapter.raw.config.endpoint?.();

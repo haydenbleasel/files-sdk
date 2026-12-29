@@ -478,22 +478,16 @@ describe("useFiles", () => {
     );
 
     await act(async () => {
-      await expect(async () => {
-        for await (const _file of result.current.listAll()) {
-          // drain
-        }
-      }).toThrow();
+      await expect(Array.fromAsync(result.current.listAll())).rejects.toThrow();
     });
     expect(result.current.error?.code).toBe("Unauthorized");
     act(() => {
       result.current.reset();
     });
     await act(async () => {
-      await expect(async () => {
-        for await (const _file of result.current.search("*")) {
-          // drain
-        }
-      }).toThrow();
+      await expect(
+        Array.fromAsync(result.current.search("*"))
+      ).rejects.toThrow();
     });
     expect(result.current.error?.code).toBe("Unauthorized");
   });

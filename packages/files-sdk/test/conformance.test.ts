@@ -6,6 +6,7 @@ import { mockClient } from "aws-sdk-client-mock";
 import { PROVIDER_NAMES } from "../src/providers/index.js";
 import { PENDING, TARGETS } from "./conformance/backends.js";
 import { describeAdapter } from "./conformance/suite.js";
+import { isBun } from "./runtime.js";
 
 // Other test files stub `S3Client.prototype.send` for the whole process and
 // never restore it. The S3 backends here need the real one; the files that mock
@@ -15,7 +16,10 @@ beforeAll(() => {
 });
 
 for (const [name, target] of TARGETS) {
-  describeAdapter(name, target);
+  // The one adapter that needs its runtime's own client.
+  if (isBun || name !== "bun-s3") {
+    describeAdapter(name, target);
+  }
 }
 
 describe("conformance coverage", () => {

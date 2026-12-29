@@ -2,7 +2,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Writable } from "node:stream";
 
-import { cloudinary, mapCloudinaryError } from "../src/cloudinary/index.js";
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
@@ -132,6 +131,9 @@ mock.module("cloudinary", () => ({
     },
   },
 }));
+
+const { cloudinary, mapCloudinaryError } =
+  await import("../src/cloudinary/index.js");
 
 const originalFetch = globalThis.fetch;
 

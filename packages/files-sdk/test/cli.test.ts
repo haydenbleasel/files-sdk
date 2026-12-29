@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { once } from "node:events";
 import {
   mkdir,
   mkdtemp,
@@ -9,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { text } from "node:stream/consumers";
 
 import {
   runCopy,
@@ -32,6 +34,7 @@ import { buildProgram } from "../src/cli/program.js";
 import { PROVIDER_NAMES, PROVIDERS } from "../src/cli/registry.js";
 import type { StoredFile } from "../src/index.js";
 import { FilesError } from "../src/internal/errors.js";
+import { spawnScript } from "./runtime.js";
 
 const collect = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
   const reader = stream.getReader();
@@ -557,33 +560,29 @@ test("a closed stderr doesn't stop a verbose transfer", async () => {
       keys.map((key) => writeFile(path.join(source, key), key))
     );
 
-    const cli = Bun.spawn(
-      [
-        process.execPath,
-        path.join(import.meta.dir, "../src/cli/index.ts"),
-        "--provider",
-        "fs",
-        "--root",
-        source,
-        "--verbose",
-        "transfer",
-        "--concurrency",
-        "1",
-        "--to",
-        JSON.stringify({ provider: "fs", root: dest }),
-      ],
-      { stderr: "pipe", stdout: "pipe" }
-    );
+    const cli = spawnScript("../src/cli/index.ts", [
+      "--provider",
+      "fs",
+      "--root",
+      source,
+      "--verbose",
+      "transfer",
+      "--concurrency",
+      "1",
+      "--to",
+      JSON.stringify({ provider: "fs", root: dest }),
+    ]);
 
+    const exited = once(cli, "exit");
     // The reader going away is what `2>&1 | head` does.
-    await cli.stderr.cancel();
+    cli.stderr.destroy();
 
-    const result = JSON.parse(await new Response(cli.stdout).text()) as {
+    const result = JSON.parse(await text(cli.stdout)) as {
       transferred: string[];
     };
 
     expect(result.transferred.toSorted()).toEqual(keys.toSorted());
-    expect(await cli.exited).toBe(0);
+    expect(await exited).toEqual([0, null]);
   } finally {
     await rm(dir, { force: true, recursive: true });
   }

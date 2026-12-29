@@ -75,6 +75,7 @@ From `packages/files-sdk`:
 - `bun run dev` — rebuild on change (Bun bundler + tsc, watch mode)
 - `bun test` — run only the SDK tests
 - `bun test <substring>` — run a subset (Bun filters are path substrings, not globs: `bun test s3` also runs `bun-s3`, `s3-fetch*`, `cli-conditional-s3`, … but not `minio` or `r2`; pass a file path to run exactly one file)
+- `bun run test:node` — the same tests on the Node in your `PATH`, in about 20 seconds. Worth running for any change to streams, sockets, `fetch`, or the file system.
 - `bun run test:coverage` — tests with the per-file coverage gate (see [Tests](#tests)). Run it from this directory; from the root the threshold isn't applied.
 - `bun run size` — minified/gzipped size of every subpath export
 
@@ -85,7 +86,7 @@ cd apps/web
 bun dev
 ```
 
-A husky pre-commit hook runs `check`, `types`, `test:coverage`, and the SDK build, so expect a commit to take a few minutes. Please don't bypass it with `--no-verify`: it is the only place the coverage gate is enforced. CI builds the SDK and runs `bun test` (without the coverage threshold) in a Node 22/24 + Bun matrix — the tests themselves always execute under Bun, and the Node legs smoke-test the built package under that Node version — and runs `check` and `types` once.
+A husky pre-commit hook runs `check`, `types`, `test:coverage`, and the SDK build, so expect a commit to take a few minutes. Please don't bypass it with `--no-verify`: it is the only place the coverage gate is enforced. CI builds the SDK and tests it in a Node 22/24 + Bun matrix, without the coverage threshold: the Bun leg runs `bun test`, and the Node legs run the same suite on that Node version (`bun run test:node`) and smoke-test the built package. It runs `check` and `types` once.
 
 ## Code Style
 
@@ -133,7 +134,7 @@ Conventions:
 
 ## Tests
 
-- We use `bun test`. Test files live in `packages/files-sdk/test/`.
+- We use `bun test`. Test files live in `packages/files-sdk/test/`. CI runs them on Node as well, through Vitest (`packages/files-sdk/test/node/`), so prefer Node's APIs over `Bun`'s in a test.
 - **Coverage is gated per file at 100% lines and 100% functions** (`packages/files-sdk/bunfig.toml`). New code needs tests that meet it; the pre-commit hook enforces it (CI runs plain `bun test` without the threshold, so don't skip the hook). Every Validate job is a required check on `main`, so a PR can't merge until the build, test, lint, typecheck, and docs-build jobs are green.
 - The S3 tests and the aws-sdk path of every S3-compatible wrapper use [`aws-sdk-client-mock`](https://github.com/m-radzikowski/aws-sdk-client-mock). The fetch engine is tested against `test/fake-s3-server.ts`. Other adapters mock at the `fetch` or SDK-client boundary as appropriate.
 - Don't use `mock.module` — it leaks across test files and can't be reverted. Inject the dependency instead.
@@ -178,7 +179,7 @@ Releases are automated: a push to `main` opens or updates a "Version Packages" P
 - Include a clear description of what changes and why. Linking to a discussion or issue is helpful.
 - Update tests and docs alongside the code change.
 - Run `bun run fix` before committing so formatting matches.
-- Make sure `bun test`, `bun run types`, `bun run check`, and `bun run build` all pass.
+- Make sure `bun test`, `bun run test:node` (in `packages/files-sdk`), `bun run types`, `bun run check`, and `bun run build` all pass.
 - If your PR touches the public API, update the docs in `apps/web` and the skill in `skills/files-sdk` too.
 - Write commit subjects as imperative sentences (`Add a RustFS adapter (files-sdk/rustfs)`); no conventional-commit prefixes are needed.
 

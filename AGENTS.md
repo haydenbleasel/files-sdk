@@ -37,6 +37,7 @@ bun changeset              # add a changeset (see "Changesets")
 
 # packages/files-sdk
 bun test <substring>       # path substrings, not globs: `bun test s3` also runs bun-s3, s3-fetch*, cli-conditional-s3… (not minio/r2); pass a path for one file
+bun run test:node          # the same suite on the Node in your PATH, ~20 s. Run it for any stream, socket, `fetch` or `fs` change
 bun run test:coverage      # the 100% per-file gate. Only meaningful from THIS directory (root cwd = no gate)
 bun run dev                # rebuild on change
 bun run size               # per-subpath minified/gzipped sizes
@@ -49,14 +50,14 @@ bun dev                    # docs site locally
 Notes:
 
 - `test`/`types` depend on `^build` in Turbo. From the package dir, `test/build-output.test.ts` runs the build itself (cold ~2 min in CI).
-- Don't use `bun test --parallel` with `--coverage`; it breaks the threshold gate. Don't redirect a test run to a file (`> out.txt`); the two CLI `--stdout` tests hang on the redirected stream.
+- Don't use `bun test --parallel` with `--coverage`; it breaks the threshold gate.
 - `bun fix` rewrites files. Commit or stash before running it if you want a clean diff to review.
 
 ## Git hooks and CI
 
 - **Pre-commit** (husky) runs `check`, `types`, `test:coverage`, and `build --filter files-sdk`. Budget a few minutes per commit. Don't bypass it with `--no-verify`; fix what it reports.
 - Commits are signed via the maintainer's 1Password SSH agent. If the hook pipeline goes green and the commit then fails with `failed to write commit object`, the vault is locked. Ask the user to unlock it and re-run. Never disable signing.
-- **CI** (`.github/workflows/validate.yml`) builds the SDK and runs plain `bun test` in a Node 22/24 + Bun matrix (the tests always execute under Bun; the Node legs only smoke-test the built package under that Node), then lints and typechecks once. CI applies no coverage threshold; the pre-commit hook is the only gate. A Linux typecheck catches type errors that a macOS run with stale `node_modules` can miss; when a green local run fails in CI, read the job logs (`gh api .../jobs/<id>/logs`) rather than guessing.
+- **CI** (`.github/workflows/validate.yml`) builds the SDK and tests it in a Node 22/24 + Bun matrix, then lints and typechecks once. The Bun leg runs `bun test` for every workspace; the Node legs run the SDK's suite on that Node (`bun run test:node`) and smoke-test the built package. The pre-commit hook only runs the suite on Bun. CI applies no coverage threshold; the pre-commit hook is the only gate. A Linux typecheck catches type errors that a macOS run with stale `node_modules` can miss; when a green local run fails in CI, read the job logs (`gh api .../jobs/<id>/logs`) rather than guessing.
 - **Required checks.** The "Protect main" ruleset requires every Validate job (`build (…)`, `test (…)` for each runtime, `check`, `types`, `build-web`) to pass before a PR merges, and blocks force-pushes, deletion, and merge commits (linear history). Repo admins bypass it, which is how the maintainer pushes straight to `main`. The Version Packages PR gets its checks from Validate's `push: changeset-release/main` trigger (PRs opened with `GITHUB_TOKEN` don't fire `pull_request`); keep that trigger. Renaming a Validate job or matrix leg renames its check, so update the ruleset in the same change or PRs will wait on a check that never reports.
 - **Actions policy.** Only GitHub-owned, verified-creator, `oven-sh/*`, and `changesets/*` actions may run, and every `uses:` must be pinned to a full commit SHA with the version in a trailing comment (`@<sha> # v7.0.1`). The default `GITHUB_TOKEN` is read-only, so each workflow declares its own `permissions`. Dependabot bumps the pinned actions monthly; npm dependencies get security updates only (version bumps are manual).
 - **Release** runs on every push to `main`: changesets opens/updates a "Version Packages" PR; merging it publishes to npm and only then deploys the docs site. Don't edit `CHANGELOG.md` or bump versions by hand. Release tags (`files-sdk@*`, `v*`) are protected against update and deletion.
@@ -94,6 +95,10 @@ Notes:
 
 - `bun:test`. One `test/<name>.test.ts` per adapter, plugin, gateway, except the `s3Compatible()` adapters, which share `s3-compatible.test.ts`.
 - **Per-file coverage threshold: 100% lines and 100% functions** (`bunfig.toml`; keys must be plural). New code ships with tests that meet it; an uncovered branch fails the pre-commit hook. Bun has no coverage-ignore comment (`istanbul ignore` and friends do nothing), so a branch no input can reach is dead code: delete it rather than leave it uncovered.
+- **The suite also runs on Node** (`bun run test:node`), because Node's streams and sockets have bugs of their own to hit: a cancelled download that ended the process, a dropped one that aborted every other request. Tests stay written for `bun:test`; `test/node/` maps it to Vitest, along with the few `Bun` APIs they use (add one to `test/node/bun.ts` when a test needs it). An unhandled error fails the run even when every test passes, and a connection to anything but this machine is refused. To keep a test working on both:
+  - Use Node's APIs where there is a choice: `import.meta.dirname`, `existsSync`, `node:child_process`. `test/runtime.ts` has `spawnScript` (a TypeScript process on either runtime), `streamRequest` (a `Request` with a stream body) and `isBun`.
+  - Mock a module before importing what uses it: `mock.module(…)`, then `await import("../src/…")`.
+  - Suites that can only run on Bun are listed, with the reason, in `test/node/vitest.config.ts`.
 - Mock at the boundary: `aws-sdk-client-mock` for the S3 family, `test/fake-s3-server.ts` for the fetch engine, `fetch` or the SDK client for the rest. Never `mock.module`: it leaks across test files and can't be reverted. Inject dependencies instead.
 - **Adapter conformance:** `test/conformance/suite.ts` is one set of checks (odd keys, empty files, overwrites, copy/move, paging, ranges, aborts, races) that `conformance.test.ts` runs against every backend in `test/conformance/backends.ts`. The S3 family runs its real client against a local HTTP server; the others use the stateful `test/fake-*.ts` servers, which share `test/fake-object-store.ts` for storage, listing and ranges. When an adapter bug could exist in a sibling, add the check there first. A failure that comes from the backend itself goes in that target's `knownGaps`, with the reason; it runs as `test.failing`, so it reports once fixed. A documented limit that would hide a check's other findings (a `list()` that reads one folder, a `head()` without a size) goes in `limits` instead. Adapters not covered yet are listed in `PENDING`. `conformance.live.test.ts` runs the same checks against real servers; its header has the commands to start them. When a fake and the server disagree, fix the fake.
 - Core behaviour goes in `core.test.ts`/`files.test.ts` against `fake-adapter.ts`; helpers in `internal/` get direct tests.

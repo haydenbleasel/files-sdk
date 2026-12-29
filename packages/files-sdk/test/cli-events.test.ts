@@ -8,7 +8,7 @@ import { Readable } from "node:stream";
 import { runEventsParse } from "../src/cli/commands.js";
 import { buildProgram } from "../src/cli/program.js";
 
-const FIXTURES = path.join(import.meta.dir, "fixtures", "events");
+const FIXTURES = path.join(import.meta.dirname, "fixtures", "events");
 
 type WriteFn = typeof process.stdout.write;
 

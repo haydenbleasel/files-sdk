@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
@@ -759,7 +760,7 @@ describe("cli/program parseAsync (fs end-to-end)", () => {
       deleted: ["data/stale.txt"],
       uploaded: ["data/a.txt"],
     });
-    expect(await fsp.exists(path.join(dest, "data/stale.txt"))).toBe(false);
+    expect(existsSync(path.join(dest, "data/stale.txt"))).toBe(false);
     expect(await fsp.readFile(path.join(dest, "data/a.txt"), "utf-8")).toBe(
       "alpha"
     );

@@ -20,8 +20,9 @@ import { memory } from "../src/memory/index.js";
 import { createRouteHandler } from "../src/next/index.js";
 import { tiering } from "../src/tiering/index.js";
 import { providerAdapter } from "./events-helper.js";
+import { streamRequest } from "./runtime.js";
 
-const FIXTURES = path.join(import.meta.dir, "fixtures", "events");
+const FIXTURES = path.join(import.meta.dirname, "fixtures", "events");
 
 const fixtureText = (name: string): string =>
   readFileSync(path.join(FIXTURES, name), "utf-8");
@@ -104,7 +105,7 @@ describe("webhook() construction", () => {
     });
 
     const res = await signed.handle(
-      new Request(URL_, { body, method: "POST" })
+      streamRequest(URL_, { body, method: "POST" })
     );
 
     expect(res.status).toBe(413);
@@ -231,7 +232,7 @@ describe("token verification", () => {
     );
 
     const res = await hook.handle(
-      new Request(URL_, {
+      streamRequest(URL_, {
         body: endless,
         headers: { authorization: "Bearer nope" },
         method: "POST",

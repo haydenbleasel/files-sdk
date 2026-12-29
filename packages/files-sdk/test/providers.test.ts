@@ -15,7 +15,7 @@ import {
 } from "../src/providers/index.js";
 import type { EnvVar } from "../src/providers/index.js";
 
-const ROOT = path.join(import.meta.dir, "..");
+const ROOT = path.join(import.meta.dirname, "..");
 
 // Compare as plain strings: PROVIDER_NAMES is typed as the literal slug union,
 // which doesn't line up with the `string[]` derived from package.json/Object.keys.

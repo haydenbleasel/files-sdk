@@ -20,7 +20,7 @@ import { wasabi } from "../src/wasabi/index.js";
 import { providerAdapter } from "./events-helper.js";
 import { fakeAdapter } from "./fake-adapter.js";
 
-const FIXTURES = path.join(import.meta.dir, "fixtures", "events");
+const FIXTURES = path.join(import.meta.dirname, "fixtures", "events");
 
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(path.join(FIXTURES, name), "utf-8"));

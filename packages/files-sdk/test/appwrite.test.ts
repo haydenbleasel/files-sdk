@@ -1,8 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
-import { AppwriteException, Client, Storage } from "node-appwrite";
-
-import { appwrite, mapAppwriteError } from "../src/appwrite/index.js";
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
@@ -21,7 +18,7 @@ const createFileMock = mock(
 );
 
 const getFileViewMock = mock(() =>
-  Promise.resolve(Buffer.from("hello").buffer as ArrayBuffer)
+  Promise.resolve(new TextEncoder().encode("hello").buffer)
 );
 
 // What node-appwrite makes of a response labelled `application/json`, as
@@ -105,6 +102,9 @@ mock.module("node-appwrite", () => ({
   Query: MockQuery,
   Storage: MockStorage,
 }));
+
+const { AppwriteException, Client, Storage } = await import("node-appwrite");
+const { appwrite, mapAppwriteError } = await import("../src/appwrite/index.js");
 
 describe("appwrite adapter", () => {
   beforeEach(() => {
@@ -370,9 +370,13 @@ describe("appwrite adapter", () => {
 
     expect(publicFiles.capabilities.publicUrl).toBe(true);
     expect(publicFiles.capabilities.signedUrl.supported).toBe(false);
+
     // A bare client with no endpoint/projectId can't build a URL even when
     // the bucket is public, so `url()` throws and no permanent link exists.
-    const bareClient = { config: { project: "" } } as unknown as Client;
+    const bareClient = { config: { project: "" } } as unknown as InstanceType<
+      typeof Client
+    >;
+
     const bare = appwrite({ bucket: BUCKET, client: bareClient, public: true });
     expect(new Files({ adapter: bare }).capabilities.publicUrl).toBe(false);
   });
@@ -1181,7 +1185,9 @@ describe("appwrite adapter", () => {
 
   test("url > rejects when public bucket is missing endpoint/projectId", async () => {
     // Pass a bare client with empty config so endpoint/projectId stay undefined.
-    const bareClient = { config: { project: "" } } as unknown as Client;
+    const bareClient = { config: { project: "" } } as unknown as InstanceType<
+      typeof Client
+    >;
 
     const bareAdapter = appwrite({
       bucket: BUCKET,

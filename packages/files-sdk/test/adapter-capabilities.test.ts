@@ -21,7 +21,7 @@ import { PROVIDER_NAMES } from "../src/providers/index.js";
 //
 //   WRITE_ADAPTER_CAPABILITIES=1 bun test adapter-capabilities
 const SNAPSHOT_PATH = path.join(
-  import.meta.dir,
+  import.meta.dirname,
   "../../../apps/web/lib/adapter-capabilities.json"
 );
 
