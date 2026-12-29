@@ -368,7 +368,6 @@ const zipChunks = async function* zipChunks(
 
     writer.mtime = clampDosTime(file.lastModified);
     archive.add(writer);
-    yield* drain();
 
     let size = 0;
     const reader = file.stream().getReader();
