@@ -51,6 +51,7 @@ const ALLOWED = new Set<FilesOperation>([
   "capabilities",
   "list",
   "head",
+  "exists",
   "url",
   "download",
   "upload",
@@ -83,6 +84,7 @@ export const { GET, POST, PUT } = createRouteHandler(router);
 `getSession` stands in for your auth library (Auth.js, Clerk, Better Auth, or your own cookie check). This guide assumes it takes request headers and returns `{ user: { id: string } }` or `null`.
 
 - **`capabilities` is on the list on purpose.** File Browser asks for it once on mount to decide between a folder listing and a flat one, and File Preview asks before it shows an image. `authorize` runs for `capabilities` like any other verb. If it throws, File Browser falls back to a folder listing, but File Preview shows the error (`capabilities is not allowed`) where the image should be.
+- **`exists` keeps a rename from replacing another file.** File Actions checks the destination before a copy, rename, or move, and asks before it replaces a file. Without `exists` it can't check, so it asks every time.
 - **`maxResults` caps the page size.** Unless you give File Browser a `pageSize`, it doesn't pass a `limit`, so without `maxResults` each page holds up to the gateway's `maxListLimit`, 1,000 entries by default. With `50`, a folder of 60 files shows 50 rows and a **Load more** button that fetches the other 10. A `pageSize` smaller than `maxResults` makes the pages smaller still; a larger one is capped at `maxResults`.
 - **`keyPrefix` keeps users apart.** Every key the components send gets `users/<id>/` prepended on the server, and every key they receive has it stripped. [Isolate each tenant's files](/guides/multi-tenant-file-storage) shows what the gateway returns when a user tries to reach outside their prefix.
 
@@ -232,7 +234,7 @@ Each component reports its own failures:
 
 - **Listing.** A failed `list` shows `Couldn't list this folder:` and the message, with a **Try again** button, in a `role="alert"` block. File Browser never shows a failed listing as an empty folder.
 - **Uploads.** Upload Progress marks the row `Failed:` with the message, `DropzoneError` summarizes the batch, and the page adds the **Retry** button. Both components also announce the failure to screen readers.
-- **Copy, rename, move, and delete.** The File Actions dialog stays open and shows the error, so the user can fix the destination and try again.
+- **Copy, rename, move, and delete.** The File Actions dialog stays open and shows the error, so the user can fix the destination and try again. A destination that's already taken isn't an error: the dialog names the file and waits for **Replace**.
 - **Download from the actions menu.** This one has no UI of its own. The error only reaches `files.error`, which holds the last error from any verb. If you render it, expect it to repeat errors the components already show.
 
 ## Keyboard and screen readers

@@ -65,11 +65,35 @@ const parentOf = (key: string): string => {
 };
 
 /**
+ * The key a copy, rename or move writes to. Rename and move are both a
+ * `move()`; rename re-attaches the parent prefix.
+ */
+const targetOf = (action: Action | null, key: string, dest: string): string =>
+  action === "rename" ? parentOf(key) + dest : dest;
+
+/** What to ask before writing to `target`, or `undefined` when it's free. */
+const overwriteWarning = async (
+  files: UseFilesResult,
+  target: string
+): Promise<string | undefined> => {
+  try {
+    return (await files.exists(target))
+      ? `${target} already exists. Replace it?`
+      : undefined;
+  } catch {
+    // Usually `authorize` refusing `exists`. The write may still be allowed,
+    // so say what isn't known instead of blocking it.
+    return `Couldn't check whether ${target} already exists. Replace it if it does?`;
+  }
+};
+
+/**
  * A `⋯` actions menu for a single key — download, copy, rename, move and delete,
  * all routed through the `useFiles()` instance you pass in. Copy/rename/move open
- * a small prompt for the destination; delete confirms first. A failed action is
- * shown in its dialog (download has none, so its failure surfaces through the
- * hook's `files.error`, as does one whose dialog was dismissed while it ran).
+ * a small prompt for the destination, and ask before they replace a file that's
+ * already there; delete confirms first. A failed action is shown in its dialog
+ * (download has none, so its failure surfaces through the hook's `files.error`,
+ * as does one whose dialog was dismissed while it ran).
  */
 export const FileActions = ({
   files,
@@ -82,6 +106,8 @@ export const FileActions = ({
   const [dest, setDest] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  // Kept with the key it's about, so editing the destination drops it.
+  const [warned, setWarned] = useState<{ message: string; target: string }>();
 
   // Each opened or dismissed dialog takes a ticket, so an action still running
   // from an earlier one can't close, unlock or put its error in this one.
@@ -91,6 +117,7 @@ export const FileActions = ({
     dialogRef.current += 1;
     setBusy(false);
     setActionError(undefined);
+    setWarned(undefined);
     setAction(next);
   }, []);
 
@@ -120,6 +147,11 @@ export const FileActions = ({
     }
   }, [files, fileKey]);
 
+  const isRename = action === "rename";
+  const isDelete = action === "delete";
+  const target = targetOf(action, fileKey, dest);
+  const warning = warned?.target === target ? warned.message : undefined;
+
   const confirm = useCallback(async () => {
     if (!action) {
       return;
@@ -133,12 +165,27 @@ export const FileActions = ({
     try {
       if (action === "delete") {
         await files.delete(fileKey);
-      } else if (action === "copy") {
-        await files.copy(fileKey, dest);
       } else {
-        // rename + move are both a `move`; rename re-attaches the parent prefix.
-        const target = action === "rename" ? parentOf(fileKey) + dest : dest;
-        await files.move(fileKey, target);
+        // A copy or move replaces whatever is at the destination, so the
+        // first confirm only checks, and the second one goes ahead.
+        const message = warning
+          ? undefined
+          : await overwriteWarning(files, target);
+
+        if (!isCurrent()) {
+          return;
+        }
+
+        if (message) {
+          setBusy(false);
+          setWarned({ message, target });
+
+          return;
+        }
+
+        await (action === "copy"
+          ? files.copy(fileKey, target)
+          : files.move(fileKey, target));
       }
 
       if (isCurrent()) {
@@ -154,15 +201,15 @@ export const FileActions = ({
         setActionError(error instanceof Error ? error.message : String(error));
       }
     }
-  }, [action, dest, files, fileKey, onChanged, show]);
+  }, [action, files, fileKey, onChanged, show, target, warning]);
 
-  const isRename = action === "rename";
-  const isDelete = action === "delete";
+  let confirmLabel = "Confirm";
 
-  const destUnchanged =
-    action === "rename"
-      ? fileKey.slice(parentOf(fileKey).length) === dest
-      : fileKey === dest;
+  if (isDelete) {
+    confirmLabel = "Delete";
+  } else if (warning) {
+    confirmLabel = "Replace";
+  }
 
   return (
     <>
@@ -244,6 +291,12 @@ export const FileActions = ({
             />
           )}
 
+          {warning && (
+            <p className="min-w-0 text-sm break-words" role="alert">
+              {warning}
+            </p>
+          )}
+
           {actionError && (
             <p className="text-destructive text-sm" role="alert">
               {actionError}
@@ -254,16 +307,23 @@ export const FileActions = ({
             <Button onClick={() => show(null)} type="button" variant="outline">
               Cancel
             </Button>
+            {/* Only marked disabled while it runs, so it keeps focus for the
+                second press. The rest of a double-click (`detail` 2 and up)
+                doesn't count as that press. */}
             <Button
-              disabled={busy || (!isDelete && (!dest.trim() || destUnchanged))}
-              onClick={() => {
-                void confirm();
+              aria-disabled={busy || undefined}
+              className={cn(busy && "cursor-not-allowed opacity-50")}
+              disabled={!isDelete && (!dest.trim() || target === fileKey)}
+              onClick={(event) => {
+                if (!busy && event.detail < 2) {
+                  void confirm();
+                }
               }}
               type="button"
-              variant={isDelete ? "destructive" : "default"}
+              variant={isDelete || warning ? "destructive" : "default"}
             >
               {busy && <Loader2Icon className="animate-spin" />}
-              {isDelete ? "Delete" : "Confirm"}
+              {confirmLabel}
             </Button>
           </DialogFooter>
         </DialogContent>

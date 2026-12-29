@@ -261,13 +261,20 @@ function head(target: string | string[]): Promise<FileInfo | HeadManyResult> {
   );
 }
 
+const isSample = (key: string): boolean => SAMPLE.some((s) => s.key === key);
+
 function exists(key: string): Promise<boolean>;
 function exists(keys: string[]): Promise<ExistsManyResult>;
 function exists(
   target: string | string[]
 ): Promise<boolean | ExistsManyResult> {
   return Promise.resolve(
-    Array.isArray(target) ? { existing: target, missing: [] } : true
+    Array.isArray(target)
+      ? {
+          existing: target.filter(isSample),
+          missing: target.filter((key) => !isSample(key)),
+        }
+      : isSample(target)
   );
 }
 

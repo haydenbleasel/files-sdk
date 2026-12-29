@@ -5,7 +5,7 @@ seo:
   title: File Actions component for shadcn/ui
 ---
 
-A `⋯` menu that routes every action through the `useFiles()` instance you pass in: [`download()`](/docs/api/download), [`copy()`](/docs/api/copy), [`move()`](/docs/api/move) (rename is just a move that keeps the parent prefix) and [`delete()`](/docs/api/delete). Copy, rename and move open a small prompt for the destination key; delete confirms first.
+A `⋯` menu that routes every action through the `useFiles()` instance you pass in: [`download()`](/docs/api/download), [`copy()`](/docs/api/copy), [`move()`](/docs/api/move) (rename is just a move that keeps the parent prefix) and [`delete()`](/docs/api/delete). Copy, rename and move open a small prompt for the destination key, and ask before they replace a file that's already there; delete confirms first.
 
 <Component path="file-actions/examples/file-actions-basic" />
 
@@ -28,6 +28,8 @@ export function Row({ fileKey }: { fileKey: string }) {
 ```
 
 Drop it into a [File Browser](/docs/ui/components/file-browser) or [File List](/docs/ui/components/file-list) row. `onChanged` fires after a successful copy/rename/move/delete so the parent can re-list. Rename edits only the basename and re-attaches the original prefix; Move takes a full destination key.
+
+Before a copy, rename or move, the dialog calls [`exists()`](/docs/api/exists) on the destination, because writing to a key that's taken replaces that file. If there is one, it says so and the button becomes **Replace**. If your gateway's [`authorize`](/docs/ui/server/authorization) refuses `exists`, the dialog can't tell, so it says that and asks before every copy, rename and move: allow `exists` next to `copy` and `move`. It's a check for the person at the keyboard, not a lock. A file that lands at the destination between the check and the write is still replaced.
 
 The default trigger is an icon button whose accessible name includes the key ("Actions for photos/sunset.jpg"), so a list of rows doesn't read as a column of identical "Actions" buttons. If you pass `children`, they become the trigger's content and its accessible name, so make them name the file too. The menu and dialogs are shadcn primitives and work from the keyboard.
 
