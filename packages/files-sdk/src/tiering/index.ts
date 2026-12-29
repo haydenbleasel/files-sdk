@@ -23,8 +23,9 @@ import {
   intersectCapabilities,
   noteBackends,
 } from "../internal/capabilities.js";
+import { byteLengthOf } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
-import { isFunction, isObject, isString } from "../internal/is.js";
+import { isFunction, isObject } from "../internal/is.js";
 import type { JsonValue } from "../internal/json.js";
 import { perInstance } from "../internal/per-instance.js";
 
@@ -183,28 +184,6 @@ const runnerViaNext = (next: PluginNext): TierRunner => ({
   upload: (key, body, options) => next({ body, key, kind: "upload", options }),
   url: (key, options) => next({ key, kind: "url", options }),
 });
-
-/** Byte length of a body when it's knowable without consuming a stream. */
-const declaredSize = (body: Body): number | undefined => {
-  if (isString(body)) {
-    return new TextEncoder().encode(body).byteLength;
-  }
-
-  if (body instanceof Blob) {
-    return body.size;
-  }
-
-  if (body instanceof ArrayBuffer) {
-    return body.byteLength;
-  }
-
-  if (ArrayBuffer.isView(body)) {
-    return body.byteLength;
-  }
-
-  // A ReadableStream has no declared length — route it by key alone.
-  return undefined;
-};
 
 const isNotFound = (cause: unknown): boolean =>
   cause instanceof FilesError && cause.code === "NotFound";
@@ -765,7 +744,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
     body: Body,
     opts?: UploadOptions
   ): Promise<UploadResult> => {
-    const size = declaredSize(body);
+    const size = byteLengthOf(body);
     const tier = route({ key, ...(size !== undefined && { size }) });
 
     if (!fallback) {
