@@ -15,6 +15,8 @@ The tools mirror the CLI surface: `download` accepts a byte `range` and an optio
 
 A call with an argument the tool doesn't have is refused before anything runs, and the error names the argument. A misspelled `dryRun` can't turn a preview into a real `sync`.
 
+When the client cancels a `transfer` or `sync` call, or stops waiting for it, the server stops too. What it had already copied or deleted stays that way. Some clients stop waiting after a minute, so raise the client's timeout before mirroring a large bucket.
+
 ```bash lineNumbers
 # Start the read-only MCP server on stdio
 files --provider r2 --bucket uploads mcp

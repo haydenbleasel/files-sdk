@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
@@ -16,7 +16,7 @@ import {
   mcpDownloadSize,
   resolveMcpDownloadCap,
 } from "../src/cli/mcp.js";
-import { FilesError } from "../src/index.js";
+import { Files, FilesError } from "../src/index.js";
 
 describe("cli/mcp download guards", () => {
   test("download cap defaults to the MCP hard ceiling", () => {
@@ -836,6 +836,80 @@ describe("cli/mcp tools (write-enabled)", () => {
       await fsp.rm(destRoot, { force: true, recursive: true });
     }
   });
+
+  test.each([
+    // A prune deletes in batches of 100, and the abort is checked between them.
+    {
+      args: { prune: true },
+      expected: { copied: 2, stale: 50 },
+      method: "delete",
+      tool: "sync",
+    },
+    {
+      args: { concurrency: 1 },
+      expected: { copied: 0, stale: 150 },
+      method: "download",
+      tool: "transfer",
+    },
+  ] as const)(
+    "a cancelled $tool stops",
+    async ({ args, expected, method, tool }) => {
+      const sourceRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-src-"));
+      const destRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-stop-"));
+
+      const h2 = await connect(
+        { provider: "fs", root: sourceRoot },
+        true,
+        sourceRoot,
+        { provider: "fs", root: destRoot }
+      );
+
+      await Promise.all(
+        Array.from({ length: 150 }, (_, i) =>
+          fsp.writeFile(path.join(destRoot, `stale-${i}.txt`), "x")
+        )
+      );
+      await call(h2.client, "upload", { key: "a.txt", text: "a" });
+      await call(h2.client, "upload", { key: "b.txt", text: "b" });
+
+      const controller = new AbortController();
+
+      const original = Files.prototype[method] as (
+        ...params: unknown[]
+      ) => Promise<unknown>;
+
+      const spy = spyOn(Files.prototype, method).mockImplementation(
+        async function cancelFirst(this: Files, ...params: unknown[]) {
+          controller.abort();
+          await Bun.sleep(5);
+
+          return original.apply(this, params);
+        } as never
+      );
+
+      try {
+        await expect(
+          h2.client.callTool({ arguments: args, name: tool }, undefined, {
+            signal: controller.signal,
+          })
+        ).rejects.toThrow();
+
+        await Promise.allSettled(spy.mock.results.map(({ value }) => value));
+        await Bun.sleep(50);
+
+        const names = await fsp.readdir(destRoot);
+
+        expect({
+          copied: names.filter((name) => /^[ab]\.txt$/u.test(name)).length,
+          stale: names.filter((name) => name.startsWith("stale")).length,
+        }).toEqual(expected);
+      } finally {
+        spy.mockRestore();
+        await h2.close();
+        await fsp.rm(destRoot, { force: true, recursive: true });
+      }
+    }
+  );
 
   test("no tool accepts an argument it doesn't have", async () => {
     const sourceRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-src-"));

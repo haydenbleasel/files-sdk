@@ -679,9 +679,14 @@ export const buildMcpServer = async (
         }),
         title: "Transfer objects to another provider",
       },
-      async ({ prefix, overwrite, limit, concurrency, stopOnError }) => {
+      async (
+        { prefix, overwrite, limit, concurrency, stopOnError },
+        { signal }
+      ) => {
         try {
           const result = await transfer(files, destinationFiles, {
+            // Aborted when the client cancels the call or gives up waiting.
+            signal,
             ...(prefix !== undefined && { prefix }),
             ...(overwrite === false && { overwrite: false }),
             ...(limit !== undefined && { limit }),
@@ -741,18 +746,22 @@ export const buildMcpServer = async (
         }),
         title: "Mirror objects to another provider",
       },
-      async ({
-        prefix,
-        destPrefix,
-        prune,
-        compare,
-        dryRun,
-        limit,
-        concurrency,
-        stopOnError,
-      }) => {
+      async (
+        {
+          prefix,
+          destPrefix,
+          prune,
+          compare,
+          dryRun,
+          limit,
+          concurrency,
+          stopOnError,
+        },
+        { signal }
+      ) => {
         try {
           const result = await sync(files, destinationFiles, {
+            signal,
             ...(prefix !== undefined && { prefix }),
             ...(destPrefix !== undefined && { destPrefix }),
             ...(prune && { prune: true }),
