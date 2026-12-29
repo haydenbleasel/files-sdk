@@ -2,6 +2,7 @@
 import { Zip, ZipDeflate, ZipPassThrough } from "fflate";
 
 import type { Files, FilesPlugin, UploadResult } from "../index.js";
+import { collectStream } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
 import { assertLimits } from "../internal/limits.js";
 import { inferTypeFromName } from "../internal/mime.js";
@@ -633,71 +634,26 @@ const parseCentralDirectory = (
   return entries;
 };
 
-const collectLimited = async (
-  stream: ReadableStream<Uint8Array>,
-  maxBytes: number,
-  key: string,
-  name: string
-): Promise<Uint8Array> => {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  for (;;) {
-    // eslint-disable-next-line no-await-in-loop -- single stream reader; chunks arrive sequentially.
-    const { done, value } = await reader.read();
-
-    if (done) {
-      break;
-    }
-
-    if (value) {
-      total += value.byteLength;
-
-      if (total > maxBytes) {
-        // eslint-disable-next-line no-await-in-loop -- cancel the source once the size limit is exceeded.
-        await reader.cancel();
-        // `maxBytes` is the entry's declared size (already checked against
-        // `maxEntrySize`), so overrunning it means the archive lied about the
-        // entry — a corrupt or hostile record, not a configured limit.
-        throw corrupt(key, `entry "${name}" inflates past its declared size`);
-      }
-
-      chunks.push(value);
-    }
-  }
-
-  const out = new Uint8Array(total);
-  let at = 0;
-
-  for (const chunk of chunks) {
-    out.set(chunk, at);
-    at += chunk.byteLength;
-  }
-
-  return out;
-};
-
 /** Inflate a raw-deflate buffer via the platform {@link DecompressionStream}. */
 const inflate = async (
   data: Uint8Array<ArrayBuffer>,
-  maxBytes: number,
-  key: string,
-  name: string
+  maxBytes: number
 ): Promise<Uint8Array> => {
   const transform = new DecompressionStream("deflate-raw");
-  const collected = collectLimited(transform.readable, maxBytes, key, name);
+  const collected = collectStream(transform.readable, undefined, maxBytes);
   const writer = transform.writable.getWriter();
 
-  // Feed and drain concurrently (backpressure can deadlock otherwise), and
-  // join via Promise.all so a corrupt-input failure on either side never
-  // becomes an unhandled rejection.
+  // Feed and drain concurrently: backpressure can deadlock otherwise.
   const pump = (async () => {
     await writer.write(data);
     await writer.close();
   })();
 
-  const [result] = await Promise.all([collected, pump]);
+  // Corrupt input fails both sides. Settling them together leaves no rejection
+  // unhandled, and the drain's error comes first: only it can be the limit.
+  await Promise.allSettled([collected, pump]);
+  const result = await collected;
+  await pump;
 
   return result;
 };
@@ -746,10 +702,16 @@ const extractEntry = async (
     out = data;
   } else if (entry.method === METHOD_DEFLATE) {
     try {
-      out = await inflate(data, entry.size, key, entry.name);
+      out = await inflate(data, entry.size);
     } catch (error) {
       if (error instanceof FilesError) {
-        throw error;
+        // The limit is the entry's declared size (already checked against
+        // `maxEntrySize`), so overrunning it means the archive lied about the
+        // entry — a corrupt or hostile record, not a configured limit.
+        throw corrupt(
+          key,
+          `entry "${entry.name}" inflates past its declared size`
+        );
       }
 
       throw corrupt(key, `entry "${entry.name}" failed to inflate`, error);
