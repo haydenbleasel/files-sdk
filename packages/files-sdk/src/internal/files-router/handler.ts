@@ -28,6 +28,7 @@ import {
   SEARCH_MATCHES,
   buildSearchMatcher,
   isSearchMatch,
+  searchPatternLengthProblem,
   searchPatternProblem,
 } from "../search-matcher.js";
 import { isSafeSearchRegex } from "../search-regex.js";
@@ -408,9 +409,19 @@ const searchWalk = (
   });
 };
 
-// Compile a client-supplied search regex, refusing (422) one that doesn't
-// parse or could backtrack catastrophically.
-const searchRegex = (source: string, flags: string): RegExp => {
+// Compile a client-supplied search regex, refusing (422) one that is too long
+// to compile safely, doesn't parse, or could backtrack catastrophically.
+const searchRegex = (
+  source: string,
+  flags: string,
+  maxLength: number
+): RegExp => {
+  const tooLong = searchPatternLengthProblem(source, maxLength);
+
+  if (tooLong) {
+    throw new RouterError("Validation", tooLong);
+  }
+
   let regexp: RegExp;
 
   try {
@@ -909,12 +920,14 @@ const dispatchJson = async (
       // `limit` is the SDK's page-size hint, not a result cap (`maxResults`
       // is); the walk pages at the router's own size, so it's only checked.
       optNum(body, "limit");
+      const { maxLength } = ctx.searchPatternLimits;
       let pattern: string | RegExp;
 
       if (optBool(body, "isRegex")) {
         pattern = searchRegex(
           str(body, "pattern"),
-          optStr(body, "flags") ?? "u"
+          optStr(body, "flags") ?? "u",
+          maxLength
         );
       } else {
         pattern = str(body, "pattern");
@@ -923,7 +936,7 @@ const dispatchJson = async (
           // Compile it here, with the flags `files.search()` would use, so a
           // bad pattern is the same 422 as the `isRegex` form rather than a
           // `Provider` 500 from the matcher.
-          searchRegex(pattern, caseInsensitive ? "iu" : "u");
+          searchRegex(pattern, caseInsensitive ? "iu" : "u", maxLength);
         }
       }
 

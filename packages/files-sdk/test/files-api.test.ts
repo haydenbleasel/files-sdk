@@ -440,6 +440,30 @@ describe("createFilesRouter — read verbs", () => {
     expect(res.status).toBe(422);
   });
 
+  test("search refuses an over-long regex without compiling it", async () => {
+    const r = router({ adapter, operations: ["search"] });
+    // Doesn't parse, so compiling it first would answer "invalid" instead.
+    const pattern = "(".repeat(257);
+
+    const bodies = await Promise.all(
+      [{ match: "regex" }, { isRegex: true }].map(async (extra) => {
+        const res = await r.handle(post({ op: "search", pattern, ...extra }));
+        expect(res.status).toBe(422);
+
+        return readJson<unknown>(res);
+      })
+    );
+
+    expect(bodies).toEqual(
+      Array.from({ length: 2 }, () => ({
+        error: {
+          code: "Validation",
+          message: "search pattern is too long (257 > 256 characters)",
+        },
+      }))
+    );
+  });
+
   test("search refuses an empty glob, but not an empty substring", async () => {
     const r = router({ adapter: memory(), operations: ["search"] });
     const refused = await r.handle(post({ op: "search", pattern: "" }));

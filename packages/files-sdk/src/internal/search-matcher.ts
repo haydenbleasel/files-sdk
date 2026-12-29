@@ -379,6 +379,18 @@ const MIN_CHOICE_BITS = 16;
 const BITS_USED_PER_WILDCARD = 1.75;
 
 /**
+ * Why a pattern of this text is too long, or `undefined` when it isn't. For a
+ * regex, check it before compiling: a long one can take seconds to compile.
+ */
+export const searchPatternLengthProblem = (
+  text: string,
+  maxLength: number
+): string | undefined =>
+  text.length > maxLength
+    ? `search pattern is too long (${text.length} > ${maxLength} characters)`
+    : undefined;
+
+/**
  * Why `pattern` exceeds `limits`, or `undefined` when it is within them.
  * Substring/exact patterns are only length-checked (they compile to a plain
  * `includes`/`===`); globs are measured on picomatch's compiled regex so `**`,
@@ -392,8 +404,10 @@ export const searchPatternProblem = (
 ): string | undefined => {
   const text = isString(pattern) ? pattern : pattern.source;
 
-  if (text.length > limits.maxLength) {
-    return `search pattern is too long (${text.length} > ${limits.maxLength} characters)`;
+  const tooLong = searchPatternLengthProblem(text, limits.maxLength);
+
+  if (tooLong) {
+    return tooLong;
   }
 
   if (isString(pattern) && (match === "substring" || match === "exact")) {
