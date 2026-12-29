@@ -832,7 +832,8 @@ const requireSigner = (signer: AzureSasSigner | undefined): AzureSasSigner => {
 const getUserDelegationKey = async (
   signer: Extract<AzureSasSigner, { kind: "userDelegation" }>,
   startsOn: Date,
-  sasExpiresOn: Date
+  sasExpiresOn: Date,
+  signal: AbortSignal | undefined
 ): Promise<{ key: UserDelegationKey; expiresOn: Date }> => {
   // Azure's 7-day cap on the key, measured from `startsOn` (already a minute
   // in the past), so clock skew can't push a request over the limit.
@@ -865,15 +866,24 @@ const getUserDelegationKey = async (
     signer.cachedKey = cached;
   }
 
-  try {
-    return { expiresOn: cached.expiresOn, key: await cached.key };
-  } catch (error) {
-    // Don't keep a failed request: the next URL asks again.
+  // Don't keep a request that failed, or that a caller gave up waiting for: the
+  // connection may be dead, and every later URL would wait on it. The next one
+  // asks again.
+  const forget = (): void => {
     if (signer.cachedKey === cached) {
       delete signer.cachedKey;
     }
+  };
 
+  signal?.addEventListener("abort", forget, { once: true });
+
+  try {
+    return { expiresOn: cached.expiresOn, key: await cached.key };
+  } catch (error) {
+    forget();
     throw error;
+  } finally {
+    signal?.removeEventListener("abort", forget);
   }
 };
 
@@ -946,12 +956,14 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     expiresIn,
     key,
     permissions,
+    signal,
   }: {
     contentDisposition?: string;
     contentType?: string;
     expiresIn: number;
     key: string;
     permissions: "r" | "cw";
+    signal: AbortSignal | undefined;
   }): Promise<string> => {
     const resolvedSigner = requireSigner(signer);
     const blobClient = blobClientFor(key);
@@ -990,7 +1002,8 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
     const delegation = await getUserDelegationKey(
       resolvedSigner,
       startsOn,
-      expiresOn
+      expiresOn,
+      signal
     );
 
     return blobClient.generateUserDelegationSasUrl(
@@ -1018,6 +1031,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
           expiresIn: COPY_SOURCE_SAS_SECONDS,
           key: fromKey,
           permissions: "r",
+          signal,
         }),
       };
     }
@@ -1545,6 +1559,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         expiresIn: signOpts.expiresIn,
         key,
         permissions: "cw",
+        signal: signOpts.signal,
       });
 
       return {
@@ -1627,6 +1642,7 @@ export const azure = (opts: AzureAdapterOptions): AzureAdapter => {
         expiresIn: urlOpts?.expiresIn ?? defaultUrlExpiresIn,
         key,
         permissions: "r",
+        signal: urlOpts?.signal,
       });
     },
   });

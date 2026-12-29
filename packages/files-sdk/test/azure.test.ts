@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { PassThrough, Readable } from "node:stream";
 
+import type { AzureAdapter } from "../src/azure/index.js";
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
 import { expectSourceReleased, refuseUpload } from "./refused-upload.js";
@@ -2497,6 +2498,43 @@ describe("azure adapter", () => {
       await adapter.url("a.txt");
       expect(getUserDelegationKeyMock).toHaveBeenCalledTimes(2);
     });
+
+    test.each<
+      [string, (adapter: AzureAdapter, signal: AbortSignal) => Promise<unknown>]
+    >([
+      ["url()", (adapter, signal) => adapter.url("a.txt", { signal })],
+      [
+        "signedUploadUrl()",
+        (adapter, signal) =>
+          adapter.signedUploadUrl("a.txt", { expiresIn: 60, signal }),
+      ],
+      [
+        "copy()",
+        (adapter, signal) => adapter.copy("a.txt", "b.txt", { signal }),
+      ],
+    ])(
+      "TokenCredential mode asks for the key again once %s gives up on the request",
+      async (_name, call) => {
+        // A dead connection: the request neither answers nor fails.
+        const { promise: hung } = Promise.withResolvers<never>();
+        getUserDelegationKeyMock.mockImplementationOnce(() => hung);
+
+        const adapter = azure({
+          accountName: ACCOUNT,
+          container: CONTAINER,
+          credential: fakeCredential(),
+        });
+
+        const controller = new AbortController();
+        void call(adapter, controller.signal);
+        controller.abort();
+
+        await adapter.url("a.txt");
+        await adapter.url("b.txt");
+        expect(getUserDelegationKeyMock).toHaveBeenCalledTimes(2);
+      },
+      1000
+    );
 
     test("TokenCredential mode can disable user delegation SAS signing", async () => {
       const adapter = azure({
