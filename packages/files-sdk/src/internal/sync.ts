@@ -26,6 +26,7 @@ import { FilesError } from "./errors.js";
 import { isFunction } from "./is.js";
 import { resolvedKeySegments } from "./key-prefix.js";
 import { abortError } from "./retry.js";
+import { streamAcross } from "./stream-across.js";
 
 /**
  * How `sync` decides a destination object is already up to date — the predicate
@@ -336,34 +337,12 @@ const runUploads = async (
       return "skipped";
     }
 
-    const body = await source.download(file.key, {
-      as: "stream",
-      ...ctx.signalOpt,
+    await streamAcross(source, dest, {
+      from: file.key,
+      keepMetadata: ctx.keepMetadata,
+      signalOpt: ctx.signalOpt,
+      to: destKey,
     });
-
-    const stream = body.stream();
-
-    try {
-      await dest.upload(destKey, stream, {
-        contentType: body.contentType,
-        ...(ctx.keepMetadata && body.metadata && { metadata: body.metadata }),
-        ...ctx.signalOpt,
-      });
-    } catch (error) {
-      // The destination failed without draining the source — cancel the
-      // open stream so its HTTP response / file handle is released instead
-      // of leaking one per failed key. A locked stream is held by the
-      // failed consumer; nothing to release here.
-      if (!stream.locked) {
-        try {
-          await stream.cancel();
-        } catch {
-          // Best-effort cleanup — the per-key error is what matters.
-        }
-      }
-
-      throw error;
-    }
 
     return "uploaded";
   };

@@ -9,6 +9,7 @@
 import type { BulkError, BulkOptions, Files, ListOptions } from "../index.js";
 import { mapMany } from "./core.js";
 import { emitHook } from "./emit-hook.js";
+import { streamAcross } from "./stream-across.js";
 
 /**
  * A single per-key report, delivered to {@link TransferOptions.onProgress}
@@ -168,31 +169,12 @@ export const transfer = async (
       return "skipped";
     }
 
-    const file = await source.download(key, { as: "stream", ...signalOpt });
-    const body = file.stream();
-
-    try {
-      await dest.upload(destKey, body, {
-        contentType: file.contentType,
-        ...(keepMetadata && file.metadata && { metadata: file.metadata }),
-        ...signalOpt,
-      });
-    } catch (error) {
-      // The destination failed without draining the source (auth error,
-      // rejected metadata, a fail-closed plugin) — cancel the open stream
-      // so its HTTP response / file handle is released instead of leaking
-      // one per failed key on a large walk. A locked stream is held by the
-      // failed consumer; nothing to release here.
-      if (!body.locked) {
-        try {
-          await body.cancel();
-        } catch {
-          // Best-effort cleanup — the per-key error is what matters.
-        }
-      }
-
-      throw error;
-    }
+    await streamAcross(source, dest, {
+      from: key,
+      keepMetadata,
+      signalOpt,
+      to: destKey,
+    });
 
     return "transferred";
   };
