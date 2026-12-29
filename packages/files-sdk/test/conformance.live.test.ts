@@ -149,6 +149,8 @@ const AWS_NAMES = {
   'never confuses "../a.txt" with "a.txt"': SERVER_REFUSES,
   'never confuses "a/../b.txt" with "b.txt"': SERVER_REFUSES,
   'never confuses "a/./b.txt" with "a/b.txt"': SERVER_REFUSES,
+  'never takes "." for the store itself': SERVER_REFUSES,
+  'never takes ".." for the store itself': SERVER_REFUSES,
 };
 
 const SEAWEEDFS_NAMES = {
