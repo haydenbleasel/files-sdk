@@ -37,7 +37,7 @@ import {
   toNodeReadable,
   toWebStream,
   uint8ToBuffer,
-} from "../internal/node-stream";
+} from "../internal/node-stream.js";
 import {
   RESUMABLE_STAGING_SUFFIX,
   assertNotStagingPath,

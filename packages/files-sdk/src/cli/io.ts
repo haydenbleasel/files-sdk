@@ -9,7 +9,7 @@ import { isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonObject, JsonValue } from "../internal/json.js";
 import { resolvedKeySegments } from "../internal/key-prefix.js";
-import { toNodeReadable, toWebStream } from "../internal/node-stream";
+import { toNodeReadable, toWebStream } from "../internal/node-stream.js";
 import { PROVIDER_OPTION_KEYS } from "./loader.js";
 import type { GlobalCliOptions } from "./loader.js";
 import { writeFile } from "./write-file.js";

@@ -14,7 +14,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
 import type { StoredFile } from "../index.js";
-import { toNodeReadable } from "../internal/node-stream";
+import { toNodeReadable } from "../internal/node-stream.js";
 
 const STOP_SIGNALS = ["SIGINT", "SIGTERM"] as const;
 

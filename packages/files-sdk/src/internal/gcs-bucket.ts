@@ -44,7 +44,7 @@ import {
   toNodeReadable,
   toWebStream,
   uint8ToBuffer,
-} from "./node-stream";
+} from "./node-stream.js";
 import { createStoredFile } from "./stored-file.js";
 
 type BucketAdapter<Raw> = Adapter<Raw> & { readonly bucket: string };

@@ -12,7 +12,7 @@ import { pipeline } from "node:stream/promises";
 
 import type { FilesApi } from "../api/index.js";
 import { isFunction, isObject, isString } from "./is.js";
-import { toNodeReadable, toWebStream } from "./node-stream";
+import { toNodeReadable, toWebStream } from "./node-stream.js";
 import { RouterError, toErrorResult } from "./router-core/envelope.js";
 import { buildResponse } from "./router-core/web.js";
 

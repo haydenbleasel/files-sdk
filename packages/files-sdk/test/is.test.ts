@@ -7,7 +7,7 @@ import {
   isObject,
   isPromiseLike,
   isString,
-} from "../src/internal/is";
+} from "../src/internal/is.js";
 import { isJsonArray, isJsonObject } from "../src/internal/json";
 
 describe("internal/is", () => {

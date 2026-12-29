@@ -40,7 +40,7 @@ import {
   toWebStream,
   uint8ToBuffer,
   withMetadata,
-} from "../internal/node-stream";
+} from "../internal/node-stream.js";
 import { createOffsetHttpDriver } from "../internal/resumable-offset-http.js";
 import { trustedHttpsSessionUrl } from "../internal/resumable-session-url.js";
 import { createStoredFile } from "../internal/stored-file.js";

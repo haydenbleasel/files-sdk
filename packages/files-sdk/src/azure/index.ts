@@ -56,7 +56,7 @@ import {
   toNodeReadable,
   toWebStream,
   uint8ToBuffer,
-} from "../internal/node-stream";
+} from "../internal/node-stream.js";
 import { sleep, throwIfAborted } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
 import { assertHostSafe } from "../s3/shared.js";

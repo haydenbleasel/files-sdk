@@ -41,7 +41,7 @@ import { foldName } from "../internal/fold-name.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import { resolvedKeySegments } from "../internal/key-prefix.js";
 import { createKeyedQueue } from "../internal/keyed-queue.js";
-import { toWebStream } from "../internal/node-stream";
+import { toWebStream } from "../internal/node-stream.js";
 import { throwIfAborted } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
 import {

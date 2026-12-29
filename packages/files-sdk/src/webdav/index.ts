@@ -31,7 +31,7 @@ import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import { isFunction, isNumber, isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
-import { toWebStream as nodeToWebStream } from "../internal/node-stream";
+import { toWebStream as nodeToWebStream } from "../internal/node-stream.js";
 import { joinRemotePath, trimSlashes } from "../internal/remote-path.js";
 import { createStoredFile } from "../internal/stored-file.js";
 import {

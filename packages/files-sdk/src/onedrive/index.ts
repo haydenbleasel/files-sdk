@@ -47,7 +47,11 @@ import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonObject } from "../internal/json.js";
 import type { JsonValue } from "../internal/json.js";
-import { bufferBody, toWebStream, withMetadata } from "../internal/node-stream";
+import {
+  bufferBody,
+  toWebStream,
+  withMetadata,
+} from "../internal/node-stream.js";
 import { trimSlashes } from "../internal/remote-path.js";
 import {
   assertSessionDiscarded,
