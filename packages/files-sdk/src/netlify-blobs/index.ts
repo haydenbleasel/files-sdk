@@ -218,6 +218,11 @@ const NETLIFY_CONFIG_ERRORS: ReadonlySet<string> = new Set([
   "MissingBlobsEnvironmentError",
 ]);
 
+// What the SDK refuses before it sends a request. These are plain `Error`s, so
+// the message is all there is to tell them from a network failure.
+const NETLIFY_REFUSAL =
+  /^(?:Blob key|Store name) must |^Metadata object exceeds |is not a valid Netlify deploy ID\.$/u;
+
 const classifyNetlifyError = (cause: unknown): NetlifyErrorClass => {
   const name =
     isObject(cause) && "name" in cause && isString(cause.name)
@@ -233,6 +238,10 @@ const classifyNetlifyError = (cause: unknown): NetlifyErrorClass => {
   // site ID / token / deploy ID, an unknown region): the call can never
   // succeed as configured, so they're `Invalid`, not a retryable `Provider`.
   if (name && NETLIFY_CONFIG_ERRORS.has(name)) {
+    return { code: "Invalid", message };
+  }
+
+  if (NETLIFY_REFUSAL.test(message)) {
     return { code: "Invalid", message };
   }
 

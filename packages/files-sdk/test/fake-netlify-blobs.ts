@@ -19,6 +19,28 @@ const toBytes = (data: string | ArrayBuffer | Blob): Promise<Uint8Array> => {
   return Promise.resolve(new Uint8Array(data));
 };
 
+/** What the SDK's own `set()` refuses, with its messages. */
+const assertAccepted = (
+  key: string,
+  metadata: Record<string, unknown> = {}
+): void => {
+  if (key.startsWith("/")) {
+    throw new Error("Blob key must not start with forward slash (/).");
+  }
+
+  if (Buffer.byteLength(key) > 600) {
+    throw new Error(
+      "Blob key must be a sequence of Unicode characters whose UTF-8 encoding is at most 600 bytes long."
+    );
+  }
+
+  const header = `netlify-blobs-metadatab64;${Buffer.from(JSON.stringify(metadata)).toString("base64")}`;
+
+  if (header.length > 2048) {
+    throw new Error("Metadata object exceeds the maximum size");
+  }
+};
+
 type GetWithMetadataResult = {
   data: ArrayBuffer | ReadableStream<Uint8Array>;
   etag: string;
@@ -46,6 +68,7 @@ export const makeFakeNetlifyStore = () => {
     data: string | ArrayBuffer | Blob,
     opts?: { metadata?: Record<string, unknown> }
   ): Promise<{ etag: string; modified: true }> => {
+    assertAccepted(key, opts?.metadata);
     const bytes = await toBytes(data);
     const etag = nextEtag();
     backing.set(key, {

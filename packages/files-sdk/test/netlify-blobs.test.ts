@@ -929,6 +929,38 @@ describe("netlify-blobs adapter", () => {
     expect(getMetadataMock).toHaveBeenCalledTimes(1);
   });
 
+  test.each([
+    ["a leading slash", "/a.txt", undefined],
+    ["more than 600 bytes", "é".repeat(301), undefined],
+    ["too much metadata", "a.txt", { note: "m".repeat(2000) }],
+  ])(
+    "an upload the SDK refuses for %s is Invalid and isn't retried",
+    async (_label, key, metadata) => {
+      const files = new Files({
+        adapter: netlifyBlobs({ name: "s" }),
+        retries: 2,
+      });
+
+      await expect(
+        files.upload(key, "x", { ...(metadata && { metadata }) })
+      ).rejects.toMatchObject({ code: "Invalid" });
+      expect(setMock).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test.each([
+    "Store name must not contain forward slashes (/).",
+    "Store name must be a sequence of Unicode characters whose UTF-8 encoding is at most 64 bytes long.",
+    "'not-a-deploy' is not a valid Netlify deploy ID.",
+  ])("a store the SDK refuses to build is Invalid: %s", (message) => {
+    getStoreMock.mockImplementationOnce(() => {
+      throw new Error(message);
+    });
+    expect(() => netlifyBlobs({ name: "s" })).toThrow(
+      expect.objectContaining({ code: "Invalid" })
+    );
+  });
+
   test("missing site/token at construction throws Invalid from the factory", () => {
     // `getStore()` resolves credentials eagerly and throws this when neither
     // explicit options nor a Netlify runtime context supply them.

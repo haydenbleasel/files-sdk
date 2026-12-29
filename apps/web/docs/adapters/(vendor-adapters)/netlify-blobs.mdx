@@ -66,4 +66,6 @@ Netlify Blobs has no native size, content-type, or last-modified fields, so the 
 
 `@netlify/blobs` puts each key into the request URL without encoding it, and URL parsing would rewrite some keys before they reach Netlify: a `#` or `?` would cut the key short (`Invoice #42.pdf` would be stored as `Invoice `), `\` would become `/`, tabs and newlines would be dropped, trailing spaces and control characters would be trimmed, and `.` / `..` segments would be resolved (`../x` even escapes the store). Netlify doesn't document whether it decodes `%` escapes, so a `%` can't be sent safely either. The adapter rejects keys like these with an `Invalid` error before sending any request. Spaces elsewhere in a key, non-ASCII characters, and `/` separators work as usual.
 
+Netlify's SDK refuses an upload whose key starts with `/` or is longer than 600 bytes, or whose metadata (the adapter's own fields included) goes over about 2 KB. Each of these throws `Invalid` too, and isn't retried.
+
 Netlify's SDK takes no `AbortSignal`, so a `signal` or `timeout` rejects the call but can't cancel a request already in flight.
