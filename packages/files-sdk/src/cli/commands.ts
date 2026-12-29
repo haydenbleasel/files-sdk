@@ -477,17 +477,11 @@ export const runDownload = async (opts: DownloadCmdOpts): Promise<void> => {
     // the byte stream. Both modes print the JSON envelope: JSON mode honors
     // --pretty as it would on stdout, and --no-json always pretty-prints it
     // (as emit() does for humans).
-    const meta = fileInfoToJson(file);
+    const indent = opts.json && !opts.pretty ? 0 : 2;
 
-    if (opts.json) {
-      const text = opts.pretty
-        ? JSON.stringify(meta, null, 2)
-        : JSON.stringify(meta);
-
-      process.stderr.write(`${text}\n`);
-    } else {
-      process.stderr.write(`${JSON.stringify(meta, null, 2)}\n`);
-    }
+    process.stderr.write(
+      `${JSON.stringify(fileInfoToJson(file), null, indent)}\n`
+    );
   }
 };
 
