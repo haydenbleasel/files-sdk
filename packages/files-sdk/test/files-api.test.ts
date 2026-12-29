@@ -2789,6 +2789,50 @@ describe("createFilesRouter — proxied download headers", () => {
     }
   );
 
+  test("a range of an object replaced after head() gets the new object, whole", async () => {
+    const base = withCapabilities(memory(), NO_SIGNING);
+    await seed(base, "a.txt", "AAAAAAAAAA");
+    const { etag = "" } = await base.head("a.txt");
+    let cancelled = 0;
+
+    const unread = () =>
+      new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelled += 1;
+        },
+      });
+
+    const adapter: Adapter = {
+      ...base,
+      download: async (key, opts) => {
+        const file = await base.download(key, opts);
+
+        return opts?.range ? { ...file, stream: unread } : file;
+      },
+      head: async (key, opts) => {
+        const info = await base.head(key, opts);
+        await seed(base, "a.txt", "BBBBBBBBBBBB");
+
+        return info;
+      },
+    };
+
+    const r = router({ adapter, operations: ["download"] });
+
+    const res = await r.handle(
+      get("op=download&key=a.txt", { "if-range": etag, range: "bytes=5-" })
+    );
+
+    const current = await base.head("a.txt");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-range")).toBeNull();
+    expect(res.headers.get("content-length")).toBe("12");
+    expect(res.headers.get("etag")).toBe(current.etag ?? "");
+    expect(filesMeta(res).size).toBe(12);
+    expect(await res.text()).toBe("BBBBBBBBBBBB");
+    expect(cancelled).toBe(1);
+  });
+
   test("a body whose size only download() knows is sent with it", async () => {
     const base = withCapabilities(fakeAdapter(), {
       signedUrl: { supported: false },

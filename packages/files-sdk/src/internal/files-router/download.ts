@@ -584,6 +584,20 @@ const openAnswer = async (
 
   const opened = await openObject(cfg, storageKey, served.range, signal);
 
+  // The range was cut to the object `head()` saw. A slice of another version
+  // would be spliced onto bytes the client already has, so send all of it.
+  if (served.range && wasReplaced(meta, opened.file)) {
+    await discard(opened);
+    const whole = await openObject(cfg, storageKey, undefined, signal);
+    const { length } = whole;
+
+    return {
+      opened: whole,
+      served: { length, range: undefined, size: length, status: 200 },
+      size: length,
+    };
+  }
+
   return {
     opened,
     served:
