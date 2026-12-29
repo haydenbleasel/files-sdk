@@ -204,7 +204,10 @@ const CRC_TABLE = ((): Uint32Array => {
 const crc32 = (bytes: Uint8Array): number => {
   let crc = MAX_UINT32;
 
-  for (const byte of bytes) {
+  // oxlint-disable-next-line typescript/prefer-for-of -- `for...of` over a typed array takes about three times as long here, and this runs on every byte extracted
+  for (let i = 0; i < bytes.length; i += 1) {
+    // SAFETY: `i` stays below `bytes.length`.
+    const byte = bytes[i] as number;
     // SAFETY: the index is masked to 0..255 and the table has 256 entries.
     crc = (CRC_TABLE[(crc ^ byte) & 0xff] as number) ^ (crc >>> 8);
   }
