@@ -20,6 +20,7 @@ import {
   byteLengthOf,
   collectStream,
   DEFAULT_CONTENT_TYPE,
+  inferContentType,
   survivesRawUrlPath,
 } from "../internal/core.js";
 import { defineAdapter } from "../internal/define-adapter.js";
@@ -92,25 +93,6 @@ const META_SIZE = "__size";
 const META_LAST_MODIFIED = "__lastModified";
 const META_CACHE_CONTROL = "__cacheControl";
 const META_USER = "__user";
-
-// Same inference as `normalizeBody` in `internal/core.ts`: an explicit
-// `contentType` wins, strings are UTF-8 text, and a Blob/File keeps its own
-// `type`. Everything else is opaque bytes.
-const inferContentType = (body: Body, override?: string): string => {
-  if (override) {
-    return override;
-  }
-
-  if (isString(body)) {
-    return "text/plain; charset=utf-8";
-  }
-
-  if (body instanceof Blob && body.type) {
-    return body.type;
-  }
-
-  return DEFAULT_CONTENT_TYPE;
-};
 
 // The metadata block this adapter writes. It is a JSON object (Netlify
 // serializes metadata as JSON) so it stays assignable to the SDK's

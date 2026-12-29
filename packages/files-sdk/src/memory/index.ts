@@ -9,7 +9,7 @@ import type {
   StoredFile,
   UploadResult,
 } from "../index.js";
-import { collectStream } from "../internal/core.js";
+import { collectStream, inferContentType } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
 import { isObject, isString } from "../internal/is.js";
 import { md5Hex } from "../internal/md5.js";
@@ -116,22 +116,6 @@ const isSeedObject = (seed: MemorySeed): seed is SeedObject =>
   !(seed instanceof Uint8Array) &&
   !(seed instanceof ArrayBuffer) &&
   !ArrayBuffer.isView(seed);
-
-const inferContentType = (body: Body, override?: string): string => {
-  if (override) {
-    return override;
-  }
-
-  if (isString(body)) {
-    return "text/plain; charset=utf-8";
-  }
-
-  if (body instanceof Blob && body.type) {
-    return body.type;
-  }
-
-  return "application/octet-stream";
-};
 
 // Bytes-shaped seed values convert synchronously; the constructor cannot await.
 const seedBytes = (

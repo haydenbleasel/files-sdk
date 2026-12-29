@@ -333,6 +333,27 @@ export interface NormalizedBody {
 export const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
 /**
+ * The content type of `body`, for a caller that doesn't need `normalizeBody` to
+ * read it: an explicit one wins, a string is UTF-8 text, a Blob or File keeps
+ * its own, and everything else is opaque bytes.
+ */
+export const inferContentType = (body: Body, explicit?: string): string => {
+  if (explicit) {
+    return explicit;
+  }
+
+  if (isString(body)) {
+    return "text/plain; charset=utf-8";
+  }
+
+  if (body instanceof Blob && body.type) {
+    return body.type;
+  }
+
+  return DEFAULT_CONTENT_TYPE;
+};
+
+/**
  * Convert a {@link Body} into a uniform shape adapters can hand to their
  * underlying SDK.
  *

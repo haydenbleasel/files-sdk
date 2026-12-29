@@ -19,6 +19,7 @@ import type {
   UploadProgress,
   UploadResult,
 } from "../index.js";
+import { inferContentType } from "./core.js";
 import { emitHook } from "./emit-hook.js";
 import { FilesError } from "./errors.js";
 import { isObject, isString } from "./is.js";
@@ -439,22 +440,6 @@ export const toByteSource = (body: Body): ByteSource => {
   }
 
   throw new FilesError("Invalid", STREAM_BODY_MESSAGE);
-};
-
-const inferContentType = (body: Body, hint?: string): string => {
-  if (hint) {
-    return hint;
-  }
-
-  if (isString(body)) {
-    return "text/plain; charset=utf-8";
-  }
-
-  if (body instanceof Blob && body.type) {
-    return body.type;
-  }
-
-  return "application/octet-stream";
 };
 
 // =============================================================================
