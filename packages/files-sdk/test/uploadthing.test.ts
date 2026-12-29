@@ -1061,6 +1061,17 @@ describe("uploadthing adapter", () => {
     }
   });
 
+  test("delete maps a thrown 412 to Conflict, like a direct-fetch read", async () => {
+    deleteFilesMock.mockImplementationOnce(() =>
+      Promise.reject(Object.assign(new Error("stale"), { status: 412 }))
+    );
+    const files = new Files({ adapter: uploadthing(), retries: 0 });
+
+    await expect(files.delete("a.txt")).rejects.toMatchObject({
+      code: "Conflict",
+    });
+  });
+
   test("delete maps a generic 'not found' message to NotFound", async () => {
     deleteFilesMock.mockImplementationOnce(() =>
       Promise.reject(new Error("file not found"))

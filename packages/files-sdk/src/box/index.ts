@@ -40,6 +40,7 @@ import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
+import { classifyHttpStatus } from "../internal/http-status.js";
 import { isObject, isString } from "../internal/is.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import { bufferBody } from "../internal/node-stream.js";
@@ -256,19 +257,7 @@ const classifyBox = (
     return "Conflict";
   }
 
-  if (status === 404) {
-    return "NotFound";
-  }
-
-  if (status === 401 || status === 403) {
-    return "Unauthorized";
-  }
-
-  if (status === 409 || status === 412) {
-    return "Conflict";
-  }
-
-  return "Provider";
+  return classifyHttpStatus(status);
 };
 
 export const mapBoxError = (cause: unknown): FilesError => {

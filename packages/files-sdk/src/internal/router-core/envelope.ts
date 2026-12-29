@@ -60,18 +60,19 @@ Object.defineProperty(RouterError.prototype, ROUTER_ERROR_BRAND, {
   value: true,
 });
 
-const WIRE_ERROR_STATUS: Record<string, number> = Object.assign(
-  Object.create(null),
-  {
-    Conflict: 409,
-    Forbidden: 403,
-    NotFound: 404,
-    ReadOnly: 403,
-    Unauthorized: 401,
-    Unsupported: 422,
-    Validation: 422,
-  }
-);
+// Both tables below list every code, so adding one to the union fails to
+// compile until it is mapped. The lookups still fall back: an error can come
+// from another copy of the SDK, whose version may have codes this one doesn't.
+const WIRE_ERROR_STATUS: Readonly<Record<WireErrorCode, number>> = {
+  Conflict: 409,
+  Forbidden: 403,
+  NotFound: 404,
+  Provider: 500,
+  ReadOnly: 403,
+  Unauthorized: 401,
+  Unsupported: 422,
+  Validation: 422,
+};
 
 export const httpStatus = (code: WireErrorCode): number =>
   WIRE_ERROR_STATUS[code] ?? 500;
@@ -79,17 +80,15 @@ export const httpStatus = (code: WireErrorCode): number =>
 // A malformed call (`Invalid`) is the client's to fix, like the gateway's own
 // request validation (`Validation`); an unsupported one is a 422 the client can
 // branch on.
-const FILES_TO_WIRE_CODE: Record<string, WireErrorCode> = Object.assign(
-  Object.create(null),
-  {
-    Conflict: "Conflict",
-    Invalid: "Validation",
-    NotFound: "NotFound",
-    ReadOnly: "ReadOnly",
-    Unauthorized: "Unauthorized",
-    Unsupported: "Unsupported",
-  }
-);
+const FILES_TO_WIRE_CODE: Readonly<Record<FilesErrorCode, WireErrorCode>> = {
+  Conflict: "Conflict",
+  Invalid: "Validation",
+  NotFound: "NotFound",
+  Provider: "Provider",
+  ReadOnly: "ReadOnly",
+  Unauthorized: "Unauthorized",
+  Unsupported: "Unsupported",
+};
 
 const wireCodeFromFilesError = (code: FilesErrorCode): WireErrorCode =>
   FILES_TO_WIRE_CODE[code] ?? "Provider";

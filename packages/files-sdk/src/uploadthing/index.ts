@@ -248,7 +248,7 @@ const classifyUploadThingError = (
     return "Unauthorized";
   }
 
-  if (status === 409 || /already exists|conflict/iu.test(message)) {
+  if (fromStatus === "Conflict" || /already exists|conflict/iu.test(message)) {
     return "Conflict";
   }
 

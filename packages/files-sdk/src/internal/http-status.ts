@@ -8,10 +8,6 @@ import type { ProviderFilesErrorCode } from "./errors.js";
 export const classifyHttpStatus = (
   status: number | undefined
 ): ProviderFilesErrorCode => {
-  if (status === undefined) {
-    return "Provider";
-  }
-
   switch (status) {
     case 404: {
       return "NotFound";

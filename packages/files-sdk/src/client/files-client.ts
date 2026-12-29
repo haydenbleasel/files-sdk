@@ -68,22 +68,22 @@ const DETAIL_LIMIT = 200;
 // Maps gateway wire codes (and SDK `Invalid` carried by bulk results) onto
 // client `FilesErrorCode` values. Unknown codes from a newer gateway fall back
 // to `"Provider"` in `mapCode`.
-const WIRE_TO_FILES_CODE: Record<string, FilesErrorCode> = Object.assign(
-  Object.create(null),
-  {
-    Conflict: "Conflict",
-    Forbidden: "Unauthorized",
-    Invalid: "Invalid",
-    NotFound: "NotFound",
-    ReadOnly: "ReadOnly",
-    Unauthorized: "Unauthorized",
-    Unsupported: "Unsupported",
-    Validation: "Invalid",
-  }
-);
+const WIRE_TO_FILES_CODE: ReadonlyMap<string, FilesErrorCode> = new Map<
+  string,
+  FilesErrorCode
+>([
+  ["Conflict", "Conflict"],
+  ["Forbidden", "Unauthorized"],
+  ["Invalid", "Invalid"],
+  ["NotFound", "NotFound"],
+  ["ReadOnly", "ReadOnly"],
+  ["Unauthorized", "Unauthorized"],
+  ["Unsupported", "Unsupported"],
+  ["Validation", "Invalid"],
+]);
 
 const mapCode = (code: string): FilesErrorCode =>
-  WIRE_TO_FILES_CODE[code] ?? "Provider";
+  WIRE_TO_FILES_CODE.get(code) ?? "Provider";
 
 const reviveError = (wire: WireFilesError): FilesError =>
   new FilesError(mapCode(wire.code), wire.message, undefined, {
@@ -174,9 +174,6 @@ const failureDetail = (body: JsonValue | undefined, text: string): string => {
     : detail;
 };
 
-const statusCode = (status: number): FilesErrorCode =>
-  classifyHttpStatus(status);
-
 /**
  * A failure response without the gateway's envelope — from auth middleware in
  * front of the gateway, a proxy, or the storage host a download redirected to
@@ -200,7 +197,7 @@ const httpFailure = (
   const detail = failureDetail(body, text);
 
   return new FilesError(
-    statusCode(status),
+    classifyHttpStatus(status),
     detail ? `${label}: ${detail}` : label,
     cause
   );
