@@ -38,6 +38,10 @@ const toStr = (chunk: unknown): string =>
     ? chunk
     : Buffer.from(chunk as Uint8Array).toString("utf-8");
 
+// Each `--stdout` test here and in cli-io pipes into the real process.stdout.
+// It never closes, so they leave more than the default 10 listeners on it.
+process.stdout.setMaxListeners(20);
+
 const capture = (): Capture => {
   const stdout: string[] = [];
   const stderr: string[] = [];
