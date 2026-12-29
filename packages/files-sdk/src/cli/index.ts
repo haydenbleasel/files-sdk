@@ -19,6 +19,12 @@ process.stdout.on("error", (err: NodeJS.ErrnoException) => {
   process.exit(2);
 });
 
+// stderr carries `--verbose` progress and errors. Without a listener, a reader
+// that goes away (`2>&1 | head`) would end a transfer half way.
+process.stderr.on("error", () => {
+  // Nowhere left to report it, and the exit code still tells the result.
+});
+
 // Always run on import — this module is wired up as the package's `bin`
 // entry, not consumed as a library. Tests/inspectors that need the program
 // itself import `./program.js` directly.

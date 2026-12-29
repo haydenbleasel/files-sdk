@@ -544,3 +544,47 @@ describe("cli/commands (fs integration)", () => {
     expect(captureStderr()).toBe("");
   });
 });
+
+test("a closed stderr doesn't stop a verbose transfer", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "files-sdk-stderr-"));
+  const source = path.join(dir, "source");
+  const dest = path.join(dir, "dest");
+  const keys = Array.from({ length: 20 }, (_, i) => `${i}.txt`);
+
+  try {
+    await mkdir(source);
+    await Promise.all(
+      keys.map((key) => writeFile(path.join(source, key), key))
+    );
+
+    const cli = Bun.spawn(
+      [
+        process.execPath,
+        path.join(import.meta.dir, "../src/cli/index.ts"),
+        "--provider",
+        "fs",
+        "--root",
+        source,
+        "--verbose",
+        "transfer",
+        "--concurrency",
+        "1",
+        "--to",
+        JSON.stringify({ provider: "fs", root: dest }),
+      ],
+      { stderr: "pipe", stdout: "pipe" }
+    );
+
+    // The reader going away is what `2>&1 | head` does.
+    await cli.stderr.cancel();
+
+    const result = JSON.parse(await new Response(cli.stdout).text()) as {
+      transferred: string[];
+    };
+
+    expect(result.transferred.toSorted()).toEqual(keys.toSorted());
+    expect(await cli.exited).toBe(0);
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
+});
