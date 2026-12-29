@@ -6,6 +6,7 @@ import type {
   CacheRecord,
   CacheStore,
 } from "../src/cache/index.js";
+import { dedup } from "../src/dedup/index.js";
 import { createFiles, createStoredFile, FilesError } from "../src/index.js";
 import type {
   Adapter,
@@ -22,6 +23,8 @@ import type {
 import { FOLD_PROVIDER_EVENT } from "../src/internal/events.js";
 import { memory as memoryAdapter } from "../src/memory/index.js";
 import { signedUrlPolicy } from "../src/signed-url-policy/index.js";
+import { softDelete } from "../src/soft-delete/index.js";
+import { versioning } from "../src/versioning/index.js";
 import { fakeAdapter, withCapabilities } from "./fake-adapter.js";
 
 // Wrap an adapter and record the keys each read/write verb is called with.
@@ -1383,6 +1386,116 @@ describe("cache plugin — scoping", () => {
     await files.head("a.txt");
     await files.readonly().head("a.txt");
     expect(calls.head).toEqual(["a.txt"]);
+  });
+});
+
+describe("cache plugin — copies that softDelete() and versioning() keep", () => {
+  const operations = ["head", "url", "download"] as const;
+
+  test.each<[string, string | undefined]>([
+    ["", undefined],
+    [" under an instance prefix", "tenant"],
+  ])(
+    "a trashed copy replaced by a second delete is read fresh%s",
+    async (_name, prefix) => {
+      const files = createFiles({
+        adapter: fakeAdapter(),
+        plugins: [cache({ operations }), softDelete()],
+        ...(prefix !== undefined && { prefix }),
+      });
+
+      await files.upload("a.txt", "first");
+      await files.delete("a.txt");
+      expect(await bodyOf(files, ".trash/a.txt")).toBe("first");
+      expect(await files.head(".trash/a.txt")).toMatchObject({ size: 5 });
+
+      await files.upload("a.txt", "the second");
+      await files.delete("a.txt");
+      expect(await files.head(".trash/a.txt")).toMatchObject({ size: 10 });
+      expect(await bodyOf(files, ".trash/a.txt")).toBe("the second");
+      const view = files.readonly();
+      expect(await bodyOf(view, ".trash/a.txt")).toBe("the second");
+    }
+  );
+
+  test("a version that versioning({ limit }) pruned is gone", async () => {
+    const files = createFiles({
+      adapter: fakeAdapter(),
+      plugins: [cache({ operations }), versioning({ limit: 1 })],
+    });
+
+    await files.upload("a.txt", "v1");
+    await files.upload("a.txt", "v2");
+    const [version] = await files.versions("a.txt");
+    const versionKey = version?.key ?? "";
+    expect(await bodyOf(files, versionKey)).toBe("v1");
+    expect(await files.head(versionKey)).toMatchObject({ size: 2 });
+
+    await files.upload("a.txt", "v3");
+    await expect(files.head(versionKey)).rejects.toThrow(/not found/iu);
+    await expect(files.download(versionKey)).rejects.toThrow(/not found/iu);
+  });
+
+  test("live keys stay cached, through a read-only view too", async () => {
+    const { adapter, calls } = counting();
+
+    const files = createFiles({
+      adapter,
+      plugins: [cache({ operations }), softDelete(), versioning()],
+    });
+
+    await files.upload("a.txt", "live");
+    calls.head.length = 0;
+    calls.download.length = 0;
+
+    for (const reader of [files, files.readonly(), files]) {
+      // eslint-disable-next-line no-await-in-loop -- each read must see the record the last one left
+      await reader.head("a.txt");
+      // eslint-disable-next-line no-await-in-loop -- as above
+      expect(await bodyOf(reader, "a.txt")).toBe("live");
+    }
+
+    expect(calls.head).toEqual(["a.txt"]);
+    expect(calls.download).toEqual(["a.txt"]);
+  });
+
+  test("placed after softDelete(), it still drops what a delete replaced", async () => {
+    const files = createFiles({
+      adapter: fakeAdapter(),
+      plugins: [softDelete(), cache({ operations })],
+    });
+
+    for (const body of ["first", "the second"]) {
+      // eslint-disable-next-line no-await-in-loop -- the second round replaces the first one's trashed copy
+      await files.upload("a.txt", body);
+      // eslint-disable-next-line no-await-in-loop -- as above
+      expect(await bodyOf(files, "a.txt")).toBe(body);
+      // eslint-disable-next-line no-await-in-loop -- as above
+      await files.delete("a.txt");
+      // eslint-disable-next-line no-await-in-loop -- as above
+      expect(await bodyOf(files, ".trash/a.txt")).toBe(body);
+    }
+
+    await expect(files.head("a.txt")).rejects.toThrow(/not found/iu);
+  });
+
+  test("placed after dedup(), it keeps caching blobs, whose content never changes", async () => {
+    const { adapter, calls } = counting();
+
+    const files = createFiles({
+      adapter,
+      plugins: [dedup(), cache({ operations })],
+    });
+
+    await files.upload("a.txt", "shared");
+    await files.upload("b.txt", "shared");
+    calls.download.length = 0;
+    expect(await bodyOf(files, "a.txt")).toBe("shared");
+    expect(await bodyOf(files, "b.txt")).toBe("shared");
+
+    expect(
+      calls.download.filter((key) => key.startsWith(".dedup/"))
+    ).toHaveLength(1);
   });
 });
 

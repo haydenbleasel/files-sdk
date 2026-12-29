@@ -151,6 +151,7 @@ Plugins run in array order, so a policy placed after `cache()` rewrites `url()` 
 
 ## Things to keep in mind
 
+- **Trashed copies and versions aren't cached.** With [`softDelete()`](/docs/plugins/soft-delete) or [`versioning()`](/docs/plugins/versioning) on the same instance, reads under their prefixes (`.trash` and `.versions` by default) always go to the provider. A write to the live key can replace or prune those copies without the cache seeing it.
 - **A cache is eventually-consistent.** Out-of-band writes (presigned uploads, direct provider changes) only invalidate when [storage events](/docs/events) reach the instance - otherwise call `invalidateCache()`, and keep the `ttl` honest.
 - **`download` caching buffers bodies.** It's gated to small, known-length objects for exactly this reason; large and unknown-length downloads always stream through untouched.
 - **Bound your memory.** With `download` enabled, size `maxEntries` and `maxBytes` together - the product is your ceiling.

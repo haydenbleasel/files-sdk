@@ -2,6 +2,7 @@ import { createStoredFile, isConditionalOperation } from "../index.js";
 import type {
   Adapter,
   FileInfo,
+  Files,
   FilesOperation,
   FilesPlugin,
   OperationResult,
@@ -10,11 +11,24 @@ import type {
 } from "../index.js";
 import { DEFAULT_URL_EXPIRES_IN } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
+import {
+  isReservedKey,
+  reservedKeyPrefix,
+} from "../internal/files-router/reserved.js";
 import { isNumber, isString } from "../internal/is.js";
 import { assertLimits } from "../internal/limits.js";
 
 /** The read verbs {@link cache} can serve from its store. */
 export type CacheableOperation = "head" | "url" | "download";
+
+/**
+ * Plugins that replace or delete copies of their own while a caller's write
+ * runs: a second `delete("a")` replaces `.trash/a`, and an `upload("a")` can
+ * prune one of `a`'s versions. Outside them, the cache only sees the write to
+ * `a`, so it can't tell which copy changed. `dedup()` isn't one of them: a
+ * blob's key is the hash of its content.
+ */
+const COPY_KEEPERS = ["soft-delete", "versioning"];
 
 /** Default TTL for every cached entry, in milliseconds (60s). */
 const DEFAULT_TTL = 60_000;
@@ -441,7 +455,7 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
   // The instance this plugin serves, bound in `extend` (the only hook that sees
   // it). `wrap` can't tell instances apart, so one plugin object serving two
   // scopes would key both by whichever bound last — refused in `extend`.
-  let bound: { adapter: Adapter; prefix: string } | undefined;
+  let bound: { adapter: Adapter; files: Files; prefix: string } | undefined;
   let scope = scopeOf(namespace ?? "", "");
 
   /**
@@ -460,6 +474,24 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
     const base = ttl > 0 ? now + ttl : Number.MAX_SAFE_INTEGER;
 
     return capMs === undefined ? base : Math.min(base, now + capMs);
+  };
+
+  /**
+   * Whether reads of `key` with `verb` go through the store: the verb is on,
+   * and the key isn't a copy that a plugin in {@link COPY_KEEPERS} made.
+   */
+  const caches = (verb: CacheableOperation, key: string): boolean => {
+    if (!enabled.has(verb)) {
+      return false;
+    }
+
+    const dirs = COPY_KEEPERS.flatMap((plugin) => {
+      const dir = bound && reservedKeyPrefix(bound.files, plugin);
+
+      return dir === undefined ? [] : [dir];
+    });
+
+    return !isReservedKey(key, dirs);
   };
 
   /** Read-modify-write a key's record through whichever store is configured. */
@@ -744,11 +776,11 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
   ): Promise<OperationResult<FilesOperation>> => {
     switch (op.kind) {
       case "head": {
-        return enabled.has("head") ? cachedHead(op, next) : next(op);
+        return caches("head", op.key) ? cachedHead(op, next) : next(op);
       }
 
       case "url": {
-        return enabled.has("url") ? cachedUrl(op, next) : next(op);
+        return caches("url", op.key) ? cachedUrl(op, next) : next(op);
       }
 
       case "download": {
@@ -767,7 +799,7 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
           }
         }
 
-        return enabled.has("download") ? cachedDownload(op, next) : next(op);
+        return caches("download", op.key) ? cachedDownload(op, next) : next(op);
       }
 
       // Writes always invalidate, regardless of which reads are cached — drop
@@ -845,7 +877,7 @@ export const cache = (options: CacheOptions = {}): FilesPlugin<CacheApi> => {
         );
       }
 
-      bound = { adapter, prefix };
+      bound = { adapter, files, prefix };
       scope = scopeOf(namespace ?? "", prefix);
 
       return {

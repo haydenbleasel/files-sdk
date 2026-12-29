@@ -30,6 +30,19 @@ export const reserveKeyPrefix = (
   });
 };
 
+/** The key prefix `plugin` reserved on `files`, or `undefined` without one. */
+export const reservedKeyPrefix = (
+  files: Files,
+  plugin: string
+): string | undefined => {
+  const dir: unknown = Object.getOwnPropertyDescriptor(
+    files,
+    Symbol.for(`${RESERVED_PREFIX_KEY}${plugin}`)
+  )?.value;
+
+  return isString(dir) ? dir : undefined;
+};
+
 /** Every key prefix a plugin on `files` has reserved. */
 export const reservedKeyPrefixes = (files: Files): string[] =>
   Object.getOwnPropertySymbols(files).flatMap((symbol) => {
