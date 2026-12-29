@@ -57,6 +57,23 @@ const pagedAdapter = (): Adapter => {
   };
 };
 
+// The copy into the version store is the first call to read `key` after the
+// plugin's head() found it, so a delete just before it is another caller's.
+const removedBeforeCopy = (key: string): Adapter => {
+  const inner = fakeAdapter();
+
+  return {
+    ...inner,
+    async copy(from, to, opts) {
+      if (from === key) {
+        await inner.delete(key);
+      }
+
+      await inner.copy(from, to, opts);
+    },
+  };
+};
+
 describe("versioning plugin — snapshots on overwrite", () => {
   test("snapshots the prior bytes before an overwrite", async () => {
     const files = withVersioning();
@@ -726,6 +743,82 @@ describe("versioning plugin — error propagation", () => {
 
     const files = createFiles({ adapter: broken, plugins: [versioning()] });
     await expect(files.upload("a.txt", "x")).rejects.toThrow(/boom/u);
+  });
+});
+
+describe("versioning plugin — a key removed before its snapshot", () => {
+  test.each<[string, (files: Files) => Promise<unknown>, string | undefined]>([
+    ["upload", (files) => files.upload("a.txt", "new"), "new"],
+    ["delete", (files) => files.delete("a.txt"), undefined],
+    ["copy onto it", (files) => files.copy("src.txt", "a.txt"), "src"],
+    ["move onto it", (files) => files.move("src.txt", "a.txt"), "src"],
+  ])("%s goes ahead without a version", async (_name, run, expected) => {
+    const files = withVersioning({ limit: 1 }, removedBeforeCopy("a.txt"));
+    await files.upload("a.txt", "old");
+    await files.upload("src.txt", "src");
+
+    await run(files);
+
+    expect(await files.versions("a.txt")).toEqual([]);
+    expect(await files.exists("a.txt")).toBe(expected !== undefined);
+
+    if (expected !== undefined) {
+      expect(await bodyOf(files, "a.txt")).toBe(expected);
+    }
+  });
+
+  test("an object that replaced the removed one gets the version instead", async () => {
+    const inner = fakeAdapter();
+    let raced = false;
+
+    const files = withVersioning(
+      {},
+      {
+        ...inner,
+        copy(from, to, opts) {
+          if (raced) {
+            return inner.copy(from, to, opts);
+          }
+
+          raced = true;
+
+          return (async () => {
+            await inner.upload("a.txt", "theirs");
+            throw new FilesError("NotFound", "gone for a moment");
+          })();
+        },
+      }
+    );
+
+    await files.upload("a.txt", "old");
+    await files.upload("a.txt", "mine");
+
+    expect(await bodyOf(files, "a.txt")).toBe("mine");
+    const [version, ...rest] = await files.versions("a.txt");
+    expect(await bodyOf(files, version?.key ?? "")).toBe("theirs");
+    expect(rest).toEqual([]);
+  });
+
+  test("a copy that reports NotFound for an object still there fails the write", async () => {
+    const inner = fakeAdapter();
+
+    const files = withVersioning(
+      {},
+      {
+        ...inner,
+        copy: () =>
+          Promise.reject(new FilesError("NotFound", "550 can't create it")),
+      }
+    );
+
+    await files.upload("a.txt", "v1");
+
+    await expect(files.upload("a.txt", "v2")).rejects.toMatchObject({
+      code: "NotFound",
+      message: "550 can't create it",
+    });
+
+    expect(await bodyOf(files, "a.txt")).toBe("v1");
   });
 });
 

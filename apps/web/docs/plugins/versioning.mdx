@@ -36,7 +36,7 @@ await files.restoreVersion("notes.txt", previous.versionId); // back to "v1"
 
 Every snapshot is a plain object **copy**, not a re-upload:
 
-1. Before a write would overwrite or delete a key, the plugin `head`s it. If nothing's there (a first write), there's nothing to snapshot and it moves on.
+1. Before a write would overwrite or delete a key, the plugin `head`s it. If nothing's there (a first write), there's nothing to snapshot and it moves on. The same goes for an object that another call deletes or moves away before the copy.
 2. Otherwise it copies the current object to `"<prefix>/<key>/<versionId>"` - the default prefix is `.versions`, so a version of `photos/a.jpg` lands at `.versions/photos/a.jpg/<versionId>`.
 3. The live write then proceeds as normal.
 

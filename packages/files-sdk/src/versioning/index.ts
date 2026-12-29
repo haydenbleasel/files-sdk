@@ -94,6 +94,9 @@ export interface VersioningOptions {
   ignore?: string[];
 }
 
+const isNotFound = (cause: unknown): boolean =>
+  cause instanceof FilesError && cause.code === "NotFound";
+
 /** Pad ms-epoch times to a fixed width so version ids sort chronologically. */
 const TIME_WIDTH = 16;
 
@@ -369,7 +372,8 @@ export const versioning = (
   const snapshot = async (
     key: string,
     next: PluginNext,
-    controls: OperationOptions
+    controls: OperationOptions,
+    again = false
   ): Promise<boolean> => {
     if (isUnversioned(key)) {
       return false;
@@ -381,19 +385,31 @@ export const versioning = (
       current = await next({ key, kind: "head", options: controls });
     } catch (error) {
       // Nothing there yet — a first write or a restore onto a deleted key.
-      if (error instanceof FilesError && error.code === "NotFound") {
+      if (isNotFound(error)) {
         return false;
       }
 
       throw error;
     }
 
-    await next({
-      from: key,
-      kind: "copy",
-      options: controls,
-      to: `${versionsDirFor(key)}${versionId(current, takenAt())}`,
-    });
+    try {
+      await next({
+        from: key,
+        kind: "copy",
+        options: controls,
+        to: `${versionsDirFor(key)}${versionId(current, takenAt())}`,
+      });
+    } catch (error) {
+      // Another call can delete, move or replace the object between the head
+      // and the copy, so look once more. A second `NotFound` for a live object
+      // isn't that (FTP can answer a refused copy with it), and the object
+      // must not be overwritten without its version.
+      if (isNotFound(error) && !again) {
+        return snapshot(key, next, controls, true);
+      }
+
+      throw error;
+    }
 
     return true;
   };
