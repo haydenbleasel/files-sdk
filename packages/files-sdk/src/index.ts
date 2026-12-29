@@ -2157,6 +2157,8 @@ interface ConditionalSettlement {
 /** How far a move's copy-then-delete fallback got, kept across its retries. */
 interface MoveProgress {
   copied: boolean;
+  /** Whether a delete was sent. It may have landed without saying so. */
+  deleting: boolean;
 }
 
 const bindFileUpload = <A extends Adapter>(
@@ -2769,7 +2771,7 @@ export class Files<A extends Adapter = Adapter> {
         const ctx: ActionContext = { from: op.from, to: op.to, type: "move" };
         const fromPath = this.#path(op.from, "move source");
         const toPath = this.#path(op.to, "move destination");
-        const progress: MoveProgress = { copied: false };
+        const progress: MoveProgress = { copied: false, deleting: false };
 
         return settled(
           this.#run(
@@ -4424,7 +4426,20 @@ export class Files<A extends Adapter = Adapter> {
     // during one may have written the source again since.
     throwIfAborted(opts?.signal);
 
-    await this.#adapter.delete(fromPath, opts);
+    const repeated = progress.deleting;
+    progress.deleting = true;
+
+    try {
+      await this.#adapter.delete(fromPath, opts);
+    } catch (error) {
+      // A provider may refuse to delete a key it doesn't have. When an earlier
+      // delete went out, that means the source is gone, as it should be.
+      const gone = error instanceof FilesError && error.code === "NotFound";
+
+      if (!(repeated && gone)) {
+        throw error;
+      }
+    }
   }
 
   list(opts?: ListOptions): Promise<ListResult> {

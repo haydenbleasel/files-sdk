@@ -751,6 +751,51 @@ describe("Files class", () => {
     expect(await files.exists("to.txt")).toBe(true);
   });
 
+  test("a retried move is done when the source is already gone", async () => {
+    const base = fakeAdapter();
+    let deletes = 0;
+
+    // Like Appwrite, which refuses to delete a file it doesn't have.
+    const adapter = {
+      ...base,
+      delete: async (key: string) => {
+        deletes += 1;
+
+        if (!base.has(key)) {
+          throw new FilesError("NotFound", `No such file: ${key}`);
+        }
+
+        await base.delete(key);
+
+        throw new FilesError("Provider", "socket hang up");
+      },
+    };
+
+    const files = new Files({ adapter, retries: { backoff: () => 0, max: 2 } });
+    await files.upload("from.txt", "payload");
+    await files.move("from.txt", "to.txt");
+
+    expect(deletes).toBe(2);
+    expect(base.has("from.txt")).toBe(false);
+    expect(base.has("to.txt")).toBe(true);
+  });
+
+  test("a move whose first delete finds no source fails", async () => {
+    const base = fakeAdapter();
+
+    const adapter = {
+      ...base,
+      delete: () => Promise.reject(new FilesError("NotFound", "No such file")),
+    };
+
+    const files = new Files({ adapter, retries: { backoff: () => 0, max: 2 } });
+    await files.upload("from.txt", "payload");
+
+    await expect(files.move("from.txt", "to.txt")).rejects.toMatchObject({
+      code: "NotFound",
+    });
+  });
+
   test("a move aborted during its copy leaves the source alone", async () => {
     const base = fakeAdapter();
     const started = Promise.withResolvers<undefined>();
