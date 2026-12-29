@@ -1075,6 +1075,55 @@ describe("bunnyStorage adapter", () => {
     });
   });
 
+  test("a retried move sends the file once and repeats only the delete", async () => {
+    const files = new Files({
+      adapter: uploadsAdapter(),
+      retries: { backoff: () => 0, max: 2 },
+    });
+
+    const outage = Object.assign(new Error("upstream error"), { status: 500 });
+
+    // The first delete removes the file, but its response is an error.
+    removeMock.mockImplementationOnce((_zone, path) => {
+      backing.delete(stripPath(path));
+
+      return Promise.reject(outage);
+    });
+    await files.upload("a.txt", "a");
+    uploadMock.mockClear();
+    await files.move("a.txt", "b.txt");
+    expect([...backing.keys()]).toEqual(["b.txt"]);
+    expect(uploadMock).toHaveBeenCalledTimes(1);
+
+    // The first delete is refused.
+    removeMock.mockImplementationOnce(() => Promise.reject(outage));
+    uploadMock.mockClear();
+    await files.move("b.txt", "c.txt");
+    expect([...backing.keys()]).toEqual(["c.txt"]);
+    expect(uploadMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a move between two spellings of one path keeps the file", async () => {
+    const files = new Files({ adapter: { ...uploadsAdapter() } });
+    await files.upload("a/b.txt", "a");
+    uploadMock.mockClear();
+    await files.move("a/b.txt", "/a/b.txt");
+    expect([...backing.keys()]).toEqual(["a/b.txt"]);
+    expect(uploadMock).not.toHaveBeenCalled();
+    expect(removeMock).not.toHaveBeenCalled();
+
+    await expect(files.move("nope.txt", "/nope.txt")).rejects.toMatchObject({
+      code: "NotFound",
+    });
+  });
+
+  test("move() on the adapter itself copies and deletes", async () => {
+    const adapter = uploadsAdapter();
+    await adapter.upload("a.txt", "a");
+    await adapter.move?.("a.txt", "b.txt");
+    expect([...backing.keys()]).toEqual(["b.txt"]);
+  });
+
   test("copy maps a missing source to NotFound", async () => {
     const files = new Files({
       adapter: bunnyStorage({

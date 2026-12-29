@@ -12,6 +12,7 @@ import type {
   UrlOptions,
 } from "../index.js";
 import { noteOneFolderListing } from "../internal/capabilities.js";
+import { noteCopyingMove } from "../internal/copying-move.js";
 import {
   cancelOnAbort,
   countSent,
@@ -117,6 +118,11 @@ const toBunnyFilePath = (key: string): string => {
 
   return toBunnyPath(key);
 };
+
+/** Whether two keys are spellings of one path, like `/a` and `a`, or `a//b`. */
+const isSameFile = (from: string, to: string): boolean =>
+  toBunnyFilePath(from).replaceAll(/\/{2,}/gu, "/") ===
+  toBunnyFilePath(to).replaceAll(/\/{2,}/gu, "/");
 
 const fromBunnyPath = (path: string): string => path.replace(/^\/+/u, "");
 
@@ -579,14 +585,9 @@ export const bunnyStorage = (
       };
     },
     async move(from, to, moveOpts) {
-      const source = toBunnyFilePath(from);
-
-      // Two spellings of one path (`/a`, `a//b`) are one file: moving it onto
-      // itself is a no-op, where copying and then deleting would lose it.
-      if (
-        source.replaceAll(/\/{2,}/gu, "/") ===
-        toBunnyFilePath(to).replaceAll(/\/{2,}/gu, "/")
-      ) {
+      // Moving a file onto itself is a no-op, where copying and then deleting
+      // would lose it.
+      if (isSameFile(from, to)) {
         await this.head(from, moveOpts);
 
         return;
@@ -674,5 +675,5 @@ export const bunnyStorage = (
     zone,
   });
 
-  return noteOneFolderListing(adapter);
+  return noteCopyingMove(noteOneFolderListing(adapter), isSameFile);
 };

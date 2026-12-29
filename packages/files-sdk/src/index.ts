@@ -1,3 +1,4 @@
+import { copiesToMove } from "./internal/copying-move.js";
 import {
   byteLengthOf,
   countingStream,
@@ -4408,7 +4409,10 @@ export class Files<A extends Adapter = Adapter> {
       return;
     }
 
-    if (this.#adapter.move) {
+    if (
+      this.#adapter.move &&
+      !copiesToMove(this.#adapter.move, fromPath, toPath)
+    ) {
       await this.#adapter.move(fromPath, toPath, opts);
 
       return;
