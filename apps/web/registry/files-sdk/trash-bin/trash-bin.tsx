@@ -47,7 +47,8 @@ const formatBytes = (bytes: number): string => {
  * A recycle bin backed by the `softDelete()` plugin. Lists trashed objects and
  * restores or permanently purges them through the same `useFiles()` instance.
  * Purges (single + "empty trash") confirm first, since they're the only way the
- * bytes actually leave storage.
+ * bytes actually leave storage. A failed listing is shown, not mistaken for an
+ * empty trash, and so is a failed restore or purge.
  */
 export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
   const [trashed, setTrashed] = useState<TrashedFile[]>([]);
@@ -55,19 +56,38 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
   const [busy, setBusy] = useState<string>();
   // `null` = closed; `{ key }` = purge one; `{}` = empty the whole trash.
   const [pending, setPending] = useState<{ key?: string } | null>(null);
+  const [listError, setListError] = useState<string>();
+  // A failed restore or purge. Shown in the dialog while it's open, and above
+  // the list otherwise (a purge can fail after its dialog was dismissed).
+  const [actionError, setActionError] = useState<string>();
 
   const filesRef = useRef(files);
   filesRef.current = files;
 
+  // Every load takes a ticket; only the newest may apply its result, so the
+  // failure of one a remount aborted can't land over the one that replaced it.
+  const requestRef = useRef(0);
+
   const refresh = useCallback(async () => {
+    requestRef.current += 1;
+    const request = requestRef.current;
     setIsLoading(true);
+    setListError(undefined);
 
     try {
-      setTrashed(await filesRef.current.trashed());
-    } catch {
-      // The hook mirrors the error to `files.error` for display.
+      const next = await filesRef.current.trashed();
+
+      if (request === requestRef.current) {
+        setTrashed(next);
+      }
+    } catch (error) {
+      if (request === requestRef.current) {
+        setListError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
-      setIsLoading(false);
+      if (request === requestRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -78,13 +98,16 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
   const restore = useCallback(
     async (key: string) => {
       setBusy(key);
+      setActionError(undefined);
 
       try {
         await filesRef.current.restoreTrashed(key);
         await refresh();
         onChanged?.();
-      } catch {
-        // Mirrored to `files.error`.
+      } catch (error) {
+        setActionError(
+          `Couldn't restore ${key}: ${error instanceof Error ? error.message : String(error)}`
+        );
       } finally {
         setBusy(undefined);
       }
@@ -98,18 +121,26 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
     }
 
     setBusy(pending.key ?? "all");
+    setActionError(undefined);
 
     try {
       await filesRef.current.purge(pending.key);
       setPending(null);
       await refresh();
       onChanged?.();
-    } catch {
-      // Mirrored to `files.error`.
+    } catch (error) {
+      setActionError(
+        `Couldn't ${pending.key ? `delete ${pending.key}` : "empty the trash"}: ${error instanceof Error ? error.message : String(error)}`
+      );
     } finally {
       setBusy(undefined);
     }
   }, [pending, refresh, onChanged]);
+
+  const showDialog = (next: { key?: string } | null) => {
+    setActionError(undefined);
+    setPending(next);
+  };
 
   return (
     <div className={cn("flex flex-col gap-2", className)}>
@@ -120,7 +151,7 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
           </p>
           <Button
             disabled={busy !== undefined}
-            onClick={() => setPending({})}
+            onClick={() => showDialog({})}
             size="sm"
             type="button"
             variant="ghost"
@@ -137,11 +168,17 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
         </div>
       )}
 
-      {!(isLoading || trashed.length) && (
+      {!(isLoading || listError || trashed.length) && (
         <div className="text-muted-foreground flex flex-col items-center gap-1 p-8 text-center text-sm">
           <TrashIcon className="size-6" />
           Trash is empty.
         </div>
+      )}
+
+      {actionError && pending === null && (
+        <p className="text-destructive text-xs" role="alert">
+          {actionError}
+        </p>
       )}
 
       <ul className="flex flex-col gap-2">
@@ -180,7 +217,7 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
             </Button>
             <Button
               disabled={busy !== undefined}
-              onClick={() => setPending({ key: item.key })}
+              onClick={() => showDialog({ key: item.key })}
               size="icon-sm"
               type="button"
               variant="destructive"
@@ -192,8 +229,27 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
         ))}
       </ul>
 
+      {listError && !isLoading && (
+        <div
+          className="text-destructive flex flex-col items-center gap-2 p-6 text-center text-sm"
+          role="alert"
+        >
+          <span>Couldn't list the trash: {listError}</span>
+          <Button
+            onClick={() => {
+              void refresh();
+            }}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            Try again
+          </Button>
+        </div>
+      )}
+
       <Dialog
-        onOpenChange={(open) => !open && setPending(null)}
+        onOpenChange={(open) => !open && showDialog(null)}
         open={pending !== null}
       >
         <DialogContent>
@@ -207,9 +263,14 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
                 : "Every item in the trash will be permanently deleted. This can't be undone."}
             </DialogDescription>
           </DialogHeader>
+          {actionError && (
+            <p className="text-destructive text-sm" role="alert">
+              {actionError}
+            </p>
+          )}
           <DialogFooter>
             <Button
-              onClick={() => setPending(null)}
+              onClick={() => showDialog(null)}
               type="button"
               variant="outline"
             >

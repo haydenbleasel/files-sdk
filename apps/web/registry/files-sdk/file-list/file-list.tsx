@@ -48,6 +48,10 @@ const formatBytes = (bytes: number): string => {
   return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
 };
 
+/** `"3 files"`, or `"1000+ files"` while there are more pages to load. */
+const countLabel = (count: number, hasMore: boolean): string =>
+  `${count}${hasMore ? "+" : ""} ${count === 1 && !hasMore ? "file" : "files"}`;
+
 // Stored types that say nothing about the content, e.g. an upload nobody set a
 // type on. A file stored with one gets a thumbnail if its extension is an image.
 const GENERIC_TYPES = new Set([
@@ -164,9 +168,9 @@ const Thumbnail = ({
  * List of stored files for a `useFiles()` instance — thumbnails, size and type,
  * with download and delete actions. It lists on mount, on Refresh, and drops a
  * row after its own delete; changes made elsewhere show up on the next
- * refresh. Each listing is one page, with a "load more" for the next. Downloads
- * and deletes go through the same instance, and a failed one is shown above the
- * list.
+ * refresh. Each listing is one page, with a "load more" for the next, and a
+ * failed one is shown, not mistaken for an empty list. Downloads and deletes go
+ * through the same instance, and a failed one is shown above the list.
  */
 export const FileList = ({
   files,
@@ -181,6 +185,7 @@ export const FileList = ({
   const [cursor, setCursor] = useState<string>();
   const [isLoading, setIsLoading] = useState(true);
   const [canSign, setCanSign] = useState<boolean>();
+  const [listError, setListError] = useState<string>();
   const [actionError, setActionError] = useState<string>();
 
   // Read `files` through a ref so the fetch effect depends only on `prefix`.
@@ -194,12 +199,16 @@ export const FileList = ({
   // response for a prefix you've already changed can't overwrite the current
   // one. Same pattern as `file-browser`.
   const requestRef = useRef(0);
+  // The cursor of the page that failed to load, so "Try again" asks for that
+  // page and not the first one.
+  const failedRef = useRef<string | undefined>(undefined);
 
   const load = useCallback(
     async (next?: string) => {
       requestRef.current += 1;
       const request = requestRef.current;
       setIsLoading(true);
+      setListError(undefined);
 
       try {
         const result = await filesRef.current.list({
@@ -213,9 +222,13 @@ export const FileList = ({
           );
           setCursor(result.cursor);
         }
-      } catch {
-        // Leave the current items in place; the hook mirrors the error to
-        // `files.error` for display. Crucially, don't re-fetch on failure.
+      } catch (error) {
+        // Leave the current items in place. Crucially, don't re-fetch on
+        // failure.
+        if (request === requestRef.current) {
+          failedRef.current = next;
+          setListError(error instanceof Error ? error.message : String(error));
+        }
       } finally {
         if (request === requestRef.current) {
           setIsLoading(false);
@@ -312,6 +325,25 @@ export const FileList = ({
     </Button>
   );
 
+  const loadError = listError && !isLoading && (
+    <div
+      className="text-destructive flex flex-col items-center gap-2 p-6 text-center text-sm"
+      role="alert"
+    >
+      <span>Couldn't list the files: {listError}</span>
+      <Button
+        onClick={() => {
+          void load(failedRef.current);
+        }}
+        size="sm"
+        type="button"
+        variant="outline"
+      >
+        Try again
+      </Button>
+    </div>
+  );
+
   // With pages left, no rows only means the loaded ones are gone (deleted, or
   // hidden by a plugin), so the list and its "Load more" stay.
   const isEmpty = !(items.length || cursor);
@@ -327,6 +359,10 @@ export const FileList = ({
         <Loader2Icon className="size-4 animate-spin" /> Loading…
       </div>
     );
+  }
+
+  if (isEmpty && loadError) {
+    return <div className={className}>{loadError}</div>;
   }
 
   if (isEmpty) {
@@ -348,8 +384,7 @@ export const FileList = ({
     <div className={cn("flex flex-col gap-2", className)}>
       <div className="flex items-center justify-between">
         <p className="text-muted-foreground text-xs">
-          {items.length}
-          {cursor && "+"} {items.length === 1 && !cursor ? "file" : "files"}
+          {countLabel(items.length, Boolean(cursor))}
         </p>
         {refreshButton}
       </div>
@@ -412,7 +447,8 @@ export const FileList = ({
           </li>
         ))}
       </ul>
-      {cursor && (
+      {loadError}
+      {cursor && !loadError && (
         <Button
           aria-disabled={isLoading || undefined}
           className={cn(isLoading && "cursor-not-allowed opacity-50")}

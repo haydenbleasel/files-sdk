@@ -7,7 +7,7 @@ related:
   - /guides/restore-deleted-files-s3-r2
 ---
 
-Lists soft-deleted objects and restores or permanently purges them. Backed by the [`softDelete()`](/docs/plugins/soft-delete) plugin, so it needs a gateway whose `Files` instance is wrapped with it and whose `authorize` allow-lists the `trashed`, `restoreTrashed` and `purge` operations. Purges confirm first — they're the only way the bytes actually leave storage.
+Lists soft-deleted objects and restores or permanently purges them. Backed by the [`softDelete()`](/docs/plugins/soft-delete) plugin, so it needs a gateway whose `Files` instance is wrapped with it and whose `authorize` allow-lists the `trashed`, `restoreTrashed` and `purge` operations. Purges confirm first — they're the only way the bytes actually leave storage. A failed listing shows the error with a retry button rather than an empty trash. A failed restore is shown above the list, and a failed purge in its dialog.
 
 <Component path="trash-bin/examples/trash-bin-basic" />
 

@@ -27,7 +27,7 @@ export function Browser() {
 }
 ```
 
-Delete and download both go through the same `files` instance you pass in, so ambient error state stays consistent; a failed delete or download is also shown above the list. Each listing fetches one page, as large as the gateway allows: its `maxListLimit` (1000 by default), or the `maxResults` your [`authorize`](/docs/ui/server/authorization#the-constraint) hook returns if that's lower. While there are more, the count reads "1000+ files" and a "Load more" button fetches the next page. Refresh starts again from the first one.
+Delete and download both go through the same `files` instance you pass in, so ambient error state stays consistent; a failed delete or download is also shown above the list. A failed listing shows the error with a retry button rather than an empty list, and keeps any rows already on screen. Each listing fetches one page, as large as the gateway allows: its `maxListLimit` (1000 by default), or the `maxResults` your [`authorize`](/docs/ui/server/authorization#the-constraint) hook returns if that's lower. While there are more, the count reads "1000+ files" and a "Load more" button fetches the next page. Refresh starts again from the first one.
 
 The component owns its own list state (a `files.list()` call on mount) — for declarative `data` / `isLoading` / `refetch` state bring [`useList`](/docs/ui/client/react#reactive-reads) instead.
 

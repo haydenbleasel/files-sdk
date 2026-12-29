@@ -37,7 +37,8 @@ const formatBytes = (bytes: number): string => {
  * saved snapshots of earlier contents (newest first — the current file itself
  * isn't one of them) and restores any of them through the same `useFiles()`
  * instance. Restoring snapshots the current bytes first, so it's itself
- * reversible.
+ * reversible. A failed load or restore is shown, not mistaken for a key without
+ * versions.
  */
 export const VersionHistory = ({
   files,
@@ -48,6 +49,8 @@ export const VersionHistory = ({
   const [versions, setVersions] = useState<FileVersion[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [restoring, setRestoring] = useState<string>();
+  const [listError, setListError] = useState<string>();
+  const [restoreError, setRestoreError] = useState<string>();
 
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -61,6 +64,7 @@ export const VersionHistory = ({
     requestRef.current += 1;
     const request = requestRef.current;
     setIsLoading(true);
+    setListError(undefined);
 
     try {
       const next = await filesRef.current.versions(fileKey);
@@ -68,8 +72,10 @@ export const VersionHistory = ({
       if (request === requestRef.current) {
         setVersions(next);
       }
-    } catch {
-      // The hook mirrors the error to `files.error` for display.
+    } catch (error) {
+      if (request === requestRef.current) {
+        setListError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       if (request === requestRef.current) {
         setIsLoading(false);
@@ -86,19 +92,23 @@ export const VersionHistory = ({
   // never be listed (or restorable) under this one, even if its load fails.
   useEffect(() => {
     setVersions([]);
+    setRestoreError(undefined);
     void refresh();
   }, [refresh]);
 
   const restore = useCallback(
     async (versionId: string) => {
       setRestoring(versionId);
+      setRestoreError(undefined);
 
       try {
         const file = await filesRef.current.restoreVersion(fileKey, versionId);
         await refreshRef.current();
         onRestored?.(file);
-      } catch {
-        // Mirrored to `files.error`.
+      } catch (error) {
+        setRestoreError(
+          `Couldn't restore ${fileKey}: ${error instanceof Error ? error.message : String(error)}`
+        );
       } finally {
         setRestoring(undefined);
       }
@@ -117,6 +127,29 @@ export const VersionHistory = ({
         <Loader2Icon className="size-4 animate-spin" /> Loading…
       </div>
     );
+  }
+
+  const loadError = listError && !isLoading && (
+    <div
+      className="text-destructive flex flex-col items-center gap-2 p-6 text-center text-sm"
+      role="alert"
+    >
+      <span>Couldn't list the versions: {listError}</span>
+      <Button
+        onClick={() => {
+          void refresh();
+        }}
+        size="sm"
+        type="button"
+        variant="outline"
+      >
+        Try again
+      </Button>
+    </div>
+  );
+
+  if (!versions.length && loadError) {
+    return <div className={className}>{loadError}</div>;
   }
 
   if (!versions.length) {
@@ -139,6 +172,11 @@ export const VersionHistory = ({
         Earlier versions of {fileKey}, newest first. The current file isn't
         listed; restoring a version saves it as a version first.
       </p>
+      {restoreError && (
+        <p className="text-destructive text-xs" role="alert">
+          {restoreError}
+        </p>
+      )}
       <ol className="flex flex-col gap-2">
         {versions.map((version, index) => (
           <li
@@ -181,6 +219,7 @@ export const VersionHistory = ({
           </li>
         ))}
       </ol>
+      {loadError}
     </div>
   );
 };
