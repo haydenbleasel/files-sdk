@@ -4,6 +4,8 @@ import type { FilesErrorCode } from "../src/internal/errors.js";
 import { FilesError } from "../src/internal/errors.js";
 import type { WireErrorCode } from "../src/internal/files-router/protocol.js";
 import {
+  isReportedError,
+  markClientFacing,
   RouterError,
   toErrorResult,
 } from "../src/internal/router-core/envelope.js";
@@ -11,6 +13,9 @@ import {
 // Another copy of the SDK can throw a code this one doesn't know. The last two
 // are names every plain object inherits.
 const UNKNOWN_CODES = ["FromANewerVersion", "constructor", "toString"];
+
+const unknownError = (code: string) =>
+  new FilesError(code as FilesErrorCode, "ENOENT /var/app/secret");
 
 describe("toErrorResult", () => {
   test.each([
@@ -29,16 +34,24 @@ describe("toErrorResult", () => {
   });
 
   test.each(UNKNOWN_CODES)(
-    "sends a FilesError with the unknown code %s as Provider with a 500",
+    "sends a FilesError with the unknown code %s as a Provider failure",
     (code) => {
-      const result = toErrorResult(
-        new FilesError(code as FilesErrorCode, "boom")
-      );
-
-      expect(result.status).toBe(500);
-      expect(result.body.error.code).toBe("Provider");
+      expect(toErrorResult(unknownError(code))).toEqual({
+        body: {
+          error: { code: "Provider", message: "storage provider error" },
+        },
+        status: 500,
+      });
     }
   );
+
+  test("sends the message an app hook gave an unknown code", () => {
+    const error = markClientFacing(
+      new FilesError("constructor" as FilesErrorCode, "sign in")
+    );
+
+    expect(toErrorResult(error).body.error.message).toBe("sign in");
+  });
 
   test.each(UNKNOWN_CODES)(
     "answers a RouterError with the unknown code %s with a 500",
@@ -48,6 +61,15 @@ describe("toErrorResult", () => {
       );
 
       expect(result.status).toBe(500);
+    }
+  );
+});
+
+describe("isReportedError", () => {
+  test.each(UNKNOWN_CODES)(
+    "reports a FilesError with the unknown code %s, whose message is withheld",
+    (code) => {
+      expect(isReportedError(unknownError(code))).toBe(true);
     }
   );
 });

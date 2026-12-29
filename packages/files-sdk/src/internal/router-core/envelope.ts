@@ -153,9 +153,10 @@ export const markClientFacing = <T>(error: T): T => {
  * layer wrote. A provider's message can carry anything — the `fs` adapter's
  * absolute paths (`ENOENT … lstat '/var/app/…'`), an internal hostname, the
  * bucket name — so for these codes the code and status still reach the
- * client, but only a fixed message does.
+ * client, but only a fixed message does. Looked up by wire code, so a code this
+ * version doesn't know is withheld as the `Provider` failure it's sent as.
  */
-const WITHHELD_MESSAGES: Partial<Record<FilesErrorCode, string>> = {
+const WITHHELD_MESSAGES: Partial<Record<WireErrorCode, string>> = {
   Conflict: "the request conflicts with the file's current state",
   NotFound: "not found",
   Provider: "storage provider error",
@@ -172,7 +173,7 @@ export const clientErrorMessage = (
   error: FilesError,
   redactions?: KeyRedactions
 ): string => {
-  const withheld = WITHHELD_MESSAGES[error.code];
+  const withheld = WITHHELD_MESSAGES[wireCodeFromFilesError(error.code)];
 
   if (withheld === undefined || clientFacing.has(error)) {
     return redactKeys(error.message, redactions);
@@ -222,8 +223,10 @@ export const isReportedError = (cause: unknown): boolean => {
     return true;
   }
 
+  const code = wireCodeFromFilesError(cause.code);
+
   return (
-    (cause.code === "Provider" || cause.code === "Unauthorized") &&
+    (code === "Provider" || code === "Unauthorized") &&
     !cause.aborted &&
     !clientFacing.has(cause)
   );
