@@ -4,8 +4,9 @@
  * themselves; everything they do with it is here.
  */
 import type { Buffer } from "node:buffer";
-import { addAbortSignal, Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { once } from "node:events";
+import { addAbortSignal, PassThrough, Readable } from "node:stream";
+import { finished, pipeline } from "node:stream/promises";
 
 import type {
   Bucket,
@@ -123,6 +124,44 @@ export const gcsErrorMapper = (providerLabel: string) =>
 
 const bufferToUint8 = (buf: Buffer): Uint8Array =>
   new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+
+/**
+ * Read an object through a stream of our own. The SDK pipes the response into
+ * its stream when it arrives. If that has been destroyed by then, the pipe
+ * throws where no caller can catch it, which ends the process. So giving up on
+ * the read destroys ours, and the SDK's once its response is in.
+ */
+const openRead = (
+  file: File,
+  range: Parameters<File["createReadStream"]>[0]
+): Readable => {
+  const source = file.createReadStream(range);
+  const read = new PassThrough();
+  let response: Promise<unknown> | undefined;
+
+  // Emitted as the request goes out.
+  source.once("reading", () => {
+    response = Promise.allSettled([once(source, "response")]);
+  });
+
+  read.once("close", async () => {
+    await response;
+    source.destroy();
+  });
+
+  const relay = async (): Promise<void> => {
+    try {
+      await finished(source);
+    } catch (error) {
+      read.destroy(error instanceof Error ? error : undefined);
+    }
+  };
+
+  void relay();
+  source.pipe(read);
+
+  return holdErrors(read);
+};
 
 /**
  * Write a body through `createWriteStream` (what `file.save()` does
@@ -318,7 +357,7 @@ export const gcsBucketAdapter = <Raw>({
           { key, ...m, size: streamedSize(meta, m.size, range) },
           {
             factory: () => {
-              const read = holdErrors(file.createReadStream(rangeOpts));
+              const read = openRead(file, rangeOpts);
 
               // The SDK takes no signal, so an abort has to end the read.
               if (downloadOpts.signal) {

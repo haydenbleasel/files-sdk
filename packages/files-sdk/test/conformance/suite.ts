@@ -765,6 +765,22 @@ export const describeAdapter = (
       expect(await textOf(files, "b.txt")).toBe("after");
     });
 
+    // A client that passes its response on to a stream that has gone throws
+    // where only the process hears it, which fails this test from outside it.
+    check("survives a download that is dropped before it arrives", async () => {
+      await files.upload("a.txt", "x".repeat(200_000));
+      const file = await files.download("a.txt", { as: "stream" });
+      const reader = file.stream().getReader();
+      const reading = reader.read();
+      // Long enough to send the request, but not to get an answer.
+      await Bun.sleep(0);
+      await reader.cancel();
+      await reading;
+      await Bun.sleep(20);
+      await files.upload("b.txt", "after");
+      expect(await textOf(files, "b.txt")).toBe("after");
+    });
+
     // --- Concurrency ---
 
     check("keeps concurrent uploads apart", async () => {
