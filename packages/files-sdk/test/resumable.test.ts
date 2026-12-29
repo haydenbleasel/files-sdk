@@ -1007,6 +1007,72 @@ describe("resumable orchestrator (offset mode)", () => {
     await pending;
   });
 
+  test("a body smaller than what the session holds is refused, and the right one still resumes", async () => {
+    const server = newServer();
+    const files = makeFiles(server, "offset");
+    const body = new Uint8Array(15).fill(2);
+    const multipart = { partSize: 5 };
+    const first = new UploadControl();
+    const stop = new AbortController();
+
+    await expect(
+      files.upload("ro.bin", body, {
+        control: first,
+        multipart,
+        onProgress: ({ loaded }) => {
+          if (loaded === 10) {
+            stop.abort();
+          }
+        },
+        signal: stop.signal,
+      })
+    ).rejects.toMatchObject({ aborted: true });
+
+    const token = structuredClone(first.toJSON()) as ResumableUploadSession;
+
+    for (const size of [0, 5, 9]) {
+      // eslint-disable-next-line no-await-in-loop -- one resume of the session at a time
+      await expect(
+        files.upload("ro.bin", new Uint8Array(size), {
+          control: UploadControl.from(token),
+          multipart,
+        })
+      ).rejects.toMatchObject({
+        code: "Invalid",
+        message: expect.stringContaining("already holds 10 bytes"),
+      });
+    }
+
+    expect(server.objects.has("ro.bin")).toBe(false);
+
+    const result = await files.upload("ro.bin", body, {
+      control: UploadControl.from(token),
+      multipart,
+    });
+
+    expect(result.size).toBe(15);
+    expect(server.objects.get("ro.bin")?.bytes).toEqual(body);
+  });
+
+  test("a session that holds the whole body only needs finalizing", async () => {
+    const server = newServer();
+    const files = makeFiles(server, "offset");
+    const body = new Uint8Array(10).fill(3);
+    server.offsetSessions.set("uri-full", { chunks: [body], received: 10 });
+
+    const result = await files.upload("full.bin", body, {
+      control: UploadControl.from({
+        bucket: "fake",
+        key: "full.bin",
+        provider: "gcs",
+        uri: "uri-full",
+      }),
+    });
+
+    expect(result.size).toBe(10);
+    expect(server.drivers[0]?.uploadCalls).toBe(0);
+  });
+
   test("a caller signal aborting a paused offset upload rejects it", async () => {
     const server = newServer();
     const files = makeFiles(server, "offset");

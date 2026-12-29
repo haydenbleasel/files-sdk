@@ -507,6 +507,21 @@ const assertPartSize = (partSize: number): void => {
 };
 
 /**
+ * Refuse to resume a session that already holds more than the whole body: it
+ * was opened for another body, and finalizing it would store that one.
+ * `MAX_SAFE_INTEGER` isn't an offset but how a probe says that the session
+ * finished, so there's nothing left to send.
+ */
+const assertWithinBody = (nextOffset: number, total: number): void => {
+  if (nextOffset > total && nextOffset !== Number.MAX_SAFE_INTEGER) {
+    throw new FilesError(
+      "Invalid",
+      `the resumable upload session already holds ${nextOffset} bytes, more than this body's ${total}. Resume with the same body, or discard the session with abortUpload().`
+    );
+  }
+};
+
+/**
  * Park until `resume()` / `abort()` wakes the control or any of `signals`
  * aborts. The abort listeners are detached once woken, so a long pause/resume
  * cycle doesn't pile listeners onto a long-lived caller signal.
@@ -1103,6 +1118,7 @@ export const runResumableUpload = async (
     // `begin()`/`adopt()`/`probe()` have settled, so the part size is final
     // (some drivers can't report it any earlier).
     assertPartSize(driver.partSize);
+    assertWithinBody(nextOffset, total);
 
     const result =
       driver.mode === "parts"
