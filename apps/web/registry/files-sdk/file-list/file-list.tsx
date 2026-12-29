@@ -164,8 +164,9 @@ const Thumbnail = ({
  * List of stored files for a `useFiles()` instance — thumbnails, size and type,
  * with download and delete actions. It lists on mount, on Refresh, and drops a
  * row after its own delete; changes made elsewhere show up on the next
- * refresh. Downloads and deletes go through the same instance, and a failed
- * one is shown above the list.
+ * refresh. Each listing is one page, with a "load more" for the next. Downloads
+ * and deletes go through the same instance, and a failed one is shown above the
+ * list.
  */
 export const FileList = ({
   files,
@@ -177,6 +178,7 @@ export const FileList = ({
   className,
 }: FileListProps) => {
   const [items, setItems] = useState<FileInfo[]>([]);
+  const [cursor, setCursor] = useState<string>();
   const [isLoading, setIsLoading] = useState(true);
   const [canSign, setCanSign] = useState<boolean>();
   const [actionError, setActionError] = useState<string>();
@@ -193,35 +195,43 @@ export const FileList = ({
   // one. Same pattern as `file-browser`.
   const requestRef = useRef(0);
 
-  const refresh = useCallback(async () => {
-    requestRef.current += 1;
-    const request = requestRef.current;
-    setIsLoading(true);
+  const load = useCallback(
+    async (next?: string) => {
+      requestRef.current += 1;
+      const request = requestRef.current;
+      setIsLoading(true);
 
-    try {
-      const result = await filesRef.current.list(
-        prefix ? { prefix } : undefined
-      );
+      try {
+        const result = await filesRef.current.list({
+          cursor: next,
+          prefix: prefix || undefined,
+        });
 
-      if (request === requestRef.current) {
-        setItems(result.items);
+        if (request === requestRef.current) {
+          setItems((prev) =>
+            next ? [...prev, ...result.items] : result.items
+          );
+          setCursor(result.cursor);
+        }
+      } catch {
+        // Leave the current items in place; the hook mirrors the error to
+        // `files.error` for display. Crucially, don't re-fetch on failure.
+      } finally {
+        if (request === requestRef.current) {
+          setIsLoading(false);
+        }
       }
-    } catch {
-      // Leave the current items in place; the hook mirrors the error to
-      // `files.error` for display. Crucially, don't re-fetch on failure.
-    } finally {
-      if (request === requestRef.current) {
-        setIsLoading(false);
-      }
-    }
-  }, [prefix]);
+    },
+    [prefix]
+  );
 
   // A new prefix starts from a clean slate: the previous prefix's files must
   // not be listed under this one while it loads, or if its load fails.
   useEffect(() => {
     setItems([]);
-    void refresh();
-  }, [refresh]);
+    setCursor(undefined);
+    void load();
+  }, [load]);
 
   // Resolved once per mount: whether thumbnails can use signed/direct URLs.
   useEffect(() => {
@@ -291,7 +301,7 @@ export const FileList = ({
   const refreshButton = (
     <Button
       onClick={() => {
-        void refresh();
+        void load();
       }}
       size="icon-sm"
       type="button"
@@ -302,7 +312,11 @@ export const FileList = ({
     </Button>
   );
 
-  if (isLoading && !items.length) {
+  // With pages left, no rows only means the loaded ones are gone (deleted, or
+  // hidden by a plugin), so the list and its "Load more" stay.
+  const isEmpty = !(items.length || cursor);
+
+  if (isLoading && isEmpty) {
     return (
       <div
         className={cn(
@@ -315,7 +329,7 @@ export const FileList = ({
     );
   }
 
-  if (!items.length) {
+  if (isEmpty) {
     return (
       <div
         className={cn(
@@ -334,7 +348,8 @@ export const FileList = ({
     <div className={cn("flex flex-col gap-2", className)}>
       <div className="flex items-center justify-between">
         <p className="text-muted-foreground text-xs">
-          {items.length} {items.length === 1 ? "file" : "files"}
+          {items.length}
+          {cursor && "+"} {items.length === 1 && !cursor ? "file" : "files"}
         </p>
         {refreshButton}
       </div>
@@ -397,6 +412,23 @@ export const FileList = ({
           </li>
         ))}
       </ul>
+      {cursor && (
+        <Button
+          aria-disabled={isLoading || undefined}
+          className={cn(isLoading && "cursor-not-allowed opacity-50")}
+          onClick={() => {
+            if (!isLoading) {
+              void load(cursor);
+            }
+          }}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          {isLoading && <Loader2Icon className="animate-spin" />}
+          Load more
+        </Button>
+      )}
     </div>
   );
 };
