@@ -203,10 +203,27 @@ export const FileList = ({
   // page and not the first one.
   const failedRef = useRef<string | undefined>(undefined);
 
+  // Keyboard focus falls back to the page when the button that has it goes away
+  // (the last page takes "Load more" with it, a row leaves with its own
+  // buttons). The next row or message to appear picks it up from there.
+  const pressedRef = useRef(false);
+
+  const takeFocus = useCallback((node: HTMLElement | null) => {
+    if (node && pressedRef.current) {
+      pressedRef.current = false;
+
+      if (document.activeElement === document.body) {
+        node.focus();
+      }
+    }
+  }, []);
+
   const load = useCallback(
-    async (next?: string) => {
+    async (next?: string, button?: HTMLElement) => {
       requestRef.current += 1;
       const request = requestRef.current;
+      pressedRef.current =
+        button !== undefined && document.activeElement === button;
       setIsLoading(true);
       setListError(undefined);
 
@@ -276,7 +293,7 @@ export const FileList = ({
   // catches its own failure and shows it here instead of leaving an unhandled
   // rejection behind.
   const remove = useCallback(
-    async (key: string) => {
+    async (key: string, row: Element | null) => {
       setActionError(undefined);
 
       try {
@@ -287,6 +304,16 @@ export const FileList = ({
         );
 
         return;
+      }
+
+      if (row?.contains(document.activeElement)) {
+        const neighbor = row.nextElementSibling ?? row.previousElementSibling;
+
+        if (neighbor instanceof HTMLElement) {
+          neighbor.focus();
+        } else {
+          pressedRef.current = true;
+        }
       }
 
       // Outside the `try`, so a callback that throws doesn't read as a failed
@@ -318,8 +345,8 @@ export const FileList = ({
 
   const refreshButton = (
     <Button
-      onClick={() => {
-        void load();
+      onClick={(event) => {
+        void load(undefined, event.currentTarget);
       }}
       size="icon-sm"
       type="button"
@@ -333,12 +360,14 @@ export const FileList = ({
   const loadError = listError && !isLoading && (
     <div
       className="text-destructive flex flex-col items-center gap-2 p-6 text-center text-sm"
+      ref={takeFocus}
       role="alert"
+      tabIndex={-1}
     >
       <span>Couldn't list the files: {listError}</span>
       <Button
-        onClick={() => {
-          void load(failedRef.current);
+        onClick={(event) => {
+          void load(failedRef.current, event.currentTarget);
         }}
         size="sm"
         type="button"
@@ -377,6 +406,8 @@ export const FileList = ({
           "text-muted-foreground flex flex-col items-center gap-1 p-8 text-center text-sm",
           className
         )}
+        ref={takeFocus}
+        tabIndex={-1}
       >
         <FileIcon className="size-6" />
         Nothing here yet.
@@ -403,6 +434,8 @@ export const FileList = ({
           <li
             className="border-border flex items-center gap-3 rounded-lg border p-2"
             key={item.key}
+            ref={takeFocus}
+            tabIndex={-1}
           >
             <button
               className="hover:bg-muted -m-1 flex min-w-0 flex-1 items-center gap-3 rounded-md p-1 text-left transition-colors disabled:cursor-default disabled:hover:bg-transparent"
@@ -438,8 +471,8 @@ export const FileList = ({
             </Button>
             {!readOnly && (
               <Button
-                onClick={() => {
-                  void remove(item.key);
+                onClick={(event) => {
+                  void remove(item.key, event.currentTarget.closest("li"));
                 }}
                 size="icon-sm"
                 type="button"
@@ -457,9 +490,9 @@ export const FileList = ({
         <Button
           aria-disabled={isLoading || undefined}
           className={cn(isLoading && "cursor-not-allowed opacity-50")}
-          onClick={() => {
+          onClick={(event) => {
             if (!isLoading) {
-              void load(cursor);
+              void load(cursor, event.currentTarget);
             }
           }}
           size="sm"

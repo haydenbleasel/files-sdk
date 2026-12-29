@@ -142,6 +142,21 @@ export const FileBrowser = ({
   // page and not the first one.
   const failedRef = useRef<string | undefined>(undefined);
 
+  // Keyboard focus falls back to the page when the button that has it goes away,
+  // as "Load more" does with the last page. The next row or message to appear
+  // picks it up from there.
+  const pressedRef = useRef(false);
+
+  const takeFocus = useCallback((node: HTMLElement | null) => {
+    if (node && pressedRef.current) {
+      pressedRef.current = false;
+
+      if (document.activeElement === document.body) {
+        node.focus();
+      }
+    }
+  }, []);
+
   // Report the open folder. The callback is read through a ref so an inline
   // arrow (a new function every render) doesn't re-fire it for the same folder.
   const onNavigateRef = useRef(onNavigate);
@@ -178,13 +193,15 @@ export const FileBrowser = ({
   }, []);
 
   const load = useCallback(
-    async (next?: string) => {
+    async (next?: string, button?: HTMLElement) => {
       if (canDelimit === undefined) {
         return;
       }
 
       requestRef.current += 1;
       const request = requestRef.current;
+      pressedRef.current =
+        button !== undefined && document.activeElement === button;
       setIsLoading(true);
       setListError(undefined);
 
@@ -323,7 +340,7 @@ export const FileBrowser = ({
 
       <ul className="flex flex-col gap-1">
         {folders.map((folder) => (
-          <li key={folder}>
+          <li key={folder} ref={takeFocus} tabIndex={-1}>
             <button
               className="border-border hover:bg-muted flex w-full items-center gap-3 rounded-lg border p-2 text-left transition-colors"
               onClick={() => setPrefix(folder)}
@@ -343,6 +360,8 @@ export const FileBrowser = ({
           <li
             className="border-border flex items-center gap-3 rounded-lg border p-2"
             key={item.key}
+            ref={takeFocus}
+            tabIndex={-1}
           >
             <button
               className="hover:bg-muted -m-1 flex min-w-0 flex-1 items-center gap-3 rounded-md p-1 text-left transition-colors disabled:cursor-default disabled:hover:bg-transparent"
@@ -373,7 +392,7 @@ export const FileBrowser = ({
         ))}
       </ul>
 
-      {isLoading && (
+      {isLoading && !cursor && (
         <div className="text-muted-foreground flex items-center justify-center gap-2 p-4 text-sm">
           <Loader2Icon className="size-4 animate-spin" /> Loading…
         </div>
@@ -382,12 +401,14 @@ export const FileBrowser = ({
       {listError && !isLoading && (
         <div
           className="text-destructive flex flex-col items-center gap-2 p-6 text-center text-sm"
+          ref={takeFocus}
           role="alert"
+          tabIndex={-1}
         >
           <span>Couldn't list this folder: {listError}</span>
           <Button
-            onClick={() => {
-              void load(failedRef.current);
+            onClick={(event) => {
+              void load(failedRef.current, event.currentTarget);
             }}
             size="sm"
             type="button"
@@ -405,15 +426,20 @@ export const FileBrowser = ({
         </div>
       )}
 
-      {cursor && !isLoading && !listError && (
+      {cursor && !listError && (
         <Button
-          onClick={() => {
-            void load(cursor);
+          aria-disabled={isLoading || undefined}
+          className={cn(isLoading && "cursor-not-allowed opacity-50")}
+          onClick={(event) => {
+            if (!isLoading) {
+              void load(cursor, event.currentTarget);
+            }
           }}
           size="sm"
           type="button"
           variant="outline"
         >
+          {isLoading && <Loader2Icon className="animate-spin" />}
           Load more
         </Button>
       )}
