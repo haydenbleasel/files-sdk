@@ -741,8 +741,13 @@ export const events = (
     extend: (files) => {
       // `files.readonly()` re-runs `extend` on a clone of the same instance;
       // it shares this plugin's handlers. A second, unrelated instance would
-      // silently fold its events against the first, so refuse it.
-      if (owner && owner.files.adapter !== files.adapter) {
+      // silently fold its events against the first, so refuse it. One with
+      // another `prefix` on the same adapter would get the first one's events.
+      if (
+        owner &&
+        (owner.files.adapter !== files.adapter ||
+          owner.files.prefix !== files.prefix)
+      ) {
         throw new FilesError(
           "Invalid",
           "events(): this plugin is already installed on another Files instance; create one events() per instance"

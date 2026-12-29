@@ -660,6 +660,25 @@ describe("installation", () => {
     );
   });
 
+  test("another prefix on the same adapter is another instance", () => {
+    const adapter = memory();
+    const plugin = events();
+
+    const tenant = createFiles({
+      adapter,
+      plugins: [plugin],
+      prefix: "tenant-a",
+    });
+
+    const clone = tenant.readonly();
+    expect((clone as unknown as typeof tenant).events).toBe(tenant.events);
+
+    // It would get tenant-a's events, and none of its own.
+    expect(() =>
+      createFiles({ adapter, plugins: [plugin], prefix: "tenant-b" })
+    ).toThrow("already installed on another Files instance");
+  });
+
   test("an unknown format option throws", () => {
     expect(() =>
       // @ts-expect-error — not a format
