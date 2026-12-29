@@ -162,7 +162,9 @@ const signingPlan = (
  * `url()` (a signed URL where the adapter supports it, otherwise a public one);
  * upload links go through `signedUploadUrl()` and show the method plus any
  * headers or form fields the target requires. Pick an expiry, copy the result.
- * The minted link resets when the dialog closes or `fileKey` / `mode` changes.
+ * Whether a download link saves the file or opens it in the browser is up to the
+ * gateway's `authorize`, which a client can't override. The minted link resets
+ * when the dialog closes or `fileKey` / `mode` changes.
  */
 export const ShareDialog = ({
   files,
@@ -174,11 +176,6 @@ export const ShareDialog = ({
 }: ShareDialogProps) => {
   const [open, setOpen] = useState(false);
   const [expiresIn, setExpiresIn] = useState(defaultExpiresIn);
-
-  const [disposition, setDisposition] = useState<"attachment" | "inline">(
-    "attachment"
-  );
-
   const [minted, setMinted] = useState<Minted>();
   const [isGenerating, setIsGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -269,10 +266,10 @@ export const ShareDialog = ({
           setMinted({ kind: "upload", target });
         }
       } else {
-        const url = await filesRef.current.url(fileKey, {
-          ...(expires && { expiresIn: ttl }),
-          responseContentDisposition: disposition,
-        });
+        const url = await filesRef.current.url(
+          fileKey,
+          expires ? { expiresIn: ttl } : undefined
+        );
 
         if (current()) {
           setMinted({ kind: "download", url });
@@ -290,7 +287,7 @@ export const ShareDialog = ({
     } finally {
       setIsGenerating(false);
     }
-  }, [clear, mode, fileKey, expiresIn, disposition, maxExpiresIn, expires]);
+  }, [clear, mode, fileKey, expiresIn, maxExpiresIn, expires]);
 
   const view = minted ? viewOf(minted) : undefined;
   const copyText = view?.copyText;
@@ -368,29 +365,6 @@ export const ShareDialog = ({
               ))}
             </div>
           </div>
-
-          {mode === "download" && (
-            <div className="flex flex-col gap-1.5">
-              <span className="text-sm font-medium">Open as</span>
-              <div className="flex flex-wrap gap-1.5">
-                {(["attachment", "inline"] as const).map((value) => (
-                  <Button
-                    aria-pressed={value === disposition}
-                    key={value}
-                    onClick={() => {
-                      setDisposition(value);
-                      clear();
-                    }}
-                    size="xs"
-                    type="button"
-                    variant={value === disposition ? "secondary" : "ghost"}
-                  >
-                    {value === "attachment" ? "Download" : "Inline"}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          )}
 
           {caps && !caps.signedUrl.supported && mode === "download" && (
             <p className="text-muted-foreground text-xs">
