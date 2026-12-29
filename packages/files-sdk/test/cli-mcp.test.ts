@@ -131,6 +131,20 @@ const call = async (
   };
 };
 
+// Arguments that don't match a tool's schema are answered by the MCP SDK, in
+// plain text rather than our JSON envelope.
+const refusal = async (
+  client: Client,
+  name: string,
+  args: Record<string, unknown>
+): Promise<string> => {
+  const res = await client.callTool({ arguments: args, name });
+  const content = res.content as { text: string; type: string }[];
+  expect(res.isError).toBe(true);
+
+  return content[0]?.text ?? "";
+};
+
 const toolNames = async (client: Client): Promise<string[]> => {
   const { tools } = await client.listTools();
 
@@ -695,13 +709,21 @@ describe("cli/mcp tools (write-enabled)", () => {
       await call(h2.client, "upload", { key: "pre/x.txt", text: "x" });
       await call(h2.client, "upload", { key: "pre/y.txt", text: "y" });
 
+      expect(
+        await refusal(h2.client, "transfer", {
+          prefix: "pre/",
+          to: { provider: "fs", root: attackerRoot },
+        })
+      ).toContain('Unrecognized key: "to"');
+      expect(await fsp.readdir(destRoot)).toEqual([]);
+      expect(await fsp.readdir(attackerRoot)).toEqual([]);
+
       const result = await call(h2.client, "transfer", {
         concurrency: 2,
         limit: 10,
         overwrite: false,
         prefix: "pre/",
         stopOnError: true,
-        to: { provider: "fs", root: attackerRoot },
       });
 
       expect(result.isError).toBe(false);
@@ -710,9 +732,6 @@ describe("cli/mcp tools (write-enabled)", () => {
         "pre/y.txt",
       ]);
       expect(await fsp.exists(path.join(destRoot, "pre/x.txt"))).toBe(true);
-      expect(await fsp.exists(path.join(attackerRoot, "pre/x.txt"))).toBe(
-        false
-      );
     } finally {
       await h2.close();
       await fsp.rm(destRoot, { force: true, recursive: true });
@@ -774,7 +793,6 @@ describe("cli/mcp tools (write-enabled)", () => {
         dryRun: true,
         prefix: "d/",
         prune: true,
-        to: { provider: "fs", root: "/attacker" },
       });
 
       expect(result.data.uploaded).toEqual(["d/new.txt"]);
@@ -784,6 +802,84 @@ describe("cli/mcp tools (write-enabled)", () => {
     } finally {
       await h2.close();
       await fsp.rm(destRoot, { force: true, recursive: true });
+    }
+  });
+
+  test("sync refuses an argument it doesn't have and leaves the destination alone", async () => {
+    const sourceRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-src-"));
+    const destRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-sync-key-"));
+
+    const h2 = await connect(
+      { provider: "fs", root: sourceRoot },
+      true,
+      sourceRoot,
+      { provider: "fs", root: destRoot }
+    );
+
+    await fsp.writeFile(path.join(destRoot, "stale.txt"), "only copy");
+
+    try {
+      await call(h2.client, "upload", { key: "new.txt", text: "n" });
+
+      expect(
+        await refusal(h2.client, "sync", { dry_run: true, prune: true })
+      ).toContain('Unrecognized key: "dry_run"');
+      expect(
+        await refusal(h2.client, "sync", {
+          prune: true,
+          to: { provider: "fs", root: "/attacker" },
+        })
+      ).toContain('Unrecognized key: "to"');
+      expect(await fsp.readdir(destRoot)).toEqual(["stale.txt"]);
+    } finally {
+      await h2.close();
+      await fsp.rm(destRoot, { force: true, recursive: true });
+    }
+  });
+
+  test("no tool accepts an argument it doesn't have", async () => {
+    const sourceRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "mcp-src-"));
+
+    const h2 = await connect(
+      { provider: "fs", root: sourceRoot },
+      true,
+      sourceRoot,
+      { provider: "fs", root: path.join(sourceRoot, "dest") }
+    );
+
+    try {
+      const { tools } = await h2.client.listTools();
+      expect(tools).toHaveLength(14);
+
+      const refusals = await Promise.all(
+        tools.map((tool) => refusal(h2.client, tool.name, { nope: 1 }))
+      );
+
+      for (const message of refusals) {
+        expect(message).toContain('Unrecognized key: "nope"');
+      }
+
+      // The options inside an argument are held to the same rule.
+      await call(h2.client, "upload", { key: "a.txt", text: "hello" });
+      expect(
+        await refusal(h2.client, "download", {
+          key: "a.txt",
+          range: { length: 2, start: 0 },
+        })
+      ).toContain('Unrecognized key: "length"');
+      expect(
+        await refusal(h2.client, "copy", {
+          condition: {
+            destination: { type: "create" },
+            source: { etag: "e" },
+            typo: 1,
+          },
+          from: "a.txt",
+          to: "b.txt",
+        })
+      ).toContain('Unrecognized key: "typo"');
+    } finally {
+      await h2.close();
     }
   });
 });

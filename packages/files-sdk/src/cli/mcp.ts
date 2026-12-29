@@ -106,16 +106,19 @@ const encodeUploadBody = (text?: string, base64?: string): Uint8Array => {
 
 // Conditional predicates, mirroring the SDK's `condition` option shapes. The
 // `capabilities` tool advertises `conditional.*`, so every tool that can
-// carry a predicate must accept one — a zod object strips unknown keys, and a
-// silently-dropped predicate would turn a compare-and-set into an overwrite.
+// carry a predicate must accept one.
+//
+// Every schema in this file is a strict object. A plain one strips the keys it
+// doesn't know, so a misspelled `dryRun` would run the sync for real, and a
+// misspelled predicate would turn a compare-and-set into an overwrite.
 const etagArg = z
   .string()
   .describe("Canonical bare strong ETag (no quotes, no W/ prefix)");
 
 const uploadConditionArg = z
   .union([
-    z.object({ type: z.literal("create") }),
-    z.object({ etag: etagArg, type: z.literal("replace") }),
+    z.strictObject({ type: z.literal("create") }),
+    z.strictObject({ etag: etagArg, type: z.literal("replace") }),
   ])
   .optional()
   .describe(
@@ -123,19 +126,19 @@ const uploadConditionArg = z
   );
 
 const etagConditionArg = z
-  .object({ etag: etagArg })
+  .strictObject({ etag: etagArg })
   .optional()
   .describe(
     "Only proceed when the object still has this ETag. Fails closed on adapters without native support; see `capabilities.conditional`."
   );
 
 const copyConditionArg = z
-  .object({
+  .strictObject({
     destination: z.union([
-      z.object({ type: z.literal("create") }),
-      z.object({ etag: etagArg, type: z.literal("replace") }),
+      z.strictObject({ type: z.literal("create") }),
+      z.strictObject({ etag: etagArg, type: z.literal("replace") }),
     ]),
-    source: z.object({ etag: etagArg }),
+    source: z.strictObject({ etag: etagArg }),
   })
   .optional()
   .describe(
@@ -220,7 +223,7 @@ export const buildMcpServer = async (
       {
         description:
           "Upload bytes to the configured provider at the given key. Body may be inline UTF-8 text or base64-encoded binary — exactly one of `text` or `base64` is required.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           base64: z
             .string()
             .optional()
@@ -236,7 +239,7 @@ export const buildMcpServer = async (
           multipart: z
             .union([
               z.boolean(),
-              z.object({
+              z.strictObject({
                 concurrency: z.number().int().positive().optional(),
                 partSize: z.number().int().positive().optional(),
               }),
@@ -249,7 +252,7 @@ export const buildMcpServer = async (
             .string()
             .optional()
             .describe("UTF-8 body (mutually exclusive with base64)"),
-        },
+        }),
         title: "Upload a file",
       },
       async ({
@@ -295,7 +298,7 @@ export const buildMcpServer = async (
     {
       description:
         "Download bytes for the given key. Returns metadata + base64 body so binary roundtrips safely through MCP. Bodies larger than `maxBytes` (default 10 MiB) are refused — use the CLI for larger files.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         condition: etagConditionArg,
         key: z.string(),
         maxBytes: z
@@ -308,7 +311,7 @@ export const buildMcpServer = async (
             `Refuse the download if the body exceeds this many bytes (default ${DEFAULT_MCP_DOWNLOAD_MAX_BYTES}, maximum ${MAX_MCP_DOWNLOAD_BYTES})`
           ),
         range: z
-          .object({
+          .strictObject({
             end: z.number().int().nonnegative().optional(),
             start: z.number().int().nonnegative(),
           })
@@ -316,7 +319,7 @@ export const buildMcpServer = async (
           .describe(
             "Download only a byte range (0-based, inclusive). Throws on adapters with no range primitive."
           ),
-      },
+      }),
       title: "Download a file",
     },
     async ({ key, maxBytes, range, condition }) => {
@@ -358,11 +361,11 @@ export const buildMcpServer = async (
     {
       description:
         "Fetch metadata for `key` without transferring its body. Pass an array of keys to fetch many in one call — that form returns a structured `{ results, errors? }` result instead of throwing on partial failure.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         concurrency: concurrencyArg,
         key: z.union([z.string(), z.array(z.string())]),
         stopOnError: stopOnErrorArg,
-      },
+      }),
       title: "Get metadata for one or many keys",
     },
     async ({ key, concurrency, stopOnError }) => {
@@ -393,11 +396,11 @@ export const buildMcpServer = async (
     {
       description:
         "Returns { key, exists }. Pass an array of keys to check many in one call — that form returns `{ existing, missing, errors? }` instead.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         concurrency: concurrencyArg,
         key: z.union([z.string(), z.array(z.string())]),
         stopOnError: stopOnErrorArg,
-      },
+      }),
       title: "Check whether one or many keys exist",
     },
     async ({ key, concurrency, stopOnError }) => {
@@ -423,12 +426,12 @@ export const buildMcpServer = async (
       {
         description:
           "Permanently delete the object at `key`. Pass an array of keys to delete many in one call — that form returns a structured `{ results, errors? }` result instead of throwing on partial failure. A `condition` (single key only) deletes only the generation with that ETag.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           concurrency: concurrencyArg,
           condition: etagConditionArg,
           key: z.union([z.string(), z.array(z.string())]),
           stopOnError: stopOnErrorArg,
-        },
+        }),
         title: "Delete one or many keys",
       },
       async ({ key, concurrency, stopOnError, condition }) => {
@@ -460,11 +463,11 @@ export const buildMcpServer = async (
       {
         description:
           "Copy `from` to `to` within the same store. A `condition` makes it a native compare-and-set on both the source ETag and the destination state.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           condition: copyConditionArg,
           from: z.string(),
           to: z.string(),
-        },
+        }),
         title: "Server-side copy",
       },
       async ({ from, to, condition }) => {
@@ -483,7 +486,7 @@ export const buildMcpServer = async (
       {
         description:
           "Move (rename) `from` to `to` within the same store. Native rename where supported, else copy + delete.",
-        inputSchema: { from: z.string(), to: z.string() },
+        inputSchema: z.strictObject({ from: z.string(), to: z.string() }),
         title: "Move object",
       },
       async ({ from, to }) => {
@@ -503,7 +506,7 @@ export const buildMcpServer = async (
     {
       description:
         'Report what the configured adapter can do — `rangeRead`, native `uploadProgress`, list `delimiter` (`"any"`, `"slash"` for `/` only, or false), user `metadata`, `cacheControl`, `resumable` uploads, `serverSideCopy`, `publicUrl` (whether a plain `url` is a permanent link), `signedUrl` (`supported`, `expiry`, `disposition`, any `maxExpiresIn` cap — without `supported`, `url` with `expiresIn` fails with Unsupported), `signedUpload` (whether `sign-upload` can bind `maxSize` / `contentType`), storage `events`, and native conditional predicates (`conditional.create` / `replace` / `exactRead` / `delete` / `copy.*`, honored by the `condition` input on upload, download, delete, and copy). Pure introspection; makes no provider call. Branch on this instead of catching an Unsupported error.',
-      inputSchema: {},
+      inputSchema: z.strictObject({}),
       title: "Adapter capabilities",
     },
     // Pure property read with conservative defaults — it can't throw, so there's
@@ -526,7 +529,7 @@ export const buildMcpServer = async (
     {
       description:
         'List up to `limit` objects under an optional `prefix`. Paginated via `cursor`. Pass `all: true` to walk pages until a server limit is reached. Check `truncated` before treating results as complete. Pass a `delimiter` (e.g. "/") to collapse keys into folders — direct files come back in `items`, subfolders in `prefixes` (throws on adapters with no folder concept; cannot combine with `all`).',
-      inputSchema: {
+      inputSchema: z.strictObject({
         all: z
           .boolean()
           .optional()
@@ -540,7 +543,7 @@ export const buildMcpServer = async (
           ),
         limit: z.number().int().positive().optional(),
         prefix: z.string().optional(),
-      },
+      }),
       title: "List objects",
     },
     listTool
@@ -551,7 +554,7 @@ export const buildMcpServer = async (
     {
       description:
         'Find objects whose key matches `pattern`. By default `pattern` is a glob (`*` within a path segment, `**` across `/`, `?` one character); set `match` to "regex", "substring", or "exact" to change that. Walks pages within server limits. Check `truncated` before treating results as complete. A glob\'s literal prefix is pushed down automatically; for other modes (or a case-insensitive search) pass `prefix` to bound the walk over a large bucket.',
-      inputSchema: {
+      inputSchema: z.strictObject({
         caseInsensitive: z
           .boolean()
           .optional()
@@ -577,7 +580,7 @@ export const buildMcpServer = async (
           .string()
           .optional()
           .describe("Scope the walk to this key prefix"),
-      },
+      }),
       title: "Search objects",
     },
     listTool
@@ -588,7 +591,7 @@ export const buildMcpServer = async (
     {
       description:
         "Return a URL for `key` — presigned on signing adapters, public on CDN-backed ones.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         expiresIn: z
           .number()
           .int()
@@ -599,7 +602,7 @@ export const buildMcpServer = async (
           ),
         key: z.string(),
         responseContentDisposition: z.string().optional(),
-      },
+      }),
       title: "Build a URL",
     },
     async ({ key, expiresIn, responseContentDisposition }) => {
@@ -622,13 +625,13 @@ export const buildMcpServer = async (
       {
         description:
           "Produce a presigned upload URL/form. `maxSize` enables a POST policy (recommended).",
-        inputSchema: {
+        inputSchema: z.strictObject({
           contentType: z.string().optional(),
           expiresIn: z.number().int().positive(),
           key: z.string(),
           maxSize: z.number().int().positive().optional(),
           minSize: z.number().int().nonnegative().optional(),
-        },
+        }),
         title: "Sign an upload URL",
       },
       async ({ key, expiresIn, contentType, maxSize, minSize }) => {
@@ -654,7 +657,7 @@ export const buildMcpServer = async (
       {
         description:
           "Copy every object from the configured source provider to the operator-configured destination provider, streaming each body across backends. Returns `{ transferred, skipped?, errors? }`.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           concurrency: concurrencyArg,
           limit: z
             .number()
@@ -673,7 +676,7 @@ export const buildMcpServer = async (
             .optional()
             .describe("Only transfer keys under this prefix"),
           stopOnError: stopOnErrorArg,
-        },
+        }),
         title: "Transfer objects to another provider",
       },
       async ({ prefix, overwrite, limit, concurrency, stopOnError }) => {
@@ -698,7 +701,7 @@ export const buildMcpServer = async (
       {
         description:
           "Mirror the configured source provider onto the operator-configured destination: upload new or changed objects, skip unchanged ones, and (with `prune`) delete destination keys the source no longer has. Set `dryRun` to preview the plan without mutating. Returns `{ uploaded, skipped, deleted?, errors? }`.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           compare: z
             .enum(["etag", "size"])
             .optional()
@@ -735,7 +738,7 @@ export const buildMcpServer = async (
               "Mirror mode: delete destination keys the source no longer has (destructive)"
             ),
           stopOnError: stopOnErrorArg,
-        },
+        }),
         title: "Mirror objects to another provider",
       },
       async ({
