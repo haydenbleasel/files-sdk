@@ -751,6 +751,48 @@ describe("Files class", () => {
     expect(await files.exists("to.txt")).toBe(true);
   });
 
+  test("a move aborted during its copy leaves the source alone", async () => {
+    const base = fakeAdapter();
+    const started = Promise.withResolvers<undefined>();
+    const finish = Promise.withResolvers<undefined>();
+    const copied = Promise.withResolvers<undefined>();
+    const del = mock(base.delete);
+
+    // Like an adapter whose client takes no signal: the copy runs on.
+    const adapter = {
+      ...base,
+      copy: async (from: string, to: string) => {
+        started.resolve();
+        await finish.promise;
+        await base.copy(from, to);
+        copied.resolve();
+      },
+      delete: del,
+    };
+
+    const files = new Files({ adapter });
+    const controller = new AbortController();
+    await files.upload("from.txt", "old");
+
+    const moving = files.move("from.txt", "to.txt", {
+      signal: controller.signal,
+    });
+
+    await started.promise;
+    controller.abort();
+    await expect(moving).rejects.toMatchObject({ aborted: true });
+
+    // The caller was told the move failed, so the key is theirs to write.
+    await files.upload("from.txt", "new");
+    finish.resolve();
+    await copied.promise;
+    await Bun.sleep(1);
+
+    expect(del).not.toHaveBeenCalled();
+    const got = await files.download("from.txt");
+    expect(await got.text()).toBe("new");
+  });
+
   test("move is a no-op when source and destination are the same key", async () => {
     const adapter = fakeAdapter();
     // A naive copy+delete would copy the object onto itself, then delete it —

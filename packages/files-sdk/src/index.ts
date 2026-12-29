@@ -41,6 +41,7 @@ import {
   retryBackoff,
   runWithSignal,
   sleep,
+  throwIfAborted,
   timeoutMs,
 } from "./internal/retry.js";
 import { buildSearchMatcher } from "./internal/search-matcher.js";
@@ -4418,6 +4419,10 @@ export class Files<A extends Adapter = Adapter> {
       await this.#adapter.copy(fromPath, toPath, opts);
       progress.copied = true;
     }
+
+    // Not every adapter can stop a copy. The caller of a move that was aborted
+    // during one may have written the source again since.
+    throwIfAborted(opts?.signal);
 
     await this.#adapter.delete(fromPath, opts);
   }
