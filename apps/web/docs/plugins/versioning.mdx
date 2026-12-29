@@ -98,7 +98,7 @@ Snapshots live under `.versions` by default. Override it with `prefix`, and keep
 versioning({ prefix: ".history" });
 ```
 
-Objects under the version prefix are **hidden from [`list()`](/docs/api/list)** so snapshots don't clutter your listings - unless you explicitly list within the prefix (which is how `versions()` reads them). Filtering preserves the page `cursor`, so [pagination](/docs/api/list) still resumes correctly; pages may just come back shorter.
+Objects under the version prefix are **hidden from [`list()`](/docs/api/list)** so snapshots don't clutter your listings - unless you explicitly list within the prefix (which is how `versions()` reads them). Filtering preserves the page `cursor`, so [pagination](/docs/api/list) still resumes correctly; pages may just come back shorter. Use a single segment, though: a nested prefix such as `system/versions` shows its parent folder, `system/`, in a [`delimiter`](/docs/api/list) listing even when nothing else is in it.
 
 ## Leaving prefixes un-versioned
 
