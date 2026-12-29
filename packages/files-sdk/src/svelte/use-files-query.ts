@@ -13,13 +13,8 @@
 // binding-level `signal` option cancels a query's request too, which settles it
 // with an `aborted` error.
 
-import type {
-  FilesClient,
-  ListCallOptions,
-  SearchCallOptions,
-} from "../client/index.js";
-// oxlint-disable-next-line react-doctor/no-barrel-import -- public entrypoint; the client barrel is the documented import surface
-import { createFilesClient } from "../client/index.js";
+import { createQueryClient } from "../client/binding.js";
+import type { ListCallOptions, SearchCallOptions } from "../client/index.js";
 import { followSignal } from "../client/remember.js";
 import type { FileInfo, ListResult } from "../index.js";
 import { FilesError } from "../internal/errors.js";
@@ -36,14 +31,6 @@ export interface QueryReturn<T> {
   isFetching: ReadableStore<boolean>;
   refetch: () => void;
 }
-
-const makeClient = (config?: QueryConfig): FilesClient =>
-  createFilesClient({
-    endpoint: config?.endpoint,
-    fetchImpl: config?.fetchImpl,
-    headers: config?.headers,
-    transport: config?.transport,
-  });
 
 const useQuery = <T>(
   enabled: boolean,
@@ -153,7 +140,7 @@ export const useList = (
   opts: ListCallOptions = {},
   config?: QueryConfig
 ): QueryReturn<ListResult> => {
-  const client = makeClient(config);
+  const client = createQueryClient(config);
 
   return useQuery(
     config?.enabled ?? true,
@@ -166,7 +153,7 @@ export const useFile = (
   key: string | undefined,
   config?: QueryConfig
 ): QueryReturn<FileInfo> => {
-  const client = makeClient(config);
+  const client = createQueryClient(config);
 
   // SAFETY: `enabled` is false whenever `key` is undefined, and `useQuery`
   // never invokes `run` while disabled.
@@ -182,7 +169,7 @@ export const useSearch = (
   opts: SearchCallOptions = {},
   config?: QueryConfig
 ): QueryReturn<FileInfo[]> => {
-  const client = makeClient(config);
+  const client = createQueryClient(config);
 
   // SAFETY: `enabled` is false whenever `pattern` is undefined, and `useQuery`
   // never invokes `run` while disabled.

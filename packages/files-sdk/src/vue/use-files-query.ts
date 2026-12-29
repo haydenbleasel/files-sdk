@@ -17,13 +17,8 @@ import {
   watch,
 } from "vue";
 
-import type {
-  FilesClient,
-  ListCallOptions,
-  SearchCallOptions,
-} from "../client/index.js";
-// oxlint-disable-next-line react-doctor/no-barrel-import -- public entrypoint; the client barrel is the documented import surface
-import { createFilesClient } from "../client/index.js";
+import { createQueryClient } from "../client/binding.js";
+import type { ListCallOptions, SearchCallOptions } from "../client/index.js";
 import { followSignal } from "../client/remember.js";
 import type { FileInfo, ListResult } from "../index.js";
 import { FilesError } from "../internal/errors.js";
@@ -38,14 +33,6 @@ export interface QueryReturn<T> {
   isFetching: Ref<boolean>;
   refetch: () => void;
 }
-
-const makeClient = (config?: QueryConfig): FilesClient =>
-  createFilesClient({
-    endpoint: config?.endpoint,
-    fetchImpl: config?.fetchImpl,
-    headers: config?.headers,
-    transport: config?.transport,
-  });
 
 const useQuery = <T>(
   deps: () => string | undefined,
@@ -144,7 +131,7 @@ export const useList = (
   opts: MaybeRefOrGetter<ListCallOptions> = {},
   config?: QueryConfig
 ): QueryReturn<ListResult> => {
-  const client = makeClient(config);
+  const client = createQueryClient(config);
 
   return useQuery(
     () => JSON.stringify(toValue(opts)),
@@ -158,7 +145,7 @@ export const useFile = (
   key: MaybeRefOrGetter<string | undefined>,
   config?: QueryConfig
 ): QueryReturn<FileInfo> => {
-  const client = makeClient(config);
+  const client = createQueryClient(config);
 
   // SAFETY: `enabled` is false whenever the key resolves to undefined, and
   // `useQuery` never invokes `run` while disabled.
@@ -175,7 +162,7 @@ export const useSearch = (
   opts: MaybeRefOrGetter<SearchCallOptions> = {},
   config?: QueryConfig
 ): QueryReturn<FileInfo[]> => {
-  const client = makeClient(config);
+  const client = createQueryClient(config);
 
   // SAFETY: `enabled` is false whenever the pattern resolves to undefined, and
   // `useQuery` never invokes `run` while disabled.
