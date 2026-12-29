@@ -11,7 +11,10 @@ export const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024;
 
 const DESTINATION_KEY_DESC = "Destination object key";
 
-const listFilesInput = z.object({
+// Strict objects: a plain one strips the keys it doesn't know, so a call to
+// `signUploadUrl` with `max_size` for `maxSize` would sign an upload with no
+// size limit instead of failing.
+const listFilesInput = z.strictObject({
   cursor: z
     .string()
     .optional()
@@ -29,11 +32,11 @@ const listFilesInput = z.object({
     .describe("Only return keys that start with this prefix"),
 });
 
-const getFileMetadataInput = z.object({
+const getFileMetadataInput = z.strictObject({
   key: z.string().describe("The object key to inspect"),
 });
 
-const downloadFileInput = z.object({
+const downloadFileInput = z.strictObject({
   binary: z
     .boolean()
     .optional()
@@ -50,7 +53,7 @@ const downloadFileInput = z.object({
     ),
 });
 
-const getFileUrlInput = z.object({
+const getFileUrlInput = z.strictObject({
   expiresIn: z
     .number()
     .int()
@@ -68,7 +71,7 @@ const getFileUrlInput = z.object({
     ),
 });
 
-const uploadFileInput = z.object({
+const uploadFileInput = z.strictObject({
   cacheControl: z
     .string()
     .optional()
@@ -91,16 +94,16 @@ const uploadFileInput = z.object({
     .describe("Custom string metadata to attach to the object"),
 });
 
-const deleteFileInput = z.object({
+const deleteFileInput = z.strictObject({
   key: z.string().describe("Object key to delete"),
 });
 
-const copyFileInput = z.object({
+const copyFileInput = z.strictObject({
   from: z.string().describe("Source object key"),
   to: z.string().describe(DESTINATION_KEY_DESC),
 });
 
-const signUploadUrlInput = z.object({
+const signUploadUrlInput = z.strictObject({
   contentType: z
     .string()
     .optional()

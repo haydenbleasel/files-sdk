@@ -313,6 +313,32 @@ describe("createResponsesFileTools", () => {
     expect(Array.isArray(parsed.issues)).toBe(true);
   });
 
+  test("a call with an argument the tool doesn't have is refused before it runs", async () => {
+    const files = newFiles();
+    await files.upload("a.txt", "hello");
+    const ft = createResponsesFileTools({ files });
+
+    const signed = await ft.execute(
+      call("signUploadUrl", { expiresIn: 60, key: "b.bin", max_size: 10 }),
+      approved
+    );
+
+    expect(JSON.parse(signed.output)).toMatchObject({
+      error: "Argument validation failed",
+      issues: [{ code: "unrecognized_keys", keys: ["max_size"] }],
+    });
+
+    const deleted = await ft.execute(
+      call("deleteFile", { dryRun: true, key: "a.txt" }),
+      approved
+    );
+
+    expect(JSON.parse(deleted.output)).toMatchObject({
+      error: "Argument validation failed",
+    });
+    expect(await files.exists("a.txt")).toBe(true);
+  });
+
   test("unknown tool name comes back as error, does not throw", async () => {
     const ft = createResponsesFileTools({ files: newFiles() });
     const out = await ft.execute(call("notATool", {}));

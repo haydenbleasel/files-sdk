@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { ToolLoopAgent, generateText, streamText } from "ai";
 import type { LanguageModel, ToolSet } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
 
 import { createFileTools } from "../src/ai-sdk/index.js";
 import { Files, FilesError } from "../src/index.js";
@@ -57,6 +58,13 @@ const exec = async (
 };
 
 const newFiles = () => new Files({ adapter: fakeAdapter() });
+
+const modelToolCall = (toolName: string, input: Record<string, unknown>) => ({
+  input: JSON.stringify(input),
+  toolCallId: toolName,
+  toolName,
+  type: "tool-call" as const,
+});
 
 // Compile-time regression check, enforced by `bun run types` (bun check
 // covers `test/**`): the tool records must be assignable to `ai`'s `ToolSet`, an
@@ -526,5 +534,53 @@ describe("createFileTools", () => {
 
     expect(result.method).toBe("PUT");
     expect(result.url).toMatch(/^https:\/\/fake\.local/u);
+  });
+
+  test("a call with an argument the tool doesn't have is refused before it runs", async () => {
+    const files = newFiles();
+    await files.upload("a.txt", "hello");
+
+    const model = new MockLanguageModelV4({
+      doGenerate: {
+        content: [
+          modelToolCall("signUploadUrl", {
+            expiresIn: 60,
+            key: "upload.bin",
+            max_size: 10,
+          }),
+          modelToolCall("deleteFile", { dryRun: true, key: "a.txt" }),
+        ],
+        finishReason: { raw: undefined, unified: "tool-calls" },
+        usage: {
+          inputTokens: {
+            cacheRead: undefined,
+            cacheWrite: undefined,
+            noCache: undefined,
+            total: undefined,
+          },
+          outputTokens: {
+            reasoning: undefined,
+            text: undefined,
+            total: undefined,
+          },
+        },
+        warnings: [],
+      },
+    });
+
+    const { content } = await generateText({
+      model,
+      prompt: "sign an upload, then delete a.txt",
+      tools: createFileTools({ files, requireApproval: false }),
+    });
+
+    const failures = content.flatMap((part) =>
+      part.type === "tool-error" ? [String(part.error)] : []
+    );
+
+    expect(failures).toHaveLength(2);
+    expect(failures[0]).toContain("max_size");
+    expect(failures[1]).toContain("dryRun");
+    expect(await files.exists("a.txt")).toBe(true);
   });
 });

@@ -343,6 +343,24 @@ describe("createAgentsFileTools", () => {
     }
   });
 
+  test("a call with an argument the tool doesn't have is refused before it runs", async () => {
+    const files = newFiles();
+    await files.upload("a.txt", "hello");
+    const tools = createAgentsFileTools({ files, requireApproval: false });
+
+    expect(
+      await invoke(tools.signUploadUrl, {
+        expiresIn: 60,
+        key: "b.bin",
+        max_size: 10,
+      })
+    ).toContain("FilesError: Invalid: ");
+    expect(
+      await invoke(tools.deleteFile, { dryRun: true, key: "a.txt" })
+    ).toContain("FilesError: Invalid: ");
+    expect(await files.exists("a.txt")).toBe(true);
+  });
+
   test("model-visible failures omit raw provider diagnostics", async () => {
     const files = new Files({
       adapter: {
