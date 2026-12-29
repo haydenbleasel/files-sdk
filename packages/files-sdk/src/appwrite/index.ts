@@ -245,6 +245,24 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
     storage = new Storage(client);
   }
 
+  // The `/view` endpoint rather than `/download`: node-appwrite parses any
+  // response labelled `application/json`, whatever was asked for, and
+  // `/download` labels a file with its own type. A JSON file would come back
+  // as an object instead of its bytes. `/view` serves the same bytes and
+  // labels every type a browser can't show, JSON included, `text/plain`.
+  const readBytes = async (fileId: string): Promise<ArrayBuffer> => {
+    const bytes = await storage.getFileView({ bucketId: opts.bucket, fileId });
+
+    if (!(bytes instanceof ArrayBuffer)) {
+      throw new FilesError(
+        "Provider",
+        `appwrite: the response for "${fileId}" was labelled as JSON and parsed by node-appwrite, so the file's bytes are lost.`
+      );
+    }
+
+    return bytes;
+  };
+
   // Upload semantics everywhere else overwrite, but Appwrite has no content
   // update for a file ID: `createFile` onto an existing ID answers 409. Replace
   // it by deleting the existing file and creating again. Not atomic — the key
@@ -511,10 +529,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
       // source's display name — saves a roundtrip per copy. Appwrite's
       // storage identity is the file ID, and the destination key is
       // already what callers expect to see.
-      const buffer = await storage.getFileDownload({
-        bucketId: opts.bucket,
-        fileId: from,
-      });
+      const buffer = await readBytes(from);
 
       const inputFile = InputFile.fromBuffer(Buffer.from(buffer), to);
       await createOrReplace(to, inputFile);
@@ -529,7 +544,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
 
       const [stat, buffer] = await Promise.all([
         storage.getFile({ bucketId: opts.bucket, fileId: key }),
-        storage.getFileDownload({ bucketId: opts.bucket, fileId: key }),
+        readBytes(key),
       ]);
 
       return createStoredFile(

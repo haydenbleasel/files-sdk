@@ -19,9 +19,13 @@ const createFileMock = mock(() =>
   })
 );
 
-const getFileDownloadMock = mock(() =>
+const getFileViewMock = mock(() =>
   Promise.resolve(Buffer.from("hello").buffer as ArrayBuffer)
 );
+
+// What node-appwrite makes of a response labelled `application/json`, as
+// `/download` labels a JSON file, even when it was asked for bytes.
+const parsedJson = () => Promise.resolve([1, 2, 300] as never);
 
 const getFileMock = mock(() =>
   Promise.resolve({
@@ -79,7 +83,8 @@ class MockStorage {
   createFile = createFileMock;
   deleteFile = deleteFileMock;
   getFile = getFileMock;
-  getFileDownload = getFileDownloadMock;
+  getFileDownload = parsedJson;
+  getFileView = getFileViewMock;
   listFiles = listFilesMock;
   constructor(client?: MockClient) {
     this.client = client;
@@ -103,7 +108,7 @@ mock.module("node-appwrite", () => ({
 describe("appwrite adapter", () => {
   beforeEach(() => {
     createFileMock.mockClear();
-    getFileDownloadMock.mockClear();
+    getFileViewMock.mockClear();
     getFileMock.mockClear();
     deleteFileMock.mockClear();
     listFilesMock.mockClear();
@@ -160,11 +165,56 @@ describe("appwrite adapter", () => {
 
     const file = await files.download("file-id-123");
     expect(getFileMock).toHaveBeenCalled();
-    expect(getFileDownloadMock).toHaveBeenCalled();
+    expect(getFileViewMock).toHaveBeenCalled();
     expect(file.key).toBe("file-id-123");
     expect(file.size).toBe(5);
     const text = await file.text();
     expect(text).toBe("hello");
+  });
+
+  test("download and copy > a JSON file keeps its bytes", async () => {
+    process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+    const files = new Files({ adapter: appwrite({ bucket: BUCKET }) });
+    const json = "[1, 2, 300]";
+    const bytes = () => new Blob([json]).arrayBuffer();
+
+    getFileViewMock.mockImplementationOnce(bytes);
+    const file = await files.download("data.json");
+
+    expect(await file.text()).toBe(json);
+
+    getFileViewMock.mockImplementationOnce(bytes);
+    await files.copy("data.json", "copy.json");
+
+    const [[created]] = createFileMock.mock.calls.slice(-1) as unknown as [
+      [{ file: { size: () => Promise<number> } }],
+    ];
+
+    expect(await created.file.size()).toBe(json.length);
+  });
+
+  test("download and move > refuse a body node-appwrite parsed", async () => {
+    process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+
+    const files = new Files({
+      adapter: appwrite({ bucket: BUCKET }),
+      retries: 0,
+    });
+
+    const refusal = {
+      code: "Provider",
+      message: expect.stringMatching(/labelled as JSON/u),
+    };
+
+    getFileViewMock.mockImplementationOnce(parsedJson);
+    await expect(files.download("data.json")).rejects.toMatchObject(refusal);
+
+    getFileViewMock.mockImplementationOnce(parsedJson);
+    await expect(files.move("data.json", "new.json")).rejects.toMatchObject(
+      refusal
+    );
+    expect(createFileMock).not.toHaveBeenCalled();
+    expect(deleteFileMock).not.toHaveBeenCalled();
   });
 
   test("delete > delegates to deleteFile", async () => {
@@ -718,7 +768,7 @@ describe("appwrite adapter", () => {
     expect(file.key).toBe("file-id-123");
     expect(file.size).toBe(5);
     expect(file).not.toHaveProperty("text");
-    expect(getFileDownloadMock).not.toHaveBeenCalled();
+    expect(getFileViewMock).not.toHaveBeenCalled();
   });
 
   test("exists > returns true when file exists", async () => {
@@ -763,7 +813,7 @@ describe("appwrite adapter", () => {
     });
 
     await files.copy("source", "destination");
-    expect(getFileDownloadMock).toHaveBeenCalledWith({
+    expect(getFileViewMock).toHaveBeenCalledWith({
       bucketId: BUCKET,
       fileId: "source",
     });
@@ -793,7 +843,7 @@ describe("appwrite adapter", () => {
       adapter: appwrite({ bucket: BUCKET }),
     });
 
-    getFileDownloadMock.mockRejectedValueOnce(
+    getFileViewMock.mockRejectedValueOnce(
       new AppwriteException("missing source", 404)
     );
     await expect(files.copy("missing", "dest")).rejects.toMatchObject({
@@ -990,7 +1040,7 @@ describe("appwrite adapter", () => {
 
     expect(deleteFileMock).not.toHaveBeenCalled();
     expect(getFileMock).not.toHaveBeenCalled();
-    expect(getFileDownloadMock).not.toHaveBeenCalled();
+    expect(getFileViewMock).not.toHaveBeenCalled();
   });
 
   test("list > forwards cursor query when provided", async () => {
@@ -1063,7 +1113,7 @@ describe("appwrite adapter", () => {
 
     const { items } = await files.list();
     expect(items[0]).not.toHaveProperty("text");
-    expect(getFileDownloadMock).not.toHaveBeenCalled();
+    expect(getFileViewMock).not.toHaveBeenCalled();
   });
 
   test("list > surfaces SDK errors", async () => {
