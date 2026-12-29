@@ -60,7 +60,7 @@ On signing adapters, setting a `Content-Disposition` **forces the signing path**
 
 ### Expiry
 
-`maxExpiresIn` caps the lifetime of both `url()` and `signedUploadUrl()`. A request for a longer TTL is clamped down; a shorter one is left as-is. To **guarantee** the ceiling, a call with no `expiresIn` is pinned to the cap rather than left to the adapter's own (unknown) default - so set `maxExpiresIn` to the real ceiling you want, not higher than it.
+`maxExpiresIn` caps the lifetime of both `url()` and `signedUploadUrl()`. A request for a longer TTL is clamped down; a shorter one is left as-is. To **guarantee** the ceiling, a call with no `expiresIn` is pinned to the cap rather than left to the adapter's own (unknown) default - so set `maxExpiresIn` to the real ceiling you want, not higher than it. It has to be a whole number of seconds above 0; `Infinity` means no cap.
 
 ```ts lineNumbers
 signedUrlPolicy({ maxExpiresIn: 900 });

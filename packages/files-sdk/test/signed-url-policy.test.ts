@@ -168,6 +168,26 @@ describe("signedUrlPolicy — url() expiry", () => {
     expect(rec.urlOpts?.expiresIn).toBe(900);
   });
 
+  // A URL can't be signed for any of these, so `url()` would always throw.
+  test.each([Number.NaN, -1, 0, 90.5])(
+    "refuses a maxExpiresIn of %p",
+    (maxExpiresIn) => {
+      expect(() => signedUrlPolicy({ maxExpiresIn })).toThrow(
+        /maxExpiresIn must be a positive integer number of seconds/u
+      );
+    }
+  );
+
+  test("treats a maxExpiresIn of Infinity as no cap", async () => {
+    const { files, rec } = withPolicy({ maxExpiresIn: Infinity });
+    await files.url("a");
+    expect(rec.urlOpts?.expiresIn).toBeUndefined();
+    await files.url("a", { expiresIn: 86_400 });
+    expect(rec.urlOpts?.expiresIn).toBe(86_400);
+    await files.signedUploadUrl("a", { expiresIn: 86_400 });
+    expect(rec.signOpts?.expiresIn).toBe(86_400);
+  });
+
   test("doesn't pin an expiresIn on an instance that only returns permanent links", async () => {
     const rec = recorder();
     rec.adapter = {
@@ -243,16 +263,14 @@ describe("signedUrlPolicy — signedUploadUrl()", () => {
     expect(rec.signOpts?.maxSize).toBeUndefined();
   });
 
-  test.each([
-    { maxExpiresIn: Number.NaN },
-    { maxExpiresIn: -1 },
-    { maxUploadSize: Number.NaN },
-    { maxUploadSize: -1 },
-  ])("refuses %p", (options) => {
-    expect(() => signedUrlPolicy(options)).toThrow(
-      /must be a non-negative number/u
-    );
-  });
+  test.each([{ maxUploadSize: Number.NaN }, { maxUploadSize: -1 }])(
+    "refuses %p",
+    (options) => {
+      expect(() => signedUrlPolicy(options)).toThrow(
+        /must be a non-negative number/u
+      );
+    }
+  );
 
   test.each([Number.NaN, -1])("refuses a maxSize of %p", async (maxSize) => {
     const { files, rec } = withPolicy({ maxUploadSize: 1024 });

@@ -7,6 +7,7 @@ import type {
 } from "../index.js";
 import { signsSomeUrls } from "../internal/capabilities.js";
 import { isAttachmentDisposition } from "../internal/content-disposition.js";
+import { FilesError } from "../internal/errors.js";
 import { assertLimits } from "../internal/limits.js";
 import { perInstance } from "../internal/per-instance.js";
 
@@ -43,7 +44,8 @@ export interface SignedUrlPolicyOptions {
    * When only some backends sign (a `tiering()` or `failover()` pair), a `url()`
    * that lands on one that doesn't throws `Unsupported`.
    *
-   * Omit to leave expiry uncapped.
+   * A whole number of seconds, above 0. Omit it, or pass `Infinity`, to leave
+   * expiry uncapped.
    */
   maxExpiresIn?: number;
   /**
@@ -69,6 +71,10 @@ export interface SignedUrlPolicyOptions {
  */
 const clampToCap = (requested: number | undefined, cap: number): number =>
   requested === undefined ? cap : Math.min(requested, cap);
+
+/** A limit, or `undefined` for one of `Infinity`, which limits nothing. */
+const finite = (limit: number | undefined): number | undefined =>
+  limit === Number.POSITIVE_INFINITY ? undefined : limit;
 
 /**
  * A fail-safe guard that enforces safe defaults on the two URL-minting
@@ -138,18 +144,23 @@ const clampToCap = (requested: number | undefined, cap: number): number =>
 export const signedUrlPolicy = (
   options: SignedUrlPolicyOptions = {}
 ): FilesPlugin => {
-  const { maxExpiresIn } = options;
-  assertLimits("signedUrlPolicy", {
-    maxExpiresIn,
-    maxUploadSize: options.maxUploadSize,
-  });
+  assertLimits("signedUrlPolicy", { maxUploadSize: options.maxUploadSize });
 
-  // `Infinity` is no limit. As a `maxSize` it would be signed as `null`, since
-  // JSON has no infinity, and the upload form wouldn't work.
-  const maxUploadSize =
-    options.maxUploadSize === Number.POSITIVE_INFINITY
-      ? undefined
-      : options.maxUploadSize;
+  // `Infinity` is no limit. No URL can be signed for that long, and as a
+  // `maxSize` it would be signed as `null`, since JSON has no infinity.
+  const maxExpiresIn = finite(options.maxExpiresIn);
+  const maxUploadSize = finite(options.maxUploadSize);
+
+  // A plain `url()` is signed for exactly this long.
+  if (
+    maxExpiresIn !== undefined &&
+    !(Number.isSafeInteger(maxExpiresIn) && maxExpiresIn > 0)
+  ) {
+    throw new FilesError(
+      "Invalid",
+      `signedUrlPolicy: maxExpiresIn must be a positive integer number of seconds, received ${String(maxExpiresIn)}`
+    );
+  }
 
   const disposition = options.disposition ?? DEFAULT_DISPOSITION;
   // The instance, bound in `extend` (which sees the fully-wrapped instance).
