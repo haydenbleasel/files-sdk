@@ -326,7 +326,7 @@ const isAbortFailure = (
 ): boolean =>
   signal?.aborted === true ||
   (cause instanceof FilesError && cause.aborted && !cause.timedOut) ||
-  (isObject(cause) && "name" in cause && cause.name === "AbortError");
+  isAbortError(cause);
 
 const settleFailed = (
   state: FileUploadState,
