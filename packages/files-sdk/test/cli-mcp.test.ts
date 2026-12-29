@@ -11,7 +11,6 @@ import { listForMcp, resolveListLimits } from "../src/cli/mcp-list.js";
 import {
   assertMcpDownloadFitsCap,
   buildMcpServer,
-  DEFAULT_MCP_DOWNLOAD_MAX_BYTES,
   MAX_MCP_DOWNLOAD_BYTES,
   mcpDownloadSize,
   resolveMcpDownloadCap,
@@ -20,8 +19,7 @@ import { Files, FilesError } from "../src/index.js";
 
 describe("cli/mcp download guards", () => {
   test("download cap defaults to the MCP hard ceiling", () => {
-    expect(resolveMcpDownloadCap()).toBe(DEFAULT_MCP_DOWNLOAD_MAX_BYTES);
-    expect(MAX_MCP_DOWNLOAD_BYTES).toBe(DEFAULT_MCP_DOWNLOAD_MAX_BYTES);
+    expect(resolveMcpDownloadCap()).toBe(MAX_MCP_DOWNLOAD_BYTES);
   });
 
   test("download cap cannot be raised above the hard ceiling", () => {

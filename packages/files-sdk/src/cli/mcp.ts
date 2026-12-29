@@ -48,15 +48,13 @@ const bulkOpts = (
   return Object.keys(opts).length > 0 ? opts : undefined;
 };
 
-// Default cap for MCP `download` — base64-encoded bodies must fit in a
-// single tool response, so refuse anything that would obviously OOM the
-// agent process. Callers can lower the cap with `maxBytes`, but cannot raise
-// it above the hard ceiling.
-export const DEFAULT_MCP_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024;
-export const MAX_MCP_DOWNLOAD_BYTES = DEFAULT_MCP_DOWNLOAD_MAX_BYTES;
+// Cap for MCP `download` — base64-encoded bodies must fit in a single tool
+// response, so refuse anything that would obviously OOM the agent process.
+// Callers can lower it with `maxBytes`, but not raise it.
+export const MAX_MCP_DOWNLOAD_BYTES = 10 * 1024 * 1024;
 
 export const resolveMcpDownloadCap = (maxBytes?: number): number => {
-  const cap = maxBytes ?? DEFAULT_MCP_DOWNLOAD_MAX_BYTES;
+  const cap = maxBytes ?? MAX_MCP_DOWNLOAD_BYTES;
 
   if (cap > MAX_MCP_DOWNLOAD_BYTES) {
     throw new FilesError(
@@ -308,7 +306,7 @@ export const buildMcpServer = async (
           .max(MAX_MCP_DOWNLOAD_BYTES)
           .optional()
           .describe(
-            `Refuse the download if the body exceeds this many bytes (default ${DEFAULT_MCP_DOWNLOAD_MAX_BYTES}, maximum ${MAX_MCP_DOWNLOAD_BYTES})`
+            `Refuse the download if the body exceeds this many bytes (default and maximum ${MAX_MCP_DOWNLOAD_BYTES})`
           ),
         range: z
           .strictObject({

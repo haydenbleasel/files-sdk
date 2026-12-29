@@ -166,7 +166,7 @@ const checkClaims = (
 };
 
 /** Throws `Invalid` unless `opts` names both an audience and a service account. */
-export const checkGoogleOptions = (opts: GoogleOidcOptions): void => {
+const checkGoogleOptions = (opts: GoogleOidcOptions): void => {
   if (!(isString(opts.audience) && opts.audience !== "")) {
     throw new FilesError(
       "Invalid",

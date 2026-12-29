@@ -64,9 +64,7 @@ const field = (record: JsonObject, name: string): JsonObject | undefined => {
  * A `deleted` name can still stand for one version going rather than the
  * object (see {@link removesOneVersion}).
  */
-export const s3EventType = (
-  eventName: string
-): "created" | "deleted" | undefined => {
+const s3EventType = (eventName: string): "created" | "deleted" | undefined => {
   const name = eventName.replace(/^s3:/u, "");
 
   if (

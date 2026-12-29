@@ -11,7 +11,7 @@
 import type { FileUploadState } from "./progress.js";
 
 /** `true` once an upload reached a terminal status. */
-export const isFinishedUpload = (state: FileUploadState): boolean =>
+const isFinishedUpload = (state: FileUploadState): boolean =>
   state.status === "success" ||
   state.status === "error" ||
   state.status === "aborted";

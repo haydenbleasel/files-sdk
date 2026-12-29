@@ -52,7 +52,7 @@ export const filesErrorReplacer = <T>(
     : value;
 
 /** Stringify for output, with {@link filesErrorReplacer} applied. */
-export const toJson = <T>(data: T, pretty: boolean): string =>
+const toJson = <T>(data: T, pretty: boolean): string =>
   pretty
     ? JSON.stringify(data, filesErrorReplacer, 2)
     : JSON.stringify(data, filesErrorReplacer);
@@ -319,7 +319,7 @@ export const walkDir = async (root: string): Promise<WalkedFile[]> => {
  * hold the process open. Best effort: a body already read (or part-read) is
  * released by whoever read it.
  */
-export const discardBody = async (file: StoredFile): Promise<void> => {
+const discardBody = async (file: StoredFile): Promise<void> => {
   try {
     await file.stream().cancel();
   } catch {

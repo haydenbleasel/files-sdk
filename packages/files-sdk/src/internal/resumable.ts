@@ -411,7 +411,7 @@ const bufferSource = (bytes: Uint8Array): ByteSource => ({
  * parts in flight are held in memory. A `ReadableStream` is rejected — it can't
  * be re-read, which both pause/resume and cross-process resume require.
  */
-export const toByteSource = (body: Body): ByteSource => {
+const toByteSource = (body: Body): ByteSource => {
   if (isString(body)) {
     return bufferSource(new TextEncoder().encode(body));
   }

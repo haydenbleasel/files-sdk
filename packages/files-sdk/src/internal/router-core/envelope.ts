@@ -77,7 +77,7 @@ const WIRE_ERROR_STATUS: ReadonlyMap<string, number> = new Map(
   } satisfies Record<WireErrorCode, number>)
 );
 
-export const httpStatus = (code: WireErrorCode): number =>
+const httpStatus = (code: WireErrorCode): number =>
   WIRE_ERROR_STATUS.get(code) ?? 500;
 
 // A malformed call (`Invalid`) is the client's to fix, like the gateway's own

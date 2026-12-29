@@ -335,14 +335,6 @@ export interface WireDownloadMeta {
   size?: number;
 }
 
-/** The query-string actions for the two byte paths. */
-export const DOWNLOAD_ACTION = "download";
-export const UPLOAD_ACTION = "upload";
-export const PROXY_ACTION = "proxy";
-
-/** Default endpoint the client and demos assume. */
-export const DEFAULT_ENDPOINT = "/api/files";
-
 /**
  * The `data` a router's `onUploadComplete` hands back to the client, for
  * `createFilesClient<…>()` / `useFiles<…>()`. A type-only import of the

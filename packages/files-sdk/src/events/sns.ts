@@ -163,7 +163,7 @@ const decodeEnvelope = (body: string): JsonObject => {
 };
 
 /** Throws `Invalid` unless `opts` pins at least one topic and a usable `maxAge`. */
-export const checkSnsOptions = (opts: SnsVerifyOptions): void => {
+const checkSnsOptions = (opts: SnsVerifyOptions): void => {
   const topics: readonly unknown[] = Array.isArray(opts.topicArn)
     ? opts.topicArn
     : [opts.topicArn];

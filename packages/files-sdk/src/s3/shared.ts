@@ -80,7 +80,7 @@ const HEADER_VALUE_RULE =
  * reissues, and only after the body was prepared. It's the caller's input
  * that's wrong, so it's `Invalid`.
  */
-export const assertHeaderSafeMetadata = (
+const assertHeaderSafeMetadata = (
   label: string,
   metadata: Record<string, string> | undefined
 ): void => {
