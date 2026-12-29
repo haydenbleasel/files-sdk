@@ -11,11 +11,12 @@ const ENDPOINT = "https://cloud.appwrite.io/v1";
 const PROJECT_ID = "proj123";
 const BUCKET = "uploads";
 
-const createFileMock = mock(() =>
-  Promise.resolve({
+// `file` is the real `InputFile`: Appwrite reports back the size it was sent.
+const createFileMock = mock(
+  async ({ file }: { file: { size: () => Promise<number> } }) => ({
     $id: "file-id-123",
     mimeType: "text/plain",
-    sizeOriginal: 5,
+    sizeOriginal: await file.size(),
   })
 );
 
@@ -512,6 +513,55 @@ describe("appwrite adapter", () => {
       code: "Unauthorized",
     });
     expect(createFileMock).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ["is still unfinished", 1, 24_117_248],
+    ["was completed by the new bytes", 5, 24_117_248],
+    ["had the same size", 1, 5],
+  ])(
+    "upload > replaces an old partial upload that %s",
+    async (_label, chunksUploaded, sizeOriginal) => {
+      process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+      const files = new Files({ adapter: appwrite({ bucket: BUCKET }) });
+      createFileMock.mockResolvedValueOnce({
+        $id: "report",
+        chunksTotal: 5,
+        chunksUploaded,
+        mimeType: "",
+        sizeOriginal,
+      } as never);
+
+      const result = await files.upload("report", "small");
+
+      expect(result.size).toBe(5);
+      expect(deleteFileMock).toHaveBeenCalledWith({
+        bucketId: BUCKET,
+        fileId: "report",
+      });
+      expect(createFileMock).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  test("upload > fails when a second upload keeps joining the same file", async () => {
+    process.env.APPWRITE_PROJECT_ID = PROJECT_ID;
+    const files = new Files({ adapter: appwrite({ bucket: BUCKET }) });
+
+    const joined = {
+      $id: "report",
+      chunksTotal: 5,
+      chunksUploaded: 1,
+      mimeType: "",
+      sizeOriginal: 24_117_248,
+    } as never;
+
+    createFileMock.mockResolvedValueOnce(joined).mockResolvedValueOnce(joined);
+
+    await expect(files.upload("report", "small")).rejects.toMatchObject({
+      code: "Conflict",
+      message: expect.stringMatching(/running at the same time/u),
+    });
+    expect(createFileMock).toHaveBeenCalledTimes(2);
   });
 
   test("upload > a different 409 is not treated as an existing file", async () => {
@@ -1146,6 +1196,62 @@ describe("appwrite adapter", () => {
   });
 });
 
+/**
+ * Appwrite's create endpoint, which counts chunks per file ID: only a complete
+ * file answers 409, and an unfinished one keeps the size and chunk count of
+ * the upload that began it, whatever a later chunk says.
+ */
+const makeChunkServer = (left?: {
+  chunks: number;
+  landed: number[];
+  size: number;
+}) => {
+  const old = "old";
+
+  let file = left && {
+    chunks: left.chunks,
+    parts: new Map(left.landed.map((part) => [part, old])),
+    size: left.size,
+  };
+
+  return {
+    answer: (init: RequestInit): Response => {
+      const header = new Headers(init.headers).get("content-range") ?? "";
+
+      const [start = 0, end = 0, size = 0] =
+        header.match(/\d+/gu)?.map(Number) ?? [];
+
+      const bytes = end + 1 - start;
+      const isLast = end === size - 1;
+      file ??= {
+        chunks: isLast ? 1 : Math.ceil(size / bytes),
+        parts: new Map(),
+        size,
+      };
+
+      if (file.parts.size === file.chunks) {
+        return new Response("exists", { status: 409 });
+      }
+
+      file.parts.set(isLast ? file.chunks : start / bytes + 1, "new");
+
+      return Response.json({
+        $id: "file-id-123",
+        chunksTotal: file.chunks,
+        chunksUploaded: file.parts.size,
+        mimeType: "application/octet-stream",
+        sizeOriginal: file.size,
+      });
+    },
+    parts: () => [...(file?.parts.values() ?? [])],
+    remove: () => {
+      file = undefined;
+
+      return Promise.resolve({});
+    },
+  };
+};
+
 const appwriteFileJson = (size: number) =>
   Response.json({
     $id: "file-id-123",
@@ -1211,12 +1317,14 @@ describe("appwrite resumable uploads (chunked)", () => {
 
   test("resume continues from the token's offset", async () => {
     const ranges: string[] = [];
+    const size = FIVE_MIB + 10;
+    const server = makeChunkServer({ chunks: 2, landed: [1], size });
     installFetch((_url, init) => {
       ranges.push(
         (init.headers as Record<string, string>)["Content-Range"] ?? ""
       );
 
-      return fileJson(FIVE_MIB + 10);
+      return server.answer(init);
     });
     const files = new Files({ adapter: adapter() });
 
@@ -1238,22 +1346,68 @@ describe("appwrite resumable uploads (chunked)", () => {
     ]);
   });
 
-  test("abort deletes the partial file", async () => {
-    installFetch((_url, init) => {
-      const range =
-        (init.headers as Record<string, string>)["Content-Range"] ?? "";
+  const leftover = { chunks: 5, landed: [1, 2, 3, 4], size: FIVE_MIB * 4 + 3 };
 
-      // Two chunks: first reports more to come, then abort fires.
-      return range.startsWith("bytes 0-")
-        ? Response.json({
-            $id: "file-id-123",
-            chunksTotal: 2,
-            chunksUploaded: 1,
-            mimeType: "application/octet-stream",
-            sizeOriginal: FIVE_MIB,
-          })
-        : fileJson(FIVE_MIB * 2 + 5);
+  test("an upload replaces an unfinished one of another size", async () => {
+    const server = makeChunkServer(leftover);
+    installFetch((_url, init) => server.answer(init));
+    deleteFileMock.mockImplementationOnce(server.remove);
+    const files = new Files({ adapter: adapter() });
+
+    const result = await files.upload("doc", new Uint8Array(FIVE_MIB + 10), {
+      control: new UploadControl(),
     });
+
+    expect(result.size).toBe(FIVE_MIB + 10);
+    expect(server.parts()).toEqual(["new", "new"]);
+    expect(deleteFileMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("an upload finishes over an unfinished one of the same size", async () => {
+    const server = makeChunkServer({ ...leftover, landed: [1, 2] });
+    installFetch((_url, init) => server.answer(init));
+    const files = new Files({ adapter: adapter() });
+
+    await files.upload("doc", new Uint8Array(leftover.size), {
+      control: new UploadControl(),
+    });
+
+    expect(server.parts()).toEqual(["new", "new", "new", "new", "new"]);
+    expect(deleteFileMock).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["the partial file was deleted", undefined],
+    [
+      "a smaller upload replaced it",
+      { chunks: 2, landed: [1], size: FIVE_MIB + 1 },
+    ],
+    ["a new upload of the same size began", { ...leftover, landed: [1] }],
+  ])("a resume is refused when %s", async (_label, left) => {
+    const server = makeChunkServer(left);
+    installFetch((_url, init) => server.answer(init));
+    const files = new Files({ adapter: adapter() });
+
+    await expect(
+      files.upload("doc", new Uint8Array(leftover.size), {
+        control: UploadControl.from({
+          contentType: "application/octet-stream",
+          fileId: "doc",
+          key: "doc",
+          offset: FIVE_MIB * 4,
+          provider: "appwrite",
+        }),
+      })
+    ).rejects.toMatchObject({
+      code: "Conflict",
+      message: expect.stringMatching(/sent earlier for "doc" are gone/u),
+    });
+  });
+
+  test("abort deletes the partial file", async () => {
+    // Three chunks; the abort fires once the first has landed.
+    const server = makeChunkServer();
+    installFetch((_url, init) => server.answer(init));
     // The discard checks the file is still partial before deleting it.
     getFileMock.mockResolvedValueOnce({
       $id: "ab",

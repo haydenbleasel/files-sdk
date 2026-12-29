@@ -153,6 +153,20 @@ const isFileExistsConflict = (cause: unknown): boolean =>
   cause.code === 409 &&
   (!cause.type || cause.type === "storage_file_already_exists");
 
+/** The fields of Appwrite's `File` model that say how much of it arrived. */
+interface UploadedFile {
+  chunksTotal?: number;
+  chunksUploaded?: number;
+  sizeOriginal?: number;
+}
+
+// Appwrite answers 409 only for a file that is complete. Onto one that an
+// earlier chunked upload left unfinished, a create succeeds but adds its bytes
+// to the old ones, and the response keeps the old file's size and chunk count.
+const joinedOldUpload = (file: UploadedFile, size: number): boolean =>
+  (file.sizeOriginal ?? size) !== size ||
+  (file.chunksUploaded ?? 0) < (file.chunksTotal ?? 0);
+
 // `url()` can honor only a bare `attachment`: Appwrite's `/download` endpoint
 // serves `Content-Disposition: attachment` (naming the file after its stored
 // name). There is no per-request override, so a custom filename or `inline`
@@ -166,6 +180,31 @@ const servesPublicUrl = (
   endpoint: string | undefined,
   projectId: string | undefined
 ): boolean => Boolean(isPublic && endpoint && projectId);
+
+// Appwrite's chunked upload uses a fixed 5 MiB chunk; every chunk but the last
+// must be exactly that size, so this isn't caller-tunable.
+const CHUNK_BYTES = 5 * 1024 * 1024;
+
+type Chunk = Parameters<OffsetResumableDriver["uploadAt"]>[0];
+
+// Whether the server has this chunk and every one before it, as parts of a
+// file of this size.
+const countsChunk = (file: UploadedFile, { offset, total }: Chunk): boolean => {
+  const chunks = Math.ceil(total / CHUNK_BYTES);
+  const sent = offset / CHUNK_BYTES + 1;
+
+  return (
+    (file.sizeOriginal ?? total) === total &&
+    (file.chunksTotal ?? chunks) === chunks &&
+    (file.chunksUploaded ?? sent) >= sent
+  );
+};
+
+/** What the resumable driver keeps of the `File` model each chunk answers with. */
+interface ChunkedFile extends UploadedFile {
+  $id: string;
+  mimeType?: string;
+}
 
 interface ChunkedUploadConfig {
   apiKey: string;
@@ -263,34 +302,57 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
     return bytes;
   };
 
+  const deleteIfPresent = async (fileId: string): Promise<void> => {
+    try {
+      await storage.deleteFile({ bucketId: opts.bucket, fileId });
+    } catch (error) {
+      // Already gone (a concurrent delete) is fine: the caller creates next.
+      if (mapAppwriteError(error).code !== "NotFound") {
+        throw error;
+      }
+    }
+  };
+
   // Upload semantics everywhere else overwrite, but Appwrite has no content
-  // update for a file ID: `createFile` onto an existing ID answers 409. Replace
-  // it by deleting the existing file and creating again. Not atomic — the key
-  // is briefly absent, and the new file starts from the bucket's permissions
-  // (file-level permissions on the old file aren't carried over). Conditional
-  // uploads never reach here: the adapter declares no `conditional` support.
+  // update for a file ID: `createFile` onto an existing ID answers 409, or
+  // joins what an unfinished upload left there. Replace either by deleting the
+  // existing file and creating again. Not atomic — the key is briefly absent,
+  // and the new file starts from the bucket's permissions (file-level
+  // permissions on the old file aren't carried over). Conditional uploads
+  // never reach here: the adapter declares no `conditional` support.
   const createOrReplace = async (
     fileId: string,
     file: InputFile
   ): Promise<{ $id: string; mimeType: string; sizeOriginal: number }> => {
+    const create = () =>
+      storage.createFile({ bucketId: opts.bucket, file, fileId });
+
+    const size = await file.size();
+
     try {
-      return await storage.createFile({ bucketId: opts.bucket, file, fileId });
+      const created = await create();
+
+      if (!joinedOldUpload(created, size)) {
+        return created;
+      }
     } catch (error) {
       if (!isFileExistsConflict(error)) {
         throw error;
       }
     }
 
-    try {
-      await storage.deleteFile({ bucketId: opts.bucket, fileId });
-    } catch (error) {
-      // Already gone (a concurrent delete) is fine — create below either way.
-      if (mapAppwriteError(error).code !== "NotFound") {
-        throw error;
-      }
+    await deleteIfPresent(fileId);
+
+    const created = await create();
+
+    if (joinedOldUpload(created, size)) {
+      throw new FilesError(
+        "Conflict",
+        `appwrite: another upload to "${fileId}" is running at the same time, so the file is incomplete or mixed. Upload it again.`
+      );
     }
 
-    return storage.createFile({ bucketId: opts.bucket, file, fileId });
+    return created;
   };
 
   // Endpoint, project, and API key for the raw chunked-upload requests, which
@@ -314,9 +376,7 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
       | Extract<ResumableUploadSession, { provider: "appwrite" }>
       | undefined;
 
-    let finalFile:
-      | { $id: string; mimeType?: string; sizeOriginal?: number }
-      | undefined;
+    let finalFile: ChunkedFile | undefined;
 
     let contentType = "application/octet-stream";
 
@@ -329,6 +389,69 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
       }
 
       return session;
+    };
+
+    const sendChunk = async (
+      fileId: string,
+      { data, offset, signal, total }: Chunk
+    ): Promise<ChunkedFile> => {
+      const form = new FormData();
+      form.append("fileId", fileId);
+      // SAFETY: `BlobPart` pins the view to `ArrayBuffer` backing (TS 5.7
+      // widened typed arrays to `ArrayBufferLike`); the orchestrator
+      // slices each chunk from the upload body into a fresh view, never
+      // shared memory.
+      form.append("file", new Blob([data as BlobPart]), key);
+
+      const res = await fetch(
+        `${cfg.endpoint}/storage/buckets/${opts.bucket}/files`,
+        {
+          body: form,
+          headers: {
+            "Content-Range": `bytes ${offset}-${offset + data.byteLength - 1}/${total}`,
+            "X-Appwrite-ID": fileId,
+            "X-Appwrite-Key": cfg.apiKey,
+            "X-Appwrite-Project": cfg.projectId,
+          },
+          method: "POST",
+          // Never follow a redirect: `fetch` re-sends custom headers, so the
+          // API key would go to whatever host the redirect names.
+          // node-appwrite refuses redirects on every SDK call the same way
+          // (31.1+). The 3xx then fails below like any other refusal.
+          redirect: "manual",
+          ...(signal && { signal }),
+        }
+      );
+
+      if (!res.ok) {
+        const text = await res.text();
+        // Classify by status like every SDK call (409 when the file ID
+        // already exists, 401/403, 404), so a definitive refusal isn't
+        // retried as a transient Provider error.
+        throw mapAppwriteError(
+          new AppwriteException(
+            `appwrite: chunk upload failed (HTTP ${res.status}): ${text}`.trim(),
+            res.status,
+            "",
+            text
+          )
+        );
+      }
+
+      // Appwrite answers every chunk with the `File` model; keep only the
+      // fields this driver reads, each checked as it is read.
+      const json: JsonValue = await res.json();
+      const file = isJsonObject(json) ? json : {};
+
+      return {
+        $id: isString(file.$id) ? file.$id : fileId,
+        ...(isNumber(file.chunksTotal) && { chunksTotal: file.chunksTotal }),
+        ...(isNumber(file.chunksUploaded) && {
+          chunksUploaded: file.chunksUploaded,
+        }),
+        ...(isString(file.mimeType) && { mimeType: file.mimeType }),
+        ...(isNumber(file.sizeOriginal) && { sizeOriginal: file.sizeOriginal }),
+      };
     };
 
     return {
@@ -404,18 +527,14 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
         }
       },
       mode: "offset",
-      // Appwrite's chunked upload uses a fixed 5 MiB chunk; every chunk but
-      // the last must be exactly that size, so this isn't caller-tunable.
-      partSize: 5 * 1024 * 1024,
+      partSize: CHUNK_BYTES,
       probe(): Promise<{ nextOffset: number }> {
         return Promise.resolve({ nextOffset: requireSession().offset });
       },
-      async uploadAt({ offset, data, total, signal }): Promise<{
-        nextOffset: number;
-      }> {
+      async uploadAt(chunk): Promise<{ nextOffset: number }> {
         const current = requireSession();
 
-        if (data.byteLength === 0) {
+        if (chunk.data.byteLength === 0) {
           // A 0-byte body arrives as one empty chunk, which has no valid
           // Content-Range (`bytes 0--1/0`): create it in a single request,
           // exactly like `upload()`.
@@ -437,64 +556,24 @@ export const appwrite = (opts: AppwriteAdapterOptions): AppwriteAdapter => {
           return { nextOffset: 0 };
         }
 
-        const form = new FormData();
-        form.append("fileId", current.fileId);
-        // SAFETY: `BlobPart` pins the view to `ArrayBuffer` backing (TS 5.7
-        // widened typed arrays to `ArrayBufferLike`); the orchestrator
-        // slices each chunk from the upload body into a fresh view, never
-        // shared memory.
-        form.append("file", new Blob([data as BlobPart]), key);
+        let file = await sendChunk(current.fileId, chunk);
 
-        const res = await fetch(
-          `${cfg.endpoint}/storage/buckets/${opts.bucket}/files`,
-          {
-            body: form,
-            headers: {
-              "Content-Range": `bytes ${offset}-${offset + data.byteLength - 1}/${total}`,
-              "X-Appwrite-ID": current.fileId,
-              "X-Appwrite-Key": cfg.apiKey,
-              "X-Appwrite-Project": cfg.projectId,
-            },
-            method: "POST",
-            // Never follow a redirect: `fetch` re-sends custom headers, so the
-            // API key would go to whatever host the redirect names.
-            // node-appwrite refuses redirects on every SDK call the same way
-            // (31.1+). The 3xx then fails below like any other refusal.
-            redirect: "manual",
-            ...(signal && { signal }),
-          }
-        );
+        // Another upload's unfinished file was at the key, and this first
+        // chunk joined it. Replace it, as `upload()` does.
+        if (chunk.offset === 0 && !countsChunk(file, chunk)) {
+          await deleteIfPresent(current.fileId);
+          file = await sendChunk(current.fileId, chunk);
+        }
 
-        if (!res.ok) {
-          const text = await res.text();
-          // Classify by status like every SDK call (409 when the file ID
-          // already exists, 401/403, 404), so a definitive refusal isn't
-          // retried as a transient Provider error.
-          throw mapAppwriteError(
-            new AppwriteException(
-              `appwrite: chunk upload failed (HTTP ${res.status}): ${text}`.trim(),
-              res.status,
-              "",
-              text
-            )
+        if (!countsChunk(file, chunk)) {
+          throw new FilesError(
+            "Conflict",
+            `appwrite: the chunks sent earlier for "${key}" are gone, because the key was deleted or uploaded again meanwhile. Delete it and start over.`
           );
         }
 
-        // Appwrite answers every chunk with the `File` model; keep only the
-        // fields `complete()` reads, each checked as it is read.
-        const json: JsonValue = await res.json();
-
-        if (isJsonObject(json)) {
-          finalFile = {
-            $id: isString(json.$id) ? json.$id : current.fileId,
-            ...(isString(json.mimeType) && { mimeType: json.mimeType }),
-            ...(isNumber(json.sizeOriginal) && {
-              sizeOriginal: json.sizeOriginal,
-            }),
-          };
-        }
-
-        const nextOffset = offset + data.byteLength;
+        finalFile = file;
+        const nextOffset = chunk.offset + chunk.data.byteLength;
         current.offset = nextOffset;
 
         return { nextOffset };
