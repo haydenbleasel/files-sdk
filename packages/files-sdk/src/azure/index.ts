@@ -59,6 +59,7 @@ import {
 } from "../internal/node-stream";
 import { sleep, throwIfAborted } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
+import { assertHostSafe } from "../s3/shared.js";
 
 export interface AzureAdapterOptions {
   /**
@@ -581,8 +582,11 @@ const parseConnectionString = (cs: string): ConnectionStringParts => {
   };
 };
 
-const defaultEndpoint = (accountName: string): string =>
-  `https://${accountName}.blob.core.windows.net`;
+const defaultEndpoint = (accountName: string): string => {
+  assertHostSafe("azure adapter", "accountName", accountName);
+
+  return `https://${accountName}.blob.core.windows.net`;
+};
 
 interface AzureClientBundle {
   client: BlobServiceClient;

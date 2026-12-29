@@ -617,6 +617,21 @@ describe("azure adapter", () => {
       ).toThrow(expect.objectContaining({ code: "Invalid" }));
     });
 
+    test("an accountName that would change the host is refused", () => {
+      const accountName = "evil.example/";
+
+      for (const auth of [
+        {},
+        { accountKey: Buffer.from("key").toString("base64") },
+        { credential: fakeCredential() },
+        { sasToken: "sv=1&sig=SECRET" },
+      ]) {
+        expect(() =>
+          azure({ accountName, container: CONTAINER, ...auth })
+        ).toThrow(/`accountName` is part of the request's host name/u);
+      }
+    });
+
     test("missing credentials throws with a helpful message", () => {
       expect(() => azure({ container: CONTAINER })).toThrow(
         /missing credentials/u
