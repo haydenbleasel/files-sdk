@@ -4,6 +4,8 @@
 // DeleteObject(s), CopyObject, ListObjectsV2, and multipart uploads) to
 // exercise every code path without a network.
 
+import { createHash } from "node:crypto";
+
 export interface FakeS3Object {
   bytes: Uint8Array;
   type: string;
@@ -104,10 +106,37 @@ const unescapeXml = (text: string): string =>
     )
     .replaceAll("&amp;", "&");
 
-const deleteObjects = (
+// What the strictest S3-compatible services take (Oracle Cloud documents these
+// three). Real S3 accepts a CRC32 as well.
+const DELETE_CHECKSUMS = [
+  "content-md5",
+  "x-amz-checksum-crc32c",
+  "x-amz-checksum-sha256",
+];
+
+const deleteObjects = async (
   store: Map<string, FakeS3Object>,
-  xml: string
-): Response => {
+  request: Request
+): Promise<Response> => {
+  if (!DELETE_CHECKSUMS.some((name) => request.headers.has(name))) {
+    return errorResponse(
+      400,
+      "InvalidRequest",
+      "Missing required header for this request: Content-MD5"
+    );
+  }
+
+  const xml = await request.text();
+  const md5 = request.headers.get("content-md5");
+
+  if (md5 && md5 !== createHash("md5").update(xml).digest("base64")) {
+    return errorResponse(
+      400,
+      "BadDigest",
+      "The Content-MD5 you specified did not match what we received."
+    );
+  }
+
   const keys = [...xml.matchAll(/<Key>(?<key>[^<]*)<\/Key>/gu)].map((match) =>
     unescapeXml(match.groups?.key ?? "")
   );
@@ -364,7 +393,7 @@ export const makeFakeS3 = (bucket = "uploads"): FakeS3 => {
         }
 
         if (request.method === "POST" && url.searchParams.has("delete")) {
-          return deleteObjects(store, await request.text());
+          return await deleteObjects(store, request);
         }
 
         if (request.method === "POST" && url.searchParams.has("uploads")) {

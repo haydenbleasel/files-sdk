@@ -47,6 +47,7 @@ import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
 import { isObject } from "../internal/is.js";
+import { md5Base64 } from "../internal/md5.js";
 import { inferTypeFromName } from "../internal/mime.js";
 import { abortError } from "../internal/retry.js";
 import { createStoredFile } from "../internal/stored-file.js";
@@ -354,9 +355,23 @@ const conditionalRequestGuard =
     return next(args);
   };
 
-// The headers the SDK's flexible-checksums middleware adds to a PutObject.
+// The headers the SDK's flexible-checksums middleware adds to a request.
 const CHECKSUM_HEADER_PREFIX = "x-amz-checksum-";
 const CHECKSUM_ALGORITHM_HEADER = "x-amz-sdk-checksum-algorithm";
+
+const dropChecksumHeaders = (headers: BuiltRequest["headers"]): void => {
+  for (const name of Object.keys(headers ?? {})) {
+    const lower = name.toLowerCase();
+
+    if (
+      lower.startsWith(CHECKSUM_HEADER_PREFIX) ||
+      lower === CHECKSUM_ALGORITHM_HEADER
+    ) {
+      // oxlint-disable-next-line typescript/no-dynamic-delete -- header names are dynamic by nature; this mutates the request built for this one command
+      delete headers?.[name];
+    }
+  }
+};
 
 /**
  * Build-step middleware for a presigned PutObject that drops the request
@@ -377,17 +392,31 @@ const presignWithoutChecksum =
     // serialized HttpRequest; `headers` is read optionally all the same.
     const { headers } = args.request as BuiltRequest;
 
-    for (const name of Object.keys(headers ?? {})) {
-      const lower = name.toLowerCase();
+    dropChecksumHeaders(headers);
 
-      if (
-        lower.startsWith(CHECKSUM_HEADER_PREFIX) ||
-        lower === CHECKSUM_ALGORITHM_HEADER
-      ) {
-        // oxlint-disable-next-line typescript/no-dynamic-delete -- header names are dynamic by nature; this mutates the request built for this one presign
-        delete headers?.[name];
-      }
-    }
+    return next(args);
+  };
+
+/**
+ * Build-step middleware that sends a DeleteObjects request with a
+ * `Content-MD5` in place of the SDK's CRC32. The operation has to carry a
+ * checksum, so `"WHEN_REQUIRED"` keeps the CRC32, but S3 took only the MD5 for
+ * years and some S3-compatible services (Oracle Cloud, Yandex) still do.
+ * Registered like `presignWithoutChecksum`.
+ */
+const deleteWithContentMd5 =
+  <Args extends { request: unknown }, Result>(
+    next: (args: Args) => Promise<Result>
+  ) =>
+  (args: Args): Promise<Result> => {
+    // SAFETY: registered at the `build` step, where `args.request` is the
+    // serialized HttpRequest; DeleteObjects serializes its key list to a string.
+    const request = args.request as BuiltRequest & { body: string };
+    dropChecksumHeaders(request.headers);
+    request.headers = {
+      ...request.headers,
+      "content-md5": md5Base64(new TextEncoder().encode(request.body)),
+    };
 
     return next(args);
   };
@@ -1127,6 +1156,26 @@ export const createS3Adapter = (
   const canonicalAws = resolvesToAws(opts.endpoint);
   const nativeConditional = opts.conditional ?? canonicalAws;
 
+  // AWS keeps the SDK's CRC32.
+  const deletesWithMd5 = Boolean(opts.endpoint) && !canonicalAws;
+
+  const deleteObjects = (keys: readonly string[]) => {
+    const command = new DeleteObjectsCommand({
+      Bucket: bucket,
+      Delete: { Objects: keys.map((key) => ({ Key: key })) },
+    });
+
+    if (deletesWithMd5) {
+      command.middlewareStack.add(deleteWithContentMd5, {
+        name: "filesSdkDeleteWithContentMd5",
+        priority: "low",
+        step: "build",
+      });
+    }
+
+    return command;
+  };
+
   const signGet = (
     key: string,
     expiresIn: number,
@@ -1631,10 +1680,7 @@ export const createS3Adapter = (
         try {
           // oxlint-disable-next-line no-await-in-loop, react-doctor/async-await-in-loop -- chunked batch deletes merged into shared result accumulators in request order
           const result = await client.send(
-            new DeleteObjectsCommand({
-              Bucket: bucket,
-              Delete: { Objects: batch.map((key) => ({ Key: key })) },
-            }),
+            deleteObjects(batch),
             // Cancels the request in flight once the core's slice is cut off.
             abortOptions(deleteOpts?.signal)
           );

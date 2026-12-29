@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 
-import { md5Hex } from "../src/internal/md5.js";
+import { md5Base64, md5Hex } from "../src/internal/md5.js";
 
 const encoder = new TextEncoder();
 
@@ -56,4 +56,12 @@ describe("md5Hex", () => {
     md5Hex(bytes);
     expect([...bytes]).toEqual(before);
   });
+});
+
+test("md5Base64 matches node:crypto", () => {
+  const bytes = pattern(1000);
+
+  expect(md5Base64(bytes)).toBe(
+    createHash("md5").update(bytes).digest("base64")
+  );
 });

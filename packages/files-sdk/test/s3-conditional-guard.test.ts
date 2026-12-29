@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 
 import {
@@ -32,6 +33,7 @@ import type { S3Adapter, S3Sdk } from "../src/s3/core.js";
 // response, so the serializer, our build-step guard, and signing all run.
 
 interface SentRequest {
+  body: string;
   headers: Record<string, string>;
   method: string;
   path: string;
@@ -65,7 +67,12 @@ const fakeHandler = (sent: SentRequest[]) => ({
 const adapterOver = (
   sent: SentRequest[],
   strip?: string,
-  simulate?: { endpoint?: string; conditional?: boolean }
+  simulate?: {
+    conditional?: boolean;
+    endpoint?: string;
+    /** The adapter's own `endpoint` option, unlike `endpoint` above. */
+    endpointOption?: string;
+  }
 ): S3Adapter => {
   class TestClient extends S3Client {
     // aws-sdk-client-mock (used by s3.test.ts) stubs `S3Client.prototype.send`
@@ -123,6 +130,7 @@ const adapterOver = (
 
   return createS3Adapter(sdk, {
     bucket: "b",
+    ...(simulate?.endpointOption && { endpoint: simulate.endpointOption }),
     region: "us-east-1",
     ...(simulate?.conditional !== undefined && {
       conditional: simulate.conditional,
@@ -279,4 +287,44 @@ describe("s3 adapter — conditional header guard", () => {
       expect(sent).toHaveLength(1);
     }
   });
+});
+
+/** The request a bulk delete sends with this `endpoint` option. */
+const sentBulkDelete = async (
+  endpointOption?: string
+): Promise<SentRequest> => {
+  const sent: SentRequest[] = [];
+  const adapter = adapterOver(sent, undefined, { endpointOption });
+  await adapter.deleteMany?.(["a.txt", "ü.txt"]);
+  const [request] = sent;
+
+  if (!request) {
+    throw new Error("expected a request");
+  }
+
+  return request;
+};
+
+describe("s3 adapter — bulk delete checksum", () => {
+  test("a custom endpoint gets a signed Content-MD5 and no CRC32", async () => {
+    const { body, headers } = await sentBulkDelete(
+      "https://storage.yandexcloud.net"
+    );
+
+    expect(headers["content-md5"]).toBe(
+      createHash("md5").update(body).digest("base64")
+    );
+    expect(headers.authorization).toContain("content-md5");
+    expect(Object.keys(headers).join(",")).not.toContain("checksum");
+  });
+
+  test.each([undefined, "https://s3.dualstack.us-east-1.amazonaws.com"])(
+    "AWS keeps the SDK's CRC32 (endpoint: %s)",
+    async (endpoint) => {
+      const { headers } = await sentBulkDelete(endpoint);
+
+      expect(headers["x-amz-checksum-crc32"]).toBeString();
+      expect(headers["content-md5"]).toBeUndefined();
+    }
+  );
 });

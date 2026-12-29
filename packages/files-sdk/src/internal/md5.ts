@@ -1,12 +1,11 @@
 /* oxlint-disable no-bitwise -- MD5 (RFC 1321) is defined in 32-bit word operations: boolean mixing functions, left rotations, and addition modulo 2^32. */
 
 /**
- * MD5 (RFC 1321) of `bytes`, as 32 lowercase hex characters.
- *
- * Synchronous and pure JS, so it runs where `node:crypto` doesn't (browsers,
- * edge runtimes) and where a caller can't await: Web Crypto has no MD5, and
- * its `digest()` is async. The memory adapter fingerprints seed bodies inside
- * its synchronous constructor, which is why this exists.
+ * MD5 (RFC 1321). Synchronous and pure JS, so it runs where `node:crypto`
+ * doesn't (browsers, edge runtimes) and where a caller can't await: Web Crypto
+ * has no MD5, and its `digest()` is async. The memory adapter fingerprints seed
+ * bodies inside its synchronous constructor, and a bulk delete on an
+ * S3-compatible service carries a `Content-MD5`.
  *
  * A content fingerprint, not a security primitive: MD5 collisions can be
  * constructed on purpose. It plays the role S3 gives it in a single-part
@@ -162,7 +161,7 @@ const compress = (state: Md5State, view: DataView, offset: number): void => {
   state.d = add32(state.d, d);
 };
 
-export const md5Hex = (bytes: Uint8Array): string => {
+const digestOf = (bytes: Uint8Array): Uint8Array => {
   const state: Md5State = {
     a: 0x67_45_23_01,
     b: 0xef_cd_ab_89,
@@ -204,11 +203,21 @@ export const md5Hex = (bytes: Uint8Array): string => {
   digest.setUint32(4, state.b, true);
   digest.setUint32(8, state.c, true);
   digest.setUint32(12, state.d, true);
+
+  return new Uint8Array(digest.buffer);
+};
+
+/** MD5 of `bytes`, as 32 lowercase hex characters. */
+export const md5Hex = (bytes: Uint8Array): string => {
   let hex = "";
 
-  for (let at = 0; at < digest.byteLength; at += 1) {
-    hex += digest.getUint8(at).toString(16).padStart(2, "0");
+  for (const byte of digestOf(bytes)) {
+    hex += byte.toString(16).padStart(2, "0");
   }
 
   return hex;
 };
+
+/** MD5 of `bytes` in base64, the form a `Content-MD5` header takes. */
+export const md5Base64 = (bytes: Uint8Array): string =>
+  btoa(String.fromCodePoint(...digestOf(bytes)));
