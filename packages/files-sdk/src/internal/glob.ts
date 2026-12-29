@@ -20,13 +20,24 @@ const assertGlob = (glob: string): void => {
   }
 };
 
+/**
+ * A key may hold a line break, and `**` compiles to a `.` that only matches one
+ * under the `s` flag. picomatch reads `flags` in place of `nocase`, so `i` has
+ * to be in there too.
+ */
+const globOptions = (caseInsensitive: boolean) => ({
+  dot: true,
+  flags: caseInsensitive ? "is" : "s",
+  nocase: caseInsensitive,
+});
+
 /** A predicate testing a key against `glob` using standard glob semantics. */
 export const globMatcher = (
   glob: string,
   caseInsensitive: boolean
 ): ((key: string) => boolean) => {
   assertGlob(glob);
-  const isMatch = picomatch(glob, { dot: true, nocase: caseInsensitive });
+  const isMatch = picomatch(glob, globOptions(caseInsensitive));
 
   return (key) => isMatch(key);
 };
@@ -39,7 +50,7 @@ export const globMatcher = (
 export const globSource = (glob: string, caseInsensitive: boolean): string => {
   assertGlob(glob);
 
-  return picomatch.makeRe(glob, { dot: true, nocase: caseInsensitive }).source;
+  return picomatch.makeRe(glob, globOptions(caseInsensitive)).source;
 };
 
 // An escape pair, or the first character of glob syntax: a wildcard, the

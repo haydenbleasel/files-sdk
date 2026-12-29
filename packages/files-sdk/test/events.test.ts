@@ -160,6 +160,17 @@ describe("on()", () => {
     expect(keyed(deletes.seen)).toEqual(["provider:deleted:docs/a.txt"]);
   });
 
+  test("`**`, the default, hears about a key that holds a line break", async () => {
+    const files = createFiles({ adapter: memory(), plugins: [events()] });
+    const all = collect();
+    files.events.on("created", all.handler);
+    await files.upload("notes/line\nbreak.txt", "x");
+    await files.events.settled();
+    expect(all.seen.map((event) => event.key)).toEqual([
+      "notes/line\nbreak.txt",
+    ]);
+  });
+
   test("a non-function handler throws", () => {
     const files = createFiles({ adapter: memory(), plugins: [events()] });
     expect(() =>

@@ -2281,6 +2281,13 @@ describe("Files.search", () => {
     expect(keys.toSorted()).toEqual(["docs/2024/q1.pdf", "docs/x.pdf"]);
   });
 
+  test("`**` finds a key that holds a line break", async () => {
+    const files = new Files({ adapter: fakeAdapter() });
+    await searchSeed(files, ["docs/a.txt", "docs/line\nbreak.txt"]);
+    const keys = await searchCollect(files.search("**"));
+    expect(keys.toSorted()).toEqual(["docs/a.txt", "docs/line\nbreak.txt"]);
+  });
+
   test("walks across pages when the page size is below the match count", async () => {
     const files = new Files({ adapter: fakeAdapter() });
     await searchSeed(files, [

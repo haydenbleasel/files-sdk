@@ -39,6 +39,20 @@ describe("globMatcher", () => {
     expect(m("img/x.pdf")).toBe(false);
   });
 
+  test("`**` matches a key that holds a line break", () => {
+    for (const lineBreak of ["\n", "\r", "\u2028", "\u2029"]) {
+      const key = `docs/a${lineBreak}b/c${lineBreak}d.TXT`;
+      expect(globMatcher("**", false)(key)).toBe(true);
+      expect(globMatcher("docs/**", false)(key)).toBe(true);
+      expect(globMatcher("docs/**/*.TXT", false)(key)).toBe(true);
+      expect(globMatcher("docs/**/*.txt", false)(key)).toBe(false);
+      expect(globMatcher("docs/**/*.txt", true)(key)).toBe(true);
+      expect(globMatcher("!img/**", false)(key)).toBe(true);
+      expect(globMatcher("!docs/**", false)(key)).toBe(false);
+      expect(globMatcher("*", false)(key)).toBe(false);
+    }
+  });
+
   test("`?` matches a single character", () => {
     const m = globMatcher("a?c", false);
     expect(m("abc")).toBe(true);
