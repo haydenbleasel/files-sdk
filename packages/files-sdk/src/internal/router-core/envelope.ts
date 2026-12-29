@@ -63,35 +63,40 @@ Object.defineProperty(RouterError.prototype, ROUTER_ERROR_BRAND, {
 // Both tables below list every code, so adding one to the union fails to
 // compile until it is mapped. The lookups still fall back: an error can come
 // from another copy of the SDK, whose version may have codes this one doesn't.
-const WIRE_ERROR_STATUS: Readonly<Record<WireErrorCode, number>> = {
-  Conflict: 409,
-  Forbidden: 403,
-  NotFound: 404,
-  Provider: 500,
-  ReadOnly: 403,
-  Unauthorized: 401,
-  Unsupported: 422,
-  Validation: 422,
-};
+// They are maps so a code like `constructor` can't match an inherited property.
+const WIRE_ERROR_STATUS: ReadonlyMap<string, number> = new Map(
+  Object.entries({
+    Conflict: 409,
+    Forbidden: 403,
+    NotFound: 404,
+    Provider: 500,
+    ReadOnly: 403,
+    Unauthorized: 401,
+    Unsupported: 422,
+    Validation: 422,
+  } satisfies Record<WireErrorCode, number>)
+);
 
 export const httpStatus = (code: WireErrorCode): number =>
-  WIRE_ERROR_STATUS[code] ?? 500;
+  WIRE_ERROR_STATUS.get(code) ?? 500;
 
 // A malformed call (`Invalid`) is the client's to fix, like the gateway's own
 // request validation (`Validation`); an unsupported one is a 422 the client can
 // branch on.
-const FILES_TO_WIRE_CODE: Readonly<Record<FilesErrorCode, WireErrorCode>> = {
-  Conflict: "Conflict",
-  Invalid: "Validation",
-  NotFound: "NotFound",
-  Provider: "Provider",
-  ReadOnly: "ReadOnly",
-  Unauthorized: "Unauthorized",
-  Unsupported: "Unsupported",
-};
+const FILES_TO_WIRE_CODE: ReadonlyMap<string, WireErrorCode> = new Map(
+  Object.entries({
+    Conflict: "Conflict",
+    Invalid: "Validation",
+    NotFound: "NotFound",
+    Provider: "Provider",
+    ReadOnly: "ReadOnly",
+    Unauthorized: "Unauthorized",
+    Unsupported: "Unsupported",
+  } satisfies Record<FilesErrorCode, WireErrorCode>)
+);
 
 const wireCodeFromFilesError = (code: FilesErrorCode): WireErrorCode =>
-  FILES_TO_WIRE_CODE[code] ?? "Provider";
+  FILES_TO_WIRE_CODE.get(code) ?? "Provider";
 
 /**
  * Storage keys (and list prefixes) the request resolved, mapped to what the
