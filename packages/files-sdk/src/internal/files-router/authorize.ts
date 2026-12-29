@@ -78,6 +78,24 @@ export interface Scope {
   context?: unknown;
 }
 
+const notAllowed = (operation: FilesOperation): RouterError =>
+  new RouterError(
+    "Forbidden",
+    `operation not allowed: ${operation}`,
+    "forbidden"
+  );
+
+/**
+ * Whether `authorize` returned its refusal instead of throwing it. The types
+ * rule that out, but plain JS and a check typed `any` get past them: `false`,
+ * the falsy half of `session && { … }`, a `Response` with a 401. The last is
+ * told by its tag, since a polyfill's isn't an instance of the global one.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- takes whatever the hook returned
+const isRefusal = (result: unknown): boolean =>
+  (result !== undefined && !result) ||
+  Object.prototype.toString.call(result) === "[object Response]";
+
 export const runAuthorize = async <TContext>(
   authorize: Authorize<TContext> | undefined,
   operations: ReadonlySet<FilesOperation> | undefined,
@@ -94,11 +112,7 @@ export const runAuthorize = async <TContext>(
     }
 
     if (operations && !operations.has(ctx.operation)) {
-      throw new RouterError(
-        "Forbidden",
-        `operation not allowed: ${ctx.operation}`,
-        "forbidden"
-      );
+      throw notAllowed(ctx.operation);
     }
   }
 
@@ -110,6 +124,10 @@ export const runAuthorize = async <TContext>(
     // A `FilesError` thrown here is the app's answer to the caller ("sign
     // in"), so its message reaches the client whatever its code.
     throw markClientFacing(error);
+  }
+
+  if (isRefusal(result)) {
+    throw notAllowed(ctx.operation);
   }
 
   const patch = result ?? {};

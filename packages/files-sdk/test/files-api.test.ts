@@ -137,6 +137,47 @@ describe("createFilesRouter — authorize", () => {
     );
   });
 
+  // What a plain-JS hook, or one typed `any`, can return to mean "no".
+  test.each([
+    ["false", false],
+    ["null", null],
+    ["an empty string", ""],
+    ["a Response", new Response("sign in", { status: 401 })],
+    ["another realm's Response", { [Symbol.toStringTag]: "Response" }],
+  ])("returning %s refuses instead of allowing everything", async (_, no) => {
+    const adapter = memory();
+    await seed(adapter, "a", "secret");
+
+    for (const authorize of [() => no, () => Promise.resolve(no)]) {
+      const r = router({
+        adapter,
+        authorize: authorize as unknown as Authorize,
+      });
+
+      // oxlint-disable-next-line no-await-in-loop -- sequential assertions
+      const res = await r.handle(get("op=download&key=a"));
+      expect(res.status).toBe(403);
+      // oxlint-disable-next-line no-await-in-loop -- sequential assertions
+      expect((await readJson<Envelope>(res)).error).toEqual({
+        code: "Forbidden",
+        message: "operation not allowed: download",
+        reason: "forbidden",
+      });
+    }
+  });
+
+  test.each([[undefined], [true], [{}]])("returning %p allows", async (yes) => {
+    const adapter = memory();
+    await seed(adapter, "a", "hi");
+
+    const r = router({
+      adapter,
+      authorize: (() => yes) as unknown as Authorize,
+    });
+
+    expect((await r.handle(post({ key: "a", op: "head" }))).status).toBe(200);
+  });
+
   test("keyPrefix scopes keys and rejects escapes", async () => {
     const adapter = memory();
 
