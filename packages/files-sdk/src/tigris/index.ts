@@ -40,9 +40,10 @@ export interface TigrisAdapterOptions {
   /**
    * Origin used to build URLs from `url()`. When set, `url(key)` returns
    * `${publicBaseUrl}/${key}` and skips signing. For public buckets the
-   * natural value is `https://${bucket}.fly.storage.tigris.dev`; a custom
-   * domain bound to the bucket also works. When unset, `url()` falls back
-   * to a presigned GetObject (default expiry: 1 hour).
+   * natural value is `https://${bucket}.t3.tigrisfiles.io` (Tigris doesn't
+   * serve public objects from its API endpoint); a custom domain bound to the
+   * bucket also works. When unset, `url()` falls back to a presigned GetObject
+   * (default expiry: 1 hour).
    */
   publicBaseUrl?: string;
   /**
