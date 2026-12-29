@@ -30,6 +30,7 @@ import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { ProviderFilesErrorCode } from "../internal/errors.js";
+import { classifyHttpStatus } from "../internal/http-status.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonArray, isJsonObject } from "../internal/json.js";
 import type { JsonObject } from "../internal/json.js";
@@ -154,10 +155,6 @@ const FILE_FIELDS =
 // queries filter on `trashed=false` instead).
 const GET_FIELDS = `${FILE_FIELDS}, trashed`;
 
-const NOT_FOUND_STATUS = new Set([404]);
-const UNAUTH_STATUS = new Set([401, 403]);
-const CONFLICT_STATUS = new Set([409, 412]);
-
 // Drive answers rate limiting with a 403, not a 429; Google's guidance for
 // these reasons is to retry with exponential backoff, so they stay
 // retryable `Provider` errors rather than `Unauthorized`.
@@ -180,8 +177,10 @@ const classifyDriveError = (
   reasons: readonly string[],
   oauthError: string | undefined
 ): ProviderFilesErrorCode => {
-  if (NOT_FOUND_STATUS.has(status ?? 0)) {
-    return "NotFound";
+  const code = classifyHttpStatus(status);
+
+  if (code === "NotFound") {
+    return code;
   }
 
   if (oauthError !== undefined && OAUTH_REJECTED_ERRORS.has(oauthError)) {
@@ -192,15 +191,7 @@ const classifyDriveError = (
     return "Provider";
   }
 
-  if (UNAUTH_STATUS.has(status ?? 0)) {
-    return "Unauthorized";
-  }
-
-  if (CONFLICT_STATUS.has(status ?? 0)) {
-    return "Conflict";
-  }
-
-  return "Provider";
+  return code;
 };
 
 const DEFAULT_MESSAGES: Record<ProviderFilesErrorCode, string> = {
