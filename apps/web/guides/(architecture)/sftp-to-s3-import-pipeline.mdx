@@ -297,7 +297,7 @@ What each step relies on:
 
 - **`search("*.csv")` lists only finished files.** It's a glob over keys ([search](/docs/api/search)), and `*` doesn't cross `/`, so `orders.csv.part` and `archive/old.csv` don't match. The walk still descends into subfolders. Each page of `list()` walks the whole tree again, and pages default to 1,000 keys, so a `limit` above the folder's file count keeps it to one walk.
 - **The body streams from SFTP into S3.** `download(key, { as: "stream" })` holds an SFTP read stream open, and the upload pulls from it. A stream of unknown length goes to lib-storage, which uploads it in 5 MiB parts with four in flight ([Multipart](/docs/multipart)). If the stream errors, the adapter aborts the multipart upload, which is what `s3:AbortMultipartUpload` is for.
-- **Three byte counts must agree.** The size in the listing, the bytes that passed through `meter`, and the size S3 stored should all be the same number. If they aren't, the file changed while it was read, so the job deletes the copy (hence `s3:DeleteObject`) and records a failure. The S3 adapter gets `stored.size` from a `HeadObject` after a streamed upload. Without `s3:GetObject`, that call fails and the adapter returns `size: 0`, which this check reports as `stored 0`.
+- **Three byte counts must agree.** The size in the listing, the bytes that passed through `meter`, and the size S3 stored should all be the same number. If they aren't, the file changed while it was read, so the job deletes the copy (hence `s3:DeleteObject`) and records a failure. The S3 adapter gets `stored.size` from a `HeadObject` after a streamed upload, which needs `s3:GetObject`. Without that permission it reports the bytes it sent instead, so the check can still pass without S3 having confirmed the size.
 - **The SHA-256 is recorded, not compared.** It's a hash of the bytes that went through the job, kept in the manifest for audits and for checking against a hash the partner publishes. S3 metadata can't hold it, because metadata is sent before the body and the hash is known only after it.
 - **A file that keeps failing stops being retried.** After `MAX_ATTEMPTS`, the job logs it and exits with status 1. To retry it, delete its entry from the manifest.
 
@@ -355,8 +355,6 @@ On OpenSSH, renaming onto an existing file failed with `_rename: Failure`, so gi
 **`getConnection: connect ECONNREFUSED`.** Wrong host or port, or a firewall. Partners often allowlist the source IP, so check that the job runs from the address you gave them.
 
 **`failed <file>: listed N bytes, read M, stored M`.** The file changed while the job read it, so the producer isn't following the readiness rule. The next run imports the version that's there once it settles.
-
-**`failed <file>: listed N bytes, read N, stored 0`.** The credentials can write but can't `HeadObject`, so the adapter reports `size: 0` after the upload. Add `s3:GetObject` on the destination objects.
 
 **`Multipart, progress, and unknown-length stream uploads on S3 require the optional peer dependency '@aws-sdk/lib-storage'`.** Install `@aws-sdk/lib-storage`. Every import in this job is a stream.
 
