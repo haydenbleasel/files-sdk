@@ -269,7 +269,16 @@ export const FileBrowser = ({
   }, [onChanged]);
 
   const crumbs = crumbsOf(prefix, delimiter);
-  const isEmpty = !(isLoading || listError || folders.length || items.length);
+
+  // A page can come back without rows and still have more after it, when a
+  // plugin hides what was on it.
+  const isEmpty = !(
+    isLoading ||
+    listError ||
+    folders.length ||
+    items.length ||
+    cursor
+  );
 
   return (
     <div className={cn("flex flex-col gap-2", className)}>
