@@ -344,7 +344,7 @@ const storedFromStat = (
 
 // Bun's `S3Stats` exposes its fields as prototype getters, so `{ ...stat }`
 // copies none of them (`lastModified` comes back undefined). Copy each field
-// explicitly when overriding the size for a ranged read.
+// explicitly when overriding the size.
 const statWithSize = (stat: BunS3Stats, size: number): BunS3Stats => ({
   etag: stat.etag,
   lastModified: stat.lastModified,
@@ -597,11 +597,12 @@ export const bunS3 = (opts: BunS3AdapterOptions = {}): BunS3Adapter => {
 
       const bytes = await bytesFromFile(target);
 
-      return storedFromStat(
-        key,
-        range ? statWithSize(stat, bytes.byteLength) : stat,
-        { data: bytes, kind: "buffer" }
-      );
+      // A gzip object is decompressed on the way in, but `stat` has the
+      // compressed size.
+      return storedFromStat(key, statWithSize(stat, bytes.byteLength), {
+        data: bytes,
+        kind: "buffer",
+      });
     },
     async exists(key) {
       assertKey(key);

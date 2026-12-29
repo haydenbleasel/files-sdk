@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { gzipSync } from "node:zlib";
 
 import type {
   BunS3ClientLike,
@@ -1665,6 +1666,42 @@ describe("bun-s3 status-less HEAD failures", () => {
       server.stop(true);
     }
   });
+});
+
+test("a buffered gzip object reports the size of the bytes it returns", async () => {
+  const gzipped = gzipSync("hello ".repeat(20));
+
+  // Bun's S3Client decompresses a gzip body; its stat() has the stored size.
+  const server = Bun.serve({
+    fetch: (req) =>
+      new Response(req.method === "HEAD" ? null : gzipped, {
+        headers: {
+          "content-encoding": "gzip",
+          "content-length": String(gzipped.byteLength),
+          "content-type": "text/plain",
+          etag: '"e"',
+        },
+      }),
+    port: 0,
+  });
+
+  try {
+    const adapter = bunS3({
+      accessKeyId: "a",
+      bucket: "b",
+      endpoint: `http://localhost:${server.port}`,
+      region: "us-east-1",
+      secretAccessKey: "s",
+    });
+
+    const file = await adapter.download("k");
+
+    expect(await file.text()).toBe("hello ".repeat(20));
+    expect(file.size).toBe(120);
+    expect(file.etag).toBe("e");
+  } finally {
+    server.stop(true);
+  }
 });
 
 describe("bunS3 accepts Bun's own client type", () => {
