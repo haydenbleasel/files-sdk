@@ -23,6 +23,7 @@
 // an event the binding reads, which both majors' `H3Event` satisfy, and an app
 // on Nitro 3 may only reach h3 through `nitro/h3`.
 
+import { once } from "node:events";
 import type { ServerResponse } from "node:http";
 
 import type { FilesApi } from "../api/index.js";
@@ -117,9 +118,63 @@ const isInProcess = (
   "body" in req ||
   !(isObject(req.socket) && isFunction(req.socket.once));
 
+const ignore = (): void => {
+  // The client is gone, and so is whoever would hear about it.
+};
+
+/**
+ * `response`, with a body read only as fast as `res` takes it. h3 1 writes each
+ * chunk without waiting for `drain`, which would pull a whole file into memory
+ * for a slow client, and reads on to the end once the client has gone.
+ */
+const paceBody = (
+  response: Response,
+  res: ServerResponse,
+  signal: AbortSignal
+): Response => {
+  const reader = response.body?.getReader();
+
+  if (!reader) {
+    return response;
+  }
+
+  const stop = (): void => {
+    reader.cancel(signal.reason).catch(ignore);
+  };
+
+  if (signal.aborted) {
+    stop();
+  } else {
+    signal.addEventListener("abort", stop, { once: true });
+  }
+
+  const body = new ReadableStream<Uint8Array>(
+    {
+      cancel: (reason) => reader.cancel(reason),
+      async pull(controller) {
+        if (res.writableNeedDrain) {
+          // Rejects on a disconnect, and the cancelled reader is then done.
+          await once(res, "drain", { signal }).catch(ignore);
+        }
+
+        const { done, value } = await reader.read();
+
+        if (done) {
+          controller.close();
+        } else {
+          controller.enqueue(value);
+        }
+      },
+    },
+    { highWaterMark: 0 }
+  );
+
+  return new Response(body, response);
+};
+
 export const createRouteHandler =
   (router: FilesApi): NitroRouteHandler =>
-  (event) => {
+  async (event) => {
     // h3 2 first: h3 1 also has an `event.req`, but it's the Node request.
     if (isWebRequest(event.req)) {
       return router.handle(event.req);
@@ -134,11 +189,9 @@ export const createRouteHandler =
     const { node } = event;
 
     if (!(node && isObject(node.req) && isObject(node.res))) {
-      return Promise.reject(
-        new FilesError(
-          "Provider",
-          "files-sdk/nitro: the event carries neither a Web Request (h3 2) nor a Node request and response (h3 1)."
-        )
+      throw new FilesError(
+        "Provider",
+        "files-sdk/nitro: the event carries neither a Web Request (h3 2) nor a Node request and response (h3 1)."
       );
     }
 
@@ -150,12 +203,15 @@ export const createRouteHandler =
     const signal = abortSignalForNodeRequest(req, res);
     const requestBody = event._requestBody;
 
-    return dispatchNodeRequest(
-      router,
-      req,
-      signal,
-      isInProcess(req, requestBody)
-        ? { body: inProcessBody(req, requestBody) }
-        : {}
+    if (isInProcess(req, requestBody)) {
+      return dispatchNodeRequest(router, req, signal, {
+        body: inProcessBody(req, requestBody),
+      });
+    }
+
+    return paceBody(
+      await dispatchNodeRequest(router, req, signal, {}),
+      res,
+      signal
     );
   };

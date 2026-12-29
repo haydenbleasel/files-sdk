@@ -1,10 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { once } from "node:events";
 import { createServer, request as httpRequest, Agent } from "node:http";
 import type { IncomingMessage, Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { Readable } from "node:stream";
+import { setImmediate, setTimeout } from "node:timers/promises";
 
-import { createApp, eventHandler, toPlainHandler, toWebHandler } from "h3";
+import {
+  createApp,
+  eventHandler,
+  toNodeListener,
+  toPlainHandler,
+  toWebHandler,
+} from "h3";
 import { defineHandler, H3 } from "h3v2";
 
 import type { FilesApi } from "../src/api/index.js";
@@ -298,6 +307,137 @@ describe("files-sdk/nitro — invalid Host", () => {
     await expect(
       createRouteHandler(echo)(mockEvent({ rawHeaders: ["bad name", "x"] }))
     ).rejects.toThrow(TypeError);
+  });
+});
+
+// A raw socket, so a test decides when the client reads and when it leaves.
+const connectTo = async (router: FilesApi) => {
+  const app = createApp();
+  app.use("/api/files", eventHandler(createRouteHandler(router)));
+  const s = createServer(toNodeListener(app));
+  server = s;
+  const listening = Promise.withResolvers<null>();
+  s.listen(0, "127.0.0.1", () => listening.resolve(null));
+  await listening.promise;
+
+  const socket = connect((s.address() as AddressInfo).port, "127.0.0.1");
+  socket.write(
+    "GET /api/files HTTP/1.1\r\nHost: app.test\r\nConnection: close\r\n\r\n"
+  );
+
+  return socket;
+};
+
+const answerWith = (stream: ReadableStream<Uint8Array>): FilesApi => ({
+  handle: () => Promise.resolve(new Response(stream)),
+});
+
+// Reads the start of the answer, then stops until every buffer on the way is
+// full and the server has nothing left to do but wait.
+const stallClient = async (socket: Socket, read: { chunks: number }) => {
+  await once(socket, "data");
+  socket.pause();
+
+  let before: number;
+
+  do {
+    before = read.chunks;
+    // oxlint-disable-next-line no-await-in-loop -- polling until the reads stop
+    await setTimeout(100);
+  } while (read.chunks !== before);
+};
+
+// h3 1 flushes the `Response` itself: it writes each chunk without waiting for
+// `drain`, and never cancels the body.
+describe("files-sdk/nitro — h3 1 flushing a body", () => {
+  const CHUNK = new Uint8Array(64 * 1024).fill(7);
+  const CHUNKS = 1024;
+
+  const makeBody = () => {
+    const cancelled = Promise.withResolvers<null>();
+    const read = { chunks: 0 };
+
+    const stream = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled.resolve(null);
+      },
+      async pull(controller) {
+        // A turn between chunks, as a read from storage takes.
+        await setImmediate();
+
+        if (read.chunks === CHUNKS) {
+          controller.close();
+        } else {
+          read.chunks += 1;
+          controller.enqueue(CHUNK);
+        }
+      },
+    });
+
+    return { cancelled: cancelled.promise, read, stream };
+  };
+
+  test("reads the body only as fast as the client takes it", async () => {
+    const { read, stream } = makeBody();
+    const socket = await connectTo(answerWith(stream));
+    let received = 0;
+    socket.on("data", (data) => {
+      received += data.length;
+    });
+    await stallClient(socket, read);
+    expect(read.chunks).toBeLessThan(CHUNKS);
+
+    socket.resume();
+    await once(socket, "close");
+    expect(read.chunks).toBe(CHUNKS);
+    expect(received).toBeGreaterThan(CHUNKS * CHUNK.length);
+  });
+
+  test("a response without a body goes through as it is", async () => {
+    const url = await serve({
+      handle: () => Promise.resolve(new Response(null, { status: 204 })),
+    });
+
+    const res = await fetch(url);
+    expect(res.status).toBe(204);
+    expect(await res.text()).toBe("");
+  });
+
+  test("cancels the body when the client leaves", async () => {
+    const { cancelled, read, stream } = makeBody();
+    const socket = await connectTo(answerWith(stream));
+    await once(socket, "data");
+    socket.destroy();
+    await cancelled;
+    expect(read.chunks).toBeLessThan(CHUNKS);
+  });
+
+  test("cancels the body of a stalled client that leaves", async () => {
+    const { cancelled, read, stream } = makeBody();
+    const socket = await connectTo(answerWith(stream));
+    await stallClient(socket, read);
+    socket.destroy();
+    await cancelled;
+    expect(read.chunks).toBeLessThan(CHUNKS);
+  });
+
+  test("cancels a body that's only ready once the client has left", async () => {
+    const { cancelled, read, stream } = makeBody();
+    const asked = Promise.withResolvers<null>();
+
+    const socket = await connectTo({
+      handle: async (req) => {
+        asked.resolve(null);
+        await once(req.signal, "abort");
+
+        return new Response(stream);
+      },
+    });
+
+    await asked.promise;
+    socket.destroy();
+    await cancelled;
+    expect(read.chunks).toBeLessThan(CHUNKS);
   });
 });
 
