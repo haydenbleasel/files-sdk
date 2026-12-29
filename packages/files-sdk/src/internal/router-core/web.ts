@@ -148,21 +148,22 @@ export const parseRequest = async (
   };
 };
 
+// A URL means one tenant's file or another's depending on who asks, so no
+// shared cache may keep an answer, a 404 or a 403 included.
+const NOT_SHARED = { "cache-control": "private, no-store" };
+
 export const buildResponse = (model: ResultModel): Response => {
   switch (model.kind) {
     case "json": {
       return Response.json(model.body, {
-        headers: model.headers,
+        headers: { ...NOT_SHARED, ...model.headers },
         status: model.status,
       });
     }
 
     case "redirect": {
       return new Response(null, {
-        headers: {
-          "cache-control": "private, no-store",
-          location: model.location,
-        },
+        headers: { ...NOT_SHARED, location: model.location },
         status: model.status,
       });
     }

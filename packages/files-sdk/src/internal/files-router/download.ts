@@ -176,10 +176,9 @@ const rangeNotSatisfiable = (size: number | undefined): ResultModel => {
 
   return {
     body,
-    headers: {
-      "cache-control": "private, no-store",
-      ...(size !== undefined && { "content-range": `bytes */${size}` }),
-    },
+    ...(size !== undefined && {
+      headers: { "content-range": `bytes */${size}` },
+    }),
     kind: "json",
     status: 416,
   };

@@ -2547,6 +2547,29 @@ describe("createFilesRouter — proxied download headers", () => {
     expect(res.headers.get("cache-control")).toBe("private, no-store");
   });
 
+  test("a refused download isn't cached either", async () => {
+    const r = router({
+      authorize: ({ key }) => {
+        if (key === "private.txt") {
+          throw new FilesError("ReadOnly", "not yours");
+        }
+      },
+    });
+
+    const responses = await Promise.all(
+      ["missing.txt", "private.txt"].map((key) =>
+        r.handle(get(`op=download&key=${key}`))
+      )
+    );
+
+    expect(
+      responses.map((res) => [res.status, res.headers.get("cache-control")])
+    ).toEqual([
+      [404, "private, no-store"],
+      [403, "private, no-store"],
+    ]);
+  });
+
   test("active content is sandboxed; passive media and PDF are not", async () => {
     const sandboxed = [
       "text/html",
