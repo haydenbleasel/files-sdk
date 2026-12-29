@@ -361,8 +361,6 @@ const zipChunks = async function* zipChunks(
   for (const entry of entries) {
     // oxlint-disable-next-line eslint/no-await-in-loop, react-doctor/async-await-in-loop -- archive is streamed record by record, one entry in flight at a time.
     const file = await files.download(entry.key, { as: "stream" });
-    // Fail before streaming gigabytes that can't be represented anyway.
-    assertFits(file.size, `entry "${entry.key}"`);
 
     const writer = deflate
       ? new ZipDeflate(entry.name)
@@ -377,6 +375,9 @@ const zipChunks = async function* zipChunks(
     let drained = false;
 
     try {
+      // Fail before streaming gigabytes that can't be represented anyway.
+      assertFits(file.size, `entry "${entry.key}"`);
+
       for (;;) {
         // eslint-disable-next-line no-await-in-loop -- single body reader; chunks arrive sequentially.
         const { done, value } = await reader.read();
@@ -395,8 +396,8 @@ const zipChunks = async function* zipChunks(
         yield* drain();
       }
     } finally {
-      // An early consumer cancel lands here mid-body; release the source so
-      // the underlying download stops too.
+      // A consumer that cancels early lands here, as does a failure; release
+      // the source so the underlying download stops too.
       if (!drained) {
         // eslint-disable-next-line no-await-in-loop -- release this entry's source before advancing the archive.
         await reader.cancel();

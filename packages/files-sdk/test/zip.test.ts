@@ -1,5 +1,5 @@
 /* oxlint-disable no-bitwise -- the fixtures hand-craft ZIP records and an independent CRC-32, both of which are bit-defined. */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { deflateSync } from "fflate";
@@ -82,19 +82,22 @@ const chunkedAdapter = (chunkSize: number): Adapter => {
   };
 };
 
-/** An adapter that declares an impossible (>4 GiB) size on every download. */
-const oversizedAdapter = (): Adapter => {
+/**
+ * An adapter that declares an impossible (>4 GiB) size on every download, and
+ * reports when its body is cancelled.
+ */
+const oversizedAdapter = (onCancel: () => void): Adapter => {
   const inner = fakeAdapter();
 
   return {
     ...inner,
     async download(key: string, opts?: DownloadOptions): Promise<StoredFile> {
       const file = await inner.download(key, opts);
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      const body = new ReadableStream<Uint8Array>({ cancel: onCancel });
 
       return createStoredFile(
         { contentType: file.contentType, key: file.key, size: 2 ** 32 },
-        { data: bytes, kind: "buffer" }
+        { factory: () => body, kind: "stream" }
       );
     },
   };
@@ -419,12 +422,14 @@ describe("zip plugin — writing archives", () => {
     );
   });
 
-  test("a declared size over 4 GiB fails before streaming", async () => {
-    const files = withZip(oversizedAdapter());
+  test("a declared size over 4 GiB fails before streaming, and closes the download", async () => {
+    const onCancel = mock(() => {});
+    const files = withZip(oversizedAdapter(onCancel));
     await files.upload("huge.bin", "tiny really");
     await expect(collect(files.zip(["huge.bin"]))).rejects.toThrow(
       "exceeds 4 GiB"
     );
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   test("a missing key surfaces as a NotFound error on the stream", async () => {
