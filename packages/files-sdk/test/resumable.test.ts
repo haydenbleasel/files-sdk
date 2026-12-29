@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Files, FilesError, UploadControl } from "../src/index.js";
@@ -15,6 +15,7 @@ import type {
   ResumableDriverOptions,
   ResumableUploadSession,
 } from "../src/index.js";
+import { runResumableUpload } from "../src/internal/resumable.js";
 
 // ---------------------------------------------------------------------------
 // In-memory fake adapters that exercise the orchestrator without a network.
@@ -1520,6 +1521,78 @@ const committedThenHung = (then?: () => void): OffsetResumableDriver =>
       });
     },
   });
+
+// Upload `body` over a session like `begin`, pausing as the last chunk goes out.
+const uploadPausedAtEnd = async (
+  begin: ResumableUploadSession,
+  body: Uint8Array
+) => {
+  const control = new UploadControl();
+
+  const complete = mock(() =>
+    Promise.resolve({ contentType: "x", key: "k", size: body.byteLength })
+  );
+
+  const pending = runResumableUpload({
+    body,
+    control,
+    driver: offsetDriver({
+      begin: () => Promise.resolve(begin),
+      complete,
+      uploadAt: ({ offset, data, isLast }) => {
+        if (isLast) {
+          control.pause();
+        }
+
+        return Promise.resolve({
+          nextOffset: offset + Math.max(data.byteLength, 1),
+        });
+      },
+    }),
+    signals: [],
+  });
+
+  await tick();
+  await tick();
+
+  return { complete, control, pending };
+};
+
+describe("a pause during the last chunk", () => {
+  const key = "k";
+  const contentType = "x";
+  const uploadId = "u";
+
+  const staged: ResumableUploadSession[] = [
+    { contentType, key, provider: "box", uploadId },
+    { contentType, key, provider: "bun-s3", uploadId },
+    { contentType, key, provider: "fs", tempPath: "t" },
+    { key, provider: "ftp" },
+    { contentType, key, provider: "memory", uploadId },
+    { key, provider: "sftp" },
+  ];
+
+  for (const session of staged) {
+    for (const size of [8, 0]) {
+      test(`${session.provider} holds the commit of ${size} bytes`, async () => {
+        const upload = await uploadPausedAtEnd(session, new Uint8Array(size));
+        expect(upload.control.status).toBe("paused");
+        expect(upload.complete).not.toHaveBeenCalled();
+
+        upload.control.resume();
+        expect(await upload.pending).toMatchObject({ size });
+        expect(upload.control.status).toBe("completed");
+      });
+    }
+  }
+
+  // Its object is stored and its session finished: there's nothing to hold.
+  test("is too late on a provider that stores the object with it", async () => {
+    const upload = await uploadPausedAtEnd(gcsToken, new Uint8Array(8));
+    expect(await upload.pending).toMatchObject({ size: 8 });
+    expect(upload.control.status).toBe("completed");
+  });
+});
 
 describe("resumable option validation", () => {
   test.each([

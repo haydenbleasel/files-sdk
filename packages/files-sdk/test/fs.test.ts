@@ -2960,6 +2960,32 @@ describe("fs resumable uploads", () => {
     await pending;
   });
 
+  test("a pause during the last chunk can still be aborted", async () => {
+    const files = new Files({ adapter: fsAdapter({ root: await makeRoot() }) });
+    const control = new UploadControl();
+    const paused = Promise.withResolvers<undefined>();
+    await files.upload("a.txt", "old");
+
+    const pending = files.upload("a.txt", "newer", {
+      control,
+      onProgress: ({ loaded }) => {
+        if (loaded === 5) {
+          control.pause();
+          paused.resolve();
+        }
+      },
+    });
+
+    await paused.promise;
+    await Bun.sleep(5);
+    expect(control.status).toBe("paused");
+    const aborted = expect(pending).rejects.toMatchObject({ aborted: true });
+    await control.abort();
+    await aborted;
+    const got = await files.download("a.txt");
+    expect(await got.text()).toBe("old");
+  });
+
   test("a paused partial does not show up in list()", async () => {
     const root = await makeRoot();
     const files = new Files({ adapter: fsAdapter({ root }) });

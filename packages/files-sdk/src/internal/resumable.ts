@@ -923,6 +923,21 @@ const runParts = async (
   return finalize(driver, results, opts, signals);
 };
 
+/**
+ * Offset drivers that store the object in `complete()`, so a pause during the
+ * last chunk still holds it. The others' providers store it as that chunk
+ * arrives, which finishes the session: a token saved from such a pause could no
+ * longer be resumed.
+ */
+const COMMITS_AT_END = new Set<ResumableUploadSession["provider"]>([
+  "box",
+  "bun-s3",
+  "fs",
+  "ftp",
+  "memory",
+  "sftp",
+]);
+
 const runOffset = async (
   driver: OffsetResumableDriver,
   source: ByteSource,
@@ -933,6 +948,14 @@ const runOffset = async (
 ): Promise<UploadResult> => {
   const chunkSize = driver.partSize;
   const total = source.size;
+
+  const commit = async (): Promise<UploadResult> => {
+    if (state.session && COMMITS_AT_END.has(state.session.provider)) {
+      await pauseGate(state, signals);
+    }
+
+    return finalize(driver, [], opts, signals);
+  };
 
   if (total === 0) {
     await pauseGate(state, signals);
@@ -949,7 +972,7 @@ const runOffset = async (
       signals
     );
 
-    return finalize(driver, [], opts, signals);
+    return commit();
   }
 
   // Clamp: a probe of a session that already finalized server-side reports a
@@ -1002,7 +1025,7 @@ const runOffset = async (
     emitHook(opts.onProgress, { loaded: offset, total });
   }
 
-  return finalize(driver, [], opts, signals);
+  return commit();
 };
 
 /**
