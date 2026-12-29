@@ -9,14 +9,8 @@ import {
   toOpenAIJsonSchema,
   toOpenAIStrictJsonSchema,
 } from "../internal/ai-tools/json-schema.js";
-import {
-  TOOL_SCHEMAS,
-  WRITE_TOOL_NAMES,
-} from "../internal/ai-tools/schemas.js";
-import type {
-  FileToolName,
-  FileWriteToolName,
-} from "../internal/ai-tools/schemas.js";
+import { isWriteTool, TOOL_SCHEMAS } from "../internal/ai-tools/schemas.js";
+import type { FileToolName } from "../internal/ai-tools/schemas.js";
 import { isString } from "../internal/is.js";
 import type { JsonValue } from "../internal/json.js";
 import type { ResponsesToolOverrides } from "./types.js";
@@ -132,12 +126,6 @@ const TOOL_NAMES: readonly FileToolName[] = [
   "copyFile",
   "signUploadUrl",
 ];
-
-// SAFETY: `Set#has` is a pure membership test — widening the probe to the
-// set's key type can't yield a false positive, and a hit proves the name is a
-// write-tool name.
-const isWriteTool = (name: string): name is FileWriteToolName =>
-  WRITE_TOOL_NAMES.has(name as FileWriteToolName);
 
 /** What any one executor resolves with. */
 type ExecutorOutput = Awaited<ReturnType<(typeof executors)[FileToolName]>>;

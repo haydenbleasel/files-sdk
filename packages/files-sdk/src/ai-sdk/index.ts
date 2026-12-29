@@ -1,7 +1,7 @@
 import type { Files } from "../index.js";
 import { resolveApproval } from "../internal/ai-tools/approval.js";
 import type { ApprovalConfig } from "../internal/ai-tools/approval.js";
-import { WRITE_TOOL_NAMES } from "../internal/ai-tools/schemas.js";
+import { isWriteTool } from "../internal/ai-tools/schemas.js";
 import type {
   FileReadToolName,
   FileToolName,
@@ -224,12 +224,9 @@ export function createFileTools({
 
   // SAFETY: `allTools` holds exactly the FileToolName keys; dropping the
   // FileWriteToolName ones leaves exactly the FileReadToolName entries the
-  // read-only shape declares. `Set#has` is a pure membership test, so widening
-  // its probe to the key type can't yield a false positive.
+  // read-only shape declares.
   return Object.fromEntries(
-    Object.entries(allTools).filter(
-      ([name]) => !WRITE_TOOL_NAMES.has(name as FileWriteToolName)
-    )
+    Object.entries(allTools).filter(([name]) => !isWriteTool(name))
   ) as ReadOnlyFileTools;
 }
 

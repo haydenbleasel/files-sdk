@@ -5,14 +5,10 @@ import { resolveApproval } from "../internal/ai-tools/approval.js";
 import type { ApprovalConfig } from "../internal/ai-tools/approval.js";
 import { toolError } from "../internal/ai-tools/errors.js";
 import { executors } from "../internal/ai-tools/executors.js";
-import {
-  TOOL_SCHEMAS,
-  WRITE_TOOL_NAMES,
-} from "../internal/ai-tools/schemas.js";
+import { isWriteTool, TOOL_SCHEMAS } from "../internal/ai-tools/schemas.js";
 import type {
   FileReadToolName,
   FileToolName,
-  FileWriteToolName,
 } from "../internal/ai-tools/schemas.js";
 import { FilesError } from "../internal/errors.js";
 import type { AgentsToolOverrides } from "./types.js";
@@ -25,12 +21,6 @@ import type { AgentsToolOverrides } from "./types.js";
 const agentsUploadFileInput = TOOL_SCHEMAS.uploadFile.input.omit({
   metadata: true,
 });
-
-// SAFETY: `Set#has` is a pure membership test — widening the probe to the
-// set's key type can't yield a false positive, and a hit proves the name is a
-// write-tool name.
-const isWriteTool = (name: string): name is FileWriteToolName =>
-  WRITE_TOOL_NAMES.has(name as FileWriteToolName);
 
 // The Agents SDK checks the model's arguments before execute() and throws its
 // own error for a bad call. Matched by name, since the class isn't one this

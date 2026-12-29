@@ -195,6 +195,12 @@ export const WRITE_TOOL_NAMES: ReadonlySet<FileWriteToolName> = new Set([
   "signUploadUrl",
 ]);
 
+// SAFETY: `Set#has` is a pure membership test — widening the probe to the
+// set's key type can't yield a false positive, and a hit proves the name is a
+// write-tool name.
+export const isWriteTool = (name: string): name is FileWriteToolName =>
+  WRITE_TOOL_NAMES.has(name as FileWriteToolName);
+
 export type ListFilesInput = z.infer<typeof listFilesInput>;
 
 export type GetFileMetadataInput = z.infer<typeof getFileMetadataInput>;

@@ -7,11 +7,8 @@ import type {
 import type { Files } from "../index.js";
 import { resolveApproval } from "../internal/ai-tools/approval.js";
 import type { ApprovalConfig } from "../internal/ai-tools/approval.js";
-import { WRITE_TOOL_NAMES } from "../internal/ai-tools/schemas.js";
-import type {
-  FileToolName,
-  FileWriteToolName,
-} from "../internal/ai-tools/schemas.js";
+import { isWriteTool } from "../internal/ai-tools/schemas.js";
+import type { FileToolName } from "../internal/ai-tools/schemas.js";
 import {
   claudeCopyFile,
   claudeDeleteFile,
@@ -130,12 +127,6 @@ export interface ClaudeFileTools {
 
 const DEFAULT_SERVER_NAME = "files";
 const DEFAULT_SERVER_VERSION = "1.0.0";
-
-// SAFETY: `Set#has` is a pure membership test — widening the probe to the
-// set's key type can't yield a false positive, and a hit proves the name is a
-// write-tool name.
-const isWriteTool = (name: string): name is FileWriteToolName =>
-  WRITE_TOOL_NAMES.has(name as FileWriteToolName);
 
 /**
  * Create files-sdk tools shaped for the Claude Agent SDK
