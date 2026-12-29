@@ -150,23 +150,7 @@ export const fetchTransport =
   async (req) => {
     const total = req.body ? bodySize(req.body) : 0;
     req.onProgress?.(0, total);
-    let body: BodyInit | null;
-
-    if (req.method === "POST" && req.fields) {
-      const form = new FormData();
-
-      for (const [key, value] of Object.entries(req.fields)) {
-        form.append(key, value);
-      }
-
-      if (req.body) {
-        form.append("file", asFilePart(req.body));
-      }
-
-      body = form;
-    } else {
-      body = asRawBody(req.body);
-    }
+    const body = buildBody(req);
 
     try {
       const res = await fetchImpl(req.url, {
