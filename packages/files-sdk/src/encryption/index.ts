@@ -8,6 +8,7 @@ import type {
 } from "../index.js";
 import { collectStream, normalizeBody } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
+import { logicalInfo, stripInternalMeta } from "../internal/plugin-metadata.js";
 import { createStoredFile } from "../internal/stored-file.js";
 
 /**
@@ -51,21 +52,6 @@ const fromBase64 = (value: string): Uint8Array<ArrayBuffer> =>
 
 const randomIv = (): Uint8Array<ArrayBuffer> =>
   crypto.getRandomValues(new Uint8Array(IV_BYTES));
-
-/** Drop this plugin's internal fields; return `undefined` when nothing remains. */
-const stripInternalMeta = (
-  metadata: Record<string, string>
-): Record<string, string> | undefined => {
-  const out: Record<string, string> = {};
-
-  for (const [key, value] of Object.entries(metadata)) {
-    if (!key.startsWith(META_PREFIX)) {
-      out[key] = value;
-    }
-  }
-
-  return Object.keys(out).length > 0 ? out : undefined;
-};
 
 type DownloadOp = Extract<FilesOperation, { kind: "download" }>;
 
@@ -185,24 +171,8 @@ export const generateEncryptionKey = (): Promise<CryptoKey> =>
  * write — or a `list()` item with no metadata at all, which S3 and the
  * S3-compatibles return — pass through untouched.
  */
-const logical = (file: FileInfo): FileInfo => {
-  const { metadata } = file;
-
-  if (!metadata?.[META.scheme]) {
-    return file;
-  }
-
-  const size = Number.parseInt(metadata[META.size] ?? "", RADIX);
-
-  return {
-    contentType: file.contentType,
-    etag: file.etag,
-    key: file.key,
-    lastModified: file.lastModified,
-    metadata: stripInternalMeta(metadata),
-    size: Number.isNaN(size) ? file.size : size,
-  };
-};
+const logical = (file: FileInfo): FileInfo =>
+  file.metadata?.[META.scheme] ? logicalInfo(file, META_PREFIX) : file;
 
 /**
  * Envelope-encrypt object bodies at rest. On `upload` a fresh per-object data
@@ -341,7 +311,7 @@ export const encryption = (key: EncryptionKey): FilesPlugin => {
         etag: file.etag,
         key: file.key,
         lastModified: file.lastModified,
-        metadata: stripInternalMeta(metadata),
+        metadata: stripInternalMeta(metadata, META_PREFIX),
         size: plaintext.byteLength,
       },
       { data: new Uint8Array(plaintext), kind: "buffer" }

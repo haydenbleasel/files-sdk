@@ -8,6 +8,7 @@ import type {
 } from "../index.js";
 import { collectStream, normalizeBody } from "../internal/core.js";
 import { FilesError } from "../internal/errors.js";
+import { logicalInfo, stripInternalMeta } from "../internal/plugin-metadata.js";
 import { createStoredFile } from "../internal/stored-file.js";
 
 /**
@@ -51,7 +52,6 @@ const IDENTITY = "identity";
 
 /** Real algorithms we can hand to {@link DecompressionStream} on read. */
 const FORMATS = new Set(["deflate", "deflate-raw", "gzip"]);
-const RADIX = 10;
 
 type DownloadOp = Extract<FilesOperation, { kind: "download" }>;
 
@@ -75,21 +75,6 @@ const compress = (data: Uint8Array, format: CompressionFormat) =>
     }).pipeThrough(new CompressionStream(format))
   );
 
-/** Drop this plugin's internal fields; return `undefined` when nothing remains. */
-const stripInternalMeta = (
-  metadata: Record<string, string>
-): Record<string, string> | undefined => {
-  const out: Record<string, string> = {};
-
-  for (const [key, value] of Object.entries(metadata)) {
-    if (!key.startsWith(META_PREFIX)) {
-      out[key] = value;
-    }
-  }
-
-  return Object.keys(out).length > 0 ? out : undefined;
-};
-
 /**
  * Re-report an object's logical (uncompressed) size and hide the internal
  * metadata fields — what `head` / `list` return, and the bookkeeping fix for a
@@ -98,24 +83,8 @@ const stripInternalMeta = (
  * metadata at all, which S3 and the S3-compatibles return — pass through
  * untouched.
  */
-const logical = (file: FileInfo): FileInfo => {
-  const { metadata } = file;
-
-  if (!metadata?.[META.alg]) {
-    return file;
-  }
-
-  const size = Number.parseInt(metadata[META.size] ?? "", RADIX);
-
-  return {
-    contentType: file.contentType,
-    etag: file.etag,
-    key: file.key,
-    lastModified: file.lastModified,
-    metadata: stripInternalMeta(metadata),
-    size: Number.isNaN(size) ? file.size : size,
-  };
-};
+const logical = (file: FileInfo): FileInfo =>
+  file.metadata?.[META.alg] ? logicalInfo(file, META_PREFIX) : file;
 
 // Classify input failures before the decompressor can mix them with data
 // errors. Cancelling the output must also stop the provider download.
@@ -211,7 +180,7 @@ const download = async (
       etag: file.etag,
       key: file.key,
       lastModified: file.lastModified,
-      metadata: stripInternalMeta(file.metadata ?? {}),
+      metadata: stripInternalMeta(file.metadata ?? {}, META_PREFIX),
       size: original.byteLength,
     },
     { data: original, kind: "buffer" }

@@ -18,6 +18,7 @@ import { FilesError } from "../internal/errors.js";
 import { reserveKeyPrefix } from "../internal/files-router/reserved.js";
 import { isNumber } from "../internal/is.js";
 import { normalizeDir, resolvesUnder } from "../internal/key-prefix.js";
+import { logicalInfo, stripInternalMeta } from "../internal/plugin-metadata.js";
 import { createStoredFile } from "../internal/stored-file.js";
 
 export interface DedupOptions {
@@ -45,7 +46,6 @@ const META = {
   size: `${META_PREFIX}size`,
 } as const;
 
-const RADIX = 10;
 const HEX_WIDTH = 2;
 
 /** A pointer carries no bytes of its own — the content lives in the blob. */
@@ -68,21 +68,6 @@ const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
   }
 
   return hex;
-};
-
-/** Drop this plugin's internal fields; return `undefined` when nothing remains. */
-const stripInternalMeta = (
-  metadata: Record<string, string>
-): Record<string, string> | undefined => {
-  const out: Record<string, string> = {};
-
-  for (const [key, value] of Object.entries(metadata)) {
-    if (!key.startsWith(META_PREFIX)) {
-      out[key] = value;
-    }
-  }
-
-  return Object.keys(out).length > 0 ? out : undefined;
 };
 
 /**
@@ -148,16 +133,7 @@ const logical = (file: FileInfo): FileInfo => {
     return file;
   }
 
-  const size = Number.parseInt(file.metadata?.[META.size] ?? "", RADIX);
-
-  return {
-    contentType: file.contentType,
-    etag: ref,
-    key: file.key,
-    lastModified: file.lastModified,
-    metadata: stripInternalMeta(file.metadata ?? {}),
-    size: Number.isNaN(size) ? file.size : size,
-  };
+  return { ...logicalInfo(file, META_PREFIX), etag: ref };
 };
 
 /** Build the caller-facing {@link StoredFile} for a followed pointer. */
@@ -174,7 +150,7 @@ const rewrap = (
       etag: ref,
       key,
       lastModified: pointer.lastModified,
-      metadata: stripInternalMeta(pointer.metadata ?? {}),
+      metadata: stripInternalMeta(pointer.metadata ?? {}, META_PREFIX),
       // The blob's size is the content length (the range length for a ranged
       // read); the pointer's own size is always 0.
       size: blob.size,
