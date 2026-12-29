@@ -138,6 +138,9 @@ export const FileBrowser = ({
   // response for a folder you've already left (or a stale "load more") can't
   // overwrite the one you're looking at.
   const requestRef = useRef(0);
+  // The cursor of the page that failed to load, so "Try again" asks for that
+  // page and not the first one.
+  const failedRef = useRef<string | undefined>(undefined);
 
   // Report the open folder. The callback is read through a ref so an inline
   // arrow (a new function every render) doesn't re-fire it for the same folder.
@@ -208,6 +211,7 @@ export const FileBrowser = ({
         setCursor(result.cursor);
       } catch (error) {
         if (request === requestRef.current) {
+          failedRef.current = next;
           setListError(
             error instanceof Error ? error.message : "Something went wrong."
           );
@@ -374,7 +378,7 @@ export const FileBrowser = ({
           <span>Couldn't list this folder: {listError}</span>
           <Button
             onClick={() => {
-              void load();
+              void load(failedRef.current);
             }}
             size="sm"
             type="button"
