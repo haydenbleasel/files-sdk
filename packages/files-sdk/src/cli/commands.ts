@@ -886,7 +886,8 @@ export const runEventsParse = async (
 
   const hasProvider =
     opts.global.provider !== undefined ||
-    process.env.FILES_SDK_PROVIDER !== undefined;
+    // Empty counts as unset, as it does when the provider is loaded.
+    Boolean(process.env.FILES_SDK_PROVIDER);
 
   const loaded =
     hasProvider || !opts.format ? await loadFiles(opts.global) : undefined;

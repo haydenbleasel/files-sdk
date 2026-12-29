@@ -95,6 +95,31 @@ describe("files events parse", () => {
     await fsp.rm(dir, { force: true, recursive: true });
   });
 
+  test("--format needs no provider when FILES_SDK_PROVIDER is empty", async () => {
+    const prev = process.env.FILES_SDK_PROVIDER;
+    process.env.FILES_SDK_PROVIDER = "";
+
+    try {
+      await runEventsParse({
+        dryRun: false,
+        file: path.join(FIXTURES, "s3/sqs-body.json"),
+        format: "s3",
+        global: {},
+        json: true,
+        pretty: false,
+        verbose: false,
+      });
+    } finally {
+      if (prev === undefined) {
+        delete process.env.FILES_SDK_PROVIDER;
+      } else {
+        process.env.FILES_SDK_PROVIDER = prev;
+      }
+    }
+
+    expect(printed()).toHaveLength(1);
+  });
+
   test("without --format, the configured provider picks the format", async () => {
     const root = await fsp.mkdtemp(path.join(os.tmpdir(), "files-events-"));
     // The fs adapter has no notification format to read.
