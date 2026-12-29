@@ -25,6 +25,7 @@ import type {
   WireUploadedFile,
   WireFilesError,
 } from "../internal/files-router/protocol.js";
+import { classifyHttpStatus } from "../internal/http-status.js";
 import { isFunction, isObject, isString } from "../internal/is.js";
 import type { JsonObject, JsonValue } from "../internal/json.js";
 import { isJsonObject } from "../internal/json.js";
@@ -64,43 +65,25 @@ const STRING_BODY_TYPE = "text/plain; charset=utf-8";
 // How much of a foreign error body's reason a client error message carries.
 const DETAIL_LIMIT = 200;
 
-const mapCode = (code: string): FilesErrorCode => {
-  switch (code) {
-    case "NotFound": {
-      return "NotFound";
-    }
+// Maps gateway wire codes (and SDK `Invalid` carried by bulk results) onto
+// client `FilesErrorCode` values. Unknown codes from a newer gateway fall back
+// to `"Provider"` in `mapCode`.
+const WIRE_TO_FILES_CODE: ReadonlyMap<string, FilesErrorCode> = new Map<
+  string,
+  FilesErrorCode
+>([
+  ["Conflict", "Conflict"],
+  ["Forbidden", "Unauthorized"],
+  ["Invalid", "Invalid"],
+  ["NotFound", "NotFound"],
+  ["ReadOnly", "ReadOnly"],
+  ["Unauthorized", "Unauthorized"],
+  ["Unsupported", "Unsupported"],
+  ["Validation", "Invalid"],
+]);
 
-    case "Unauthorized":
-    case "Forbidden": {
-      return "Unauthorized";
-    }
-
-    case "Conflict": {
-      return "Conflict";
-    }
-
-    case "ReadOnly": {
-      return "ReadOnly";
-    }
-
-    // The gateway's request validation, and an SDK `Invalid` error (which
-    // bulk results carry by their own code).
-    case "Invalid":
-    case "Validation": {
-      return "Invalid";
-    }
-
-    case "Unsupported": {
-      return "Unsupported";
-    }
-
-    // Includes any code a newer gateway adds, so an older client degrades
-    // to the generic failure instead of crashing.
-    default: {
-      return "Provider";
-    }
-  }
-};
+const mapCode = (code: string): FilesErrorCode =>
+  WIRE_TO_FILES_CODE.get(code) ?? "Provider";
 
 const reviveError = (wire: WireFilesError): FilesError =>
   new FilesError(mapCode(wire.code), wire.message, undefined, {
@@ -191,28 +174,6 @@ const failureDetail = (body: JsonValue | undefined, text: string): string => {
     : detail;
 };
 
-const statusCode = (status: number): FilesErrorCode => {
-  switch (status) {
-    case 401:
-    case 403: {
-      return "Unauthorized";
-    }
-
-    case 404: {
-      return "NotFound";
-    }
-
-    case 409:
-    case 412: {
-      return "Conflict";
-    }
-
-    default: {
-      return "Provider";
-    }
-  }
-};
-
 /**
  * A failure response without the gateway's envelope — from auth middleware in
  * front of the gateway, a proxy, or the storage host a download redirected to
@@ -236,7 +197,7 @@ const httpFailure = (
   const detail = failureDetail(body, text);
 
   return new FilesError(
-    statusCode(status),
+    classifyHttpStatus(status),
     detail ? `${label}: ${detail}` : label,
     cause
   );

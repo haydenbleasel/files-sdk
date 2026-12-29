@@ -60,69 +60,43 @@ Object.defineProperty(RouterError.prototype, ROUTER_ERROR_BRAND, {
   value: true,
 });
 
-export const httpStatus = (code: WireErrorCode): number => {
-  switch (code) {
-    case "Unauthorized": {
-      return 401;
-    }
+// Both tables below list every code, so adding one to the union fails to
+// compile until it is mapped. The lookups still fall back: an error can come
+// from another copy of the SDK, whose version may have codes this one doesn't.
+// They are maps so a code like `constructor` can't match an inherited property.
+const WIRE_ERROR_STATUS: ReadonlyMap<string, number> = new Map(
+  Object.entries({
+    Conflict: 409,
+    Forbidden: 403,
+    NotFound: 404,
+    Provider: 500,
+    ReadOnly: 403,
+    Unauthorized: 401,
+    Unsupported: 422,
+    Validation: 422,
+  } satisfies Record<WireErrorCode, number>)
+);
 
-    case "Forbidden":
-    case "ReadOnly": {
-      return 403;
-    }
+export const httpStatus = (code: WireErrorCode): number =>
+  WIRE_ERROR_STATUS.get(code) ?? 500;
 
-    case "NotFound": {
-      return 404;
-    }
+// A malformed call (`Invalid`) is the client's to fix, like the gateway's own
+// request validation (`Validation`); an unsupported one is a 422 the client can
+// branch on.
+const FILES_TO_WIRE_CODE: ReadonlyMap<string, WireErrorCode> = new Map(
+  Object.entries({
+    Conflict: "Conflict",
+    Invalid: "Validation",
+    NotFound: "NotFound",
+    Provider: "Provider",
+    ReadOnly: "ReadOnly",
+    Unauthorized: "Unauthorized",
+    Unsupported: "Unsupported",
+  } satisfies Record<FilesErrorCode, WireErrorCode>)
+);
 
-    case "Conflict": {
-      return 409;
-    }
-
-    case "Unsupported":
-    case "Validation": {
-      return 422;
-    }
-
-    default: {
-      return 500;
-    }
-  }
-};
-
-const wireCodeFromFilesError = (code: FilesErrorCode): WireErrorCode => {
-  switch (code) {
-    case "NotFound": {
-      return "NotFound";
-    }
-
-    case "Unauthorized": {
-      return "Unauthorized";
-    }
-
-    case "Conflict": {
-      return "Conflict";
-    }
-
-    case "ReadOnly": {
-      return "ReadOnly";
-    }
-
-    // A malformed call is the client's to fix, like the gateway's own
-    // request validation; an unsupported one is a 422 the client can branch on.
-    case "Invalid": {
-      return "Validation";
-    }
-
-    case "Unsupported": {
-      return "Unsupported";
-    }
-
-    default: {
-      return "Provider";
-    }
-  }
-};
+const wireCodeFromFilesError = (code: FilesErrorCode): WireErrorCode =>
+  FILES_TO_WIRE_CODE.get(code) ?? "Provider";
 
 /**
  * Storage keys (and list prefixes) the request resolved, mapped to what the
@@ -179,9 +153,10 @@ export const markClientFacing = <T>(error: T): T => {
  * layer wrote. A provider's message can carry anything — the `fs` adapter's
  * absolute paths (`ENOENT … lstat '/var/app/…'`), an internal hostname, the
  * bucket name — so for these codes the code and status still reach the
- * client, but only a fixed message does.
+ * client, but only a fixed message does. Looked up by wire code, so a code this
+ * version doesn't know is withheld as the `Provider` failure it's sent as.
  */
-const WITHHELD_MESSAGES: Partial<Record<FilesErrorCode, string>> = {
+const WITHHELD_MESSAGES: Partial<Record<WireErrorCode, string>> = {
   Conflict: "the request conflicts with the file's current state",
   NotFound: "not found",
   Provider: "storage provider error",
@@ -198,7 +173,7 @@ export const clientErrorMessage = (
   error: FilesError,
   redactions?: KeyRedactions
 ): string => {
-  const withheld = WITHHELD_MESSAGES[error.code];
+  const withheld = WITHHELD_MESSAGES[wireCodeFromFilesError(error.code)];
 
   if (withheld === undefined || clientFacing.has(error)) {
     return redactKeys(error.message, redactions);
@@ -248,8 +223,10 @@ export const isReportedError = (cause: unknown): boolean => {
     return true;
   }
 
+  const code = wireCodeFromFilesError(cause.code);
+
   return (
-    (cause.code === "Provider" || cause.code === "Unauthorized") &&
+    (code === "Provider" || code === "Unauthorized") &&
     !cause.aborted &&
     !clientFacing.has(cause)
   );

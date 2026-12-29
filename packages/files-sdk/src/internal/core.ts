@@ -17,6 +17,7 @@ import type {
 } from "../index.js";
 import { FilesError } from "./errors.js";
 import type { ProviderFilesErrorCode } from "./errors.js";
+import { classifyHttpStatus } from "./http-status.js";
 import { isObject, isString } from "./is.js";
 import { abortError } from "./retry.js";
 
@@ -438,33 +439,25 @@ export interface ErrorMapperConfig {
   extract: (cause: unknown) => ErrorExtract;
 }
 
-const NOT_FOUND_STATUS = new Set([404]);
-const UNAUTH_STATUS = new Set([401, 403]);
-const CONFLICT_STATUS = new Set([409, 412]);
-
 const classify = (
   config: ErrorMapperConfig,
   code: string | undefined,
   status: number | undefined
 ): ProviderFilesErrorCode => {
-  if (
-    (code && config.codes.notFound.has(code)) ||
-    NOT_FOUND_STATUS.has(status ?? 0)
-  ) {
+  const fromStatus = classifyHttpStatus(status);
+
+  if ((code && config.codes.notFound.has(code)) || fromStatus === "NotFound") {
     return "NotFound";
   }
 
   if (
     (code && config.codes.unauthorized.has(code)) ||
-    UNAUTH_STATUS.has(status ?? 0)
+    fromStatus === "Unauthorized"
   ) {
     return "Unauthorized";
   }
 
-  if (
-    (code && config.codes.conflict.has(code)) ||
-    CONFLICT_STATUS.has(status ?? 0)
-  ) {
+  if ((code && config.codes.conflict.has(code)) || fromStatus === "Conflict") {
     return "Conflict";
   }
 

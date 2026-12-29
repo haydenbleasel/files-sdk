@@ -26,6 +26,7 @@ import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError } from "../internal/errors.js";
 import type { FilesErrorCode } from "../internal/errors.js";
+import { classifyHttpStatus } from "../internal/http-status.js";
 import { isNumber, isObject, isString } from "../internal/is.js";
 import type { JsonObject } from "../internal/json.js";
 import { createStoredFile } from "../internal/stored-file.js";
@@ -235,18 +236,10 @@ const classifyNetlifyError = (cause: unknown): NetlifyErrorClass => {
     return { code: "Invalid", message };
   }
 
-  const status = statusOf(cause, message);
+  const fromStatus = classifyHttpStatus(statusOf(cause, message));
 
-  if (status === 404) {
-    return { code: "NotFound", message };
-  }
-
-  if (status === 401 || status === 403) {
-    return { code: "Unauthorized", message };
-  }
-
-  if (status === 409 || status === 412) {
-    return { code: "Conflict", message };
+  if (fromStatus !== "Provider") {
+    return { code: fromStatus, message };
   }
 
   if (/not found/iu.test(message)) {
