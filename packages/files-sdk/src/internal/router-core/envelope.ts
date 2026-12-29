@@ -60,69 +60,39 @@ Object.defineProperty(RouterError.prototype, ROUTER_ERROR_BRAND, {
   value: true,
 });
 
-export const httpStatus = (code: WireErrorCode): number => {
-  switch (code) {
-    case "Unauthorized": {
-      return 401;
-    }
-
-    case "Forbidden":
-    case "ReadOnly": {
-      return 403;
-    }
-
-    case "NotFound": {
-      return 404;
-    }
-
-    case "Conflict": {
-      return 409;
-    }
-
-    case "Unsupported":
-    case "Validation": {
-      return 422;
-    }
-
-    default: {
-      return 500;
-    }
+const WIRE_ERROR_STATUS: Record<string, number> = Object.assign(
+  Object.create(null),
+  {
+    Conflict: 409,
+    Forbidden: 403,
+    NotFound: 404,
+    ReadOnly: 403,
+    Unauthorized: 401,
+    Unsupported: 422,
+    Validation: 422,
   }
-};
+);
 
-const wireCodeFromFilesError = (code: FilesErrorCode): WireErrorCode => {
-  switch (code) {
-    case "NotFound": {
-      return "NotFound";
-    }
+export const httpStatus = (code: WireErrorCode): number =>
+  WIRE_ERROR_STATUS[code] ?? 500;
 
-    case "Unauthorized": {
-      return "Unauthorized";
-    }
-
-    case "Conflict": {
-      return "Conflict";
-    }
-
-    case "ReadOnly": {
-      return "ReadOnly";
-    }
-
-    // A malformed call is the client's to fix, like the gateway's own
-    // request validation; an unsupported one is a 422 the client can branch on.
-    case "Invalid": {
-      return "Validation";
-    }
-
-    case "Unsupported": {
-      return "Unsupported";
-    }
-
-    default: {
-      return "Provider";
-    }
+// A malformed call (`Invalid`) is the client's to fix, like the gateway's own
+// request validation (`Validation`); an unsupported one is a 422 the client can
+// branch on.
+const FILES_TO_WIRE_CODE: Record<string, WireErrorCode> = Object.assign(
+  Object.create(null),
+  {
+    Conflict: "Conflict",
+    Invalid: "Validation",
+    NotFound: "NotFound",
+    ReadOnly: "ReadOnly",
+    Unauthorized: "Unauthorized",
+    Unsupported: "Unsupported",
   }
-};
+);
+
+const wireCodeFromFilesError = (code: FilesErrorCode): WireErrorCode =>
+  FILES_TO_WIRE_CODE[code] ?? "Provider";
 
 /**
  * Storage keys (and list prefixes) the request resolved, mapped to what the

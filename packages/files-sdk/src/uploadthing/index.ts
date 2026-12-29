@@ -24,6 +24,7 @@ import { defineAdapter } from "../internal/define-adapter.js";
 import { readEnv } from "../internal/env.js";
 import { FilesError, dispositionUnsupported } from "../internal/errors.js";
 import type { FilesErrorCode } from "../internal/errors.js";
+import { classifyHttpStatus } from "../internal/http-status.js";
 import { isFunction, isNumber, isObject, isString } from "../internal/is.js";
 import { isJsonArray, isJsonObject } from "../internal/json.js";
 import type { JsonValue } from "../internal/json.js";
@@ -228,14 +229,18 @@ const classifyUploadThingError = (
   message: string,
   code: string | undefined
 ): FilesErrorCode => {
-  if (status === 404 || code === "NOT_FOUND" || /not found/iu.test(message)) {
+  const fromStatus = classifyHttpStatus(status);
+
+  if (
+    fromStatus === "NotFound" ||
+    code === "NOT_FOUND" ||
+    /not found/iu.test(message)
+  ) {
     return "NotFound";
   }
 
   if (
-    // oxlint-disable-next-line sonarjs/expression-complexity -- flat OR of the equivalent 401/403 status + error-code + message signals; splitting hurts readability.
-    status === 401 ||
-    status === 403 ||
+    fromStatus === "Unauthorized" ||
     code === "FORBIDDEN" ||
     code === "UNAUTHORIZED" ||
     /unauthor|forbidden/iu.test(message)
