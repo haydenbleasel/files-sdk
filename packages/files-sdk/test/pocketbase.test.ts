@@ -565,8 +565,7 @@ describe("pocketbase adapter", () => {
 
     await adapter.upload("a.txt", "hello");
     const url = await adapter.url("a.txt");
-    expect(url).toContain("/api/files/");
-    expect(url).toContain("/a.txt");
+    expect(url).toMatch(/\/api\/files\/.*\/a_\d+\.txt$/u);
   });
 
   test("url returns publicBaseUrl-joined URL when configured", async () => {

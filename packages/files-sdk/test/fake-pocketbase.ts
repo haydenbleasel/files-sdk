@@ -3,6 +3,8 @@
  * the SDK client that `pocketbase()` calls. Its file URLs point at `origin`,
  * which `fetchImpl` answers.
  */
+import { parse } from "node:path/posix";
+
 import type PocketBaseClient from "pocketbase";
 import { ClientResponseError } from "pocketbase";
 
@@ -93,6 +95,17 @@ export const makeFakePocketBase = (origin = "http://pb.test") => {
     recordCounter += 1;
 
     return `rec-${recordCounter}`;
+  };
+
+  let fileCounter = 0;
+
+  /** PocketBase cleans the name a file is sent with and adds a random part. */
+  const storedName = (sent: string): string => {
+    fileCounter += 1;
+
+    const { ext, name } = parse(sent);
+
+    return `${name.replaceAll(/\W/gu, "")}_${fileCounter}${ext}`;
   };
 
   const findRecord = (key: string): StoredEntry | undefined => backing.get(key);
@@ -194,8 +207,9 @@ export const makeFakePocketBase = (origin = "http://pb.test") => {
 
     const bytes = new Uint8Array(await fileBlob.arrayBuffer());
 
-    const filename =
-      fileBlob instanceof File ? fileBlob.name : `${key.split("/").pop()}`;
+    const filename = storedName(
+      fileBlob instanceof File ? fileBlob.name : `${key.split("/").pop()}`
+    );
 
     const entry: StoredEntry = {
       bytes,
@@ -224,7 +238,7 @@ export const makeFakePocketBase = (origin = "http://pb.test") => {
         const bytes = new Uint8Array(await fileBlob.arrayBuffer());
 
         const filename =
-          fileBlob instanceof File ? fileBlob.name : entry.filename;
+          fileBlob instanceof File ? storedName(fileBlob.name) : entry.filename;
 
         const updated: StoredEntry = {
           bytes,

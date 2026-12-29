@@ -37,6 +37,7 @@ import { FilesError } from "./errors.js";
 import { createGcsResumableDriver } from "./gcs-resumable.js";
 import { isNumber, isObject, isString } from "./is.js";
 import { isJsonArray, isJsonObject } from "./json.js";
+import { guardKeys, refusedKey } from "./key-guard.js";
 import {
   holdErrors,
   toNodeReadable,
@@ -241,7 +242,7 @@ export const gcsBucketAdapter = <Raw>({
   // `Files` checks a per-call `expiresIn`; nothing else checks the default.
   assertV4ExpiresIn(name, defaultUrlExpiresIn);
 
-  return defineAdapter<BucketAdapter<Raw>>(mapError, {
+  const adapter = defineAdapter<BucketAdapter<Raw>>(mapError, {
     bucket: bucketName,
     capabilities: {
       cacheControl: true,
@@ -538,4 +539,17 @@ export const gcsBucketAdapter = <Raw>({
       return signed;
     },
   });
+
+  // The client leaves dots as they are in the request path, where `.` and `..`
+  // then resolve to the bucket's object listing and the bucket itself: a
+  // delete would be a request to delete the bucket.
+  return guardKeys(adapter, (key) =>
+    key === "." || key === ".."
+      ? refusedKey(
+          name,
+          key,
+          "can't be an object name in Google Cloud Storage. The request would address the bucket instead."
+        )
+      : undefined
+  );
 };

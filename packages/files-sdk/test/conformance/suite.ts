@@ -399,6 +399,14 @@ export const describeAdapter = (
       );
     }
 
+    // Alone, a URL parser or a path join takes these for the store's root.
+    for (const key of [".", ".."]) {
+      check(
+        `never takes ${JSON.stringify(key)} for the store itself`,
+        staysApart(key, "a.txt")
+      );
+    }
+
     // Where two spellings do name one object, a move between them is a move
     // onto itself, and must not delete it.
     const survivesMove = (key: string, neighbour: string) => async () => {

@@ -39,6 +39,8 @@ const files = new Files({
 
 `upload` reports true byte-level [progress](/docs/api/upload#progress-tracking) via `onProgress`. As with GCS, passing `onProgress` switches the upload to a **resumable** request (the only path that emits progress), which adds one round trip.
 
+Google Cloud Storage has no object named `.` or `..`, so the adapter refuses those two keys with an `Invalid` error before any request.
+
 ## Options
 
 <AutoTypeTable
