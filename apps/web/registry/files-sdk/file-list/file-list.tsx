@@ -281,13 +281,18 @@ export const FileList = ({
 
       try {
         await filesRef.current.delete(key);
-        setItems((prev) => prev.filter((item) => item.key !== key));
-        onChanged?.();
       } catch (error) {
         setActionError(
           `Couldn't delete ${key}: ${error instanceof Error ? error.message : String(error)}`
         );
+
+        return;
       }
+
+      // Outside the `try`, so a callback that throws doesn't read as a failed
+      // delete.
+      setItems((prev) => prev.filter((item) => item.key !== key));
+      onChanged?.();
     },
     [onChanged]
   );

@@ -344,9 +344,12 @@ export const Dropzone = ({
       setFailure(undefined);
       const failures: string[] = [];
 
+      // Callbacks run in their own microtask, so one that throws is reported as
+      // the page's error. It can't mark a stored file as failed, or stop the
+      // rest of the batch.
       const fail = (name: string, file: File, cause: Error): void => {
         failures.push(`${name} (${cause.message})`);
-        onError?.(cause, file);
+        queueMicrotask(() => onError?.(cause, file));
       };
 
       for (const { error, name } of unreadable) {
@@ -390,7 +393,7 @@ export const Dropzone = ({
           };
 
           setUploaded((prev) => [...prev, entry]);
-          onUploaded?.(entry);
+          queueMicrotask(() => onUploaded?.(entry));
         } catch (error) {
           fail(
             name,

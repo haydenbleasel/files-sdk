@@ -133,11 +133,15 @@ export const MultipartUploader = ({
               await files.upload(item.file, { onProgress, signal });
 
           patch(item.id, { key: result.key, progress: 1, status: "success" });
-          onUploaded?.({
-            key: result.key,
-            name: item.file.name,
-            ...(result.data !== undefined && { data: result.data }),
-          });
+          // In its own microtask, so a callback that throws is reported as the
+          // page's error, not as this upload's.
+          queueMicrotask(() =>
+            onUploaded?.({
+              key: result.key,
+              name: item.file.name,
+              ...(result.data !== undefined && { data: result.data }),
+            })
+          );
         } catch (error) {
           // An upload cut off by Cancel rejects too; keep it "cancelled" (and
           // retryable) rather than reporting the abort as a failure.

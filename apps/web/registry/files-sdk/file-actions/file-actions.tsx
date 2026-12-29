@@ -187,12 +187,6 @@ export const FileActions = ({
           ? files.copy(fileKey, target)
           : files.move(fileKey, target));
       }
-
-      if (isCurrent()) {
-        show(null);
-      }
-
-      onChanged?.();
     } catch (error) {
       // Keep the dialog open with the reason so the user can fix the
       // destination or retry (the hook also mirrors it to `files.error`).
@@ -200,7 +194,17 @@ export const FileActions = ({
         setBusy(false);
         setActionError(error instanceof Error ? error.message : String(error));
       }
+
+      return;
     }
+
+    if (isCurrent()) {
+      show(null);
+    }
+
+    // Outside the `try`, so a callback that throws doesn't read as a failed
+    // action.
+    onChanged?.();
   }, [action, files, fileKey, onChanged, show, target, warning]);
 
   let confirmLabel = "Confirm";

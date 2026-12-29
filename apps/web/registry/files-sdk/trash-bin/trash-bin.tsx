@@ -103,14 +103,19 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
       try {
         await filesRef.current.restoreTrashed(key);
         await refresh();
-        onChanged?.();
       } catch (error) {
         setActionError(
           `Couldn't restore ${key}: ${error instanceof Error ? error.message : String(error)}`
         );
+
+        return;
       } finally {
         setBusy(undefined);
       }
+
+      // Outside the `try`, so a callback that throws doesn't read as a failed
+      // restore.
+      onChanged?.();
     },
     [refresh, onChanged]
   );
@@ -127,14 +132,17 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
       await filesRef.current.purge(pending.key);
       setPending(null);
       await refresh();
-      onChanged?.();
     } catch (error) {
       setActionError(
         `Couldn't ${pending.key ? `delete ${pending.key}` : "empty the trash"}: ${error instanceof Error ? error.message : String(error)}`
       );
+
+      return;
     } finally {
       setBusy(undefined);
     }
+
+    onChanged?.();
   }, [pending, refresh, onChanged]);
 
   const showDialog = (next: { key?: string } | null) => {

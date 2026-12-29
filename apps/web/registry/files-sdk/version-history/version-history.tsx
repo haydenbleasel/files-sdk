@@ -101,17 +101,24 @@ export const VersionHistory = ({
       setRestoring(versionId);
       setRestoreError(undefined);
 
+      let file: { key: string };
+
       try {
-        const file = await filesRef.current.restoreVersion(fileKey, versionId);
+        file = await filesRef.current.restoreVersion(fileKey, versionId);
         await refreshRef.current();
-        onRestored?.(file);
       } catch (error) {
         setRestoreError(
           `Couldn't restore ${fileKey}: ${error instanceof Error ? error.message : String(error)}`
         );
+
+        return;
       } finally {
         setRestoring(undefined);
       }
+
+      // Outside the `try`, so a callback that throws doesn't read as a failed
+      // restore.
+      onRestored?.(file);
     },
     [fileKey, onRestored]
   );
