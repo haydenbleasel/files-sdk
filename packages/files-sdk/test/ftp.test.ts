@@ -20,6 +20,7 @@ import {
   STABLE_MTIME,
 } from "./fake-ftp-server.js";
 import type { FakeFtpServer } from "./fake-ftp-server.js";
+import { expectSourceReleased, refuseUpload } from "./refused-upload.js";
 
 let server: FakeFtpServer;
 let store: FakeFtpServer["store"];
@@ -1144,6 +1145,20 @@ describe("ftp edge cases (injected client)", () => {
 
     await files.upload("b.txt", "after");
     expect(await files.exists("b.txt")).toBe(true);
+  });
+
+  test("a refused upload lets go of its source, with a signal or without", async () => {
+    const client = Object.assign(makeFakeClient(), {
+      uploadFrom: refuseUpload,
+    });
+
+    const files = new Files({ adapter: ftp({ client }), retries: 0 });
+    await expectSourceReleased((source) => files.upload("s.bin", source));
+
+    const { signal } = new AbortController();
+    await expectSourceReleased((source) =>
+      files.upload("s.bin", source, { signal })
+    );
   });
 
   test("uploading a ReadableStream looks up the size after transfer", async () => {

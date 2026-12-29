@@ -337,24 +337,29 @@ const runAzureUpload = async (
     const node = toNodeReadable(data, signal);
     let size = 0;
 
-    const streamed = await blockBlob.uploadStream(
-      node,
-      blockSize,
-      concurrency,
-      {
-        ...writeOpts,
-        onProgress: (progress) => {
-          size = progress.loadedBytes;
-          writeOpts.onProgress?.(progress);
-        },
-      }
-    );
+    try {
+      const streamed = await blockBlob.uploadStream(
+        node,
+        blockSize,
+        concurrency,
+        {
+          ...writeOpts,
+          onProgress: (progress) => {
+            size = progress.loadedBytes;
+            writeOpts.onProgress?.(progress);
+          },
+        }
+      );
 
-    return {
-      etag: stripEtag(streamed.etag),
-      lastModified: streamed.lastModified?.getTime(),
-      size,
-    };
+      return {
+        etag: stripEtag(streamed.etag),
+        lastModified: streamed.lastModified?.getTime(),
+        size,
+      };
+    } finally {
+      // The client leaves a refused upload's source open, and locked.
+      node.destroy();
+    }
   }
 
   const uploaded = await blockBlob.uploadData(uint8ToBuffer(data), {

@@ -4,6 +4,7 @@ import { PassThrough, Readable } from "node:stream";
 
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
+import { expectSourceReleased, refuseUpload } from "./refused-upload.js";
 
 const lastOptsOf = (m: { mock: { calls: unknown[][] } }) =>
   m.mock.calls.at(-1)?.at(-1) as { abortSignal?: AbortSignal } | undefined;
@@ -1209,6 +1210,21 @@ describe("azure adapter", () => {
       expect(result.etag).toBe("etag-stream");
       // A lookup could be refused, or find another writer's blob.
       expect(getPropertiesMock).not.toHaveBeenCalled();
+    });
+
+    test("a refused upload lets go of its source", async () => {
+      uploadStreamMock.mockImplementationOnce(refuseUpload);
+
+      const files = new Files({
+        adapter: azure({
+          accountKey: "k",
+          accountName: ACCOUNT,
+          container: CONTAINER,
+        }),
+        retries: 0,
+      });
+
+      await expectSourceReleased((source) => files.upload("s.txt", source));
     });
 
     test("ReadableStream progress has no total", async () => {

@@ -13,6 +13,7 @@ import type {
 } from "../index.js";
 import { noteOneFolderListing } from "../internal/capabilities.js";
 import {
+  cancelOnAbort,
   countSent,
   joinPublicUrl,
   makeErrorMapper,
@@ -141,11 +142,10 @@ const sliceStream = (bytes: Uint8Array): ReadableStream<Uint8Array> => {
 };
 
 /**
- * Bind `signal` to a request or response body. The Bunny SDK calls `fetch`
- * without a signal, so the body is the only handle on the request: aborting
- * cancels the source and errors the piped stream, which makes `fetch` drop an
- * upload mid-body (so it can't land later over a newer write) or stop reading
- * a download. The pipe lets go of the signal once it finishes.
+ * Bind `signal` to a response body. The Bunny SDK calls `fetch` without a
+ * signal, so the body is the only handle on the request: aborting cancels the
+ * source and errors the piped stream, which stops the download. The pipe lets
+ * go of the signal once it finishes.
  */
 const abortable = (
   stream: ReadableStream<Uint8Array>,
@@ -173,15 +173,7 @@ const fromSdkStream = (
   return iterable as ReadableStream<Uint8Array>;
 };
 
-const streamFromBytes = (
-  bytes: Uint8Array | ReadableStream<Uint8Array>,
-  signal: AbortSignal | undefined
-): BunnyUploadStream => {
-  const stream = abortable(
-    bytes instanceof ReadableStream ? bytes : sliceStream(bytes),
-    signal
-  );
-
+const toSdkStream = (stream: ReadableStream<Uint8Array>): BunnyUploadStream => {
   // TS won't relate the twin declarations directly, so go through the
   // async-iterable contract both declare.
   const iterable: AsyncIterable<Uint8Array> = stream;
@@ -453,12 +445,26 @@ export const bunnyStorage = (
       );
 
       const source = await sourceEntry.data();
-      await BunnyStorageSDK.file.upload(
-        client,
-        toBunnyFilePath(to),
-        streamFromBytes(fromSdkStream(source.stream), signal),
-        { contentType: sourceEntry.contentType || "application/octet-stream" }
-      );
+      const stream = fromSdkStream(source.stream);
+
+      try {
+        await cancelOnAbort(stream, signal, (data) =>
+          BunnyStorageSDK.file.upload(
+            client,
+            toBunnyFilePath(to),
+            toSdkStream(data),
+            {
+              contentType:
+                sourceEntry.contentType || "application/octet-stream",
+            }
+          )
+        );
+      } catch (error) {
+        // Nobody else has the download a refused copy leaves open.
+        await Promise.allSettled([stream.cancel()]);
+
+        throw error;
+      }
     },
     async delete(key) {
       const path = toBunnyFilePath(key);
@@ -600,22 +606,30 @@ export const bunnyStorage = (
         )
       );
     },
-    async upload(key, body: Body, options): Promise<UploadResult> {
+    async upload(key, content: Body, options): Promise<UploadResult> {
       // `metadata` / `cacheControl` are rejected centrally by the Files wrapper
       // (this adapter advertises neither) — the Bunny Storage SDK has no
       // arbitrary-metadata or cache-header field.
       const signal = options?.signal;
 
-      const normalized = await normalizeBody(body, options?.contentType);
+      const normalized = await normalizeBody(content, options?.contentType);
       const path = toBunnyFilePath(key);
-      const { body: data, sent } = countSent(normalized.data);
 
-      await BunnyStorageSDK.file.upload(
-        client,
-        path,
-        streamFromBytes(data, signal),
-        { contentType: normalized.contentType }
-      );
+      const body =
+        normalized.data instanceof ReadableStream
+          ? normalized.data
+          : sliceStream(normalized.data);
+
+      // The SDK's `fetch` gets no signal, so ending the body is what makes it
+      // drop an aborted upload, which could land later over a newer write.
+      const size = await cancelOnAbort(body, signal, async (source) => {
+        const { body: counted, sent } = countSent(source);
+        await BunnyStorageSDK.file.upload(client, path, toSdkStream(counted), {
+          contentType: normalized.contentType,
+        });
+
+        return sent();
+      });
 
       // Bunny's PUT response carries no body or metadata. Round-trip via
       // `file.get` so `etag`, `lastModified`, and the authoritative size
@@ -637,7 +651,7 @@ export const bunnyStorage = (
         return {
           contentType: normalized.contentType,
           key,
-          size: sent(),
+          size,
         };
       }
     },

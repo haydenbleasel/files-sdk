@@ -1398,7 +1398,7 @@ describe("s3 adapter", () => {
     // auto-route to lib-storage's Upload, which streams the body part-by-part.
     expect(FakeUpload.instances).toBe(1);
     expect(s3Mock.commandCalls(PutObjectCommand)).toHaveLength(0);
-    expect(FakeUpload.lastOptions?.params?.Body).toBe(stream);
+    expect(FakeUpload.lastOptions?.params?.Body).toBeInstanceOf(ReadableStream);
     expect(result.size).toBe(2);
     expect(result.lastModified).toBe(1_700_000_000_000);
   });

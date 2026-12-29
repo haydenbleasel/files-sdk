@@ -1215,6 +1215,9 @@ export const ftp = (opts: FtpAdapterOptions = {}): FtpAdapter => {
         try {
           await uploadInto(client, remote, source);
         } finally {
+          // A refused upload leaves its source open, and locked.
+          source.destroy();
+
           if (report) {
             client.trackProgress();
           }

@@ -3,6 +3,7 @@ import * as blob from "@vercel/blob";
 
 import type {
   Adapter,
+  Body,
   FileInfo,
   ListResult,
   PartMeta,
@@ -15,6 +16,7 @@ import {
   assertRangeSatisfiable,
   assertResponseRangeHonored,
   assertSlashDelimiter,
+  cancelOnAbort,
   countSent,
   DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
@@ -462,6 +464,9 @@ interface BlobAuthOptions {
   oidcToken?: string;
   storeId?: string;
 }
+
+/** The SDK takes an empty string for a missing body. */
+const toPutBody = (body: Body): Body => (body === "" ? new Uint8Array() : body);
 
 export const vercelBlob = (
   config: VercelBlobAdapterOptions = {}
@@ -1072,16 +1077,7 @@ export const vercelBlob = (
     async upload(key, body, options) {
       assertWritableKey(key);
 
-      // The SDK takes an empty string for a missing body.
-      const { body: content, sent } = countSent(
-        body === "" ? new Uint8Array() : body
-      );
-
-      // SAFETY: `Body`'s typed-array members are missing from the SDK's
-      // `PutBody`, but the SDK forwards any non-stream body to `fetch`
-      // untouched (sizing it via `byteLength`), so every `Body` shape is a
-      // valid body at runtime. The cast only bridges the declared unions.
-      const result = await blob.put(key, content as Blob | string, {
+      const putOptions = {
         access,
         addRandomSuffix,
         allowOverwrite,
@@ -1096,14 +1092,33 @@ export const vercelBlob = (
           onUploadProgress: (e: { loaded: number; total: number }) =>
             options.onProgress?.({ loaded: e.loaded, total: e.total }),
         }),
-      });
+      };
+
+      const { result, sent } = await cancelOnAbort(
+        toPutBody(body),
+        options?.signal,
+        async (source) => {
+          const counted = countSent(source);
+
+          // SAFETY: `Body`'s typed-array members are missing from the SDK's
+          // `PutBody`, but the SDK forwards any non-stream body to `fetch`
+          // untouched (sizing it via `byteLength`), so every `Body` shape is a
+          // valid body at runtime. The cast only bridges the declared unions.
+          const content = counted.body as Blob | string;
+
+          return {
+            result: await blob.put(key, content, putOptions),
+            sent: counted.sent(),
+          };
+        }
+      );
 
       // Vercel's PutBlobResult has no size, so a stream body gets a follow-up
       // head() for the authoritative size (and lastModified). For known-size
       // bodies, skip the extra round trip. The lookup is best effort: the blob
       // is already written, so a failed head() reports the bytes sent rather
       // than failing the upload.
-      let size = sent();
+      let size = sent;
       let lastModified = Date.now();
 
       if (body instanceof ReadableStream) {

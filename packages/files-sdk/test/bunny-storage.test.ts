@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Files } from "../src/index.js";
 import { FilesError } from "../src/internal/errors.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { expectSourceReleased, refuseUpload } from "./refused-upload.js";
 
 interface StoredEntry {
   bytes: Uint8Array;
@@ -982,6 +983,34 @@ describe("bunnyStorage adapter", () => {
     const result = await files.upload("stream.dat", stream);
     expect(result.size).toBe(payload.byteLength);
     expect(getMock).toHaveBeenCalledTimes(1);
+  });
+
+  test("a refused upload lets go of its source", async () => {
+    uploadMock.mockImplementationOnce((_zone, _path, stream) =>
+      refuseUpload(stream)
+    );
+    const files = new Files({ adapter: uploadsAdapter(), retries: 0 });
+    await expectSourceReleased((source) => files.upload("s.dat", source));
+  });
+
+  test("a refused copy closes the download it was reading", async () => {
+    await uploadsAdapter().upload("a.txt", "a");
+    const entry = await getMock(undefined, "/a.txt");
+    const cancel = mock();
+    getMock.mockImplementationOnce(() =>
+      Promise.resolve({
+        ...entry,
+        data: async () => ({
+          ...(await entry.data()),
+          stream: new ReadableStream<Uint8Array>({ cancel }),
+        }),
+      })
+    );
+    uploadMock.mockImplementationOnce(() => Promise.reject(new Error("403")));
+    await expect(
+      uploadsAdapter().copy("a.txt", "b.txt")
+    ).rejects.toBeInstanceOf(FilesError);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   test("a stream upload whose follow-up lookup fails reports the bytes sent", async () => {

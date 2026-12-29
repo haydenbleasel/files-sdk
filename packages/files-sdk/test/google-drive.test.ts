@@ -19,6 +19,7 @@ import type { ResumableUploadSession } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
 import { STABLE_MODIFIED, makeFakeGoogleDrive } from "./fake-google-drive.js";
 import type { FakeFile } from "./fake-google-drive.js";
+import { expectSourceReleased, refuseUpload } from "./refused-upload.js";
 
 const reqOptsOf = (m: { mock: { calls: unknown[][] } }) =>
   m.mock.calls.at(-1)?.[1] as { signal?: AbortSignal } | undefined;
@@ -482,6 +483,14 @@ describe("google-drive adapter", () => {
     const media = createdMedia();
     expect(Buffer.from(media.bytes).toString()).toBe("hello world");
     expect(media.mediaType).toBe(OCTET);
+  });
+
+  test("a refused upload lets go of its source", async () => {
+    filesCreateMock.mockImplementationOnce((params) =>
+      refuseUpload((params as { media: { body: Readable } }).media.body)
+    );
+    const files = new Files({ adapter: googleDrive(baseOpts), retries: 0 });
+    await expectSourceReleased((source) => files.upload("s.txt", source));
   });
 
   test("the fileId cache evicts its least recently used key past fileIdCacheSize", async () => {

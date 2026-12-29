@@ -27,6 +27,7 @@ import {
   responseError,
   wrapResult,
 } from "./fake-dropbox.js";
+import { expectSourceReleased } from "./refused-upload.js";
 import { unrangedResponse } from "./unranged-response.js";
 
 // Read helpers (an `await` result is never dereferenced inline).
@@ -258,6 +259,17 @@ describe("dropbox adapter", () => {
     expect(r.size).toBe("part-1-part-2".length);
     const f = await files.download("streamed.txt");
     expect(await f.text()).toBe("part-1-part-2");
+  });
+
+  test("a refused upload lets go of its source", async () => {
+    filesUploadSessionStartMock.mockImplementationOnce(() =>
+      Promise.reject(new Error("refused"))
+    );
+    const files = new Files({ adapter: dropbox(baseOpts), retries: 0 });
+    await expectSourceReleased(
+      (source) => files.upload("big.bin", source),
+      1024 * 1024
+    );
   });
 
   test("upload accepts an ArrayBuffer", async () => {

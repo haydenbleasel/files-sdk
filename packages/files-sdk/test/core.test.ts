@@ -76,11 +76,10 @@ const chunksOf = (...parts: string[]): ReadableStream<Uint8Array> =>
 const echo = <T>(data: T): Promise<T> => Promise.resolve(data);
 
 describe("cancelOnAbort", () => {
-  test("hands over a body it has nothing to do for as it is", async () => {
-    const stream = chunksOf("a");
+  test("hands over a body that isn't a stream as it is", async () => {
     const { signal } = new AbortController();
     expect(await cancelOnAbort("a", signal, echo)).toBe("a");
-    expect(await cancelOnAbort(stream, undefined, echo)).toBe(stream);
+    expect(await cancelOnAbort("a", undefined, echo)).toBe("a");
   });
 
   test("passes a stream's chunks through", async () => {
@@ -88,6 +87,19 @@ describe("cancelOnAbort", () => {
     expect(await cancelOnAbort(chunksOf("a", "b"), signal, readText)).toBe(
       "ab"
     );
+  });
+
+  test("hands a source back unlocked without a signal too", async () => {
+    const source = chunksOf("a", "b");
+
+    const refused = cancelOnAbort(source, undefined, async (data) => {
+      await (data as ReadableStream<Uint8Array>).getReader().read();
+
+      throw new Error("403");
+    });
+
+    await expect(refused).rejects.toThrow("403");
+    expect(source.locked).toBe(false);
   });
 
   test("passes a stream's own failure through", async () => {

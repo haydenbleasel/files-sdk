@@ -1475,7 +1475,7 @@ export const googleDrive = (
 
       assertAppPropertiesFit(appProperties);
 
-      const { data } = await inWriteTurn(key, async () => {
+      const write = async () => {
         // Drive has no unique-name constraint, so an unconditional create
         // would strand a duplicate per overwrite and wedge every later read
         // on that key with a Conflict. Look the key up fresh and update the
@@ -1510,6 +1510,11 @@ export const googleDrive = (
             options
           );
         }
+      };
+
+      const { data } = await inWriteTurn(key, write).finally(() => {
+        // A refused upload leaves its source open, and locked.
+        normalized.stream.destroy();
       });
 
       const fileId = data.id;

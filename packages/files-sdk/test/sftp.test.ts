@@ -18,6 +18,7 @@ import {
   STABLE_MTIME,
 } from "./fake-sftp-server.js";
 import type { FakeSftpServer } from "./fake-sftp-server.js";
+import { expectSourceReleased, refuseUpload } from "./refused-upload.js";
 
 let sftpServer: FakeSftpServer;
 let store: FakeSftpServer["store"];
@@ -968,6 +969,12 @@ describe("sftp edge cases (injected client)", () => {
 
     const result = await files.upload("s.bin", stream);
     expect(result.size).toBe(7);
+  });
+
+  test("a refused upload lets go of its source", async () => {
+    const client = Object.assign(makeFakeClient(), { put: refuseUpload });
+    const files = new Files({ adapter: sftp({ client }), retries: 0 });
+    await expectSourceReleased((source) => files.upload("s.bin", source));
   });
 
   test("head on a directory throws NotFound", async () => {

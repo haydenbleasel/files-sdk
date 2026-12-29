@@ -12,6 +12,7 @@ import {
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { expectSourceReleased, refuseUpload } from "./refused-upload.js";
 import { unrangedResponse } from "./unranged-response.js";
 
 // The real error classes, captured before the module is mocked and
@@ -1496,6 +1497,14 @@ describe("vercel-blob adapter", () => {
       key: "s.bin",
       size: 3,
     });
+  });
+
+  test("a refused upload lets go of its source", async () => {
+    putMock.mockImplementationOnce((_pathname, body) =>
+      refuseUpload(body as ReadableStream<Uint8Array>)
+    );
+    const files = new Files({ adapter: vercelBlob(), retries: 0 });
+    await expectSourceReleased((source) => files.upload("s.bin", source));
   });
 
   test("upload of known-size body skips the extra head() round trip", async () => {

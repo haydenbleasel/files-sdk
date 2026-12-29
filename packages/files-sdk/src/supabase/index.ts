@@ -17,6 +17,7 @@ import type {
 } from "../index.js";
 import {
   assertSlashDelimiter,
+  cancelOnAbort,
   countSent,
   DEFAULT_CONTENT_TYPE,
   DEFAULT_URL_EXPIRES_IN,
@@ -779,6 +780,8 @@ interface DirectUploadOptions {
   signal: AbortSignal | undefined;
 }
 
+type DirectUploadBody = Uint8Array | ReadableStream<Uint8Array> | Blob;
+
 /**
  * The request storage-js's `upload()` sends (`POST /object/{bucket}/{key}`
  * with `x-upsert: true`), built with an encoded key. A Blob goes multipart
@@ -786,7 +789,7 @@ interface DirectUploadOptions {
  * raw with them as headers.
  */
 const directUploadInit = (
-  data: Uint8Array | ReadableStream<Uint8Array> | Blob,
+  data: DirectUploadBody,
   opts: DirectUploadOptions
 ): StorageRequestInit => {
   const cacheSeconds = opts.cacheSeconds ?? DEFAULT_CACHE_SECONDS;
@@ -1647,26 +1650,29 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
 
       const normalized = await normalizeBody(body, options?.contentType);
       const { contentType, contentLength } = normalized;
-      const { body: data, sent } = countSent(normalized.data);
 
       const cacheSeconds = options?.cacheControl
         ? cacheControlSeconds(options.cacheControl)
         : undefined;
 
-      if (requestContext) {
-        await discard(
-          await send(
-            requestContext,
-            `/object/${objectPath(name)}`,
-            directUploadInit(data, {
-              cacheSeconds,
-              contentType,
-              metadata: options?.metadata,
-              signal: options?.signal,
-            })
-          )
-        );
-      } else {
+      const write = async (data: DirectUploadBody): Promise<void> => {
+        if (requestContext) {
+          await discard(
+            await send(
+              requestContext,
+              `/object/${objectPath(name)}`,
+              directUploadInit(data, {
+                cacheSeconds,
+                contentType,
+                metadata: options?.metadata,
+                signal: options?.signal,
+              })
+            )
+          );
+
+          return;
+        }
+
         const fileOptions = {
           contentType,
           upsert: true,
@@ -1686,11 +1692,21 @@ export const supabase = (opts: SupabaseAdapterOptions): SupabaseAdapter => {
         if (error) {
           throw mapSupabaseError(error);
         }
-      }
+      };
 
       // For a stream, ask `info()` for the authoritative size. For buffer
       // bodies we already have it.
-      let size = sent();
+      let size = await cancelOnAbort(
+        normalized.data,
+        options?.signal,
+        async (source) => {
+          const { body: data, sent } = countSent(source);
+          await write(data);
+
+          return sent();
+        }
+      );
+
       let etag: string | undefined;
       let lastModified: number | undefined;
 

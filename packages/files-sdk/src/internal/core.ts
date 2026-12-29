@@ -719,18 +719,19 @@ export const countSent = <T extends Body>(body: T): CountedBody<T> => {
  *
  * A client that is told to abort stops sending, but one that is waiting for
  * the stream's next chunk goes on waiting: the source stays open, and any
- * cleanup the client does once its reads settle never starts.
+ * cleanup the client does once its reads settle never starts. Node's `fetch`
+ * never cancels the body of a request it drops, whatever the reason.
  *
  * The listener goes when `send` settles, so a long-lived signal doesn't keep
- * finished uploads reachable. The source's lock goes with it, so the caller can
- * still cancel a stream whose upload failed part way.
+ * finished uploads reachable. The source's lock goes with it, signal or not, so
+ * the caller can still cancel a stream whose upload failed part way.
  */
 export const cancelOnAbort = async <Data, Result>(
   data: Data | ReadableStream<Uint8Array>,
   signal: AbortSignal | undefined,
   send: (data: Data | ReadableStream<Uint8Array>) => Promise<Result>
 ): Promise<Result> => {
-  if (!signal || !(data instanceof ReadableStream)) {
+  if (!(data instanceof ReadableStream)) {
     return await send(data);
   }
 
@@ -748,7 +749,7 @@ export const cancelOnAbort = async <Data, Result>(
 
         // Cancelling settles a pending read as `done`. Closing here would pass
         // a cut-off body as the whole thing; `onAbort` has failed it already.
-        if (signal.aborted) {
+        if (signal?.aborted) {
           return;
         }
 
@@ -766,26 +767,26 @@ export const cancelOnAbort = async <Data, Result>(
   );
 
   const onAbort = async () => {
-    controller?.error(abortError(signal.reason));
+    controller?.error(abortError(signal?.reason));
 
     try {
-      await (reader ?? data).cancel(signal.reason);
+      await (reader ?? data).cancel(signal?.reason);
     } catch {
       // The abort, not a failure cancelling the source, is what the caller sees.
     }
   };
 
-  if (signal.aborted) {
+  if (signal?.aborted) {
     // The event has been and gone.
     void onAbort();
   } else {
-    signal.addEventListener("abort", onAbort, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
   }
 
   try {
     return await send(source);
   } finally {
-    signal.removeEventListener("abort", onAbort);
+    signal?.removeEventListener("abort", onAbort);
     reader?.releaseLock();
   }
 };

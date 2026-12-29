@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
 
 import SftpClient from "ssh2-sftp-client";
 
@@ -1010,7 +1011,15 @@ export const sftp = (opts: SftpAdapterOptions = {}): SftpAdapter => {
             ? toNodeReadable(data, options?.signal)
             : uint8ToBuffer(data);
 
-        await client.put(input, remote);
+        try {
+          await client.put(input, remote);
+        } finally {
+          // A refused upload leaves its source open, and locked.
+          if (input instanceof Readable) {
+            input.destroy();
+          }
+        }
+
         let size = contentLength;
 
         if (size === undefined) {

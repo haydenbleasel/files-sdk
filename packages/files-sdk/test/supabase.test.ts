@@ -5,6 +5,7 @@ import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
 import { attachmentDisposition } from "../src/internal/content-disposition.js";
 import { expectDispositionRefusal } from "./disposition-refusal.js";
+import { expectSourceReleased, refuseUpload } from "./refused-upload.js";
 
 const sigOf = (m: { mock: { calls: unknown[][] } }, index: number) =>
   m.mock.calls.at(-1)?.[index] as { signal?: AbortSignal } | undefined;
@@ -533,6 +534,14 @@ describe("supabase adapter", () => {
       expect(result.size).toBe(5);
       expect(result.etag).toBe("etag-a");
       expect(result.lastModified).toBe(STABLE_LAST_MODIFIED_MS);
+    });
+
+    test("a refused upload lets go of its source", async () => {
+      uploadMock.mockImplementationOnce((_path, body) =>
+        refuseUpload(body as ReadableStream<Uint8Array>)
+      );
+      const files = new Files({ adapter: makeAdapter(), retries: 0 });
+      await expectSourceReleased((source) => files.upload("s.txt", source));
     });
 
     test("a ReadableStream upload reports the bytes sent when the follow-up info() fails", async () => {
