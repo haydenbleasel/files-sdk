@@ -15,6 +15,7 @@ import {
   isReportedError,
   markClientFacing,
   redactKeys,
+  redactionsFor,
 } from "../router-core/envelope.js";
 import type { TokenPayload } from "../router-core/sign-token.js";
 import { signToken, verifyToken } from "../router-core/sign-token.js";
@@ -60,6 +61,8 @@ export interface UploadConfig {
   reportError: (error: unknown) => void;
   maxUploadSize?: number;
   proxyUrl: (token: string) => string;
+  /** Rewrites a storage key to the client's in this request's error message. */
+  redact: (storageKey: string, clientKey: string) => void;
   /** The request's canonical non-routing query — see {@link boundQuery}. */
   boundQuery: string;
   /** The request URL's path — a token only redeems at the endpoint that minted it. */
@@ -548,7 +551,10 @@ const completeOne = async (
   // A failed removal's provider message names the storage key; the client
   // hears its own.
   const redact = (message: string): string =>
-    redactKeys(message, new Map([[key, unscope(key)]]));
+    redactKeys(
+      message,
+      new Map(redactionsFor(cfg.files.prefix, key, unscope(key)))
+    );
 
   try {
     // A replayed `complete` for an upload this store already settled gets the
@@ -640,7 +646,10 @@ const completeOne = async (
       cfg.reportError(error);
     }
 
-    return { error: bulkErrorToWire(error, key, unscope), ok: false };
+    return {
+      error: bulkErrorToWire(error, key, unscope, cfg.files.prefix),
+      ok: false,
+    };
   }
 };
 
@@ -688,6 +697,9 @@ export const handleProxyUpload = async (
   }
 
   const { key, contentType, via } = verified.payload;
+  // `authorize` didn't run, so its prefix isn't known here, but a minted key is
+  // that prefix and a name without a slash.
+  cfg.redact(key, key.slice(key.lastIndexOf("/") + 1));
   const maxSize = clampMaxSize(verified.payload.maxSize, cfg.maxUploadSize);
 
   // A token minted for a storage-signed target redeems at storage, never

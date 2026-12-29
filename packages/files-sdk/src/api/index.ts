@@ -26,6 +26,7 @@ import { isFunction } from "../internal/is.js";
 import {
   isReportedError,
   markClientFacing,
+  redactionsFor,
   toErrorResult,
 } from "../internal/router-core/envelope.js";
 import type { AllowedOrigins } from "../internal/router-core/origin.js";
@@ -272,7 +273,7 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
     secret,
   } satisfies Omit<
     HandlerContext,
-    "files" | "req" | "proxyUrl" | "redactions" | "reportError" | "reserved"
+    "files" | "req" | "proxyUrl" | "redact" | "reportError" | "reserved"
   >;
 
   const maxJsonBodySize = opts.maxJsonBodySize ?? DEFAULT_MAX_JSON_BODY_SIZE;
@@ -319,7 +320,15 @@ export const createFilesRouter = <TData = undefined, TContext = undefined>(
         ...base,
         files,
         proxyUrl,
-        redactions,
+        redact: (storageKey, clientKey) => {
+          for (const [from, to] of redactionsFor(
+            files.prefix,
+            storageKey,
+            clientKey
+          )) {
+            redactions.set(from, to);
+          }
+        },
         reportError,
         req,
         reserved: reservedKeyPrefixes(files),

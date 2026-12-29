@@ -2470,6 +2470,16 @@ const filesMeta = (res: Response) =>
     size?: number;
   };
 
+interface WireErrors {
+  errors: { error: { message: string } }[];
+}
+
+// An adapter's own refusal, naming the key as most of them do.
+const refuseKey = (stored: unknown) =>
+  Promise.reject(
+    new FilesError("Invalid", `refused: ${JSON.stringify(stored)}`)
+  );
+
 // A storage error whose message carries what must never reach a client.
 const leaky = (code: FilesError["code"], opts = {}) =>
   new FilesError(
@@ -3134,6 +3144,119 @@ describe("createFilesRouter — error messages stay on the server", () => {
     expect(res.status).toBe(422);
     expect((await readJson<Envelope>(res)).error.message).toBe(
       "a -> a/b refused"
+    );
+  });
+
+  // An adapter quotes the key it was given, `Files` prefix included, with
+  // JSON.stringify, which escapes some characters. `$&` is what a string
+  // `replace` reads as "the text that matched".
+  test.each(["a.txt", 'a "b".txt', "a\nb.txt", "a\\b.txt", "$&.txt"])(
+    "a refusal naming %j never shows either prefix",
+    async (key) => {
+      const files = createFiles({
+        adapter: { ...memory(), head: refuseKey, upload: refuseKey },
+        prefix: "env/prod",
+      });
+
+      const r = router({
+        allowedOrigins: () => true,
+        authorize: () => ({ keyPrefix: "users/u1" }),
+        files,
+      });
+
+      const refused = `refused: ${JSON.stringify(key)}`;
+      const head = await r.handle(post({ key, op: "head" }));
+      expect((await readJson<Envelope>(head)).error.message).toBe(refused);
+
+      const keyed = await r.handle(
+        put(`op=upload&key=${encodeURIComponent(key)}`, "hi")
+      );
+
+      expect((await readJson<Envelope>(keyed)).error.message).toBe(refused);
+
+      const bulk = await r.handle(post({ keys: [key], op: "head-many" }));
+      const { errors } = await readJson<WireErrors>(bulk);
+      expect(first(errors).error.message).toBe(refused);
+    }
+  );
+
+  test("a keyless upload's refusals never show either prefix", async () => {
+    const base = memory();
+    let landed = false;
+
+    const files = createFiles({
+      adapter: {
+        ...base,
+        delete: refuseKey,
+        head: (key, opts) => (landed ? base.head(key, opts) : refuseKey(key)),
+        upload: refuseKey,
+      },
+      prefix: "env/prod",
+    });
+
+    const r = router({
+      allowedOrigins: () => true,
+      authorize: () => ({ keyPrefix: "users/u1" }),
+      files,
+      maxUploadSize: 3,
+    });
+
+    const presign = await r.handle(
+      post({ files: [{ name: "x.txt", type: "text/plain" }], op: "presign" })
+    );
+
+    const { id, key, target } = first(
+      (
+        await readJson<{
+          uploads: { id: string; key: string; target: { url: string } }[];
+        }>(presign)
+      ).uploads
+    );
+
+    const sent = await r.handle(
+      new Request(target.url, { body: "hi", method: "PUT" })
+    );
+
+    expect((await readJson<Envelope>(sent)).error.message).toBe(
+      `refused: "${key}"`
+    );
+
+    const complete = async () => {
+      const res = await r.handle(
+        post({ completions: [{ id, key }], op: "complete" })
+      );
+
+      return first((await readJson<WireErrors>(res)).errors).error.message;
+    };
+
+    expect(await complete()).toBe(`refused: "${key}"`);
+
+    await createFiles({ adapter: base }).upload(
+      `env/prod/users/u1/${key}`,
+      "0123456789"
+    );
+    landed = true;
+    expect(await complete()).toBe(
+      `uploaded object is 10 bytes, exceeds maxSize 3 (removing it failed: refused: "${key}")`
+    );
+  });
+
+  test("a refused list of the whole scope doesn't name the Files prefix", async () => {
+    const files = createFiles({
+      adapter: {
+        ...memory(),
+        list: (opts) =>
+          Promise.reject(
+            new FilesError("Unsupported", `cannot list "${opts?.prefix}"`)
+          ),
+      },
+      prefix: "env/prod",
+    });
+
+    const r = router({ files, operations: ["list"] });
+    const res = await r.handle(post({ op: "list" }));
+    expect((await readJson<Envelope>(res)).error.message).toBe(
+      'cannot list ""'
     );
   });
 

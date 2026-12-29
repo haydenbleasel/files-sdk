@@ -107,6 +107,22 @@ const wireCodeFromFilesError = (code: FilesErrorCode): WireErrorCode =>
  */
 export type KeyRedactions = ReadonlyMap<string, string>;
 
+/**
+ * The {@link KeyRedactions} entries for one key: as the gateway passed it to
+ * `Files`, and as the adapter saw it, under that instance's own `prefix`.
+ */
+export const redactionsFor = (
+  filesPrefix: string,
+  storageKey: string,
+  clientKey: string
+): [string, string][] => [
+  [storageKey, clientKey],
+  [filesPrefix ? `${filesPrefix}/${storageKey}` : storageKey, clientKey],
+];
+
+/** `key` as `JSON.stringify` quotes it, which is how most messages name one. */
+const quoted = (key: string): string => JSON.stringify(key).slice(1, -1);
+
 /** `message` with every resolved storage key replaced by the client's key. */
 export const redactKeys = (
   message: string,
@@ -122,7 +138,10 @@ export const redactKeys = (
 
   for (const [storage, client] of entries) {
     if (storage !== client && storage !== "") {
-      out = out.replaceAll(storage, client);
+      // Functions, since a string's `$&` would put the storage key back.
+      out = out
+        .replaceAll(storage, () => client)
+        .replaceAll(quoted(storage), () => quoted(client));
     }
   }
 

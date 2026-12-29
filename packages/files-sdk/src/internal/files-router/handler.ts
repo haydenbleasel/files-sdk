@@ -76,10 +76,10 @@ export interface HandlerContext {
    */
   reserved: readonly string[];
   /**
-   * Storage key → client key for every key this request resolved, so an error
-   * message naming the storage key can be rewritten before it goes out.
+   * Remember the client's name for a storage key this request resolved, so an
+   * error message naming the storage key is rewritten before it goes out.
    */
-  redactions: Map<string, string>;
+  redact: (storageKey: string, clientKey: string) => void;
   authorize?: Authorize;
   operations?: ReadonlySet<FilesOperation>;
   allowedOrigins?: AllowedOrigins;
@@ -327,7 +327,7 @@ const bulkErrors = (
           ctx.reportError(e.error);
         }
 
-        return bulkErrorToWire(e.error, e.key, unscope);
+        return bulkErrorToWire(e.error, e.key, unscope, ctx.files.prefix);
       })
     : undefined;
 
@@ -353,6 +353,7 @@ const uploadCfg = (
   maxUploadSize: ctx.maxUploadSize,
   now: ctx.now,
   proxyUrl: ctx.proxyUrl,
+  redact: ctx.redact,
   reportError: ctx.reportError,
   reserved: ctx.reserved,
   secret: ctx.secret,
@@ -458,7 +459,7 @@ const authorizeOp = (
  */
 const scoped = (ctx: HandlerContext, scope: Scope, key: string): string => {
   const storageKey = scopeKey(scope.prefix, key, ctx.reserved);
-  ctx.redactions.set(storageKey, key);
+  ctx.redact(storageKey, key);
 
   return storageKey;
 };
@@ -478,9 +479,7 @@ const scopedPrefix = (
     throw outsideScope();
   }
 
-  if (storagePrefix !== "") {
-    ctx.redactions.set(storagePrefix, clientPrefix);
-  }
+  ctx.redact(storagePrefix, clientPrefix);
 
   return storagePrefix;
 };

@@ -5,7 +5,7 @@
 
 import type { FileInfo } from "../../index.js";
 import type { FilesError } from "../errors.js";
-import { serializeFilesError } from "../router-core/envelope.js";
+import { redactionsFor, serializeFilesError } from "../router-core/envelope.js";
 import type { WireBulkError, WireFileInfo } from "./protocol.js";
 
 export const fileInfoToWire = (
@@ -35,18 +35,22 @@ export const fileInfoToWire = (
 
 /**
  * A per-key bulk failure for the wire: the key unscoped, and the storage key a
- * provider's message names rewritten to it, so the authorize prefix never
- * reaches the client.
+ * provider's message names rewritten to it, so neither the authorize prefix nor
+ * the `Files` instance's own reaches the client.
  */
 export const bulkErrorToWire = (
   error: FilesError,
   key: string,
-  unscope: (key: string) => string
+  unscope: (key: string) => string,
+  filesPrefix: string
 ): WireBulkError => {
   const clientKey = unscope(key);
 
   return {
-    error: serializeFilesError(error, new Map([[key, clientKey]])),
+    error: serializeFilesError(
+      error,
+      new Map(redactionsFor(filesPrefix, key, clientKey))
+    ),
     key: clientKey,
   };
 };
