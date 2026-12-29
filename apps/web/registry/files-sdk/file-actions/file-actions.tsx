@@ -68,7 +68,7 @@ const parentOf = (key: string): string => {
  * The key a copy, rename or move writes to. Rename and move are both a
  * `move()`; rename re-attaches the parent prefix.
  */
-const targetOf = (action: Action | null, key: string, dest: string): string =>
+const targetOf = (action: Action, key: string, dest: string): string =>
   action === "rename" ? parentOf(key) + dest : dest;
 
 /** What to ask before writing to `target`, or `undefined` when it's free. */
@@ -102,7 +102,10 @@ export const FileActions = ({
   children,
   className,
 }: FileActionsProps) => {
-  const [action, setAction] = useState<Action | null>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  // What the dialog is for. Kept when it closes, so its text and fields don't
+  // change while it animates out.
+  const [action, setAction] = useState<Action>("copy");
   const [dest, setDest] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
@@ -113,22 +116,24 @@ export const FileActions = ({
   // from an earlier one can't close, unlock or put its error in this one.
   const dialogRef = useRef(0);
 
-  const show = useCallback((next: Action | null) => {
+  const close = useCallback(() => {
     dialogRef.current += 1;
-    setBusy(false);
-    setActionError(undefined);
-    setWarned(undefined);
-    setAction(next);
+    setIsOpen(false);
   }, []);
 
   const open = useCallback(
     (next: Action) => {
       const parent = parentOf(fileKey);
+      dialogRef.current += 1;
+      setAction(next);
       // Rename edits just the basename; copy/move edit the whole key.
       setDest(next === "rename" ? fileKey.slice(parent.length) : fileKey);
-      show(next);
+      setBusy(false);
+      setActionError(undefined);
+      setWarned(undefined);
+      setIsOpen(true);
     },
-    [fileKey, show]
+    [fileKey]
   );
 
   const download = useCallback(async () => {
@@ -153,7 +158,8 @@ export const FileActions = ({
   const warning = warned?.target === target ? warned.message : undefined;
 
   const confirm = useCallback(async () => {
-    if (!action) {
+    // The buttons still work while the dialog animates out.
+    if (!isOpen) {
       return;
     }
 
@@ -199,13 +205,13 @@ export const FileActions = ({
     }
 
     if (isCurrent()) {
-      show(null);
+      close();
     }
 
     // Outside the `try`, so a callback that throws doesn't read as a failed
     // action.
     onChanged?.();
-  }, [action, files, fileKey, onChanged, show, target, warning]);
+  }, [action, close, files, fileKey, isOpen, onChanged, target, warning]);
 
   let confirmLabel = "Confirm";
 
@@ -273,13 +279,10 @@ export const FileActions = ({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog
-        onOpenChange={(next) => !next && show(null)}
-        open={action !== null}
-      >
+      <Dialog onOpenChange={(next) => !next && close()} open={isOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{action ? TITLES[action] : ""}</DialogTitle>
+            <DialogTitle>{TITLES[action]}</DialogTitle>
             <DialogDescription className="truncate">
               {fileKey}
             </DialogDescription>
@@ -308,7 +311,7 @@ export const FileActions = ({
           )}
 
           <DialogFooter>
-            <Button onClick={() => show(null)} type="button" variant="outline">
+            <Button onClick={close} type="button" variant="outline">
               Cancel
             </Button>
             {/* Only marked disabled while it runs, so it keeps focus for the

@@ -54,12 +54,19 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
   const [trashed, setTrashed] = useState<TrashedFile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [busy, setBusy] = useState<string>();
-  // `null` = closed; `{ key }` = purge one; `{}` = empty the whole trash.
-  const [pending, setPending] = useState<{ key?: string } | null>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  // What the dialog purges: the key, or `undefined` for the whole trash. Kept
+  // when it closes, so its text doesn't change while it animates out.
+  const [pending, setPending] = useState<string>();
+  const [purgeError, setPurgeError] = useState<string>();
   const [listError, setListError] = useState<string>();
-  // A failed restore or purge. Shown in the dialog while it's open, and above
-  // the list otherwise (a purge can fail after its dialog was dismissed).
+  // Shown above the list: a failed restore, or a purge that failed after its
+  // dialog was dismissed.
   const [actionError, setActionError] = useState<string>();
+
+  // Each opened or dismissed dialog takes a ticket, so a purge can tell whether
+  // its own is still on screen when it settles.
+  const dialogRef = useRef(0);
 
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -120,21 +127,34 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
     [refresh, onChanged]
   );
 
+  const close = useCallback(() => {
+    dialogRef.current += 1;
+    setIsOpen(false);
+  }, []);
+
   const purge = useCallback(async () => {
-    if (!pending) {
+    // The buttons still work while the dialog animates out.
+    if (!isOpen) {
       return;
     }
 
-    setBusy(pending.key ?? "all");
-    setActionError(undefined);
+    const dialog = dialogRef.current;
+    const isCurrent = () => dialog === dialogRef.current;
+    setBusy(pending ?? "all");
+    setPurgeError(undefined);
 
     try {
-      await filesRef.current.purge(pending.key);
-      setPending(null);
+      await filesRef.current.purge(pending);
+
+      if (isCurrent()) {
+        close();
+      }
+
       await refresh();
     } catch (error) {
-      setActionError(
-        `Couldn't ${pending.key ? `delete ${pending.key}` : "empty the trash"}: ${error instanceof Error ? error.message : String(error)}`
+      const show = isCurrent() ? setPurgeError : setActionError;
+      show(
+        `Couldn't ${pending ? `delete ${pending}` : "empty the trash"}: ${error instanceof Error ? error.message : String(error)}`
       );
 
       return;
@@ -143,11 +163,14 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
     }
 
     onChanged?.();
-  }, [pending, refresh, onChanged]);
+  }, [close, isOpen, pending, refresh, onChanged]);
 
-  const showDialog = (next: { key?: string } | null) => {
+  const open = (key?: string) => {
+    dialogRef.current += 1;
+    setPending(key);
+    setPurgeError(undefined);
     setActionError(undefined);
-    setPending(next);
+    setIsOpen(true);
   };
 
   return (
@@ -159,7 +182,7 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
           </p>
           <Button
             disabled={busy !== undefined}
-            onClick={() => showDialog({})}
+            onClick={() => open()}
             size="sm"
             type="button"
             variant="ghost"
@@ -183,7 +206,7 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
         </div>
       )}
 
-      {actionError && pending === null && (
+      {actionError && (
         <p className="text-destructive text-xs" role="alert">
           {actionError}
         </p>
@@ -225,7 +248,7 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
             </Button>
             <Button
               disabled={busy !== undefined}
-              onClick={() => showDialog({ key: item.key })}
+              onClick={() => open(item.key)}
               size="icon-sm"
               type="button"
               variant="destructive"
@@ -256,32 +279,25 @@ export const TrashBin = ({ files, onChanged, className }: TrashBinProps) => {
         </div>
       )}
 
-      <Dialog
-        onOpenChange={(open) => !open && showDialog(null)}
-        open={pending !== null}
-      >
+      <Dialog onOpenChange={(next) => !next && close()} open={isOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {pending?.key ? "Delete forever?" : "Empty the trash?"}
+              {pending ? "Delete forever?" : "Empty the trash?"}
             </DialogTitle>
             <DialogDescription>
-              {pending?.key
-                ? `"${pending.key}" will be permanently deleted. This can't be undone.`
+              {pending
+                ? `"${pending}" will be permanently deleted. This can't be undone.`
                 : "Every item in the trash will be permanently deleted. This can't be undone."}
             </DialogDescription>
           </DialogHeader>
-          {actionError && (
+          {purgeError && (
             <p className="text-destructive text-sm" role="alert">
-              {actionError}
+              {purgeError}
             </p>
           )}
           <DialogFooter>
-            <Button
-              onClick={() => showDialog(null)}
-              type="button"
-              variant="outline"
-            >
+            <Button onClick={close} type="button" variant="outline">
               Cancel
             </Button>
             <Button
