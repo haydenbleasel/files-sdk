@@ -125,6 +125,35 @@ export const gcsErrorMapper = (providerLabel: string) =>
 const bufferToUint8 = (buf: Buffer): Uint8Array =>
   new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 
+/** What `createReadStream` announces a response with. */
+type ReadResponse = Readable & { request?: { agent?: unknown } };
+
+/**
+ * Keep a read that ends early to itself. The SDK then destroys the agent that
+ * the response's request went through, to be sure the connection is closed. On
+ * Node the whole process shares that agent, so dropping one download aborted
+ * every other request. So the agent is taken off the response, and the one
+ * connection closed here: SDK versions on node-fetch 2 leave it open.
+ */
+const isolateReads = (file: File): File => {
+  const open = file.createReadStream.bind(file);
+
+  file.createReadStream = (options) =>
+    open(options).once("response", (response: ReadResponse) => {
+      if (response.request) {
+        response.request.agent = undefined;
+      }
+
+      response.once("unpipe", (connection: Readable) => {
+        if (!connection.readableEnded) {
+          connection.destroy();
+        }
+      });
+    });
+
+  return file;
+};
+
 /**
  * Read an object through a stream of our own. The SDK pipes the response into
  * its stream when it arrives. If that has been destroyed by then, the pipe
@@ -334,7 +363,7 @@ export const gcsBucketAdapter = <Raw>({
       }
     },
     async download(key, downloadOpts) {
-      const file = bucket.file(key);
+      const file = isolateReads(bucket.file(key));
       const range = downloadOpts?.range;
 
       // GCS's `start`/`end` byte offsets are inclusive on both ends, so a

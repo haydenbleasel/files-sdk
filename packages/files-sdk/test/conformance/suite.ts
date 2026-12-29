@@ -783,6 +783,35 @@ export const describeAdapter = (
 
     // --- Concurrency ---
 
+    // On Node, a client that shares its connections can lose them all with one.
+    check("keeps a download going when another is dropped", async () => {
+      await files.upload("a.txt", "x".repeat(500_000));
+
+      const read = async () => {
+        const file = await files.download("a.txt", { as: "stream" });
+
+        return file.stream().getReader();
+      };
+
+      const [dropped, kept] = await Promise.all([read(), read()]);
+      const [, first] = await Promise.all([dropped.read(), kept.read()]);
+      await dropped.cancel();
+      let size = first.value?.byteLength ?? 0;
+
+      for (;;) {
+        // eslint-disable-next-line no-await-in-loop -- one reader, in order
+        const { done, value } = await kept.read();
+
+        if (done) {
+          break;
+        }
+
+        size += value.byteLength;
+      }
+
+      expect(size).toBe(500_000);
+    });
+
     check("keeps concurrent uploads apart", async () => {
       const keys = Array.from({ length: 12 }, (_, i) => `many/${i}.txt`);
       await Promise.all(keys.map((key) => files.upload(key, `body of ${key}`)));

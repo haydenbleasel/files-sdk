@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import { PassThrough, Readable, Writable } from "node:stream";
+import { PassThrough, pipeline, Readable, Writable } from "node:stream";
 
 import { Files, FilesError, UploadControl } from "../src/index.js";
 import type { ResumableUploadSession } from "../src/index.js";
@@ -581,6 +581,40 @@ describe("gcs adapter", () => {
       await expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
       expect(source.destroyed).toBe(true);
     }
+  });
+
+  test("dropping a download closes its own connection, not the shared agent", async () => {
+    const source = new PassThrough();
+    const connection = new PassThrough();
+    const agent = { destroy: mock() };
+
+    // What the SDK streams from: node-fetch 2 pipes the connection into it, and
+    // doesn't close that when it goes.
+    const response = Object.assign(connection.pipe(new PassThrough()), {
+      request: { agent } as { agent?: typeof agent },
+    });
+
+    connection.write("hello");
+    createReadStreamMock.mockImplementationOnce(() => source);
+
+    const files = new Files({ adapter: gcs({ bucket: "uploads" }) });
+    const got = await files.download("a.txt", { as: "stream" });
+    const reader = got.stream().getReader();
+    source.emit("response", response);
+
+    // As the SDK does with a response, down to the agent.
+    const ended = Promise.withResolvers<null>();
+
+    pipeline(response, source, () => {
+      response.request.agent?.destroy();
+      ended.resolve(null);
+    });
+
+    await reader.read();
+    await reader.cancel();
+    await ended.promise;
+    expect(agent.destroy).not.toHaveBeenCalled();
+    expect(connection.destroyed).toBe(true);
   });
 
   test("a streamed gzip object doesn't claim its compressed size", async () => {
