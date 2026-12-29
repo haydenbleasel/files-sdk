@@ -838,6 +838,40 @@ describe("upload state lifecycle", () => {
     expect(last?.[1]?.error?.cause).toBe(result.errors?.[0]?.error);
   });
 
+  test.each([
+    [
+      "throws",
+      () => {
+        throw new Error("bad progress bar");
+      },
+    ],
+    [
+      "rejects",
+      async () => {
+        await Bun.sleep(0);
+        throw new Error("bad progress bar");
+      },
+    ],
+  ])("an onProgress that %s stays out of the upload", async (_how, fail) => {
+    const client = createFilesClient({
+      endpoint: ENDPOINT,
+      fetchImpl: presignOk(),
+      transport: endpointOk,
+    });
+
+    const opts = { onProgress: fail };
+    const keyless = await client.upload(new Blob(["abc"]), opts);
+    const keyed = await client.upload("k", "abc", opts);
+    const bulk = await client.upload([{ body: "abc", key: "b" }], opts);
+
+    // An unhandled rejection here would fail the test.
+    await Bun.sleep(2);
+    expect(keyless.key).toBe("minted.bin");
+    expect(keyed.key).toBe("k");
+    expect(bulk.results.map((file) => file.key)).toEqual(["b"]);
+    expect(bulk.errors).toBeUndefined();
+  });
+
   test("stopOnError with nothing left pending resolves without a sweep report", async () => {
     let reports = 0;
 

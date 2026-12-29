@@ -46,6 +46,11 @@ const { useFile, useList, useSearch } =
 const React = await import("react");
 const { renderToString } = await import("react-dom/server");
 
+const rejectLater = async () => {
+  await Bun.sleep(0);
+  throw new Error("bad progress bar");
+};
+
 const config = (
   adapter: Adapter,
   onUploadComplete?: (ctx: { file: { key: string } }) => unknown
@@ -280,6 +285,20 @@ describe("useFiles", () => {
       result.current.reset();
     });
     expect(result.current.error).toBeUndefined();
+  });
+
+  test("an async onProgress that rejects stays out of the upload", async () => {
+    const opts = config(memory());
+    const { result } = renderHook(() => useFiles(opts));
+    let outcome: { key: string } | undefined;
+    await act(async () => {
+      outcome = await result.current.upload("k.txt", "hello", {
+        onProgress: rejectLater,
+      });
+      // An unhandled rejection here would fail the test.
+      await Bun.sleep(2);
+    });
+    expect(outcome?.key).toBe("k.txt");
   });
 
   test("exercises every verb and the upload variants", async () => {

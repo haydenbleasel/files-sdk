@@ -24,6 +24,7 @@ import {
 import { defaultTransport } from "../client/transport.js";
 import { createUploadLedger } from "../client/upload-ledger.js";
 import type { UploadManyResult } from "../index.js";
+import { emitHook } from "../internal/emit-hook.js";
 import { FilesError } from "../internal/errors.js";
 import { isFunction, isString } from "../internal/is.js";
 import { mergeSignals } from "../internal/retry.js";
@@ -181,7 +182,7 @@ export const useFiles = <TData = unknown>(
       ...base,
       onProgress: (progress, perFile) => {
         store.setUploads(ledger.report(perFile));
-        base?.onProgress?.(progress, perFile);
+        emitHook(base?.onProgress, progress, perFile);
       },
       signal: mergedSignals(base?.signal),
     });

@@ -12,6 +12,7 @@ import type {
   StoredFile,
 } from "../index.js";
 import { assertResponseRangeHonored, mapMany } from "../internal/core.js";
+import { emitHook } from "../internal/emit-hook.js";
 import type { FilesErrorCode } from "../internal/errors.js";
 import { FilesError } from "../internal/errors.js";
 import type {
@@ -374,7 +375,7 @@ const trackOne = (
   const states = [state];
 
   return {
-    report: () => onProgress?.(aggregate(states), states),
+    report: () => emitHook(onProgress, aggregate(states), states),
     state,
   };
 };
@@ -756,7 +757,8 @@ export const createFilesClient = <TData = unknown>(
     });
 
     const states = entries.map((entry) => entry.state);
-    const report = () => opts?.onProgress?.(aggregate(states), states);
+
+    const report = () => emitHook(opts?.onProgress, aggregate(states), states);
 
     const { errors, results } = await mapMany(
       entries,

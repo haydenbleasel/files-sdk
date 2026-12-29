@@ -28,6 +28,11 @@ const recordingFetch = () => {
   return { fetchImpl, started };
 };
 
+const rejectLater = async () => {
+  await Bun.sleep(0);
+  throw new Error("bad progress bar");
+};
+
 const config = (
   adapter: Adapter,
   onUploadComplete?: (ctx: { file: { key: string } }) => unknown
@@ -119,6 +124,18 @@ describe("svelte useFiles", () => {
     const outcome = await files.upload(new File(["hi"], "a.txt"));
     expect(outcome.data).toEqual({ row: outcome.key });
     expect(read(files.uploads).at(-1)?.data).toEqual({ row: outcome.key });
+  });
+
+  test("an async onProgress that rejects stays out of the upload", async () => {
+    const files = useFiles(config(memory()));
+
+    const outcome = await files.upload("k.txt", "hello", {
+      onProgress: rejectLater,
+    });
+
+    // An unhandled rejection here would fail the test.
+    await Bun.sleep(2);
+    expect(outcome.key).toBe("k.txt");
   });
 
   test("exercises every verb and the upload variants", async () => {

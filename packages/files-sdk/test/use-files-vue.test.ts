@@ -30,6 +30,11 @@ const recordingFetch = () => {
   return { fetchImpl, started };
 };
 
+const rejectLater = async () => {
+  await Bun.sleep(0);
+  throw new Error("bad progress bar");
+};
+
 const config = (
   adapter: Adapter,
   onUploadComplete?: (ctx: { file: { key: string } }) => unknown
@@ -160,6 +165,20 @@ describe("vue useFiles", () => {
       expect(files.uploads.value.at(-1)?.status).toBe("success");
       expect(files.progress.value.fraction).toBe(1);
       expect(files.error.value).toBeUndefined();
+    });
+  });
+
+  test("an async onProgress that rejects stays out of the upload", async () => {
+    await withScope(async () => {
+      const files = useFiles(config(memory()));
+
+      const outcome = await files.upload("k.txt", "hello", {
+        onProgress: rejectLater,
+      });
+
+      // An unhandled rejection here would fail the test.
+      await Bun.sleep(2);
+      expect(outcome.key).toBe("k.txt");
     });
   });
 
