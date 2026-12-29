@@ -125,6 +125,19 @@ afterEach(async () => {
   );
 });
 
+const expectRefusedDryOrNot = async (
+  message: string,
+  run: (opts: ReturnType<typeof baseOpts>) => Promise<void>
+): Promise<void> => {
+  const refusal = {
+    code: "Invalid",
+    message: expect.stringContaining(message),
+  };
+
+  await expect(run(baseOpts({ dryRun: true }))).rejects.toMatchObject(refusal);
+  await expect(run(baseOpts())).rejects.toMatchObject(refusal);
+};
+
 describe("cli/commands dry-run", () => {
   test("upload prints {action, dryRun, provider, key, source}", async () => {
     await runUpload({
@@ -566,6 +579,28 @@ describe("cli/commands real (fs adapter)", () => {
     ]);
   });
 
+  test("a dry run refuses the flags the real run refuses", async () => {
+    await expectRefusedDryOrNot("expected --file", (opts) =>
+      runUpload({ ...opts, key: "k" })
+    );
+    await expectRefusedDryOrNot("expected --out <path>", (opts) =>
+      runDownload({ ...opts, keys: ["k"] })
+    );
+    await expectRefusedDryOrNot("expected --out-dir", (opts) =>
+      runDownload({ ...opts, keys: ["a", "b"] })
+    );
+    await expectRefusedDryOrNot("use --out-dir for many", (opts) =>
+      runDownload({ ...opts, keys: ["a", "b"], out: "x" })
+    );
+    await expectRefusedDryOrNot("--range is only supported", (opts) =>
+      runDownload({ ...opts, keys: ["a"], outDir: "o", range: "0-1" })
+    );
+    await expectRefusedDryOrNot("pass one, not both", (opts) =>
+      runList({ ...opts, all: true, delimiter: "/" })
+    );
+    expect(cap.stdout).toEqual([]);
+  });
+
   test("search refuses --regex with a different --match", async () => {
     // Regression: --regex silently won.
     for (const dry of [true, false]) {
@@ -887,6 +922,7 @@ describe("cli/commands new surface", () => {
   test("upload --multipart dry-run echoes multipart: true", async () => {
     await runUpload({
       ...baseOpts({ dryRun: true }),
+      file: "./local.bin",
       key: "k",
       multipart: true,
     });
@@ -896,6 +932,7 @@ describe("cli/commands new surface", () => {
   test("upload --part-size implies multipart object in dry-run", async () => {
     await runUpload({
       ...baseOpts({ dryRun: true }),
+      file: "./local.bin",
       key: "k",
       multipartConcurrency: 2,
       partSize: 1024,

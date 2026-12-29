@@ -282,6 +282,10 @@ export const runUpload = async (opts: UploadCmdOpts): Promise<void> => {
     );
   }
 
+  if (!opts.file && !opts.stdin) {
+    throw new FilesError("Invalid", "expected --file <path> or --stdin");
+  }
+
   const { key } = opts;
   // The body is always a stream here, which adapters store as
   // application/octet-stream when no type is given. Infer from the key's
@@ -342,10 +346,11 @@ export interface DownloadCmdOpts extends CommonRunOpts {
   ifMatch?: string;
 }
 
-const runDownloadMany = async (
+/** The `--out-dir` of a many-key download, once its flags make sense. */
+const resolveOutDir = (
   opts: DownloadCmdOpts,
   range: ReturnType<typeof parseRange>
-): Promise<void> => {
+): string => {
   // --out and --stdout name a single destination; the per-object byte range
   // has no meaning across many keys. Both are single-key only.
   if (opts.out !== undefined || opts.stdout) {
@@ -369,9 +374,16 @@ const runDownloadMany = async (
     );
   }
 
+  return opts.outDir;
+};
+
+const runDownloadMany = async (
+  opts: DownloadCmdOpts,
+  outDir: string
+): Promise<void> => {
   const { files } = await loadFiles(opts.global);
 
-  const write = createDirWriter(opts.outDir);
+  const write = createDirWriter(outDir);
 
   // One download per key, not one bulk call. That resolves only once every
   // body is open, and each holds a connection until it's read, so with more
@@ -414,13 +426,15 @@ export const runDownload = async (opts: DownloadCmdOpts): Promise<void> => {
     throw SINGLE_KEY_CONDITION("--if-match", "download");
   }
 
+  const outDir = many ? resolveOutDir(opts, range) : undefined;
+
+  if (!many && !opts.out && !opts.stdout) {
+    throw new FilesError("Invalid", "expected --out <path> or --stdout");
+  }
+
   if (opts.dryRun) {
-    if (many) {
-      return dryRun(
-        "download",
-        { keys: opts.keys, outDir: opts.outDir, range },
-        opts
-      );
+    if (outDir !== undefined) {
+      return dryRun("download", { keys: opts.keys, outDir, range }, opts);
     }
 
     return dryRun(
@@ -435,8 +449,8 @@ export const runDownload = async (opts: DownloadCmdOpts): Promise<void> => {
     );
   }
 
-  if (many) {
-    return runDownloadMany(opts, range);
+  if (outDir !== undefined) {
+    return runDownloadMany(opts, outDir);
   }
 
   const [key] = opts.keys;
@@ -649,6 +663,17 @@ export interface ListCmdOpts extends CommonRunOpts {
 }
 
 export const runList = async (opts: ListCmdOpts): Promise<void> => {
+  // --delimiter collapses one level into folders; --all walks the whole tree
+  // (SDK `listAll` strips delimiter for exactly this reason). They're
+  // contradictory, so reject the combination loudly rather than silently
+  // dropping one — mirrors how the SDK's listAll ignores delimiter.
+  if (opts.all && opts.delimiter !== undefined) {
+    throw new FilesError(
+      "Invalid",
+      "--delimiter lists one folder level and --all walks the whole tree — pass one, not both"
+    );
+  }
+
   if (opts.dryRun) {
     return dryRun(
       "list",
@@ -660,17 +685,6 @@ export const runList = async (opts: ListCmdOpts): Promise<void> => {
         prefix: opts.prefix,
       },
       opts
-    );
-  }
-
-  // --delimiter collapses one level into folders; --all walks the whole tree
-  // (SDK `listAll` strips delimiter for exactly this reason). They're
-  // contradictory, so reject the combination loudly rather than silently
-  // dropping one — mirrors how the SDK's listAll ignores delimiter.
-  if (opts.all && opts.delimiter !== undefined) {
-    throw new FilesError(
-      "Invalid",
-      "--delimiter lists one folder level and --all walks the whole tree — pass one, not both"
     );
   }
 
