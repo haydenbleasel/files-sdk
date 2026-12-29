@@ -154,7 +154,11 @@ interface CraftedEntry {
 
 const craftZip = (
   entries: CraftedEntry[],
-  overrides: { count?: number; directoryOffset?: number } = {}
+  overrides: {
+    comment?: Uint8Array;
+    count?: number;
+    directoryOffset?: number;
+  } = {}
 ): Uint8Array => {
   const encoder = new TextEncoder();
   const parts: Uint8Array[] = [];
@@ -209,8 +213,10 @@ const craftZip = (
   eocdView.setUint16(10, overrides.count ?? entries.length, true);
   eocdView.setUint32(12, directory.byteLength, true);
   eocdView.setUint32(16, overrides.directoryOffset ?? offset, true);
+  const comment = overrides.comment ?? new Uint8Array(0);
+  eocdView.setUint16(20, comment.byteLength, true);
 
-  return concat([...parts, directory, eocd]);
+  return concat([...parts, directory, eocd, comment]);
 };
 
 const TEXT = new TextEncoder();
@@ -859,6 +865,33 @@ describe("zip plugin — reading archives", () => {
     await expect(files.unzip("in.zip")).rejects.toThrow(
       "no end-of-central-directory record"
     );
+  });
+
+  test.each<[string, Uint8Array]>([
+    ["the signature", TEXT.encode("PK\u0005\u0006 starts a ZIP end record")],
+    ["a whole empty archive", concat([craftZip([]), TEXT.encode(" is empty")])],
+  ])(
+    "a comment that holds %s isn't read as the end record",
+    async (_name, comment) => {
+      const files = withZip();
+      const entries = [{ data: TEXT.encode("alpha"), name: "a.txt" }];
+      await files.upload("in.zip", craftZip(entries, { comment }));
+      const [extracted] = await files.unzip("in.zip", { into: "out" });
+      expect(extracted?.key).toBe("out/a.txt");
+    }
+  );
+
+  test("bytes after the archive and a comment cut short don't matter", async () => {
+    const files = withZip();
+
+    const crafted = craftZip([{ data: TEXT.encode("alpha"), name: "a.txt" }], {
+      comment: TEXT.encode("a comment"),
+    });
+
+    await files.upload("padded.zip", concat([crafted, new Uint8Array(40)]));
+    expect(await files.unzip("padded.zip")).toHaveLength(1);
+    await files.upload("cut.zip", crafted.subarray(0, -4));
+    expect(await files.unzip("cut.zip")).toHaveLength(1);
   });
 
   test("ZIP64 end-record markers are refused", async () => {

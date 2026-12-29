@@ -549,14 +549,20 @@ const parseCentralDirectory = (
 ): ParsedEntry[] => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   // The end record sits at the very tail, behind an up-to-64KiB comment; scan
-  // backwards for its signature.
+  // backwards for its signature. The comment can hold those four bytes too, so
+  // the record whose comment ends the file wins. Without one (bytes follow the
+  // archive, or its comment was cut short), it's the last signature.
   let eocd = -1;
   const floor = Math.max(0, bytes.byteLength - EOCD_SIZE - MAX_UINT16);
 
   for (let i = bytes.byteLength - EOCD_SIZE; i >= floor; i -= 1) {
     if (view.getUint32(i, true) === SIG_EOCD) {
-      eocd = i;
-      break;
+      if (i + EOCD_SIZE + view.getUint16(i + 20, true) === bytes.byteLength) {
+        eocd = i;
+        break;
+      }
+
+      eocd = Math.max(eocd, i);
     }
   }
 
