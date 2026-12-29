@@ -30,6 +30,15 @@ const contentLength = (header: string | null): number | undefined =>
     ? undefined
     : byteCount(Number(header));
 
+/** How many bytes a 206's `Content-Range` covers. */
+const rangeLength = (header: string | null): number | undefined => {
+  const range = /^bytes (?<start>\d+)-(?<end>\d+)\//u.exec(
+    header ?? ""
+  )?.groups;
+
+  return byteCount(Number(range?.end) - Number(range?.start) + 1);
+};
+
 /** An HTTP date (`Last-Modified`) as epoch milliseconds, like `FileInfo`. */
 const httpDate = (header: string | null): number | undefined => {
   const ms = header ? Date.parse(header) : Number.NaN;
@@ -62,10 +71,12 @@ export const decodeDownload = (
 
   // The gateway's own `size` wins on a full download: compression middleware
   // between it and the browser drops or rewrites `Content-Length`. A 206 is a
-  // slice, whose size is its own length, and a redirected download has no
-  // meta header, so both fall back to the header.
+  // slice, and its size is the range it covers. A redirected download may have
+  // neither, so both fall back to the header.
   const size =
-    (res.status === 206 ? undefined : byteCount(meta.size)) ??
+    (res.status === 206
+      ? rangeLength(res.headers.get("content-range"))
+      : byteCount(meta.size)) ??
     contentLength(res.headers.get("content-length")) ??
     0;
 

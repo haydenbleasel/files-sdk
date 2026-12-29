@@ -1180,7 +1180,7 @@ describe("download edge paths", () => {
 
     expect(rewritten.size).toBe(12);
 
-    // A 206 is a slice: its size is its own Content-Length.
+    // A 206 is a slice: its size is its own, not the object's.
     const slice = decodeDownload(
       new Response("by", {
         headers: { "content-length": "2", "x-files-meta": meta({ size: 12 }) },
@@ -1190,6 +1190,20 @@ describe("download edge paths", () => {
     );
 
     expect(slice.size).toBe(2);
+
+    // Sent chunked, it has no Content-Length, and the range says how long it is.
+    const chunked = decodeDownload(
+      new Response("by", {
+        headers: {
+          "content-range": "bytes 3-4/12",
+          "x-files-meta": meta({ size: 12 }),
+        },
+        status: 206,
+      }),
+      "k"
+    );
+
+    expect(chunked.size).toBe(2);
 
     // A garbled size or length is ignored rather than becoming NaN.
     const garbled = decodeDownload(
