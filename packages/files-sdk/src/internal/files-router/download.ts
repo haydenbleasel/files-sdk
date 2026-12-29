@@ -17,6 +17,7 @@ import { mediaTypeEssence } from "../media-type.js";
 import { peekStream } from "../peek-stream.js";
 import type { ResultModel } from "../router-core/web.js";
 import type { Scope } from "./authorize.js";
+import { clampExpiry } from "./expiry.js";
 import type { WireDownloadMeta, WireError } from "./protocol.js";
 
 export interface DownloadConfig {
@@ -377,15 +378,11 @@ const redirectTarget = async (
     return undefined;
   }
 
-  let expiresIn = cfg.defaultExpiresIn;
-
-  if (scope.maxExpiresIn !== undefined) {
-    expiresIn = Math.min(expiresIn, scope.maxExpiresIn);
-  }
-
-  if (caps.signedUrl.maxExpiresIn !== undefined) {
-    expiresIn = Math.min(expiresIn, caps.signedUrl.maxExpiresIn);
-  }
+  const expiresIn = clampExpiry(
+    cfg.defaultExpiresIn,
+    scope.maxExpiresIn,
+    caps.signedUrl.maxExpiresIn
+  );
 
   try {
     const url = await urlWithDisposition(

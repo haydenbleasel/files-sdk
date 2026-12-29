@@ -21,6 +21,7 @@ import type { TokenPayload } from "../router-core/sign-token.js";
 import { signToken, verifyToken } from "../router-core/sign-token.js";
 import type { ResultModel } from "../router-core/web.js";
 import type { Scope } from "./authorize.js";
+import { clampExpiry } from "./expiry.js";
 import { outsideScope, scopeKey } from "./keys.js";
 import type {
   ClientFileInfo,
@@ -180,18 +181,6 @@ export const clampMaxSize = (
   return maxUploadSize === undefined
     ? requested
     : Math.min(requested, maxUploadSize);
-};
-
-const clampExpiry = (base: number, ...caps: (number | undefined)[]): number => {
-  let value = base;
-
-  for (const cap of caps) {
-    if (cap !== undefined) {
-      value = Math.min(value, cap);
-    }
-  }
-
-  return value;
 };
 
 const proxyTarget = (

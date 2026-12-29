@@ -36,6 +36,7 @@ import type { Authorize, AuthorizeContext, Scope } from "./authorize.js";
 import { runAuthorize } from "./authorize.js";
 import type { DownloadConfig } from "./download.js";
 import { handleDownload, urlWithDisposition } from "./download.js";
+import { clampExpiry } from "./expiry.js";
 import {
   assertSafePrefix,
   isUnsafePath,
@@ -531,29 +532,6 @@ const bulkOptions = (
   };
 };
 
-// Clamp to the `authorize` scope and to the adapter's hard cap for this kind
-// of URL — `signedUrl` for downloads, `signedUpload` for direct uploads.
-const clampExpiry = (
-  ctx: HandlerContext,
-  requested: number,
-  scope: Scope,
-  kind: "signedUpload" | "signedUrl"
-): number => {
-  let value = requested;
-
-  if (scope.maxExpiresIn !== undefined) {
-    value = Math.min(value, scope.maxExpiresIn);
-  }
-
-  const capMax = ctx.files.capabilities[kind].maxExpiresIn;
-
-  if (capMax !== undefined) {
-    value = Math.min(value, capMax);
-  }
-
-  return value;
-};
-
 const filtered = (scope: Scope, keys: string[]): string[] =>
   scope.filterKeys ? keys.filter(scope.filterKeys) : keys;
 
@@ -845,10 +823,9 @@ const dispatchJson = async (
           {
             ...(sign && {
               expiresIn: clampExpiry(
-                ctx,
                 expiresIn ?? ctx.defaultExpiresIn,
-                scope,
-                "signedUrl"
+                scope.maxExpiresIn,
+                ctx.files.capabilities.signedUrl.maxExpiresIn
               ),
             }),
             ...(scope.responseContentType !== undefined && {
@@ -1027,7 +1004,11 @@ const dispatchJson = async (
       });
 
       const signed = await ctx.files.signedUploadUrl(scoped(ctx, scope, key), {
-        expiresIn: clampExpiry(ctx, expiresIn, scope, "signedUpload"),
+        expiresIn: clampExpiry(
+          expiresIn,
+          scope.maxExpiresIn,
+          ctx.files.capabilities.signedUpload.maxExpiresIn
+        ),
         signal,
         ...(contentType && { contentType }),
         ...(maxSize !== undefined && { maxSize }),
