@@ -2,7 +2,6 @@ import { Files, isConditionalOperation, rejectConditional } from "../index.js";
 import type {
   Adapter,
   Body,
-  DownloadOptions,
   FileInfo,
   FilesOperation,
   FilesPlugin,
@@ -11,13 +10,12 @@ import type {
   OperationOptions,
   OperationResult,
   PluginNext,
-  SignedUpload,
   SignUploadOptions,
-  StoredFile,
   UploadOptions,
   UploadResult,
-  UrlOptions,
 } from "../index.js";
+import { runnerFor, runnerViaNext } from "../internal/backend-runner.js";
+import type { BackendRunner } from "../internal/backend-runner.js";
 import { callControls } from "../internal/call-controls.js";
 import {
   intersectCapabilities,
@@ -126,65 +124,6 @@ export type TieringApi = {
   tier: (key: string, target: Tier) => Promise<void>;
 };
 
-/**
- * The slice of the {@link Files} surface the tiering engine drives on each tier.
- * A `Files` instance (the cold tier) supplies these directly; the hot tier
- * supplies them by re-routing through the plugin `next`, so both tiers run their
- * verbs the same way.
- */
-interface TierRunner {
-  exists: (key: string, opts?: OperationOptions) => Promise<boolean>;
-  download: (key: string, opts?: DownloadOptions) => Promise<StoredFile>;
-  head: (key: string, opts?: OperationOptions) => Promise<FileInfo>;
-  url: (key: string, opts?: UrlOptions) => Promise<string>;
-  upload: (
-    key: string,
-    body: Body,
-    opts?: UploadOptions
-  ) => Promise<UploadResult>;
-  delete: (key: string, opts?: OperationOptions) => Promise<void>;
-  copy: (from: string, to: string, opts?: OperationOptions) => Promise<void>;
-  move: (from: string, to: string, opts?: OperationOptions) => Promise<void>;
-  list: (opts?: ListOptions) => Promise<ListResult>;
-  signedUploadUrl: (
-    key: string,
-    opts: SignUploadOptions
-  ) => Promise<SignedUpload>;
-}
-
-/** Compose a {@link TierRunner} from a {@link Files} instance (the cold tier). */
-const runnerFor = (files: Files): TierRunner => ({
-  copy: (from, to, opts) => files.copy(from, to, opts),
-  delete: (key, opts) => files.delete(key, opts),
-  download: (key, opts) => files.download(key, opts),
-  exists: (key, opts) => files.exists(key, opts),
-  head: (key, opts) => files.head(key, opts),
-  list: (opts) => files.list(opts),
-  move: (from, to, opts) => files.move(from, to, opts),
-  signedUploadUrl: (key, opts) => files.signedUploadUrl(key, opts),
-  upload: (key, body, opts) => files.upload(key, body, opts),
-  url: (key, opts) => files.url(key, opts),
-});
-
-/**
- * Compose a {@link TierRunner} for the hot tier from the plugin `next`. Each
- * verb rebuilds its {@link FilesOperation} and continues inward, so the hot tier
- * keeps the rest of the onion, the instance `prefix`, and the `#run` retry loop.
- */
-const runnerViaNext = (next: PluginNext): TierRunner => ({
-  copy: (from, to, options) => next({ from, kind: "copy", options, to }),
-  delete: (key, options) => next({ key, kind: "delete", options }),
-  download: (key, options) => next({ key, kind: "download", options }),
-  exists: (key, options) => next({ key, kind: "exists", options }),
-  head: (key, options) => next({ key, kind: "head", options }),
-  list: (options) => next({ kind: "list", options }),
-  move: (from, to, options) => next({ from, kind: "move", options, to }),
-  signedUploadUrl: (key, options) =>
-    next({ key, kind: "signedUploadUrl", options }),
-  upload: (key, body, options) => next({ body, key, kind: "upload", options }),
-  url: (key, options) => next({ key, kind: "url", options }),
-});
-
 const isNotFound = (cause: unknown): boolean =>
   cause instanceof FilesError && cause.code === "NotFound";
 
@@ -197,7 +136,7 @@ const isNotFound = (cause: unknown): boolean =>
  * delete can't tell, so it reads as present.
  */
 const evict = async (
-  runner: TierRunner,
+  runner: BackendRunner,
   key: string,
   opts?: OperationOptions
 ): Promise<boolean> => {
@@ -216,7 +155,7 @@ const evict = async (
 
 /** What `runner` holds at `key`, or `undefined` when it holds nothing. */
 const headOf = async (
-  runner: TierRunner,
+  runner: BackendRunner,
   key: string,
   opts?: OperationOptions
 ): Promise<FileInfo | undefined> => {
@@ -242,8 +181,8 @@ const isSameObject = (a: FileInfo, b: FileInfo): boolean =>
  * an object nobody holds.
  */
 const evictFor = async (
-  keeper: TierRunner,
-  loser: TierRunner,
+  keeper: BackendRunner,
+  loser: BackendRunner,
   key: string,
   opts?: OperationOptions
 ): Promise<void> => {
@@ -263,8 +202,8 @@ const evictFor = async (
  * that overlapped this one, so it's left alone.
  */
 const evictStale = async (
-  keeper: TierRunner,
-  loser: TierRunner,
+  keeper: BackendRunner,
+  loser: BackendRunner,
   key: string,
   stale: FileInfo | undefined,
   opts?: OperationOptions
@@ -290,8 +229,8 @@ const otherTier = (tier: Tier): Tier => (tier === "hot" ? "cold" : "hot");
 
 /** Stream an object from one tier to another, preserving type and metadata. */
 const transferAcross = async (
-  src: TierRunner,
-  dst: TierRunner,
+  src: BackendRunner,
+  dst: BackendRunner,
   from: string,
   to: string,
   opts?: OperationOptions
@@ -379,7 +318,7 @@ interface TierPage {
  * slot's `skip` so entries already emitted from a re-fetched page stay out.
  */
 const fetchTierPage = async (
-  runner: TierRunner,
+  runner: BackendRunner,
   base: ListOptions,
   slot: TierCursor | undefined,
   fresh: boolean
@@ -667,7 +606,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
   // over it (capabilities don't depend on the instance defaults).
   const coldProbe = new Files({ adapter: options.cold });
 
-  const coldFor = (defaults: OperationOptions): TierRunner =>
+  const coldFor = (defaults: OperationOptions): BackendRunner =>
     runnerFor(new Files({ adapter: options.cold, ...defaults }));
 
   // Rebuilt in `extend` (the only hook that sees the outer instance) so the
@@ -677,12 +616,12 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
   // stands in until `extend` runs at construction.
   let cold = coldFor({});
 
-  const pick = (hot: TierRunner, tier: Tier): TierRunner =>
+  const pick = (hot: BackendRunner, tier: Tier): BackendRunner =>
     tier === "hot" ? hot : cold;
 
   /** Find which tier holds `key`, checking the routed one first. */
   const locate = async (
-    hot: TierRunner,
+    hot: BackendRunner,
     key: string,
     controls?: OperationOptions
   ): Promise<Tier | undefined> => {
@@ -699,9 +638,9 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
 
   /** Run a fetch on the routed tier, falling through to the other on a miss. */
   const readThrough = async <T>(
-    hot: TierRunner,
+    hot: BackendRunner,
     key: string,
-    run: (runner: TierRunner) => Promise<T>
+    run: (runner: BackendRunner) => Promise<T>
   ): Promise<T> => {
     const guess = route({ key });
 
@@ -721,7 +660,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
   };
 
   const existsAcross = async (
-    hot: TierRunner,
+    hot: BackendRunner,
     key: string,
     opts?: OperationOptions
   ): Promise<boolean> => {
@@ -739,7 +678,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
   };
 
   const uploadRouted = async (
-    hot: TierRunner,
+    hot: BackendRunner,
     key: string,
     body: Body,
     opts?: UploadOptions
@@ -764,7 +703,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
   };
 
   const deleteRouted = async (
-    hot: TierRunner,
+    hot: BackendRunner,
     key: string,
     opts?: OperationOptions
   ): Promise<void> => {
@@ -794,7 +733,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
   };
 
   const copyOrMove = async (
-    hot: TierRunner,
+    hot: BackendRunner,
     from: string,
     to: string,
     isMove: boolean,
@@ -841,7 +780,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
 
   /** Merge one page from each tier into a single result with a composite cursor. */
   const listMerged = async (
-    hot: TierRunner,
+    hot: BackendRunner,
     opts?: ListOptions
   ): Promise<ListResult> => {
     const { cursor: rawCursor, ...base } = opts ?? {};
@@ -883,7 +822,7 @@ export const tiering = (options: TieringOptions): FilesPlugin<TieringApi> => {
   };
 
   const dispatch = async (
-    hot: TierRunner,
+    hot: BackendRunner,
     op: FilesOperation
   ): Promise<OperationResult<FilesOperation>> => {
     switch (op.kind) {

@@ -2,22 +2,17 @@ import { Files, isConditionalOperation, rejectConditional } from "../index.js";
 import type {
   Adapter,
   Body,
-  DownloadOptions,
-  FileInfo,
   FilesOperation,
   FilesPlugin,
   ListOptions,
   ListResult,
-  OperationOptions,
   OperationResult,
   PluginNext,
-  SignedUpload,
   SignUploadOptions,
-  StoredFile,
-  UploadOptions,
   UploadResult,
-  UrlOptions,
 } from "../index.js";
+import { runnerFor, runnerViaNext } from "../internal/backend-runner.js";
+import type { BackendRunner } from "../internal/backend-runner.js";
 import {
   intersectCapabilities,
   noteBackends,
@@ -92,65 +87,6 @@ export interface FailoverOptions {
    */
   onFailover?: (event: FailoverEvent) => void;
 }
-
-/**
- * The slice of the {@link Files} surface the failover engine drives on each
- * backend. The primary supplies these by re-routing through the plugin `next`
- * (so it keeps the rest of the onion, the instance `prefix`, and the `#run`
- * retry loop); each secondary supplies them from its own {@link Files} instance.
- */
-interface BackendRunner {
-  exists: (key: string, opts?: OperationOptions) => Promise<boolean>;
-  download: (key: string, opts?: DownloadOptions) => Promise<StoredFile>;
-  head: (key: string, opts?: OperationOptions) => Promise<FileInfo>;
-  url: (key: string, opts?: UrlOptions) => Promise<string>;
-  upload: (
-    key: string,
-    body: Body,
-    opts?: UploadOptions
-  ) => Promise<UploadResult>;
-  delete: (key: string, opts?: OperationOptions) => Promise<void>;
-  copy: (from: string, to: string, opts?: OperationOptions) => Promise<void>;
-  move: (from: string, to: string, opts?: OperationOptions) => Promise<void>;
-  list: (opts?: ListOptions) => Promise<ListResult>;
-  signedUploadUrl: (
-    key: string,
-    opts: SignUploadOptions
-  ) => Promise<SignedUpload>;
-}
-
-/** Compose a {@link BackendRunner} from a {@link Files} instance (a secondary). */
-const runnerFor = (files: Files): BackendRunner => ({
-  copy: (from, to, opts) => files.copy(from, to, opts),
-  delete: (key, opts) => files.delete(key, opts),
-  download: (key, opts) => files.download(key, opts),
-  exists: (key, opts) => files.exists(key, opts),
-  head: (key, opts) => files.head(key, opts),
-  list: (opts) => files.list(opts),
-  move: (from, to, opts) => files.move(from, to, opts),
-  signedUploadUrl: (key, opts) => files.signedUploadUrl(key, opts),
-  upload: (key, body, opts) => files.upload(key, body, opts),
-  url: (key, opts) => files.url(key, opts),
-});
-
-/**
- * Compose a {@link BackendRunner} for the primary from the plugin `next`. Each
- * verb rebuilds its {@link FilesOperation} and continues inward, so the primary
- * keeps the rest of the onion, the instance `prefix`, and the `#run` retry loop.
- */
-const runnerViaNext = (next: PluginNext): BackendRunner => ({
-  copy: (from, to, options) => next({ from, kind: "copy", options, to }),
-  delete: (key, options) => next({ key, kind: "delete", options }),
-  download: (key, options) => next({ key, kind: "download", options }),
-  exists: (key, options) => next({ key, kind: "exists", options }),
-  head: (key, options) => next({ key, kind: "head", options }),
-  list: (options) => next({ kind: "list", options }),
-  move: (from, to, options) => next({ from, kind: "move", options, to }),
-  signedUploadUrl: (key, options) =>
-    next({ key, kind: "signedUploadUrl", options }),
-  upload: (key, body, options) => next({ body, key, kind: "upload", options }),
-  url: (key, options) => next({ key, kind: "url", options }),
-});
 
 /**
  * Whether a body can be sent to a second backend after the first consumed it. A
