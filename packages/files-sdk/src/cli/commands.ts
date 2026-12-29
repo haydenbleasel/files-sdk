@@ -4,6 +4,7 @@ import { text as readText } from "node:stream/consumers";
 import type { EventFormat } from "../events/index.js";
 import { events } from "../events/index.js";
 import type {
+  BulkError,
   BulkOptions,
   CopyCondition,
   MultipartOptions,
@@ -90,6 +91,20 @@ export interface CommonRunOpts extends OutputOpts {
  * before the action runs unless at least one was given.
  */
 export type KeyList = [string, ...string[]];
+
+/**
+ * Exit with the first error's code, if there is one. Set rather than exiting:
+ * `process.exit()` right after a large `emit()` can truncate piped stdout
+ * mid-payload (POSIX pipe writes are asynchronous). The process ends once
+ * stdout drains.
+ */
+const setExitCode = (errors: readonly BulkError[] = []): void => {
+  const [first] = errors;
+
+  if (first) {
+    process.exitCode = exitCode(first.error.code);
+  }
+};
 
 /** Echo what a command *would* do, merging its `detail` fields into the envelope. */
 const dryRun = <Detail extends object>(
@@ -250,12 +265,7 @@ const runUploadDir = async (
     opts
   );
 
-  if (result.errors?.length) {
-    // Set the exit code rather than exiting: process.exit() right after a
-    // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
-    // are asynchronous). The process ends once stdout drains.
-    process.exitCode = exitCode(result.errors[0]?.error.code ?? "Provider");
-  }
+  setExitCode(result.errors);
 };
 
 export const runUpload = async (opts: UploadCmdOpts): Promise<void> => {
@@ -404,12 +414,7 @@ const runDownloadMany = async (
     opts
   );
 
-  if (errors.length > 0) {
-    // Set the exit code rather than exiting: process.exit() right after a
-    // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
-    // are asynchronous). The process ends once stdout drains.
-    process.exitCode = exitCode(errors[0]?.error.code ?? "Provider");
-  }
+  setExitCode(errors);
 };
 
 export const runDownload = async (opts: DownloadCmdOpts): Promise<void> => {
@@ -519,12 +524,7 @@ export const runHead = async (opts: HeadCmdOpts): Promise<void> => {
     opts
   );
 
-  if (result.errors?.length) {
-    // Set the exit code rather than exiting: process.exit() right after a
-    // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
-    // are asynchronous). The process ends once stdout drains.
-    process.exitCode = exitCode(result.errors[0]?.error.code ?? "Provider");
-  }
+  setExitCode(result.errors);
 };
 
 export interface ExistsCmdOpts extends CommonRunOpts {
@@ -561,18 +561,14 @@ export const runExists = async (opts: ExistsCmdOpts): Promise<void> => {
   const result = await files.exists(opts.keys, buildBulkOptions(opts));
   emit(result, opts);
 
-  // Set the exit code rather than exiting: process.exit() right after a
-  // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
-  // are asynchronous). The process ends once stdout drains.
+  // Set rather than exiting, for the reason setExitCode() gives.
   if (result.missing.length) {
     process.exitCode = 1;
   }
 
   // A hard error outranks "missing": an auth or transport failure must not
   // be reported as exit 1 just because another key happened to be absent.
-  if (result.errors?.length) {
-    process.exitCode = exitCode(result.errors[0]?.error.code ?? "Provider");
-  }
+  setExitCode(result.errors);
 };
 
 export interface DeleteCmdOpts extends CommonRunOpts {
@@ -611,12 +607,7 @@ export const runDelete = async (opts: DeleteCmdOpts): Promise<void> => {
   const result = await files.delete(opts.keys, buildBulkOptions(opts));
   emit(result, opts);
 
-  if (result.errors?.length) {
-    // Set the exit code rather than exiting: process.exit() right after a
-    // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
-    // are asynchronous). The process ends once stdout drains.
-    process.exitCode = exitCode(result.errors[0]?.error.code ?? "Provider");
-  }
+  setExitCode(result.errors);
 };
 
 export interface CopyCmdOpts extends CommonRunOpts {
@@ -1008,12 +999,7 @@ export const runTransfer = async (opts: TransferCmdOpts): Promise<void> => {
 
   emit(result, opts);
 
-  if (result.errors?.length) {
-    // Set the exit code rather than exiting: process.exit() right after a
-    // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
-    // are asynchronous). The process ends once stdout drains.
-    process.exitCode = exitCode(result.errors[0]?.error.code ?? "Provider");
-  }
+  setExitCode(result.errors);
 };
 
 export interface SyncCmdOpts extends CommonRunOpts {
@@ -1062,10 +1048,5 @@ export const runSync = async (opts: SyncCmdOpts): Promise<void> => {
 
   emit(result, opts);
 
-  if (result.errors?.length) {
-    // Set the exit code rather than exiting: process.exit() right after a
-    // large emit() can truncate piped stdout mid-payload (POSIX pipe writes
-    // are asynchronous). The process ends once stdout drains.
-    process.exitCode = exitCode(result.errors[0]?.error.code ?? "Provider");
-  }
+  setExitCode(result.errors);
 };
