@@ -1,11 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import {
-  getRegistry,
-  getRegistryItem,
-  getRegistryItems,
-} from "../lib/registry";
+import { getRegistry, resolveRegistryItem } from "../lib/registry";
 
 // Emit the shadcn registry as static JSON under public/r/ so the built Blume
 // site can serve the registry without a handler for each component.
@@ -61,23 +57,21 @@ const main = async () => {
     `${JSON.stringify(registry, null, 2)}\n`
   );
 
-  const items = await getRegistryItems();
+  const { items } = registry;
   await Promise.all(
     items.map(async (meta) => {
-      const item = await getRegistryItem(meta.name);
+      const item = await resolveRegistryItem(meta);
 
-      if (item) {
-        // The CLI copies files[].content into a consumer's project. A
-        // notice on the surrounding JSON would get left behind.
-        for (const file of item.files) {
-          file.content = `/*!\n${license.trimEnd()}\n*/\n\n${file.content}`;
-        }
-
-        await writeFile(
-          path.join(OUT, `${meta.name}.json`),
-          `${JSON.stringify(item, null, 2)}\n`
-        );
+      // The CLI copies files[].content into a consumer's project. A
+      // notice on the surrounding JSON would get left behind.
+      for (const file of item.files) {
+        file.content = `/*!\n${license.trimEnd()}\n*/\n\n${file.content}`;
       }
+
+      await writeFile(
+        path.join(OUT, `${meta.name}.json`),
+        `${JSON.stringify(item, null, 2)}\n`
+      );
     })
   );
 
