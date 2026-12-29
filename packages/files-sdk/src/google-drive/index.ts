@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer";
 import { Readable } from "node:stream";
 
 import { drive } from "@googleapis/drive";
@@ -7,7 +6,6 @@ import { GoogleAuth, JWT, OAuth2Client } from "google-auth-library";
 
 import type {
   Adapter,
-  Body,
   FileInfo,
   ListResult,
   OffsetResumableDriver,
@@ -22,6 +20,7 @@ import {
   basename,
   DEFAULT_CONTENT_TYPE,
   existsByProbe,
+  normalizeBody,
   rangedSize,
   rangeRequestHeaders,
   resumableChunkSize,
@@ -38,6 +37,7 @@ import { createKeyedQueue } from "../internal/keyed-queue.js";
 import {
   toNodeReadable,
   toWebStream,
+  uint8ToBuffer,
   withMetadata,
 } from "../internal/node-stream";
 import { createOffsetHttpDriver } from "../internal/resumable-offset-http.js";
@@ -388,73 +388,6 @@ class LRU<V> {
     this.#map.delete(key);
   }
 }
-
-interface NormalizedBody {
-  stream: Readable;
-  contentType: string;
-  contentLength?: number;
-}
-
-const normalizeBody = async (
-  body: Body,
-  contentTypeHint?: string,
-  signal?: AbortSignal
-): Promise<NormalizedBody> => {
-  if (isString(body)) {
-    const buf = Buffer.from(body, "utf-8");
-
-    return {
-      contentLength: buf.byteLength,
-      contentType: contentTypeHint ?? "text/plain; charset=utf-8",
-      stream: Readable.from(buf),
-    };
-  }
-
-  if (body instanceof Uint8Array) {
-    const buf = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-
-    return {
-      contentLength: buf.byteLength,
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      stream: Readable.from(buf),
-    };
-  }
-
-  if (body instanceof ArrayBuffer) {
-    const buf = Buffer.from(body);
-
-    return {
-      contentLength: buf.byteLength,
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      stream: Readable.from(buf),
-    };
-  }
-
-  if (ArrayBuffer.isView(body)) {
-    const buf = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-
-    return {
-      contentLength: buf.byteLength,
-      contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-      stream: Readable.from(buf),
-    };
-  }
-
-  if (body instanceof Blob) {
-    const buf = Buffer.from(await body.arrayBuffer());
-
-    return {
-      contentLength: buf.byteLength,
-      contentType: contentTypeHint ?? (body.type || DEFAULT_CONTENT_TYPE),
-      stream: Readable.from(buf),
-    };
-  }
-
-  return {
-    contentType: contentTypeHint ?? DEFAULT_CONTENT_TYPE,
-    stream: toNodeReadable(body, signal),
-  };
-};
 
 // Thread the operation's AbortSignal into a googleapis method-options arg.
 // `MethodOptions` extends gaxios `GaxiosOptions`, whose `signal` is typed
@@ -838,7 +771,7 @@ export const googleDrive = (
   // Create the file for `key`, or replace the one already carrying it.
   const writeFile = async (
     key: string,
-    content: Awaited<ReturnType<typeof normalizeBody>>,
+    content: { body: Readable; contentType: string },
     appProperties: Record<string, string>,
     existing: Awaited<ReturnType<typeof lookupFile>>,
     options: UploadOptions | undefined
@@ -846,7 +779,7 @@ export const googleDrive = (
     const params = {
       ...sharedDriveParams,
       fields: "id, size, mimeType, md5Checksum, modifiedTime",
-      media: { body: content.stream, mimeType: content.contentType },
+      media: { body: content.body, mimeType: content.contentType },
     };
 
     const requestBody = {
@@ -1461,19 +1394,24 @@ export const googleDrive = (
     async upload(key, body, options): Promise<UploadResult> {
       assertNoReservedMetadata(options?.metadata);
 
-      const normalized = await normalizeBody(
+      const { contentLength, contentType, data } = await normalizeBody(
         body,
-        options?.contentType,
-        options?.signal
+        options?.contentType
       );
 
       const appProperties = {
         [KEY_PROP]: key,
-        [CONTENT_TYPE_PROP]: normalized.contentType,
+        [CONTENT_TYPE_PROP]: contentType,
         ...options?.metadata,
       };
 
       assertAppPropertiesFit(appProperties);
+
+      // Opened after the check, because wrapping a stream locks it.
+      const media =
+        data instanceof ReadableStream
+          ? toNodeReadable(data, options?.signal)
+          : Readable.from(uint8ToBuffer(data));
 
       const write = async () => {
         // Drive has no unique-name constraint, so an unconditional create
@@ -1485,7 +1423,7 @@ export const googleDrive = (
         try {
           return await writeFile(
             key,
-            normalized,
+            { body: media, contentType },
             appProperties,
             existing,
             options
@@ -1496,7 +1434,7 @@ export const googleDrive = (
           // resent.
           if (
             existing === undefined ||
-            body instanceof ReadableStream ||
+            data instanceof ReadableStream ||
             mapDriveError(error).code !== "NotFound"
           ) {
             throw error;
@@ -1504,7 +1442,7 @@ export const googleDrive = (
 
           return await writeFile(
             key,
-            await normalizeBody(body, options?.contentType),
+            { body: Readable.from(uint8ToBuffer(data)), contentType },
             appProperties,
             await lookupFile(key, options?.signal),
             options
@@ -1512,12 +1450,12 @@ export const googleDrive = (
         }
       };
 
-      const { data } = await inWriteTurn(key, write).finally(() => {
+      const { data: file } = await inWriteTurn(key, write).finally(() => {
         // A refused upload leaves its source open, and locked.
-        normalized.stream.destroy();
+        media.destroy();
       });
 
-      const fileId = data.id;
+      const fileId = file.id;
 
       if (fileId) {
         fileIdCache.set(key, fileId);
@@ -1528,13 +1466,13 @@ export const googleDrive = (
       }
 
       return {
-        contentType: normalized.contentType,
-        ...(data.md5Checksum && { etag: data.md5Checksum }),
+        contentType,
+        ...(file.md5Checksum && { etag: file.md5Checksum }),
         key,
-        ...(data.modifiedTime && {
-          lastModified: new Date(data.modifiedTime).getTime(),
+        ...(file.modifiedTime && {
+          lastModified: new Date(file.modifiedTime).getTime(),
         }),
-        size: normalized.contentLength ?? Number(data.size ?? 0),
+        size: contentLength ?? Number(file.size ?? 0),
       };
     },
     async url(key, urlOpts) {

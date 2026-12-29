@@ -493,6 +493,21 @@ describe("google-drive adapter", () => {
     await expectSourceReleased((source) => files.upload("s.txt", source));
   });
 
+  test("metadata Drive can't hold is refused before the source is opened", async () => {
+    // Node locks a stream it wraps right away, and Bun on the first read.
+    const wrap = spyOn(Readable, "fromWeb");
+    const files = new Files({ adapter: googleDrive(baseOpts) });
+
+    try {
+      await expectSourceReleased((source) =>
+        files.upload("s.txt", source, { metadata: { note: "n".repeat(121) } })
+      );
+      expect(wrap).not.toHaveBeenCalled();
+    } finally {
+      wrap.mockRestore();
+    }
+  });
+
   test("the fileId cache evicts its least recently used key past fileIdCacheSize", async () => {
     const files = new Files({
       adapter: googleDrive({ ...baseOpts, fileIdCacheSize: 2 }),
