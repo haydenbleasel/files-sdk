@@ -16,7 +16,10 @@ export interface FileSearchProps {
   prefix?: string;
   /** Match mode shown first. Default `"substring"`. */
   defaultMatch?: SearchMatch;
-  /** Cap on results collected per search. Default `100`. */
+  /**
+   * Cap on results collected per search. Default `100`. A search that reaches
+   * it with keys left to check says there may be more matches.
+   */
   maxResults?: number;
   /** Called when a result row is clicked. */
   onSelect?: (file: FileInfo) => void;
@@ -44,8 +47,9 @@ const formatBytes = (bytes: number): string => {
  * A search box for a `useFiles()` instance. Runs `search()` and lists the
  * matches, with a switchable match mode (substring, glob, regex, exact) and a
  * case-sensitivity toggle. One search runs at a time (submit is disabled while
- * it's in flight), a failed search — an invalid regex, a gateway error — is
- * shown inline, and an in-flight search is aborted on unmount.
+ * it's in flight), a search that stopped before the last key says so, a failed
+ * one — an invalid regex, a gateway error — is shown inline, and an in-flight
+ * search is aborted on unmount.
  */
 export const FileSearch = ({
   files,
@@ -59,6 +63,7 @@ export const FileSearch = ({
   const [match, setMatch] = useState<SearchMatch>(defaultMatch);
   const [caseInsensitive, setCaseInsensitive] = useState(true);
   const [results, setResults] = useState<FileInfo[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [searchError, setSearchError] = useState<string>();
@@ -96,18 +101,27 @@ export const FileSearch = ({
       try {
         const found: FileInfo[] = [];
 
-        for await (const file of filesRef.current.search(query, {
+        const matches = filesRef.current.search(query, {
           caseInsensitive,
           match,
           maxResults,
           prefix,
           signal: controller.signal,
-        })) {
-          found.push(file);
+        });
+
+        // Stepped by hand because `for await` drops the generator's return
+        // value, which says whether the search stopped early.
+        let step = await matches.next();
+
+        while (!step.done) {
+          found.push(step.value);
+          // eslint-disable-next-line no-await-in-loop -- one generator, read in order
+          step = await matches.next();
         }
 
         if (!controller.signal.aborted) {
           setResults(found);
+          setTruncated(step.value.truncated);
         }
       } catch (error) {
         // Keep the error local so it renders here whether or not the hook also
@@ -184,6 +198,7 @@ export const FileSearch = ({
       {hasSearched && !isSearching && !searchError && (
         <p className="text-muted-foreground text-xs">
           {results.length} {results.length === 1 ? "match" : "matches"}
+          {truncated && ". The search stopped early, so there may be more."}
         </p>
       )}
 

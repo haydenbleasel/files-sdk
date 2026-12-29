@@ -153,6 +153,8 @@ const hits = useSearch(query, { match: "substring" });
 
 `data` always belongs to the current input. When the key, options, or endpoint change, the hook drops the old result and reports `isLoading` until the new one arrives, and a disabled query (`useFile(undefined)`, or `enabled: false`) has no `data` or `error`. A `refetch()` keeps the current `data` while it reloads (`isFetching` without `isLoading`), and keeps it if the reload fails. A `signal` in the hook's options cancels its request too, which settles the query with an `aborted` error.
 
+`useSearch`'s `data` is only the matches, so it can't tell you that the gateway [stopped early](#the-verbs) and more may exist. When that matters, call `files.search()` and read its return value.
+
 They are deliberately cache-free and dependency-light. For shared caching, bring React Query or SWR and call a `useFiles()` method inside your `queryFn` — the imperative methods are designed for exactly that.
 
 ## Outside React

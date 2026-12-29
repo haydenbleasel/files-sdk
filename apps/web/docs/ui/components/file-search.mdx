@@ -34,7 +34,9 @@ export function Search() {
 }
 ```
 
-Matching runs over keys, not contents — the same four modes [`search()`](/docs/api/search) exposes. Scope a search with `prefix` to keep it cheap on large buckets, and `maxResults` caps how many matches are collected per run.
+Matching runs over keys, not contents — the same four modes [`search()`](/docs/api/search) exposes. Scope a search with `prefix` to keep it cheap on large buckets, and `maxResults` (100 by default) caps how many matches are collected per run.
+
+A search can stop before it has checked every key: at `maxResults` matches (or the lower `maxResults` your [`authorize`](/docs/ui/server/authorization#the-constraint) hook returns), or once it has read the gateway's [`maxSearchScan`](/docs/ui/server/gateway#request-limits) keys (10,000 by default), whether they matched or not. The count then says so: "0 matches. The search stopped early, so there may be more."
 
 ## Props
 
