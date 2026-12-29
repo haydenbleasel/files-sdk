@@ -4,6 +4,28 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { Body } from "../index.js";
 import { collectStream, normalizeBody } from "./core.js";
 
+/**
+ * Stop a `Readable` from sending what it has buffered once it's destroyed. One
+ * that was about to flow still does, and Node's `toWeb` passes the chunk to a
+ * web stream that has closed, which ends the process: the exception comes from
+ * an event handler, where no caller can catch it.
+ */
+const stopOnDestroy = (readable: Readable): void => {
+  const destroy = readable.destroy.bind(readable);
+
+  readable.destroy = (error) => {
+    readable.pause();
+
+    return destroy(error);
+  };
+
+  // node-fetch reports an abort with a bare `error` event, and leaves the body
+  // to flow.
+  readable.once("error", () => {
+    readable.destroy();
+  });
+};
+
 // Node declares its own `ReadableStream` in `node:stream/web` — the same
 // platform class the DOM lib types as the global `ReadableStream`, but the two
 // declarations disagree on a few members (Node adds `blob()`/`text()`/...), so
@@ -29,6 +51,7 @@ export const toWebStream = (readable: Readable): ReadableStream<Uint8Array> => {
     });
   }
 
+  stopOnDestroy(readable);
   const stream: AsyncIterable<Uint8Array> = Readable.toWeb(readable);
 
   // SAFETY: `Readable.toWeb` returns the platform `ReadableStream` (see

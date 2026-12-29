@@ -42,6 +42,48 @@ describe("toWebStream", () => {
       "stream closed before it was read"
     );
   });
+
+  // Node hands a chunk that still arrives to the web stream, which has closed
+  // by then: an uncaught exception that ends the process. Bun drops it, so
+  // count the chunks instead.
+  test.each<
+    [string, (web: ReadableStream<Uint8Array>, pass: PassThrough) => unknown]
+  >([
+    ["is cancelled", (web) => web.cancel()],
+    [
+      "is cancelled while it is read",
+      (web) => {
+        const reader = web.getReader();
+        void reader.read();
+
+        return reader.cancel();
+      },
+    ],
+    // How node-fetch reports an abort: nothing is destroyed.
+    [
+      "fails",
+      (_web, pass) => pass.emit("error", new Error("The user aborted")),
+    ],
+  ])("sends nothing on once it %s", async (_when, end) => {
+    const pass = holdErrors(new PassThrough()) as PassThrough;
+    pass.write("one");
+    pass.write("two");
+
+    const web = toWebStream(pass);
+    let late = 0;
+
+    pass.on("data", () => {
+      late += 1;
+    });
+
+    // The web stream has asked for data, which flows on the next tick.
+    await Promise.resolve();
+    await end(web, pass);
+    await Bun.sleep(5);
+
+    expect(late).toBe(0);
+    expect(pass.destroyed).toBe(true);
+  });
 });
 
 describe("holdErrors", () => {
